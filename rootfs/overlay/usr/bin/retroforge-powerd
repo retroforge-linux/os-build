@@ -124,7 +124,8 @@ XML = f"""
   <interface name="{IFACE}">
     <method name="Reload"/>
     <method name="Suspend"/>
-    <!-- Suspend without the frequency pin, for a kernel suspend. Resume ends either. -->
+    <!-- For a kernel suspend: like Suspend, but without the frequency pin and without the LEDs
+         the kernel turns off itself. Resume ends either. -->
     <method name="Park"/>
     <method name="Resume"/>
     <method name="GetStatus">
@@ -184,6 +185,15 @@ def write_text(path, value):
     except OSError as exc:
         print(f"retroforge-powerd: write failed {path}: {exc}", file=sys.stderr)
         return False
+
+
+BACKLIGHTS = Path(os.environ.get("RETROFORGE_POWERD_BACKLIGHTS", "/sys/class/backlight"))
+
+
+def backlight_power(value):
+    """bl_power on every backlight: 4 is off, 0 is on. The brightness level is not touched."""
+    for path in sorted(BACKLIGHTS.glob("*/bl_power")):
+        try_write(path, value)
 
 
 def try_write(path, value):
@@ -427,6 +437,30 @@ def discover_leds(root=Path("/sys/class/leds"), hw=None):
             return found
     return sorted(p for p in root.glob("*") if (p / "multi_intensity").exists() and (p / "multi_index").exists()
                   and not INPUT_LED.match(p.name))
+
+
+# LED drivers that turn their LEDs off for a kernel suspend and back on after it (they set
+# LED_CORE_SUSPENDRESUME; aw200xx also powers its chip down). Park leaves those LEDs to the kernel.
+# Others keep their LEDs lit while the SoC sleeps, so powerd turns them off: the PMIC's LPG
+# (qcom-spmi-lpg, the AYN and AYANEO power LED) and the gamepad MCU drivers (RG 55G1 rings, AYANEO,
+# KONKR).
+LED_DRIVERS_OFF_IN_SUSPEND = {"aw200xx", "htr3212", "leds-gpio", "leds_pwm", "leds_pwm_multicolor"}
+
+
+def led_drivers(led):
+    """The kernel driver(s) behind an LED: its own, or for a multicolor group the drivers of the
+    controllers that supply its LEDs (the group's device links). Empty when it cannot be told."""
+    dev = Path(os.path.realpath(led / "device"))
+    name = os.path.basename(os.path.realpath(dev / "driver"))
+    if name != "leds_group_multicolor":
+        return {name} if (dev / "driver").exists() else set()
+    return {os.path.basename(os.path.realpath(link / "supplier" / "driver"))
+            for link in dev.glob("supplier:*") if (link / "supplier" / "driver").exists()}
+
+
+def kernel_suspends_led(led):
+    drivers = led_drivers(led)
+    return bool(drivers) and drivers <= LED_DRIVERS_OFF_IN_SUSPEND
 
 
 def discover_fan(hw=None, hwmon_root=Path("/sys/class/hwmon")):
@@ -1086,13 +1120,20 @@ class RetroForgePower:
     def suspend(self, pin=True):
         """LEDs off and the fan on the suspend curve. pin also holds the CPU and the GPU at their
         lowest frequency, for a suspend that waits in userspace. A kernel suspend stops both
-        itself, and pinning them only slows the code that runs around it (Air X: the wake took
-        6.6 s to light the screen), so Park passes pin=False."""
-        if not self.suspended:
+        itself, and pinning them only slows the code around it, so Park passes pin=False. Park also
+        skips the LEDs the kernel turns off by itself; resume() turns them all back on."""
+        if pin and self.suspend_save:
+            return
+        if pin:
             self.set_leds(False)
+        elif not self.suspended:
+            lit = [led for led in getattr(self, "leds", None) or [] if not kernel_suspends_led(led)]
+            if lit:
+                apply_leds(lit, self.led_config["color"], 0)
+        if not self.suspended:
             self.suspended = True
             self.suspend_fan_active = False
-        if not pin or self.suspend_save:
+        if not pin:
             self.fan_tick()
             return
         self.suspend_save = {"cpu": [], "gpu": {}}
@@ -1436,8 +1477,21 @@ class RetroForgePower:
             print(f"retroforge-powerd: set {prop} failed: {exc}", file=sys.stderr)
             return False
 
+    def on_prepare_for_sleep(self, _conn, _sender, _path, _iface, _signal, params):
+        """logind announces a suspend, then waits for the delay locks (NetworkManager, UPower and
+        rtkit hold one, about 0.4 s on the Air X) before it starts retroforge-suspend. Turning the
+        backlight off here makes the screen dark at once. False means the suspend is over or never
+        started, so the backlight goes back on."""
+        try:
+            backlight_power(4 if params.unpack()[0] else 0)
+        except Exception as exc:
+            print(f"retroforge-powerd: PrepareForSleep failed: {exc}", file=sys.stderr)
+
     def register(self, connection):
         self.connection = connection
+        connection.signal_subscribe(
+            "org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
+            "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE, self.on_prepare_for_sleep)
         # Keep a reference to the node: Gio does not own the DBusInterfaceInfo we hand it, and a
         # collected node takes the registration's interface info with it.
         self.node = Gio.DBusNodeInfo.new_for_xml(XML)

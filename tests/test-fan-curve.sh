@@ -463,8 +463,8 @@ check("board fan keys: the two-speed on/off temperatures",
       {"on_above": "60", "off_below": "50"})
 
 # --- Suspend pins the frequencies, Park does not ---------------------------------------------
-# Park is what a kernel suspend asks for: LEDs off and the fan parked, the frequencies left alone.
-# The pin left the whole wake on one slow core (Air X: 6.6 s from the kernel's resume to a lit screen).
+# A kernel suspend calls Park: the fan is parked, the frequencies stay as they are, and the LEDs the
+# kernel turns off itself are left to it. The pin made the wake slow, as it ran on one slow core.
 def fake_freq_policy(name):
     policy = tmp / "sleep" / name
     policy.mkdir(parents=True, exist_ok=True)
@@ -472,6 +472,37 @@ def fake_freq_policy(name):
     (policy / "scaling_min_freq").write_text("300000\n")
     (policy / "scaling_max_freq").write_text("2016000\n")
     return policy
+
+def fake_led(name, driver, group_of=None):
+    """An LED class dir whose device is bound to `driver`; group_of names the controller driver
+    behind a leds-group-multicolor LED (its device link)."""
+    base = tmp / "sleepleds" / name
+    dev = base / "dev"
+    drv = tmp / "sleepleds" / "drivers" / (driver if not group_of else "leds_group_multicolor")
+    drv.mkdir(parents=True, exist_ok=True)
+    led = base / "led"
+    led.mkdir(parents=True, exist_ok=True)
+    dev.mkdir(parents=True, exist_ok=True)
+    os.symlink(drv, dev / "driver")
+    os.symlink(dev, led / "device")
+    if group_of:
+        sup = base / "sup"; sup.mkdir()
+        ctl = tmp / "sleepleds" / "drivers" / group_of; ctl.mkdir(parents=True, exist_ok=True)
+        os.symlink(ctl, sup / "driver")
+        (dev / "supplier:i2c:1-003a").mkdir()
+        os.symlink(sup, dev / "supplier:i2c:1-003a" / "supplier")
+    (led / "brightness").write_text("64\n"); (led / "max_brightness").write_text("255\n")
+    (led / "multi_index").write_text("red green blue\n"); (led / "multi_intensity").write_text("0 96 255\n")
+    return led
+
+ring = fake_led("ring", None, group_of="aw200xx")      # Air X stick ring: group over aw20036 channels
+lpg = fake_led("power", "qcom-spmi-lpg")               # AYN/AYANEO power LED: the PMIC keeps driving it
+pad = fake_led("padring", "singleadc-joypad")          # RG 55G1 ring: no suspend handling in the driver
+loose = fake_led("loose", None, group_of="aw200xx"); os.remove(loose / "device" / "supplier:i2c:1-003a" / "supplier")
+check("led: a group over aw200xx is the kernel's to put out", pd.kernel_suspends_led(ring), True)
+check("led: the PMIC's LPG LED is not", pd.kernel_suspends_led(lpg), False)
+check("led: a gamepad MCU's LED is not", pd.kernel_suspends_led(pad), False)
+check("led: a group whose controller cannot be told is not", pd.kernel_suspends_led(loose), False)
 
 def sleeper():
     obj = fresh()
@@ -481,8 +512,10 @@ def sleeper():
     obj.suspend_fan_active = False
     obj.suspend_save = {}
     obj.smoothed_temp = 0.0
-    obj.led_calls = []
-    obj.set_leds = lambda on: obj.led_calls.append(on)
+    obj.leds = [ring, lpg, pad]
+    obj.led_config = {"enabled": True, "color": (0, 96, 255), "brightness": 64}
+    for led in obj.leds:
+        (led / "brightness").write_text("64\n")
     obj.fan_tick = lambda: True
     return obj
 
@@ -490,21 +523,45 @@ def limits(obj):
     return [(pd.read_text(p / "scaling_min_freq"), pd.read_text(p / "scaling_max_freq"))
             for p in obj.cpu_policies]
 
+def levels(obj):
+    return [pd.read_text(led / "brightness") for led in obj.leds]
+
 park = sleeper()
 pd.RetroForgePower.suspend(park, pin=False)
-check("Park marks the daemon suspended and puts the LEDs out", (park.suspended, park.led_calls), (True, [False]))
+check("Park marks the daemon suspended", park.suspended, True)
+check("Park puts out only the LEDs the kernel leaves lit", levels(park), ["64", "0", "0"])
 check("Park leaves the CPU limits alone", limits(park), [("300000", "2016000")] * 2)
 pd.RetroForgePower.suspend(park)
 check("Suspend after Park pins every policy to its lowest frequency", limits(park), [("300000", "300000")] * 2)
-check("... without putting the LEDs out a second time", park.led_calls, [False])
+check("... and puts every LED out", levels(park), ["0", "0", "0"])
 pd.RetroForgePower.resume(park)
 check("Resume puts the limits back", limits(park), [("300000", "2016000")] * 2)
-check("... and lights the LEDs", (park.suspended, park.led_calls), (False, [False, True]))
+check("... and lights every LED", (park.suspended, levels(park)), (False, ["64", "64", "64"]))
 park2 = sleeper()
 pd.RetroForgePower.suspend(park2, pin=False)
 pd.RetroForgePower.resume(park2)
 check("Resume after Park alone changes no limit", limits(park2), [("300000", "2016000")] * 2)
 check("Park is a D-Bus method", '<method name="Park"/>' in pd.XML, True)
+
+# --- the backlight goes off when logind announces a suspend -----------------------------------
+# logind waits for the delay locks before it starts the suspend engine (Air X: about 0.4 s), so
+# powerd darkens the screen at the announcement and lights it again if the suspend never starts.
+class Announce:
+    def __init__(self, starting): self.starting = starting
+    def unpack(self): return (self.starting,)
+bls = tmp / "backlights"
+for name in ("panel0", "panel1"):
+    (bls / name).mkdir(parents=True, exist_ok=True)
+    (bls / name / "bl_power").write_text("0\n"); (bls / name / "brightness").write_text("120\n")
+pd.BACKLIGHTS = bls
+sleepy = fresh()
+pd.RetroForgePower.on_prepare_for_sleep(sleepy, None, None, None, None, None, Announce(True))
+check("PrepareForSleep(true) switches every backlight off",
+      [(bls / n / "bl_power").read_text().strip() for n in ("panel0", "panel1")], ["4", "4"])
+check("... and leaves the brightness level alone", (bls / "panel0" / "brightness").read_text().strip(), "120")
+pd.RetroForgePower.on_prepare_for_sleep(sleepy, None, None, None, None, None, Announce(False))
+check("PrepareForSleep(false) switches them back on",
+      [(bls / n / "bl_power").read_text().strip() for n in ("panel0", "panel1")], ["0", "0"])
 
 for status, name in results:
     print(f"{status} {name}")

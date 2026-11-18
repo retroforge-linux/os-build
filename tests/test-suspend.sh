@@ -122,15 +122,23 @@ CASE="the-wiring"
 # STRUCTURAL, and deliberately so: do_suspend freezes cgroups, so executing it here would freeze the
 # machine running the tests. These assert that the two call sites exist at all -- weaker than running
 # them, and the honest limit of an offline suite for this file.
-if grep -qE '^\s*if panel 1 && wait_panel disabled; then' "$SUSPEND"; then
+if grep -qE '^\s*panel 1; _kms=\$\?\s*$' "$SUSPEND" \
+   && grep -qE '^\s*if \[ "\$_kms" = 0 \] && wait_panel disabled; then' "$SUSPEND"; then
   ok "the blank waits on the connector only when gamescope actually answered"
 else
   bad "do_suspend no longer short-circuits the wait on an unreachable gamescope"
 fi
-if grep -qE 'bl_power 4' "$SUSPEND"; then
-  ok "the suspend path has a backlight fallback"
+# The backlight goes off before gamescope is asked, since gamescope needs about half a second to take
+# the panel down. It is also the fallback when gamescope cannot be reached.
+if extract do_suspend | grep -nE '^\s*(bl_power 4; _dark=\$\?|panel 1; _kms=\$\?)\s*$' | head -1 | grep -q 'bl_power 4'; then
+  ok "the backlight is switched off first, ahead of the KMS blank"
 else
-  bad "no bl_power 4 in the suspend path"
+  bad "bl_power 4 no longer comes before panel 1 in do_suspend"
+fi
+if extract do_suspend | grep -q 'SLEEPING WITH THE PANEL LIT'; then
+  ok "a suspend with neither blank says so in the log"
+else
+  bad "do_suspend no longer reports sleeping with the panel lit"
 fi
 # Unconditional on resume: if the blank came from the fallback, gamescope never knew the screen was
 # off and nothing else will turn it back on. A woken device stuck dark is worse than one that slept lit.
@@ -304,6 +312,13 @@ if grep -qxF ': "${RETROFORGE_SUSPEND_MEM_SKIP=cpu governor gpugov}"' "$SUSPEND"
 else
   bad "mem mode no longer skips cpu/governor/gpugov -- the wake runs on one slow core again"
 fi
+# The slow steps run while gamescope takes the panel down, ahead of the wait for it.
+order="$(extract do_suspend | grep -nE '^\s*(audio_park|powerd_call Park|grab_key|if \[ "\$_kms" = 0 \] && wait_panel disabled; then|freeze 1)\s*$' | sed -E 's/^[0-9]+:\s*//' | tr '\n' '|')"
+if [ "$order" = 'audio_park|powerd_call Park|grab_key|if [ "$_kms" = 0 ] && wait_panel disabled; then|freeze 1|' ]; then
+  ok "audio, power and the key grab overlap the panel going down; the freeze still follows the blank"
+else
+  bad "do_suspend order: $order"
+fi
 if grep -qE '^\s*powerd_call Park\s*$' "$SUSPEND"; then
   ok "mem mode asks powerd to Park (no frequency pin)"
 else
@@ -320,6 +335,14 @@ if extract kernel_sleep | grep -qE '^\s*sleep '; then
   bad "kernel_sleep sleeps again before the resume -- the screen waits for the debounce"
 else
   ok "kernel_sleep returns as soon as the kernel resumes"
+fi
+# After a kernel suspend the screen comes first; with CPUs offline (a wait in userspace) power does.
+order="$(extract do_resume | grep -nE '^\s*(\[ -n "\$_power_first" \] && restore_power|freeze 0|bl_power 0|panel 0; _unblank=\$\?|\[ -n "\$_power_first" \] \|\| restore_power|audio_unpark)\s*$' | sed -E 's/^[0-9]+:\s*//' | tr '\n' '|')"
+if [ "$order" = '[ -n "$_power_first" ] && restore_power|freeze 0|bl_power 0|panel 0; _unblank=$?|[ -n "$_power_first" ] || restore_power|audio_unpark|' ] \
+   && extract do_resume | grep -qF '[ -s "$POWER_STATE_DIR/cpus" ] && _power_first=1'; then
+  ok "the wake thaws and unblanks before powerd and the radios unless CPUs are offline"
+else
+  bad "do_resume order: $order"
 fi
 if grep -A1 -E '^\s*do_resume\s*$' "$SUSPEND" | grep -qE '^\s*release_after_debounce\s*$'; then
   ok "the debounce runs after do_resume"

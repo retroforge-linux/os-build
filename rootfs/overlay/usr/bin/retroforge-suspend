@@ -69,7 +69,8 @@ GS_LIB=/usr/lib/retroforge/gamescope-display.sh
 if [ -r "$GS_LIB" ]; then . "$GS_LIB"; else gs_resolve_display() { :; }; fi
 
 # Reversible power-lowering primitives (cpu offline / rfkill / cpufreq+devfreq governors), shared
-# verbatim with retroforge-rest. Applied AFTER the freeze and restored BEFORE the thaw. State records
+# verbatim with retroforge-rest. For a wait in userspace they are applied after the freeze and
+# restored before the thaw. State records
 # share retroforge-rest's dir (the two states are mutually exclusive). RETROFORGE_SUSPEND_SKIP maps to POWER_SKIP.
 POWER_STATE_DIR=/run/retroforge/rest.d
 POWER_SKIP=$RETROFORGE_SUSPEND_SKIP
@@ -281,29 +282,36 @@ do_suspend() {
   [ -e "$STATE" ] && { log "already suspended"; return 0; }
   mkdir -p "$(dirname "$STATE")"
   log "suspending: blank panel"
-  # SHORT-CIRCUIT ON PURPOSE: when panel 1 reports gamescope unreachable there is nothing that will
-  # ever flip the connector, so waiting the full RETROFORGE_PANEL_WAIT_DS for it is 3s of the suspend
-  # path spent proving a foregone conclusion. Go straight to the backlight instead.
-  if panel 1 && wait_panel disabled; then
-    log "panel blank confirmed"
-  else
-    log "no KMS blank; falling back to the backlight"
-    bl_power 4 || log "no writable bl_power either — SLEEPING WITH THE PANEL LIT"
-  fi
+  # The backlight goes off first, so the screen is dark at once: gamescope needs about half a second
+  # to take the panel down. It is also the fallback when gamescope cannot be reached. do_resume always
+  # turns it back on.
+  bl_power 4; _dark=$?
+  panel 1; _kms=$?
   if [ "$RETROFORGE_SUSPEND_MODE" = mem ]; then
+    # Done while gamescope takes the panel down. None of it needs the session frozen, and before a
+    # kernel suspend only the LED and the radios go.
     log "parking audio"
     audio_park
-  fi
-  log "freezing: $RETROFORGE_SUSPEND_FREEZE_CGROUPS"
-  freeze 1
-  # Lower power AFTER the freeze (no frozen workload left to schedule): offline non-boot CPUs, block
-  # radios, drop cpufreq + GPU devfreq governors to powersave. Records prior state for do_resume;
-  # honours RETROFORGE_SUSPEND_SKIP. Before a kernel suspend only the LED and the radios go.
-  if [ "$RETROFORGE_SUSPEND_MODE" = mem ]; then
     log "lowering power for a kernel suspend (skip='${RETROFORGE_SUSPEND_SKIP}')"
     POWER_SKIP="$RETROFORGE_SUSPEND_SKIP $RETROFORGE_SUSPEND_MEM_SKIP"; power_enter; POWER_SKIP=$RETROFORGE_SUSPEND_SKIP
     powerd_call Park
+    grab_key
+  fi
+  # Do not wait when gamescope could not be reached: nothing will turn the connector off then, and
+  # the wait would add its full 3 s to the suspend.
+  if [ "$_kms" = 0 ] && wait_panel disabled; then
+    log "panel blank confirmed"
+  elif [ "$_dark" = 0 ]; then
+    log "no KMS blank; the backlight is off"
   else
+    log "no KMS blank and no writable bl_power — SLEEPING WITH THE PANEL LIT"
+  fi
+  log "freezing: $RETROFORGE_SUSPEND_FREEZE_CGROUPS"
+  freeze 1
+  if [ "$RETROFORGE_SUSPEND_MODE" != mem ]; then
+    # After the freeze, when no workload is left to schedule: offline the other CPUs, block the
+    # radios, drop the CPU and GPU governors to powersave. do_resume restores what was recorded here.
+    # Honours RETROFORGE_SUSPEND_SKIP.
     log "lowering power (skip='${RETROFORGE_SUSPEND_SKIP}')"
     power_enter
     # Park the fan (and pin clocks) via powerd's suspend mode, after our own power_enter.
@@ -332,6 +340,7 @@ lower_for_wait() {
 GRAB_OUT=/run/retroforge/wake-grab
 grab=""
 grab_key() {
+  [ -n "$grab" ] && return 0
   command -v libinput >/dev/null 2>&1 || return 0
   pdev=$(find_power_dev || true)
   : > "$GRAB_OUT"
@@ -403,7 +412,7 @@ wait_for_wake() {
 # again. Non-zero when the kernel refuses; the caller then waits for the key as in fake suspend.
 woke_ms=0
 kernel_sleep() {
-  [ -w "$RETROFORGE_POWER_DIR/state" ] || { log "no writable $RETROFORGE_POWER_DIR/state"; return 1; }
+  [ -w "$RETROFORGE_POWER_DIR/state" ] || { log "no writable $RETROFORGE_POWER_DIR/state"; release_key; return 1; }
   grep -qw deep "$RETROFORGE_POWER_DIR/mem_sleep" 2>/dev/null \
     && echo deep > "$RETROFORGE_POWER_DIR/mem_sleep" 2>/dev/null
   grab_key
@@ -428,15 +437,22 @@ release_after_debounce() {
   release_key
 }
 
+restore_power() {
+  # Resume powerd first so the fan spins back up on its active-profile curve as we restore.
+  powerd_call Resume
+  log "restoring power"
+  power_leave
+}
+
 do_resume() {
   [ -e "$STATE" ] || { log "not suspended"; return 0; }
   rm -f "$STATE"
-  # Resume powerd first so the fan spins back up on its active-profile curve as we restore.
-  powerd_call Resume
-  # Restore power BEFORE the thaw so the workload wakes onto its full CPU/governor budget (reverse of
-  # power_enter; restores exactly what was changed).
-  log "restoring power"
-  power_leave
+  # CPUs offline means the wait was in userspace. Power then comes back before the thaw, so the
+  # workload wakes with its full CPU budget. A kernel suspend lowered nothing the session runs on, so
+  # there the screen goes first.
+  _power_first=""
+  [ -s "$POWER_STATE_DIR/cpus" ] && _power_first=1
+  [ -n "$_power_first" ] && restore_power
   log "resuming: thaw"
   freeze 0
   log "unblank panel"
@@ -445,7 +461,8 @@ do_resume() {
   # gamescope never knew the screen was off. Getting this wrong strands a woken device dark.
   bl_power 0
   panel 0; _unblank=$?
-  # gamescope needs a few hundred ms to light the panel; the sound cards come back meanwhile.
+  # gamescope needs a few hundred ms to light the panel; the rest comes back meanwhile.
+  [ -n "$_power_first" ] || restore_power
   audio_unpark
   if [ "$_unblank" = 0 ] && wait_panel enabled; then
     log "panel restore confirmed"
