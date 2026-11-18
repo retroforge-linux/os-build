@@ -124,6 +124,8 @@ XML = f"""
   <interface name="{IFACE}">
     <method name="Reload"/>
     <method name="Suspend"/>
+    <!-- Suspend without the frequency pin, for a kernel suspend. Resume ends either. -->
+    <method name="Park"/>
     <method name="Resume"/>
     <method name="GetStatus">
       <arg type="a{{sv}}" name="status" direction="out"/>
@@ -1081,12 +1083,18 @@ class RetroForgePower:
         lit = on and self.led_config["enabled"]
         apply_leds(self.leds, self.led_config["color"], self.led_config["brightness"] if lit else 0)
 
-    def suspend(self):
-        if self.suspend_save:
+    def suspend(self, pin=True):
+        """LEDs off and the fan on the suspend curve. pin also holds the CPU and the GPU at their
+        lowest frequency, for a suspend that waits in userspace. A kernel suspend stops both
+        itself, and pinning them only slows the code that runs around it (Air X: the wake took
+        6.6 s to light the screen), so Park passes pin=False."""
+        if not self.suspended:
+            self.set_leds(False)
+            self.suspended = True
+            self.suspend_fan_active = False
+        if not pin or self.suspend_save:
+            self.fan_tick()
             return
-        self.set_leds(False)
-        self.suspended = True
-        self.suspend_fan_active = False
         self.suspend_save = {"cpu": [], "gpu": {}}
         for policy in self.cpu_policies:
             freqs = self.cpu_available_freqs(policy)
@@ -1395,6 +1403,10 @@ class RetroForgePower:
             return
         if method == "Suspend":
             self.suspend()
+            invocation.return_value(None)
+            return
+        if method == "Park":
+            self.suspend(pin=False)
             invocation.return_value(None)
             return
         if method == "Resume":

@@ -461,6 +461,51 @@ check("board fan keys: digits only, mapped to [fan] keys",
 check("board fan keys: the two-speed on/off temperatures",
       pd.board_fan_config({"RETROFORGE_FAN_ON_ABOVE": "60", "RETROFORGE_FAN_OFF_BELOW": "50"}),
       {"on_above": "60", "off_below": "50"})
+
+# --- Suspend pins the frequencies, Park does not ---------------------------------------------
+# Park is what a kernel suspend asks for: LEDs off and the fan parked, the frequencies left alone.
+# The pin left the whole wake on one slow core (Air X: 6.6 s from the kernel's resume to a lit screen).
+def fake_freq_policy(name):
+    policy = tmp / "sleep" / name
+    policy.mkdir(parents=True, exist_ok=True)
+    (policy / "scaling_available_frequencies").write_text("300000 1000000 2016000\n")
+    (policy / "scaling_min_freq").write_text("300000\n")
+    (policy / "scaling_max_freq").write_text("2016000\n")
+    return policy
+
+def sleeper():
+    obj = fresh()
+    obj.cpu_policies = [fake_freq_policy("policy0"), fake_freq_policy("policy4")]
+    obj.gpu = None
+    obj.suspended = False
+    obj.suspend_fan_active = False
+    obj.suspend_save = {}
+    obj.smoothed_temp = 0.0
+    obj.led_calls = []
+    obj.set_leds = lambda on: obj.led_calls.append(on)
+    obj.fan_tick = lambda: True
+    return obj
+
+def limits(obj):
+    return [(pd.read_text(p / "scaling_min_freq"), pd.read_text(p / "scaling_max_freq"))
+            for p in obj.cpu_policies]
+
+park = sleeper()
+pd.RetroForgePower.suspend(park, pin=False)
+check("Park marks the daemon suspended and puts the LEDs out", (park.suspended, park.led_calls), (True, [False]))
+check("Park leaves the CPU limits alone", limits(park), [("300000", "2016000")] * 2)
+pd.RetroForgePower.suspend(park)
+check("Suspend after Park pins every policy to its lowest frequency", limits(park), [("300000", "300000")] * 2)
+check("... without putting the LEDs out a second time", park.led_calls, [False])
+pd.RetroForgePower.resume(park)
+check("Resume puts the limits back", limits(park), [("300000", "2016000")] * 2)
+check("... and lights the LEDs", (park.suspended, park.led_calls), (False, [False, True]))
+park2 = sleeper()
+pd.RetroForgePower.suspend(park2, pin=False)
+pd.RetroForgePower.resume(park2)
+check("Resume after Park alone changes no limit", limits(park2), [("300000", "2016000")] * 2)
+check("Park is a D-Bus method", '<method name="Park"/>' in pd.XML, True)
+
 for status, name in results:
     print(f"{status} {name}")
 sys.exit(1 if any(s.startswith("FAIL") for s, _ in results) else 0)

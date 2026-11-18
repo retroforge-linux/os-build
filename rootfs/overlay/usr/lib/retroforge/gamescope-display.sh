@@ -44,8 +44,10 @@ gs_resolve_display() {
   fi
 
   # 1) authoritative: find the process that holds a gamescope-N.lock open under any
-  # /run/user/<uid>/, take that slot's socket and that directory.
-  for _fd in "$GS_PROC_ROOT"/[0-9]*/fd/*; do
+  # /run/user/<uid>/, take that slot's socket and that directory. One find reads every fd link;
+  # a readlink per fd cost over a second of each suspend (Air X, about 900 fds).
+  for _fd in $(find "$GS_PROC_ROOT"/[0-9]*/fd -maxdepth 1 \
+                 -lname "$GS_RUN_ROOT/*/gamescope-*.lock" 2>/dev/null); do
     _t=$(readlink "$_fd" 2>/dev/null) || continue
     case "$_t" in "$GS_RUN_ROOT"/*/gamescope-*.lock) ;; *) continue ;; esac
     _dir=${_t%/*}

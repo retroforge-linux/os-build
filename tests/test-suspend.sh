@@ -249,8 +249,14 @@ CASE="kernel-sleep-mem-mode"
 # RETROFORGE_SUSPEND_MODE=mem boards suspend the kernel from kernel_sleep. Run the shipped function
 # against a fake /sys/power: libinput is a stub function (the real one would grab this machine's keys)
 # and the debounce is 0, so nothing sleeps or blocks.
-[ -n "$(extract kernel_sleep)" ] || { echo "could not extract kernel_sleep() from the shipped script" >&2; exit 1; }
-{ echo 'log() { :; }'; echo 'find_power_dev() { return 1; }'; echo 'libinput() { :; }'; extract kernel_sleep; } > "$W/ks.sh"
+for fn in kernel_sleep grab_key release_key release_after_debounce wait_for_wake; do
+  [ -n "$(extract "$fn")" ] || { echo "could not extract $fn() from the shipped script" >&2; exit 1; }
+done
+{
+  echo 'log() { :; }'; echo 'find_power_dev() { return 1; }'; echo 'now_ms() { echo 1000; }'
+  echo 'libinput() { echo DEVICE_ADDED; }'; echo "GRAB_OUT=$W/grab; grab=''"
+  extract grab_key; extract release_key; extract kernel_sleep
+} > "$W/ks.sh"
 ks() {  # $1 = power dir
   sh -c ". $W/ks.sh; RETROFORGE_POWER_DIR=$1; RETROFORGE_WAKE_DEBOUNCE_MS=0; kernel_sleep; echo \"rc=\$?\""
 }
@@ -259,6 +265,16 @@ out="$(ks "$W/pw1")"
 [ "$out" = rc=0 ] && [ "$(cat "$W/pw1/state")" = mem ] && [ "$(cat "$W/pw1/mem_sleep")" = deep ] \
   && ok "writes mem to state and picks deep where the platform offers it" \
   || bad "got '$out', state '$(cat "$W/pw1/state")', mem_sleep '$(cat "$W/pw1/mem_sleep")'"
+# The key stays grabbed after the kernel resumes: the debounce lets it go, after the screen is back.
+[ -e "$W/grab" ] && ok "the key is still grabbed when kernel_sleep returns" \
+                 || bad "kernel_sleep let the key go before the resume"
+rm -f "$W/grab"
+# A refused suspend: the write fails (state is a directory here), and wait_for_wake needs the key.
+mkdir -p "$W/pw4/state"
+out="$(ks "$W/pw4" 2>/dev/null)"
+[ "$out" != rc=0 ] && [ ! -e "$W/grab" ] \
+  && ok "a refused suspend returns non-zero and lets the key go ($out)" \
+  || bad "got '$out', grab file still there: $([ -e "$W/grab" ] && echo yes || echo no)"
 mkdir -p "$W/pw2"; echo '[s2idle]' > "$W/pw2/mem_sleep"; : > "$W/pw2/state"
 out="$(ks "$W/pw2")"
 [ "$out" = rc=0 ] && [ "$(cat "$W/pw2/mem_sleep")" = '[s2idle]' ] \
@@ -267,45 +283,86 @@ out="$(ks "$W/pw2")"
 mkdir -p "$W/pw3"
 out="$(ks "$W/pw3")"
 [ "$out" != rc=0 ] && ok "fails when there is no writable state ($out)" || bad "returned 0 with no state file"
-# The debounce must not hold the resume: kernel_sleep returns at once and the grab is released in the
-# background. Output goes to a file, so nothing here waits on the background job's inherited stdout.
-mkdir -p "$W/pw4"; echo '[s2idle]' > "$W/pw4/mem_sleep"; : > "$W/pw4/state"
-sh -c ". $W/ks.sh; RETROFORGE_POWER_DIR=$W/pw4; RETROFORGE_WAKE_DEBOUNCE_MS=3000; t0=\$(date +%s%3N); kernel_sleep; echo \"rc=\$? ms=\$((\$(date +%s%3N) - t0))\"" > "$W/pw4/out" 2>&1
-out="$(cat "$W/pw4/out")"; ms=${out##*ms=}
-[ "${out%% *}" = rc=0 ] && [ "${ms:-9999}" -lt 1000 ] \
-  && ok "returns before the debounce ends, the grab held in the background (${ms} ms)" \
-  || bad "got '$out' with a 3 s debounce"
-if grep -qE '^\s*wait\b' "$SUSPEND"; then
-  ok "the engine waits for the background debounce before it exits"
+if grep -qE '^\s*kernel_sleep \|\| \{ lower_for_wait; wait_for_wake; \}\s*$' "$SUSPEND"; then
+  ok "a refused kernel suspend lowers power and falls back to waiting for the power key"
 else
-  bad "no wait for the background debounce: systemd would drop the grab with the unit"
-fi
-
-CASE="mem-mode-power-ops"
-# s2idle idles every CPU itself, so mem mode leaves the CPU hotplug and the governors alone.
-mem_skip=$(sed -n 's/^: "${RETROFORGE_SUSPEND_MEM_SKIP=\(.*\)}"$/\1/p' "$SUSPEND")
-missing=""
-for op in cpu governor gpugov; do
-  case " $mem_skip " in *" $op "*) ;; *) missing="$missing $op" ;; esac
-done
-[ -z "$missing" ] && ok "mem mode skips '$mem_skip' by default" \
-  || bad "RETROFORGE_SUSPEND_MEM_SKIP default '$mem_skip' lacks:$missing"
-if grep -qE '^\[ "\$RETROFORGE_SUSPEND_MODE" = mem \] && POWER_SKIP="\$POWER_SKIP \$RETROFORGE_SUSPEND_MEM_SKIP"$' "$SUSPEND"; then
-  ok "the mem skip list is added to POWER_SKIP only in mem mode"
-else
-  bad "the mem skip list is not wired into POWER_SKIP"
-fi
-CASE="kernel-sleep-mem-mode"
-if grep -qE '^\s*kernel_sleep \|\| wait_for_wake\s*$' "$SUSPEND"; then
-  ok "a refused kernel suspend falls back to waiting for the power key"
-else
-  bad "the mem dispatch does not fall back to wait_for_wake"
+  bad "the mem dispatch does not fall back to lower_for_wait + wait_for_wake"
 fi
 if grep -qE 'RETROFORGE_SUSPEND_MODE:=.*device-env.*RETROFORGE_SUSPEND_MODE=' "$SUSPEND"; then
   ok "the mode comes from the board profile via device-env"
 else
   bad "retroforge-suspend does not read RETROFORGE_SUSPEND_MODE from device-env"
 fi
+
+CASE="kernel-suspend-keeps-the-cpus"
+# The kernel stops the CPUs itself in a suspend. Offlining them and pinning the last one first cost the
+# Air X about 3 s on the way down and 6 s on the way up. This only reads the script, since do_suspend
+# freezes cgroups.
+if grep -qxF ': "${RETROFORGE_SUSPEND_MEM_SKIP=cpu governor gpugov}"' "$SUSPEND" \
+   && grep -qF 'POWER_SKIP="$RETROFORGE_SUSPEND_SKIP $RETROFORGE_SUSPEND_MEM_SKIP"; power_enter' "$SUSPEND"; then
+  ok "mem mode skips the CPU offline and both governors before the kernel suspend"
+else
+  bad "mem mode no longer skips cpu/governor/gpugov -- the wake runs on one slow core again"
+fi
+if grep -qE '^\s*powerd_call Park\s*$' "$SUSPEND"; then
+  ok "mem mode asks powerd to Park (no frequency pin)"
+else
+  bad "mem mode does not call powerd Park"
+fi
+# A refused suspend runs only what was left out: an op run twice overwrites its own record.
+{ echo 'log() { :; }; power_enter() { echo $POWER_SKIP; }; powerd_call() { echo $1; }'; extract lower_for_wait; } > "$W/lfw.sh"
+lfw() { sh -c ". $W/lfw.sh; RETROFORGE_SUSPEND_SKIP='$1'; RETROFORGE_SUSPEND_MEM_SKIP='$2'; lower_for_wait" | xargs; }
+[ "$(lfw '' 'cpu governor gpugov')" = "led rfkill Suspend" ] \
+  && ok "a refused suspend lowers the rest and keeps the LED and radio records" || bad "got '$(lfw '' 'cpu governor gpugov')'"
+[ "$(lfw rfkill '')" = "rfkill led governor gpugov cpu rfkill Suspend" ] \
+  && ok "with the skip list empty nothing is lowered twice" || bad "got '$(lfw rfkill '')'"
+if extract kernel_sleep | grep -qE '^\s*sleep '; then
+  bad "kernel_sleep sleeps again before the resume -- the screen waits for the debounce"
+else
+  ok "kernel_sleep returns as soon as the kernel resumes"
+fi
+if grep -A1 -E '^\s*do_resume\s*$' "$SUSPEND" | grep -qE '^\s*release_after_debounce\s*$'; then
+  ok "the debounce runs after do_resume"
+else
+  bad "release_after_debounce does not follow do_resume in the dispatch"
+fi
+
+CASE="the-key-grab-is-confirmed"
+# The kernel froze libinput while it was still starting, so the press that woke the device reached
+# retroforge-powerbuttond as well. grab_key must not return before libinput's first line. The stub
+# prints late and then stays, like the real one.
+{
+  echo 'log() { :; }'; echo 'find_power_dev() { return 1; }'
+  echo 'libinput() { sleep 0.3; echo DEVICE_ADDED; exec sleep 30; }'; echo "GRAB_OUT=$W/grab2; grab=''"
+  extract grab_key; extract release_key
+} > "$W/grab.sh"
+out="$(sh -c ". $W/grab.sh; grab_key; [ -s \"\$GRAB_OUT\" ] && printf held; p=\$grab; release_key
+       kill -0 \"\$p\" 2>/dev/null && printf ' alive' || printf ' gone'" 2>/dev/null)"
+[ "$out" = "held gone" ] && [ ! -e "$W/grab2" ] \
+  && ok "grab_key returns once libinput has the device, release_key ends it" \
+  || bad "got '$out', grab file still there: $([ -e "$W/grab2" ] && echo yes || echo no)"
+
+CASE="debounce-after-the-resume"
+# The key stays grabbed for RETROFORGE_WAKE_DEBOUNCE_MS from the kernel's resume, however long
+# do_resume took. sleep and release_key are stubs that record; the arithmetic is the shipped text.
+{
+  echo 'log() { :; }'; echo 'now_ms() { echo "$NOW"; }'
+  echo "sleep() { echo \"sleep \$1\" >> $W/deb.log; }"; echo "release_key() { echo released >> $W/deb.log; }"
+  extract release_after_debounce
+} > "$W/deb.sh"
+deb() {  # $1 = grab, $2 = woke_ms, $3 = now
+  : > "$W/deb.log"
+  sh -c ". $W/deb.sh; grab=$1; woke_ms=$2; NOW=$3; RETROFORGE_WAKE_DEBOUNCE_MS=1000; release_after_debounce"
+  tr '\n' ' ' < "$W/deb.log"
+}
+[ "$(deb 7 1000 1300)" = "sleep 0.700 released " ] && ok "waits out what is left of the debounce" \
+  || bad "300 ms after the resume: '$(deb 7 1000 1300)'"
+[ "$(deb 7 1000 9000)" = "released " ] && ok "does not wait when the resume outlasted it" \
+  || bad "8 s after the resume: '$(deb 7 1000 9000)'"
+[ "$(deb 7 1000 500)" = "sleep 1.000 released " ] && ok "a clock that stepped back waits one debounce at most" \
+  || bad "clock stepped back: '$(deb 7 1000 500)'"
+[ -z "$(deb "''" 1000 1300)" ] && ok "nothing to do when no key was grabbed" \
+  || bad "no grab: '$(deb "''" 1000 1300)'"
 
 echo
 echo "test-suspend.sh: $PASS passed, $FAIL failed"
