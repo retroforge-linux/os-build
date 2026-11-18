@@ -364,6 +364,26 @@ deb() {  # $1 = grab, $2 = woke_ms, $3 = now
 [ -z "$(deb "''" 1000 1300)" ] && ok "nothing to do when no key was grabbed" \
   || bad "no grab: '$(deb "''" 1000 1300)'"
 
+CASE="a-forced-wake-restores-with-the-default-IFS"
+# Stopping the unit while it waited for the key left every governor on powersave. The INT/TERM trap runs
+# inside the wait loop's read, and that read had "IFS=" in front, so power_leave's "read -r policy
+# governor" got the whole line in its first variable. The shipped wait_for_wake runs here under bash
+# (the image's /bin/sh) with a trap that splits two words.
+{
+  echo 'log() { :; }'; echo 'now_ms() { echo 0; }'; echo 'find_power_dev() { return 1; }'
+  echo 'libinput() { exec sleep 30; }'; echo 'release_key() { :; }'
+  echo "FIFO=$W/wake.fifo; li=''; RETROFORGE_WAKE_KEY=KEY_POWER; RETROFORGE_WAKE_DEBOUNCE_MS=0"
+  echo 'find_lid_dev() { return 1; }'; echo "lli=''"
+  extract wake_cleanup; extract wait_for_wake
+  echo "trap 'wake_cleanup; printf \"policy0 ondemand\\n\" > $W/line; read -r p g < $W/line; echo \"\$p|\$g\" > $W/trap.out; exit 0' TERM"
+  echo 'wait_for_wake'
+} > "$W/trap.sh"
+bash "$W/trap.sh" 2>/dev/null & tp=$!
+sleep 1; kill -TERM "$tp" 2>/dev/null; wait "$tp" 2>/dev/null
+got="$(cat "$W/trap.out" 2>/dev/null)"
+[ "$got" = "policy0|ondemand" ] && ok "a read inside the trap still splits on spaces" \
+  || bad "inside the trap a two-word line read as '${got:-<trap never ran>}'"
+
 echo
 echo "test-suspend.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -382,7 +382,9 @@ wait_for_wake() {
     lli=$!
   fi
   t0=$(now_ms)
-  while IFS= read -r line; do
+  # No "IFS= read" here: the INT/TERM trap runs inside this read, and an empty IFS keeps power_leave's
+  # "read -r policy governor" from splitting, which left every governor on powersave.
+  while read -r line; do
     case "$line" in
       *"$RETROFORGE_WAKE_KEY"*pressed*)
         [ $(( $(now_ms) - t0 )) -lt "$RETROFORGE_WAKE_DEBOUNCE_MS" ] && continue
