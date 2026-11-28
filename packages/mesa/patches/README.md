@@ -192,3 +192,22 @@ work in a frame. The patch is ours, not posted upstream.
   through FEX's thunk, ~40 s in. The usage is now scaled by the same ratio. Air X, same launch, the
   image's layer against this one: out of memory at ~40 s, against still running at 165 s, none
   logged. The x86 guest's copy (`../../mesa-x86`) is built from this list too.
+
+## 8-bit storage on the Adreno 650 (0026), added 2026-11-28
+
+- **0026-tu-enable-8-bit-storage-on-a6xx-gen3.patch** — ours, not posted upstream (upstream turned
+  down the one-line version, mesa!45995: a6xx cannot address one descriptor at 8, 16 and 32 bits).
+  DXVK 3.0 made `storageBuffer8BitAccess` a hard requirement, and Turnip offered it on a7xx only, so
+  on the Retroid Pocket 5 (SM8250, A650) Valve's Proton Experimental ARM64 (DXVK 3.1.1) found no
+  adapter and Unity read through a NULL in dxgi (Megabonk, `0xc0000005` at `dxgi.dll+0x2e8738`).
+  a6xx gen3 has no isam.v, so a storage buffer already takes a 16-bit and a 32-bit descriptor; this
+  gives it a third, R8_UINT, for 8-bit loads and stores. The stride of 3 makes resource indices a
+  multiply, not a shift. The A650 is our only gen3 GPU; the A610/A613 (gen1_low) and a7xx are
+  untouched. First written 2026-09-27 for ROCKNIX (stash on the buildbox), ported to 26.3.1 here.
+  RP5: a compute check of 8-bit loads, neighbouring-byte stores, 16-bit read-modify-write, the
+  reorderable 32-bit loads, a dynamic SSBO and SSBO arrays (uniform and nonuniform indices) passed
+  24 of 24 runs against the CPU; stock Turnip with `FD_DEV_FEATURES=storage_8bit=1`, 0 of 24.
+  Megabonk reached a Forest run, no GPU faults. Vulkan CTS 1.4.6.2 on the RP5, stock against patched:
+  the 8- and 16-bit storage groups 456 -> 498 pass; the ssbo, binding_model, descriptor_indexing,
+  robustness, atomics, compute, memory_model and push_descriptor groups 152,229 -> 153,887 pass, none
+  failing either way; a 1-in-10 sweep of all 3.25M tests, 571 skip -> pass and nothing else changed.
