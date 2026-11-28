@@ -16,7 +16,7 @@ unconditional for every future RSInput device.
  1 file changed, 37 insertions(+)
 
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
-index d6e9f4b50..3b52717e8 100644
+index 11987cb0d..dbc392442 100644
 --- a/drivers/input/joystick/rsinput.c
 +++ b/drivers/input/joystick/rsinput.c
 @@ -18,8 +18,13 @@
@@ -32,8 +32,8 @@ index d6e9f4b50..3b52717e8 100644
 +
  /*
   * Calibration defaults, in raw units: the MCU's signed stick words, negated so that left and up
-  * read low, and its trigger words, which fall from about 0x610 at rest towards 0 fully pressed.
-@@ -312,6 +317,24 @@ static const struct serdev_device_ops rsinput_rx_ops = {
+  * read low, and its trigger words, which fall from about 0x610 at rest towards 0 fully pressed,
+@@ -350,6 +355,24 @@ static const struct serdev_device_ops rsinput_rx_ops = {
      .receive_buf = rsinput_rx,
  };
  
@@ -58,7 +58,7 @@ index d6e9f4b50..3b52717e8 100644
  static int rsinput_probe(struct serdev_device *serdev) {
      struct rsinput_driver *drv;
      u32 gamepad_bus = 0;
-@@ -409,6 +432,20 @@ static int rsinput_probe(struct serdev_device *serdev) {
+@@ -447,6 +470,20 @@ static int rsinput_probe(struct serdev_device *serdev) {
      __set_bit(EV_ABS, drv->input->evbit);
      joypad_cal_set_abs_params(drv->cal, drv->input);
  

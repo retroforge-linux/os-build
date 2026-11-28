@@ -31,9 +31,9 @@ from sysfs keeps its value.
 ---
  drivers/input/joystick/Kconfig      |   7 +
  drivers/input/joystick/Makefile     |   1 +
- drivers/input/joystick/joypad-cal.c | 442 ++++++++++++++++++++++++++++++++++++
+ drivers/input/joystick/joypad-cal.c | 443 ++++++++++++++++++++++++++++++++++++
  include/linux/input/joypad-cal.h    |  67 ++++++
- 4 files changed, 517 insertions(+)
+ 4 files changed, 518 insertions(+)
 
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
 index 7755e5b45..6ce839626 100644
@@ -67,10 +67,10 @@ index 9976f596a..e127858e4 100644
  obj-$(CONFIG_JOYSTICK_ADI)		+= adi.o
 diff --git a/drivers/input/joystick/joypad-cal.c b/drivers/input/joystick/joypad-cal.c
 new file mode 100644
-index 000000000..98f545685
+index 000000000..1a002d15e
 --- /dev/null
 +++ b/drivers/input/joystick/joypad-cal.c
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,443 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Shared stick and trigger calibration for handheld gamepad drivers.
@@ -258,7 +258,8 @@ index 000000000..98f545685
 + *
 + * For drivers that sample the rest point at start-up. A stick's default range moves with it;
 + * a trigger's full-press point stays, only its rest moves. The current range follows unless
-+ * userspace wrote this axis.
++ * userspace wrote this axis. An axis the device does not calibrate (digital triggers) is
++ * ignored.
 + */
 +void joypad_cal_set_default_center(struct joypad_cal *cal, enum joypad_cal_axis axis, int center)
 +{
@@ -266,7 +267,7 @@ index 000000000..98f545685
 +	unsigned long flags;
 +	int delta;
 +
-+	if (WARN_ON_ONCE(axis >= JOYPAD_CAL_NR_AXES || !(cal->axes & BIT(axis))))
++	if (WARN_ON_ONCE(axis >= JOYPAD_CAL_NR_AXES) || !(cal->axes & BIT(axis)))
 +		return;
 +
 +	spin_lock_irqsave(&cal->lock, flags);

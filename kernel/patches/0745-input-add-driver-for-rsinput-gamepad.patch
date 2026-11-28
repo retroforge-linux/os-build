@@ -6,12 +6,13 @@ Subject: [PATCH] input: Add driver for RSInput Gamepad
 [retroforge: calibration through the shared joypad-cal helper (0742): a fixed output
  range (sticks +-32767, triggers 0..32767 on ABS_Z/ABS_RZ) and a per-axis calibration in
  sysfs (calibration/). The calibration module parameters and the axis-range and trigger-*-deadzone DT properties (now joypad,axis-*) are gone; the old defaults
- are the compiled joypad-cal defaults.]
+ are the compiled joypad-cal defaults, plus a 64-count deadzone and each axis' rest point
+ sampled from the 16th status frame (an Odin 3's triggers rest near 1813, not 0x610).]
 ---
  drivers/input/joystick/Kconfig   |   5 +
  drivers/input/joystick/Makefile  |   1 +
- drivers/input/joystick/rsinput.c | 459 +++++++++++++++++++++++++++++++++++++++
- 3 files changed, 465 insertions(+)
+ drivers/input/joystick/rsinput.c | 497 +++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 503 insertions(+)
 
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
 index 6ce839626..350a8151b 100644
@@ -43,10 +44,10 @@ index e127858e4..e326b5c65 100644
  obj-$(CONFIG_JOYSTICK_SIDEWINDER)	+= sidewinder.o
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
 new file mode 100644
-index 000000000..d6e9f4b50
+index 000000000..11987cb0d
 --- /dev/null
 +++ b/drivers/input/joystick/rsinput.c
-@@ -0,0 +1,459 @@
+@@ -0,0 +1,497 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * RSInput Gamepad Driver
@@ -71,18 +72,27 @@ index 000000000..d6e9f4b50
 +
 +/*
 + * Calibration defaults, in raw units: the MCU's signed stick words, negated so that left and up
-+ * read low, and its trigger words, which fall from about 0x610 at rest towards 0 fully pressed.
-+ * A board overrides them with joypad,axis-* (joypad-cal.c); userspace calibrates in sysfs.
++ * read low, and its trigger words, which fall from about 0x610 at rest towards 0 fully pressed,
++ * both with RSINPUT_DEADZONE of deadzone. Each rest point is sampled from status frame
++ * RSINPUT_SETTLE_FRAMES and used when it lies within RSINPUT_*_REST_MAX_OFFSET of the nominal
++ * one, else the nominal one stays (an axis held at power-on). An Odin 3's triggers rest near
++ * 1813 and 1771, not 0x610, which left the first 10-14% of a pull dead. A board overrides them
++ * with joypad,axis-* (joypad-cal.c); userspace calibrates in sysfs.
 + */
 +#define RSINPUT_STICK_RANGE	0x580
 +#define RSINPUT_TRIGGER_REST	0x610
++#define RSINPUT_DEADZONE	64
++#define RSINPUT_STICK_REST_MAX_OFFSET	300
++#define RSINPUT_TRIGGER_REST_MAX_OFFSET	400
++#define RSINPUT_SETTLE_FRAMES	16
 +
 +static const struct joypad_cal_range rsinput_cal_defaults[JOYPAD_CAL_NR_AXES] = {
 +	[JOYPAD_CAL_LEFT_X ... JOYPAD_CAL_RIGHT_Y] = {
 +		.min = -RSINPUT_STICK_RANGE, .center = 0, .max = RSINPUT_STICK_RANGE,
++		.deadzone = RSINPUT_DEADZONE,
 +	},
 +	[JOYPAD_CAL_LEFT_TRIGGER ... JOYPAD_CAL_RIGHT_TRIGGER] = {
-+		.center = RSINPUT_TRIGGER_REST, .max = 0,
++		.center = RSINPUT_TRIGGER_REST, .max = 0, .deadzone = RSINPUT_DEADZONE,
 +	},
 +};
 +
@@ -124,6 +134,7 @@ index 000000000..d6e9f4b50
 +    struct serdev_device *serdev;
 +    struct input_dev *input;
 +    struct joypad_cal *cal;
++    unsigned int settle_frames;
 +    struct regulator *vdd;
 +    struct gpio_desc *boot_gpio;
 +    struct gpio_desc *enable_gpio;
@@ -248,6 +259,20 @@ index 000000000..d6e9f4b50
 +    }
 +}
 +
++/* Once per probe: move each calibrated axis' default rest point to where it sits once settled. */
++static void rsinput_autocenter(struct rsinput_driver *drv, const int *rest)
++{
++    unsigned int axis;
++
++    for (axis = 0; axis < JOYPAD_CAL_NR_AXES; axis++) {
++        int max_offset = axis >= JOYPAD_CAL_LEFT_TRIGGER ? RSINPUT_TRIGGER_REST_MAX_OFFSET :
++                                                           RSINPUT_STICK_REST_MAX_OFFSET;
++
++        if (abs(rest[axis] - rsinput_cal_defaults[axis].center) <= max_offset)
++            joypad_cal_set_default_center(drv->cal, axis, rest[axis]);
++    }
++}
++
 +static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, size_t payload_length) {
 +    if (payload_length >= 6) {
 +    static unsigned long prev_states;
@@ -274,6 +299,20 @@ index 000000000..d6e9f4b50
 +    joypad_cal_report(drv->cal, drv->input, JOYPAD_CAL_LEFT_Y, drv->invert_y ? -raw_y : raw_y);
 +    joypad_cal_report(drv->cal, drv->input, JOYPAD_CAL_RIGHT_X, drv->invert_rx ? -raw_rx : raw_rx);
 +    joypad_cal_report(drv->cal, drv->input, JOYPAD_CAL_RIGHT_Y, drv->invert_ry ? -raw_ry : raw_ry);
++
++    if (drv->settle_frames < RSINPUT_SETTLE_FRAMES &&
++        ++drv->settle_frames == RSINPUT_SETTLE_FRAMES) {
++        const int rest[JOYPAD_CAL_NR_AXES] = {
++            [JOYPAD_CAL_LEFT_X] = drv->invert_x ? -raw_x : raw_x,
++            [JOYPAD_CAL_LEFT_Y] = drv->invert_y ? -raw_y : raw_y,
++            [JOYPAD_CAL_RIGHT_X] = drv->invert_rx ? -raw_rx : raw_rx,
++            [JOYPAD_CAL_RIGHT_Y] = drv->invert_ry ? -raw_ry : raw_ry,
++            [JOYPAD_CAL_LEFT_TRIGGER] = raw_trig_l,
++            [JOYPAD_CAL_RIGHT_TRIGGER] = raw_trig_r,
++        };
++
++        rsinput_autocenter(drv, rest);
++    }
 +
 +    input_sync(drv->input);
 +    prev_states = keys;
