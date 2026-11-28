@@ -211,3 +211,14 @@ work in a frame. The patch is ours, not posted upstream.
   the 8- and 16-bit storage groups 456 -> 498 pass; the ssbo, binding_model, descriptor_indexing,
   robustness, atomics, compute, memory_model and push_descriptor groups 152,229 -> 153,887 pass, none
   failing either way; a 1-in-10 sweep of all 3.25M tests, 571 skip -> pass and nothing else changed.
+
+## Tessellation hang on the Adreno 650 (0027), added 2026-11-28
+
+- **0027-tu-modify-hull-shader-programming.patch** — upstream af60682ce52 (mesa!45416, Qualcomm), after
+  26.3.1; drop at the bump that carries it. Turnip set `PC_HS_PARAM_0` to the control shader's output
+  vertex count; with more input control points than that, the GPU hangs. Now the larger of the two,
+  as Qualcomm's driver does. Found with the Vulkan CTS on the Retroid Pocket 5 (A650):
+  `dEQP-VK.tessellation.misc_draw.triangles_instances` (4 control points in, 3 out, 4 instances)
+  hung the GPU in every rendering mode. With the patch, the 1,167 tessellation and patch-control-point
+  tests: 727 pass, none fail (stock: 726 pass, that one crash). The same MR's freedreno (GL) half,
+  63edd5e7321, is not taken here.
