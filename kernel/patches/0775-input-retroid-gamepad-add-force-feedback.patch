@@ -11,7 +11,7 @@ Subject: [PATCH] Input: add force feedback (rumble) support to RP5 gamepad
  2 files changed, 79 insertions(+)
 
 diff --git a/drivers/input/joystick/retroid.c b/drivers/input/joystick/retroid.c
-index 5a4cf8423..cff6880a9 100644
+index 36f3ba2fe..591670b87 100644
 --- a/drivers/input/joystick/retroid.c
 +++ b/drivers/input/joystick/retroid.c
 @@ -5,6 +5,7 @@
@@ -30,10 +30,10 @@ index 5a4cf8423..cff6880a9 100644
  #include <uapi/linux/sched/types.h>
  
  #define DRIVER_NAME "retroid-pocket-gamepad"
-@@ -60,8 +62,11 @@ struct gamepad_device {
- 	struct gpio_desc *reset_gpio;
+@@ -61,8 +63,11 @@ struct gamepad_device {
  	struct input_dev *dev_input;
  	struct joypad_cal *cal;
+ 	unsigned int settle_frames;
 +	struct platform_device *platform_dev;
  };
  
@@ -42,7 +42,7 @@ index 5a4cf8423..cff6880a9 100644
  
  /*
   * Calibration defaults, in raw units: the MCU's signed stick words, negated so that left and up
-@@ -202,6 +207,39 @@ static const struct serdev_device_ops gamepad_mcu_uart_client_ops = {
+@@ -229,6 +234,39 @@ static const struct serdev_device_ops gamepad_mcu_uart_client_ops = {
  	.receive_buf = gamepad_mcu_uart_rx_bytes,
  };
  
@@ -82,7 +82,7 @@ index 5a4cf8423..cff6880a9 100644
  static int gamepad_mcu_uart_probe(struct serdev_device *serdev)
  {
  	struct device *dev = &serdev->dev;
-@@ -301,10 +339,23 @@ static int gamepad_mcu_uart_probe(struct serdev_device *serdev)
+@@ -328,10 +366,23 @@ static int gamepad_mcu_uart_probe(struct serdev_device *serdev)
  
  	joypad_cal_set_abs_params(gamepad_dev->cal, gamepad_dev->dev_input);
  
@@ -106,7 +106,7 @@ index 5a4cf8423..cff6880a9 100644
  	serdev_device_set_client_ops(serdev, &gamepad_mcu_uart_client_ops);
  
  	gamepad_send_init_sequence(serdev);
-@@ -333,3 +384,4 @@ MODULE_DESCRIPTION("Gamepad driver for Retroid Pocket");
+@@ -360,3 +411,4 @@ MODULE_DESCRIPTION("Gamepad driver for Retroid Pocket");
  MODULE_AUTHOR("Molly Sophia <mollysophia379@gmail.com>");
  MODULE_AUTHOR("BigfootACA <bigfoot@classfun.cn>");
  MODULE_AUTHOR("Teguh Sobirin <teguh@sobir.in>");

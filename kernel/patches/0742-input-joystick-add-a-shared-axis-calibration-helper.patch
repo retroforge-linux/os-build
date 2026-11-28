@@ -31,9 +31,9 @@ from sysfs keeps its value.
 ---
  drivers/input/joystick/Kconfig      |   7 +
  drivers/input/joystick/Makefile     |   1 +
- drivers/input/joystick/joypad-cal.c | 439 ++++++++++++++++++++++++++++++++++++
+ drivers/input/joystick/joypad-cal.c | 442 ++++++++++++++++++++++++++++++++++++
  include/linux/input/joypad-cal.h    |  67 ++++++
- 4 files changed, 514 insertions(+)
+ 4 files changed, 517 insertions(+)
 
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
 index 7755e5b45..6ce839626 100644
@@ -67,10 +67,10 @@ index 9976f596a..e127858e4 100644
  obj-$(CONFIG_JOYSTICK_ADI)		+= adi.o
 diff --git a/drivers/input/joystick/joypad-cal.c b/drivers/input/joystick/joypad-cal.c
 new file mode 100644
-index 000000000..b642c3dfd
+index 000000000..98f545685
 --- /dev/null
 +++ b/drivers/input/joystick/joypad-cal.c
-@@ -0,0 +1,439 @@
+@@ -0,0 +1,442 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Shared stick and trigger calibration for handheld gamepad drivers.
@@ -256,8 +256,9 @@ index 000000000..b642c3dfd
 + * @axis: which axis
 + * @center: the measured raw rest value
 + *
-+ * For drivers that sample the rest point at start-up. The default range moves with it, as
-+ * does the current one unless userspace wrote this axis.
++ * For drivers that sample the rest point at start-up. A stick's default range moves with it;
++ * a trigger's full-press point stays, only its rest moves. The current range follows unless
++ * userspace wrote this axis.
 + */
 +void joypad_cal_set_default_center(struct joypad_cal *cal, enum joypad_cal_axis axis, int center)
 +{
@@ -270,10 +271,12 @@ index 000000000..b642c3dfd
 +
 +	spin_lock_irqsave(&cal->lock, flags);
 +	d = &cal->def[axis];
-+	delta = center - d->center;
-+	d->min += delta;
++	if (!joypad_cal_is_trigger(axis)) {
++		delta = center - d->center;
++		d->min += delta;
++		d->max += delta;
++	}
 +	d->center = center;
-+	d->max += delta;
 +	if (!(cal->custom & BIT(axis)))
 +		cal->cur[axis] = *d;
 +	spin_unlock_irqrestore(&cal->lock, flags);

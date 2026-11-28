@@ -1,12 +1,14 @@
 [retroforge: calibration through the shared joypad-cal helper (0742): a fixed output
  range (sticks +-32767, triggers 0..32767 on ABS_Z/ABS_RZ) and a per-axis calibration in
- sysfs (calibration/). The calibration module parameters, the never-reported ABS_Z/ABS_RZ stick axes and the ABS_HAT2X/Y triggers are gone; the old defaults
- are the compiled joypad-cal defaults.]
+ sysfs (calibration/). The calibration module parameters, the never-reported ABS_Z/ABS_RZ stick axes and the ABS_HAT2X/Y triggers are gone. Defaults: sticks
+ +-1100 (a Thor Lite reaches about 1150, not the old 0x580), 64-count deadzone on sticks and
+ triggers, each rest point sampled from the 16th frame (sticks rest up to 130 off 0, triggers
+ up to 80 below 0x610).]
 ---
  drivers/input/joystick/Kconfig   |   5 +
  drivers/input/joystick/Makefile  |   1 +
- drivers/input/joystick/retroid.c | 335 +++++++++++++++++++++++++++++++++++++++
- 3 files changed, 341 insertions(+)
+ drivers/input/joystick/retroid.c | 362 +++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 368 insertions(+)
 
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
 index 350a8151b..21ef7b424 100644
@@ -38,10 +40,10 @@ index e326b5c65..36e30735a 100644
  obj-$(CONFIG_JOYSTICK_QWIIC)		+= qwiic-joystick.o
 diff --git a/drivers/input/joystick/retroid.c b/drivers/input/joystick/retroid.c
 new file mode 100644
-index 000000000..5a4cf8423
+index 000000000..36f3ba2fe
 --- /dev/null
 +++ b/drivers/input/joystick/retroid.c
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,362 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Driver for Retroid Pocket Gamepad
@@ -104,23 +106,33 @@ index 000000000..5a4cf8423
 +	struct gpio_desc *reset_gpio;
 +	struct input_dev *dev_input;
 +	struct joypad_cal *cal;
++	unsigned int settle_frames;
 +};
 +
 +
 +/*
 + * Calibration defaults, in raw units: the MCU's signed stick words, negated so that left and up
-+ * read low, and its trigger words, which fall from about 0x610 at rest towards 0 fully pressed.
-+ * A board overrides them with joypad,axis-* (joypad-cal.c); userspace calibrates in sysfs.
++ * read low, span RETROID_STICK_RANGE either side of the rest point; its trigger words fall from
++ * about 0x610 at rest towards 0 fully pressed. Both have RETROID_DEADZONE of deadzone. Each
++ * rest point is sampled from frame RETROID_SETTLE_FRAMES and used when it lies within
++ * RETROID_REST_MAX_OFFSET of the nominal one, else the nominal one stays (an axis held at
++ * power-on). A Thor Lite's sticks rest 10..130 off 0 and reach about 1150, its triggers rest
++ * 15..80 below 0x610. A board overrides them with joypad,axis-* (joypad-cal.c); userspace
++ * calibrates in sysfs.
 + */
-+#define RETROID_STICK_RANGE	0x580
++#define RETROID_STICK_RANGE	1100
 +#define RETROID_TRIGGER_REST	0x610
++#define RETROID_DEADZONE	64
++#define RETROID_REST_MAX_OFFSET	300
++#define RETROID_SETTLE_FRAMES	16
 +
 +static const struct joypad_cal_range gamepad_cal_defaults[JOYPAD_CAL_NR_AXES] = {
 +	[JOYPAD_CAL_LEFT_X ... JOYPAD_CAL_RIGHT_Y] = {
 +		.min = -RETROID_STICK_RANGE, .center = 0, .max = RETROID_STICK_RANGE,
++		.deadzone = RETROID_DEADZONE,
 +	},
 +	[JOYPAD_CAL_LEFT_TRIGGER ... JOYPAD_CAL_RIGHT_TRIGGER] = {
-+		.center = RETROID_TRIGGER_REST, .max = 0,
++		.center = RETROID_TRIGGER_REST, .max = 0, .deadzone = RETROID_DEADZONE,
 +	},
 +};
 +
@@ -157,12 +169,36 @@ index 000000000..5a4cf8423
 +	msleep(100);
 +}
 +
++/* Once per probe: move each axis' default rest point to where it sits once the MCU settled. */
++static void gamepad_autocenter(struct gamepad_device *dev, const int *raw)
++{
++	unsigned int axis;
++
++	for (axis = 0; axis < JOYPAD_CAL_NR_AXES; axis++) {
++		int nominal = gamepad_cal_defaults[axis].center;
++
++		if (abs(raw[axis] - nominal) <= RETROID_REST_MAX_OFFSET)
++			joypad_cal_set_default_center(dev->cal, axis, raw[axis]);
++		else
++			dev_warn(dev->dev, "axis %u rests at %d, keeping %d\n",
++				 axis, raw[axis], nominal);
++	}
++}
++
 +static void gamepad_input_handler(struct gamepad_device *dev,
 +				  struct gamepad_data *data)
 +{
 +	static unsigned long prev_states;
 +	unsigned long keys = data->data[0] | (data->data[1] << 8);
 +	unsigned long current_states = keys, changes;
++	const int raw[JOYPAD_CAL_NR_AXES] = {
++		[JOYPAD_CAL_LEFT_TRIGGER] = (int16_t)(data->data[2] | (data->data[3] << 8)),
++		[JOYPAD_CAL_RIGHT_TRIGGER] = (int16_t)(data->data[4] | (data->data[5] << 8)),
++		[JOYPAD_CAL_LEFT_X] = -(int16_t)(data->data[6] | (data->data[7] << 8)),
++		[JOYPAD_CAL_LEFT_Y] = -(int16_t)(data->data[8] | (data->data[9] << 8)),
++		[JOYPAD_CAL_RIGHT_X] = -(int16_t)(data->data[10] | (data->data[11] << 8)),
++		[JOYPAD_CAL_RIGHT_Y] = -(int16_t)(data->data[12] | (data->data[13] << 8)),
++	};
 +	int i;
 +	struct input_dev *indev;
 +
@@ -176,18 +212,11 @@ index 000000000..5a4cf8423
 +		input_report_key(indev, keymap[i], (current_states & BIT(i)));
 +	}
 +
-+	joypad_cal_report(dev->cal, indev, JOYPAD_CAL_LEFT_TRIGGER,
-+			  (int16_t)(data->data[2] | (data->data[3] << 8)));
-+	joypad_cal_report(dev->cal, indev, JOYPAD_CAL_RIGHT_TRIGGER,
-+			  (int16_t)(data->data[4] | (data->data[5] << 8)));
-+	joypad_cal_report(dev->cal, indev, JOYPAD_CAL_LEFT_X,
-+			  -(int16_t)(data->data[6] | (data->data[7] << 8)));
-+	joypad_cal_report(dev->cal, indev, JOYPAD_CAL_LEFT_Y,
-+			  -(int16_t)(data->data[8] | (data->data[9] << 8)));
-+	joypad_cal_report(dev->cal, indev, JOYPAD_CAL_RIGHT_X,
-+			  -(int16_t)(data->data[10] | (data->data[11] << 8)));
-+	joypad_cal_report(dev->cal, indev, JOYPAD_CAL_RIGHT_Y,
-+			  -(int16_t)(data->data[12] | (data->data[13] << 8)));
++	if (dev->settle_frames < RETROID_SETTLE_FRAMES &&
++	    ++dev->settle_frames == RETROID_SETTLE_FRAMES)
++		gamepad_autocenter(dev, raw);
++	for (i = 0; i < JOYPAD_CAL_NR_AXES; i++)
++		joypad_cal_report(dev->cal, indev, i, raw[i]);
 +
 +	input_sync(indev);
 +	prev_states = keys;
