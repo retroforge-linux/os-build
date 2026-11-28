@@ -427,16 +427,13 @@ done
 [ ! -e "$SEED_DIR/retroarch/Mupen64Plus-Next.opt" ] && ! grep -q 'Mupen64Plus-Next.opt' "$SEED_DIR/retroarch/emulator.json" \
   && ok "retroarch: no Mupen64Plus-Next options file seeded (armN64 keeps its defaults)" \
   || bad "retroarch: a Mupen64Plus-Next leftover is still seeded"
-# armN64 shares RetroArch's context only when RetroArch draws with GL; beside Vulkan it reads every
-# frame back at native size (slow, Resolution lost: the 2026-11-09 SM6115 result). The per-core
-# override puts N64 alone on the GL driver (HW 2026-11-17, Air X: Super Mario 64 2x at 60 fps).
-has retroarch/armN64.cfg 'video_driver = "glcore"' "N64 core override draws with RetroArch's GL driver"
-python3 - "$SEED_DIR/retroarch/emulator.json" <<'PY' && ok "retroarch: armN64.cfg seeded as config/armN64/armN64.cfg (the core's override path)" || bad "retroarch: armN64.cfg is not seeded at config/armN64/armN64.cfg"
-import json, sys
-seed = json.load(open(sys.argv[1]))["seed"]
-assert {"file": "armN64.cfg", "to": ".config/retroarch/config/armN64/armN64.cfg"} in seed, seed
-PY
-lacks retroarch/retroarch.cfg '^auto_overrides_enable = "false"' "per-core overrides turned off (armN64.cfg needs them)"
+# armN64 1.4+ hands its GL pictures to RetroArch's Vulkan driver through shared memory, so N64 runs
+# on Vulkan like every system: the per-core override that put it on the GL driver (armN64.cfg,
+# video_driver glcore, for 1.3's per-frame readback) is no longer seeded (user 2026-11-28).
+[ ! -e "$SEED_DIR/retroarch/armN64.cfg" ] \
+  && python3 -c 'import json,sys; sys.exit(any("armN64" in s["to"] for s in json.load(open(sys.argv[1]))["seed"]))' "$SEED_DIR/retroarch/emulator.json" \
+  && ok "retroarch: no glcore override seeded for armN64 (1.4+ draws through the Vulkan driver)" \
+  || bad "retroarch: armN64.cfg (the glcore override) is still seeded"
 has retroarch/retroforge-pad.cfg 'input_vendor_id = "1118"' "pad matched by InputPlumber's vendor id (045e)"
 has retroarch/retroforge-pad.cfg 'input_product_id = "2816"' "pad matched by InputPlumber's product id (0b00)"
 has retroarch/retroforge-pad.cfg 'input_b_btn = "0"' "RetroPad B on south"
