@@ -9,7 +9,8 @@
     "Exit: one SIGTERM (OGUI's Exit) is RetroArch's normal quit in under a second, SRAM and config written (HW 2026-11-09); quit_press_twice only applies to the key. RetroArch's menu: Select + Start (input_menu_toggle_gamepad_combo 4); keyboard F5.",
     "gamepad_profile guide-hotkeys.yaml: hold Guide for L1 load state, R1 save state, R2 fast-forward (held), Start quit (pressed twice) -- keyboard F1-F4 bound in the seed. RetroAchievements: hardcore off by default (D3; hardcore blocks loading states).",
     "gui_args: RetroArch's menu, no content (Main menu > Emulators > Open).",
-    "achievements: the player's one RetroAchievements sign-in and Hardcore toggle (~/.config/retroforge/retroachievements.json, Settings > Library > RetroAchievements) written into retroarch.cfg before every start, RetroArch's quoting (plan standalone-cheevos): cheevos_enable off when signed out, cheevos_password always empty (only the token is kept). A sign-in in RetroArch's own menu is replaced at the next launch; RetroArch writing retroarch.cfg back 0644 at exit is tightened again then."
+    "achievements: the player's one RetroAchievements sign-in and Hardcore toggle (~/.config/retroforge/retroachievements.json, Settings > Library > RetroAchievements) written into retroarch.cfg before every start, RetroArch's quoting (plan standalone-cheevos): cheevos_enable off when signed out, cheevos_password always empty (only the token is kept). A sign-in in RetroArch's own menu is replaced at the next launch; RetroArch writing retroarch.cfg back 0644 at exit is tightened again then.",
+    "reset (Apps > RetroArch > Reset settings, retroforge-launch --reset): retroarch.cfg and the pad autoconfig (its seeds), and every core's options, overrides and remaps (config/, one folder per core): all cores at once (user 2026-11-28). Saves, states, shaders and the RetroAchievements sign-in stay."
   ],
   "format": "appimage-sharun",
   "binary": "bin/retroarch",
@@ -213,5 +214,8 @@
         }
       ]
     }
+  ],
+  "reset": [
+    ".config/retroarch/config"
   ]
 }
