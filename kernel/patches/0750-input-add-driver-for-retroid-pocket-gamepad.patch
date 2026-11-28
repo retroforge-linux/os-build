@@ -38,7 +38,7 @@ index e326b5c65..36e30735a 100644
  obj-$(CONFIG_JOYSTICK_QWIIC)		+= qwiic-joystick.o
 diff --git a/drivers/input/joystick/retroid.c b/drivers/input/joystick/retroid.c
 new file mode 100644
-index 000000000..03b46956d
+index 000000000..5a4cf8423
 --- /dev/null
 +++ b/drivers/input/joystick/retroid.c
 @@ -0,0 +1,335 @@
@@ -343,7 +343,7 @@ index 000000000..03b46956d
 +
 +	__set_bit(EV_ABS, gamepad_dev->dev_input->evbit);
 +
-+	joypad_cal_set_abs_params(gamepad_dev->cal, gamepad_dev->dev_input, 0);
++	joypad_cal_set_abs_params(gamepad_dev->cal, gamepad_dev->dev_input);
 +
 +	ret = input_register_device(gamepad_dev->dev_input);
 +	if (ret)

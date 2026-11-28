@@ -43,7 +43,7 @@ index e127858e4..e326b5c65 100644
  obj-$(CONFIG_JOYSTICK_SIDEWINDER)	+= sidewinder.o
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
 new file mode 100644
-index 000000000..f72f34ed8
+index 000000000..d6e9f4b50
 --- /dev/null
 +++ b/drivers/input/joystick/rsinput.c
 @@ -0,0 +1,459 @@
@@ -456,7 +456,7 @@ index 000000000..f72f34ed8
 +        input_set_capability(drv->input, EV_KEY, keymap[i]);
 +
 +    __set_bit(EV_ABS, drv->input->evbit);
-+    joypad_cal_set_abs_params(drv->cal, drv->input, 0);
++    joypad_cal_set_abs_params(drv->cal, drv->input);
 +
 +    error = input_register_device(drv->input);
 +    if (error)

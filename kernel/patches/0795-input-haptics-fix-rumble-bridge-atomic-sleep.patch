@@ -39,7 +39,7 @@ haptics-side suspend cancels remain for completeness.]
  2 files changed, 61 insertions(+), 13 deletions(-)
 
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
-index 98be96e00..c044695ea 100644
+index 7f1b45f11..4b482d7b3 100644
 --- a/drivers/input/joystick/rsinput.c
 +++ b/drivers/input/joystick/rsinput.c
 @@ -19,6 +19,7 @@
@@ -99,7 +99,7 @@ index 98be96e00..c044695ea 100644
  
  static int rsinput_probe(struct serdev_device *serdev) {
 @@ -455,6 +478,8 @@ static int rsinput_probe(struct serdev_device *serdev) {
-     joypad_cal_set_abs_params(drv->cal, drv->input, 0);
+     joypad_cal_set_abs_params(drv->cal, drv->input);
  
      if (device_property_present(&serdev->dev, "rumble-haptics")) {
 +        input_set_drvdata(drv->input, drv);

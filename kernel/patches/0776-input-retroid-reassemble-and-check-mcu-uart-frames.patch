@@ -23,7 +23,7 @@ the rumble_enable platform device on probe failure and unbind.
  1 file changed, 101 insertions(+), 32 deletions(-)
 
 diff --git a/drivers/input/joystick/retroid.c b/drivers/input/joystick/retroid.c
-index 5065e81bc..31bdd44b4 100644
+index cff6880a9..d2e1c644e 100644
 --- a/drivers/input/joystick/retroid.c
 +++ b/drivers/input/joystick/retroid.c
 @@ -26,6 +26,9 @@
@@ -189,7 +189,7 @@ index 5065e81bc..31bdd44b4 100644
  	if (!gamepad_dev->dev_input)
  		return dev_err_probe(dev, -ENOMEM, "Not enough memory for input device\n");
 @@ -340,7 +390,9 @@ static int gamepad_mcu_uart_probe(struct serdev_device *serdev)
- 	joypad_cal_set_abs_params(gamepad_dev->cal, gamepad_dev->dev_input, 0);
+ 	joypad_cal_set_abs_params(gamepad_dev->cal, gamepad_dev->dev_input);
  
  		input_set_capability(gamepad_dev->dev_input, EV_FF, FF_RUMBLE);
 -		input_ff_create_memless(gamepad_dev->dev_input, NULL, retroid_rumble_play);

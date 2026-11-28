@@ -11,7 +11,7 @@ Subject: [PATCH] Input: add force feedback (rumble) support to RP5 gamepad
  2 files changed, 79 insertions(+)
 
 diff --git a/drivers/input/joystick/retroid.c b/drivers/input/joystick/retroid.c
-index 03b46956d..5065e81bc 100644
+index 5a4cf8423..cff6880a9 100644
 --- a/drivers/input/joystick/retroid.c
 +++ b/drivers/input/joystick/retroid.c
 @@ -5,6 +5,7 @@
@@ -84,7 +84,7 @@ index 03b46956d..5065e81bc 100644
  	struct device *dev = &serdev->dev;
 @@ -301,10 +339,23 @@ static int gamepad_mcu_uart_probe(struct serdev_device *serdev)
  
- 	joypad_cal_set_abs_params(gamepad_dev->cal, gamepad_dev->dev_input, 0);
+ 	joypad_cal_set_abs_params(gamepad_dev->cal, gamepad_dev->dev_input);
  
 +		input_set_capability(gamepad_dev->dev_input, EV_FF, FF_RUMBLE);
 +		input_ff_create_memless(gamepad_dev->dev_input, NULL, retroid_rumble_play);

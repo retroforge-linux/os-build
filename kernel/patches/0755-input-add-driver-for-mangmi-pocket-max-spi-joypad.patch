@@ -10,8 +10,8 @@ channels, digital L2/R2) to the Pocket Max driver; Makefile hunk re-rolled on 07
 ---
  drivers/input/joystick/Kconfig             |  10 +
  drivers/input/joystick/Makefile            |   1 +
- drivers/input/joystick/mangmi-pocket-max.c | 644 +++++++++++++++++++++++++++++
- 3 files changed, 655 insertions(+)
+ drivers/input/joystick/mangmi-pocket-max.c | 643 +++++++++++++++++++++++++++++
+ 3 files changed, 654 insertions(+)
 
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
 index 21ef7b424..ac915106c 100644
@@ -48,10 +48,10 @@ index 36e30735a..b97110e4c 100644
  obj-$(CONFIG_JOYSTICK_RETROID)		+= retroid.o
 diff --git a/drivers/input/joystick/mangmi-pocket-max.c b/drivers/input/joystick/mangmi-pocket-max.c
 new file mode 100644
-index 000000000..d6ebd57b9
+index 000000000..ccbcecaa3
 --- /dev/null
 +++ b/drivers/input/joystick/mangmi-pocket-max.c
-@@ -0,0 +1,644 @@
+@@ -0,0 +1,643 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * MANGMI Pocket handheld Joypad Driver SPI
@@ -109,7 +109,6 @@ index 000000000..d6ebd57b9
 + */
 +#define MCU_STICK_HALFSPAN	1000
 +#define MCU_STICK_DEADZONE	50
-+#define MCU_STICK_FUZZ		372	/* 16 counts of the half-span, in output units */
 +
 +#define MCU_STICK_DEFAULT(c) {						\
 +	.min = (c) - MCU_STICK_HALFSPAN, .center = (c),			\
@@ -383,7 +382,7 @@ index 000000000..d6ebd57b9
 +{
 +	struct input_dev *dev = jp->input;
 +
-+	joypad_cal_set_abs_params(jp->cal, dev, MCU_STICK_FUZZ);
++	joypad_cal_set_abs_params(jp->cal, dev);
 +	input_set_abs_params(dev, ABS_HAT0X, -1, 1, 0, 0);
 +	input_set_abs_params(dev, ABS_HAT0Y, -1, 1, 0, 0);
 +}

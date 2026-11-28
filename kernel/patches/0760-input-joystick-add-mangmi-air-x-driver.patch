@@ -15,6 +15,10 @@ The MCU is powered down while the panel is off, as stock does.
  sysfs (calibration/). The calibration module parameters (written for GPcal, which is not shipped) are gone; the old defaults
  are the compiled joypad-cal defaults, plus a 40-count stick deadzone and each stick's rest
  point sampled from the first frame after warm-up (an Air X rests near 1960, not 2100).]
+[retroforge: calibration through the shared joypad-cal helper (0742): a fixed output
+ range (sticks +-32767, triggers 0..32767 on ABS_Z/ABS_RZ) and a per-axis calibration in
+ sysfs (calibration/). The calibration module parameters (written for GPcal, which is not shipped) are gone; the old defaults
+ are the compiled joypad-cal defaults.]
 ---
 
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
@@ -53,10 +57,10 @@ index b97110e4c..773725c60 100644
  obj-$(CONFIG_JOYSTICK_MAPLE)		+= maplecontrol.o
 diff --git a/drivers/input/joystick/mangmi.c b/drivers/input/joystick/mangmi.c
 new file mode 100644
-index 000000000..a62c0bfa8
+index 000000000..53b76dcdc
 --- /dev/null
 +++ b/drivers/input/joystick/mangmi.c
-@@ -0,0 +1,698 @@
+@@ -0,0 +1,697 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * MANGMI Air X / Air Y Joypad Driver
@@ -117,7 +121,6 @@ index 000000000..a62c0bfa8
 + */
 +#define MANGMI_STICK_DEADZONE    40
 +#define MANGMI_CENTER_MAX_OFFSET 300
-+#define MANGMI_STICK_FUZZ        93	/* 4 of the old +-0x580 range, in output units */
 +
 +#define MASK_HAT_RIGHT      0x08
 +#define MASK_HAT_LEFT       0x04
@@ -214,7 +217,7 @@ index 000000000..a62c0bfa8
 +{
 +	struct input_dev *idev = drv->input;
 +
-+	joypad_cal_set_abs_params(drv->cal, idev, MANGMI_STICK_FUZZ);
++	joypad_cal_set_abs_params(drv->cal, idev);
 +	input_set_abs_params(idev, ABS_HAT0X, -1, 1, 0, 0);
 +	input_set_abs_params(idev, ABS_HAT0Y, -1, 1, 0, 0);
 +}
