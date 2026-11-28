@@ -240,3 +240,14 @@ work in a frame. The patch is ours, not posted upstream.
   groups 152,989 -> 154,647 pass, none failing either way; the 8-bit compute check 24 of 24. With
   typed-only off, `8bit_storage.struct_mixed_types.storage_buffer_geom` fails. The A613 (SM4450): the
   typed-only behaviour was found on it with 26.2.2 for ROCKNIX (2026-09-27); not run on 26.3.1.
+
+## Scheduler compile time (0029), added 2026-11-28
+
+- **0029-ir3-sched-don-t-walk-use-sets-for-every-candidate.patch** — ours, not posted upstream yet (upstream main has
+  the same code). ir3's pre-RA scheduler walked each value's use set for every ready instruction at
+  every step: quadratic when a value has thousands of uses, ~60% of compiling the CTS's largest 8-bit
+  storage geometry test. A count of unscheduled uses and an ip-sorted use list with a cursor replace the
+  walks. The schedule is unchanged: the disassembly is byte-identical, a build that also ran the old
+  walks and compared found no difference over ~181k CTS tests as an A610, A650 and A740 on drm-shim, and
+  ordinary shaders compile in the same time. That test: 8.75 -> 6.5 s on drm-shim, 120.6 -> 100.6 s on
+  the Air X.
