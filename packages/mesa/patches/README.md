@@ -222,3 +222,21 @@ work in a frame. The patch is ours, not posted upstream.
   hung the GPU in every rendering mode. With the patch, the 1,167 tessellation and patch-control-point
   tests: 727 pass, none fail (stock: 726 pass, that one crash). The same MR's freedreno (GL) half,
   63edd5e7321, is not taken here.
+
+## 16- and 8-bit storage on the Adreno 610 and 613 (0028), added 2026-11-28
+
+- **0028-tu-enable-16-bit-and-8-bit-storage-on-a610-and-a613.patch** — ours, not posted upstream. The
+  A610 and A613 (a6xx gen1_low) offered neither 16- nor 8-bit storage buffer access, two of the features
+  DXVK 3 requires (it also needs multiViewport, which gen1_low still lacks, so DXVK 3 still finds no
+  adapter there). Same three descriptors as 0026, and one more quirk: their 16-bit descriptor
+  works for typed 16-bit access alone (untyped 32-bit ldib/stib/atomics through it scale the offset by
+  the 16-bit texel size). With `storage_16bit_typed_only`, Turnip sends every 32-bit access through the
+  32-bit descriptor and ir3 makes 16-bit stores scalar and typed. The A613 gets its own entry in
+  freedreno_devices.py, split from the A608/A612 one with 26.3.1's values unchanged (26.3.1 folded that
+  entry's magic_regs into raw_magic_regs, so the 26.2.2 version of this patch does not apply). Air X
+  (A610), Vulkan CTS 1.4.6.2: the 8- and 16-bit storage groups 497 pass, none failing, one timeout in a
+  slow compile (stock: all skipped; 0029 and 0030 take that test from 120 to 41 s); the ssbo,
+  binding_model, descriptor_indexing, robustness, atomics, compute, memory_model and push_descriptor
+  groups 152,989 -> 154,647 pass, none failing either way; the 8-bit compute check 24 of 24. With
+  typed-only off, `8bit_storage.struct_mixed_types.storage_buffer_geom` fails. The A613 (SM4450): the
+  typed-only behaviour was found on it with 26.2.2 for ROCKNIX (2026-09-27); not run on 26.3.1.

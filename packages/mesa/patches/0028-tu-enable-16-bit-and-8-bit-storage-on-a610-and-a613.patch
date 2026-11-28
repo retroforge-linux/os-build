@@ -1,0 +1,198 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 28 Nov 2026 12:00:00 -0800
+Subject: [PATCH] tu: enable 16-bit and 8-bit storage on A610 and A613
+
+Like gen3, these have no isam.v, so storage buffers use separate 16-bit,
+32-bit and 8-bit descriptors.
+
+On these GPUs the 16-bit descriptor only works for typed 16-bit
+accesses. Untyped 32-bit ldib/stib and atomics through it scale the
+offset by the 16-bit element size, and untyped 16-bit stores write past
+the end of the range. Add a storage_16bit_typed_only property: with it,
+all 32-bit SSBO accesses and atomics go through the 32-bit descriptor,
+and 16-bit stores are scalarized and emitted as typed stib.
+
+The A613 is split out of the A608/A612 entry to set the new properties.
+---
+ src/freedreno/common/freedreno_dev_info.h |  6 +++++
+ src/freedreno/common/freedreno_devices.py | 30 +++++++++++++++++++++--
+ src/freedreno/ir3/ir3_a6xx.c              |  5 ++++
+ src/freedreno/ir3/ir3_compiler.h          |  2 ++
+ src/freedreno/ir3/ir3_nir.c               | 12 +++++++++
+ src/freedreno/vulkan/tu_device.cc         |  1 +
+ src/freedreno/vulkan/tu_shader.cc         | 11 ++++++++-
+ 7 files changed, 64 insertions(+), 3 deletions(-)
+
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index b881e4f..ed121c6 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -118,6 +118,12 @@ struct fd_dev_info {
+       /* Whether a 16-bit descriptor can be used */
+       bool storage_16bit;
+ 
++      /* The 16-bit descriptor only works for typed 16-bit access: untyped
++       * 32-bit ldib/stib/atomics scale the offset by the 16-bit texel size
++       * and untyped 16-bit stores write past the end of the range.
++       */
++      bool storage_16bit_typed_only;
++
+       /* The latest known a630_sqe.fw fails to wait for WFI before
+        * reading the indirect buffer when using CP_DRAW_INDIRECT_MULTI,
+        * so we have to fall back to CP_WAIT_FOR_ME except for a650
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 69d2e8f..5747e8b 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -402,7 +402,9 @@ add_gpus([
+         # The blob tiles R8 without UBWC, and 8bpp UBWC
+         # garbled textures in GL.
+         [a6xx_base, a6xx_gen1_low,
+-         GPUProps(prim_alloc_threshold = 0x3, has_8bpp_ubwc = False)],
++         GPUProps(prim_alloc_threshold = 0x3, has_8bpp_ubwc = False,
++                  storage_16bit = True, storage_16bit_typed_only = True,
++                  storage_8bit = True)],
+         num_ccu = 1,
+         tile_align_w = 32,
+         tile_align_h = 16,
+@@ -421,7 +423,6 @@ add_gpus([
+ add_gpus([
+         GPUId(608),
+         GPUId(612),
+-        GPUId(613),
+     ], A6xxGPUInfo(
+         CHIP.A6XX,
+         [a6xx_base, a6xx_gen1_low, GPUProps(reg_size_vec4 = 32)],
+@@ -440,6 +441,31 @@ add_gpus([
+         raw_magic_regs = a6xx_gen1_low_raw_magic_regs,
+     ))
+ 
++add_gpus([
++        GPUId(613),
++    ], A6xxGPUInfo(
++        CHIP.A6XX,
++        [a6xx_base, a6xx_gen1_low, GPUProps(
++            reg_size_vec4 = 32,
++            storage_16bit = True,
++            storage_16bit_typed_only = True,
++            storage_8bit = True,
++        )],
++        num_ccu = 1,
++        tile_align_w = 32,
++        tile_align_h = 16,
++        tile_max_w = 1024,
++        tile_max_h = 1024,
++        num_vsc_pipes = 16,
++        cs_shared_mem_size = 16 * 1024,
++        wave_granularity = 1,
++        fibers_per_sp = 128 * 16,
++        highest_bank_bit = 13,
++        ubwc_swizzle = 0x7,
++        macrotile_mode = 0,
++        raw_magic_regs = a6xx_gen1_low_raw_magic_regs,
++    ))
++
+ add_gpus([
+         GPUId(615),
+         GPUId(616),
+diff --git a/src/freedreno/ir3/ir3_a6xx.c b/src/freedreno/ir3/ir3_a6xx.c
+index 02910af..f030114 100644
+--- a/src/freedreno/ir3/ir3_a6xx.c
++++ b/src/freedreno/ir3/ir3_a6xx.c
+@@ -154,6 +154,11 @@ emit_intrinsic_store_ssbo(struct ir3_context *ctx, nir_intrinsic_instr *intr)
+       break;
+    case 16:
+       stib->cat6.type = TYPE_U16;
++      if (ctx->compiler->options.storage_16bit_typed_stores) {
++         assert(ncomp == 1);
++         stib->cat6.iim_val = 4;
++         stib->cat6.typed = true;
++      }
+       break;
+    default:
+       stib->cat6.type = TYPE_U32;
+diff --git a/src/freedreno/ir3/ir3_compiler.h b/src/freedreno/ir3/ir3_compiler.h
+index fbeffcc..3303dec 100644
+--- a/src/freedreno/ir3/ir3_compiler.h
++++ b/src/freedreno/ir3/ir3_compiler.h
+@@ -46,6 +46,8 @@ struct ir3_compiler_options {
+    bool storage_16bit;
+    /* True if 8-bit descriptors are available. */
+    bool storage_8bit;
++   /* True if 16-bit stores must be scalar and typed. */
++   bool storage_16bit_typed_stores;
+ 
+    /* If base_vertex should be lowered in nir */
+    bool lower_base_vertex;
+diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
+index b98502c..9540353 100644
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -161,6 +161,12 @@ ir3_nir_should_scalarize_mem(const nir_intrinsic_instr *intrin, const void *data
+       return true;
+    }
+ 
++   if (compiler->options.storage_16bit_typed_stores &&
++       intrin->intrinsic == nir_intrinsic_store_ssbo &&
++       intrin->src[0].ssa->bit_size == 16) {
++      return true;
++   }
++
+    return false;
+ }
+ 
+@@ -198,6 +204,12 @@ ir3_nir_should_vectorize_mem(unsigned align_mul, unsigned align_offset,
+       return false;
+    }
+ 
++   if (compiler->options.storage_16bit_typed_stores &&
++       low->intrinsic == nir_intrinsic_store_ssbo &&
++       low->src[0].ssa->bit_size == 16) {
++      return false;
++   }
++
+    if (low->intrinsic != nir_intrinsic_load_ubo) {
+       return bit_size <= 32 && align_mul >= byte_size &&
+          align_offset % byte_size == 0 &&
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index d7ca681..6dd511e 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -3021,6 +3021,7 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+          .bindless_fb_read_slot = -1,
+          .storage_16bit = physical_device->info->props.storage_16bit,
+          .storage_8bit = physical_device->info->props.storage_8bit,
++         .storage_16bit_typed_stores = physical_device->info->props.storage_16bit_typed_only,
+          .shared_push_consts = !TU_DEBUG(PUSH_CONSTS_PER_STAGE),
+          .uche_trap_base = physical_device->uche_trap_base,
+       };
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index b279802..cdddd19 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -1814,14 +1814,23 @@ lower_ssbo_descriptor_instr(nir_builder *b, nir_intrinsic_instr *intrin,
+    /* Descriptor index has to be adjusted in the following cases:
+     *  - isam loads, when the 16-bit descriptor cannot also be used for 32-bit
+     *    loads -- next-index descriptor will be able to do that;
++    *  - any 32-bit access when the 16-bit descriptor can't do 32-bit ldib,
++    *    stib or atomics -- same next-index descriptor;
+     *  - 8-bit SSBO loads and stores -- the last descriptor is dedicated to
+     *    storage accesses of that size.
+     */
+    if (has_32bit_desc &&
+        intrin->intrinsic == nir_intrinsic_load_ssbo &&
+-       (nir_intrinsic_access(intrin) & ACCESS_CAN_REORDER) &&
++       ((nir_intrinsic_access(intrin) & ACCESS_CAN_REORDER) ||
++        info->props.storage_16bit_typed_only) &&
+        intrin->def.bit_size > 16) {
+       desc_offset = 1;
++   } else if (has_32bit_desc && info->props.storage_16bit_typed_only &&
++              ((intrin->intrinsic == nir_intrinsic_store_ssbo &&
++                intrin->src[0].ssa->bit_size > 16) ||
++               intrin->intrinsic == nir_intrinsic_ssbo_atomic ||
++               intrin->intrinsic == nir_intrinsic_ssbo_atomic_swap)) {
++      desc_offset = 1;
+    } else if (info->props.storage_8bit &&
+               ((intrin->intrinsic == nir_intrinsic_load_ssbo && intrin->def.bit_size == 8) ||
+                (intrin->intrinsic == nir_intrinsic_store_ssbo && intrin->src[0].ssa->bit_size == 8))) {
