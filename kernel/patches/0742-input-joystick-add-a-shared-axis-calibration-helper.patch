@@ -31,9 +31,9 @@ from sysfs keeps its value.
 ---
  drivers/input/joystick/Kconfig      |   7 +
  drivers/input/joystick/Makefile     |   1 +
- drivers/input/joystick/joypad-cal.c | 441 ++++++++++++++++++++++++++++++++++++
+ drivers/input/joystick/joypad-cal.c | 442 ++++++++++++++++++++++++++++++++++++
  include/linux/input/joypad-cal.h    |  68 ++++++
- 4 files changed, 517 insertions(+)
+ 4 files changed, 518 insertions(+)
 
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
 index 7755e5b45..6ce839626 100644
@@ -67,10 +67,10 @@ index 9976f596a..e127858e4 100644
  obj-$(CONFIG_JOYSTICK_ADI)		+= adi.o
 diff --git a/drivers/input/joystick/joypad-cal.c b/drivers/input/joystick/joypad-cal.c
 new file mode 100644
-index 000000000..8f215d75d
+index 000000000..f364747d0
 --- /dev/null
 +++ b/drivers/input/joystick/joypad-cal.c
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,442 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Shared stick and trigger calibration for handheld gamepad drivers.
@@ -231,19 +231,20 @@ index 000000000..8f215d75d
 + * @cal: the device's calibration
 + * @input: the input device, not yet registered
 + * @stick_fuzz: fuzz of the stick axes, in output units
-+ * @trigger_fuzz: fuzz of the trigger axes, in output units
 + *
-+ * flat is 0: the deadzone is already applied here.
++ * flat is 0: the deadzone is already applied here. The triggers get no fuzz: the input
++ * core's smoothing would keep a released trigger up to fuzz / 2 above 0, and the rest
++ * deadzone already absorbs the noise there.
 + */
 +void joypad_cal_set_abs_params(struct joypad_cal *cal, struct input_dev *input,
-+			       int stick_fuzz, int trigger_fuzz)
++			       int stick_fuzz)
 +{
 +	unsigned int axis;
 +
 +	for_each_set_bit(axis, &cal->axes, JOYPAD_CAL_NR_AXES) {
 +		if (joypad_cal_is_trigger(axis))
 +			input_set_abs_params(input, joypad_cal_codes[axis], 0,
-+					     JOYPAD_CAL_TRIGGER_MAX, trigger_fuzz, 0);
++					     JOYPAD_CAL_TRIGGER_MAX, 0, 0);
 +		else
 +			input_set_abs_params(input, joypad_cal_codes[axis],
 +					     -JOYPAD_CAL_STICK_MAX, JOYPAD_CAL_STICK_MAX,
@@ -514,7 +515,7 @@ index 000000000..8f215d75d
 +MODULE_LICENSE("GPL");
 diff --git a/include/linux/input/joypad-cal.h b/include/linux/input/joypad-cal.h
 new file mode 100644
-index 000000000..01be30a0d
+index 000000000..d3c918ca5
 --- /dev/null
 +++ b/include/linux/input/joypad-cal.h
 @@ -0,0 +1,68 @@
@@ -578,7 +579,7 @@ index 000000000..01be30a0d
 +struct joypad_cal *devm_joypad_cal_create(struct device *dev, unsigned long axes,
 +					  const struct joypad_cal_range *defaults);
 +void joypad_cal_set_abs_params(struct joypad_cal *cal, struct input_dev *input,
-+			       int stick_fuzz, int trigger_fuzz);
++			       int stick_fuzz);
 +int joypad_cal_map(struct joypad_cal *cal, enum joypad_cal_axis axis, int raw);
 +void joypad_cal_report(struct joypad_cal *cal, struct input_dev *input,
 +		       enum joypad_cal_axis axis, int raw);

@@ -30,8 +30,8 @@ confirmed on hardware.
 ---
  drivers/input/joystick/Kconfig            |   14 +
  drivers/input/joystick/Makefile           |    1 +
- drivers/input/joystick/singleadc-joypad.c | 1351 +++++++++++++++++++++++++++++
- 3 files changed, 1366 insertions(+)
+ drivers/input/joystick/singleadc-joypad.c | 1347 +++++++++++++++++++++++++++++
+ 3 files changed, 1362 insertions(+)
 
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
 index 269bcd961..0653b54b6 100644
@@ -72,10 +72,10 @@ index a10dd050d..cf1a09ad1 100644
  obj-$(CONFIG_JOYSTICK_SPACEBALL)	+= spaceball.o
 diff --git a/drivers/input/joystick/singleadc-joypad.c b/drivers/input/joystick/singleadc-joypad.c
 new file mode 100644
-index 000000000..bc99d7205
+index 000000000..ebe6a59c1
 --- /dev/null
 +++ b/drivers/input/joystick/singleadc-joypad.c
-@@ -0,0 +1,1351 @@
+@@ -0,0 +1,1347 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +/*
 + * Anbernic single-ADC / MCU-SPI dual-joystick gamepad driver
@@ -157,7 +157,6 @@ index 000000000..bc99d7205
 +
 +struct bt_adc {
 +	int value;
-+	int old_value;
 +	int report_type;
 +	int zero;	/* trigger rest, sampled at start-up */
 +};
@@ -252,7 +251,6 @@ index 000000000..bc99d7205
 +#define ADC_SPAN(pct)		(ADC_HALF * 100 / (pct))
 +#define ADC_DEADZONE		1500
 +#define ADC_STICK_FUZZ		128
-+#define ADC_TRIGGER_FUZZ	640
 +#define ADC_STICK_DEFAULT(pct) {					\
 +	.min = ADC_HALF - ADC_SPAN(pct), .center = ADC_HALF,		\
 +	.max = ADC_HALF + ADC_SPAN(pct), .deadzone = ADC_DEADZONE,	\
@@ -922,15 +920,13 @@ index 000000000..bc99d7205
 +	for (nbtn = 0; nbtn < min(joypad->amux_count, (int)ADC_CHANNEL_COUNT); nbtn++) {
 +		struct bt_adc *adc = &joypad->adcs[nbtn];
 +		int raw = adc->value;
-+		int value;
 +
 +		if (nbtn == ADC_CHANNEL_Z || nbtn == ADC_CHANNEL_RZ)
 +			raw = abs(raw - adc->zero);
-+		value = joypad_cal_map(joypad->cal, joypad_cal_axis_of[nbtn], raw);
-+
-+		if (value != adc->old_value)
-+			input_report_abs(poll_dev_input, adc->report_type, value);
-+		adc->old_value = value;
++		/* every poll: the input core drops repeats, and a skipped repeat would leave
++		 * its fuzz smoothing short of the value */
++		input_report_abs(poll_dev_input, adc->report_type,
++				 joypad_cal_map(joypad->cal, joypad_cal_axis_of[nbtn], raw));
 +	}
 +	input_sync(poll_dev_input);
 +}
@@ -1153,7 +1149,7 @@ index 000000000..bc99d7205
 +	input->id.version = (u16)joypad_revision;
 +
 +	__set_bit(EV_ABS, input->evbit);
-+	joypad_cal_set_abs_params(joypad->cal, input, ADC_STICK_FUZZ, ADC_TRIGGER_FUZZ);
++	joypad_cal_set_abs_params(joypad->cal, input, ADC_STICK_FUZZ);
 +
 +	__set_bit(EV_KEY, input->evbit);
 +	/*

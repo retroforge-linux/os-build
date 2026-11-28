@@ -52,10 +52,10 @@ index b97110e4c..773725c60 100644
  obj-$(CONFIG_JOYSTICK_MAPLE)		+= maplecontrol.o
 diff --git a/drivers/input/joystick/mangmi.c b/drivers/input/joystick/mangmi.c
 new file mode 100644
-index 000000000..3166c24bf
+index 000000000..15ca6b1d0
 --- /dev/null
 +++ b/drivers/input/joystick/mangmi.c
-@@ -0,0 +1,662 @@
+@@ -0,0 +1,661 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * MANGMI Air X / Air Y Joypad Driver
@@ -112,7 +112,6 @@ index 000000000..3166c24bf
 + * joypad,axis-* (joypad-cal.c); userspace calibrates in sysfs.
 + */
 +#define MANGMI_STICK_FUZZ   93	/* 4 of the old +-0x580 range, in output units */
-+#define MANGMI_TRIGGER_FUZZ 42	/* 2 of the old 0..0x610 range */
 +
 +#define MASK_HAT_RIGHT      0x08
 +#define MASK_HAT_LEFT       0x04
@@ -208,7 +207,7 @@ index 000000000..3166c24bf
 +{
 +	struct input_dev *idev = drv->input;
 +
-+	joypad_cal_set_abs_params(drv->cal, idev, MANGMI_STICK_FUZZ, MANGMI_TRIGGER_FUZZ);
++	joypad_cal_set_abs_params(drv->cal, idev, MANGMI_STICK_FUZZ);
 +	input_set_abs_params(idev, ABS_HAT0X, -1, 1, 0, 0);
 +	input_set_abs_params(idev, ABS_HAT0Y, -1, 1, 0, 0);
 +}

@@ -16,7 +16,7 @@ unconditional for every future RSInput device.
  1 file changed, 37 insertions(+)
 
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
-index 51ed60582..d37dedf9d 100644
+index f72f34ed8..2654ab99d 100644
 --- a/drivers/input/joystick/rsinput.c
 +++ b/drivers/input/joystick/rsinput.c
 @@ -18,8 +18,13 @@
@@ -60,7 +60,7 @@ index 51ed60582..d37dedf9d 100644
      u32 gamepad_bus = 0;
 @@ -409,6 +432,20 @@ static int rsinput_probe(struct serdev_device *serdev) {
      __set_bit(EV_ABS, drv->input->evbit);
-     joypad_cal_set_abs_params(drv->cal, drv->input, 0, 0);
+     joypad_cal_set_abs_params(drv->cal, drv->input, 0);
  
 +    if (device_property_present(&serdev->dev, "rumble-haptics")) {
 +        input_set_capability(drv->input, EV_FF, FF_PERIODIC);
