@@ -9,6 +9,10 @@ channels, digital L2/R2) to the Pocket Max driver; Makefile hunk re-rolled on 07
  gone; the old defaults are the compiled joypad-cal defaults. The power-on auto-centre moves
  the stick defaults and each analog trigger's rest (a Pocket Max's L2 rests near 1760, not
  1910); triggers get a 40-count deadzone.]
+[retroforge: calibration through the shared joypad-cal helper (0742): a fixed output
+ range (sticks +-32767, triggers 0..32767 on ABS_Z/ABS_RZ) and a per-axis calibration in
+ sysfs (calibration/). The calibration module parameters and the ABS_HAT2X/Y triggers are gone; the old defaults
+ are the compiled joypad-cal defaults.]
 ---
  drivers/input/joystick/Kconfig             |  10 +
  drivers/input/joystick/Makefile            |   1 +
@@ -50,7 +54,7 @@ index 36e30735a..b97110e4c 100644
  obj-$(CONFIG_JOYSTICK_RETROID)		+= retroid.o
 diff --git a/drivers/input/joystick/mangmi-pocket-max.c b/drivers/input/joystick/mangmi-pocket-max.c
 new file mode 100644
-index 000000000..7e832b99c
+index 000000000..8fbc38c7a
 --- /dev/null
 +++ b/drivers/input/joystick/mangmi-pocket-max.c
 @@ -0,0 +1,654 @@
@@ -105,14 +109,14 @@ index 000000000..7e832b99c
 +
 +/*
 + * Calibration defaults, in raw ADC counts after the variant's inversion: a stick spans 1000
-+ * counts either side of its rest point (sampled at power-on, see mcu_autocenter()), with 50
++ * counts either side of its rest point (sampled at power-on, see mcu_autocenter()), with 64
 + * counts of deadzone; a trigger falls from its rest value towards 0 fully pressed, with 40
 + * counts of deadzone, its rest sampled at power-on too when within MCU_TRIGGER_REST_MAX_OFFSET
 + * of the nominal one (a Pocket Max's L2 rests near 1760, not 1910). A board overrides them with
 + * joypad,axis-* (joypad-cal.c); userspace calibrates in sysfs.
 + */
 +#define MCU_STICK_HALFSPAN	1000
-+#define MCU_STICK_DEADZONE	50
++#define MCU_STICK_DEADZONE	64	/* an Air Y Pro stick lands up to 47 off */
 +#define MCU_TRIGGER_DEADZONE	40
 +#define MCU_TRIGGER_REST_MAX_OFFSET	300
 +
