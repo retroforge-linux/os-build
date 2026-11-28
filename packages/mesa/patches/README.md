@@ -251,3 +251,17 @@ work in a frame. The patch is ours, not posted upstream.
   walks and compared found no difference over ~181k CTS tests as an A610, A650 and A740 on drm-shim, and
   ordinary shaders compile in the same time. That test: 8.75 -> 6.5 s on drm-shim, 120.6 -> 100.6 s on
   the Air X.
+
+## Preamble budget (0030), added 2026-11-28
+
+- **0030-ir3-limit-the-preamble-to-the-safe-constlen-if-it-can-t-fit.patch** — ours, not posted upstream yet. When
+  everything worth hoisting into the preamble does not fit in the free const space, the preamble filled
+  the const file to the stage's limit; Turnip then compiles a second, safe-constlen variant (for every
+  variant over 100 vec4, since 23.3), and the pipeline linked the safe one, so the first and costliest
+  compile was thrown away. Now the preamble gets only the space below the safe constlen in that case,
+  and the variant keeps its UBO pushes and immediates under it too, so it is the only compile. It needs
+  a small NIR hook (`storage_size_cb` in `nir_opt_preamble_options`). Shaders whose preamble fits are
+  unchanged: on drm-shim (A610, A650, A740), of ~36k sampled CTS tests all compile identically but two
+  struct_mixed_types tessellation tests, which now compile once to their old safe variant, byte for
+  byte; Megabonk's largest preamble is 8 vec4 (230 shaders, none compiled twice). The geometry test:
+  7.6 -> 3.8 s on drm-shim, 102 -> 41 s on the Air X, and the 8/16-bit storage group passes with 2 jobs.
