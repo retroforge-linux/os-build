@@ -33,7 +33,7 @@
 # harmless (an idle keyboard target).
 #
 # R2 appears twice (trigger AND button): the boards' capability maps disagree on what the right
-# trigger is post-translation — ret1 claims ABS_HAT2Y as an analog trigger, others emit a button.
+# trigger is post-translation — analog-trigger pads (ABS_RZ) emit a trigger, digital ones a button.
 # A layer row whose source capability this board never produces simply never matches.
 version: 1
 kind: DeviceProfile

@@ -10,20 +10,25 @@ The MCU sends a 16-byte frame every ~4 ms.
 
 The MCU is powered down while the panel is off, as stock does.
 
+[retroforge: calibration through the shared joypad-cal helper (0742): a fixed output
+ range (sticks +-32767, triggers 0..32767 on ABS_Z/ABS_RZ) and a per-axis calibration in
+ sysfs (calibration/). The calibration module parameters (written for GPcal, which is not shipped) are gone; the old defaults
+ are the compiled joypad-cal defaults.]
 ---
 
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
-index 7755e5b454d2..bf12c66e6a9f 100644
+index ac915106c..64b28b477 100644
 --- a/drivers/input/joystick/Kconfig
 +++ b/drivers/input/joystick/Kconfig
-@@ -332,6 +332,16 @@ config JOYSTICK_WALKERA0701
+@@ -349,6 +349,17 @@ config JOYSTICK_WALKERA0701
  	  To compile this driver as a module, choose M here: the
  	  module will be called walkera0701.
-
+ 
 +config JOYSTICK_MANGMI
 +	tristate "Mangmi game controller"
 +	depends on SERIAL_DEV_BUS
 +	depends on DRM || !DRM
++	select JOYSTICK_PAD_CAL
 +	help
 +	  Say Y here if you want to use the Mangmi game controller with your computer.
 +
@@ -34,10 +39,10 @@ index 7755e5b454d2..bf12c66e6a9f 100644
  	tristate "Dreamcast control pad"
  	depends on MAPLE
 diff --git a/drivers/input/joystick/Makefile b/drivers/input/joystick/Makefile
-index 9976f596a920..a117fed293ec 100644
+index b97110e4c..773725c60 100644
 --- a/drivers/input/joystick/Makefile
 +++ b/drivers/input/joystick/Makefile
-@@ -22,6 +22,7 @@ obj-$(CONFIG_JOYSTICK_GUILLEMOT)	+= guillemot.o
+@@ -23,6 +23,7 @@ obj-$(CONFIG_JOYSTICK_GUILLEMOT)	+= guillemot.o
  obj-$(CONFIG_JOYSTICK_IFORCE)		+= iforce/
  obj-$(CONFIG_JOYSTICK_INTERACT)		+= interact.o
  obj-$(CONFIG_JOYSTICK_JOYDUMP)		+= joydump.o
@@ -47,9 +52,10 @@ index 9976f596a920..a117fed293ec 100644
  obj-$(CONFIG_JOYSTICK_MAPLE)		+= maplecontrol.o
 diff --git a/drivers/input/joystick/mangmi.c b/drivers/input/joystick/mangmi.c
 new file mode 100644
+index 000000000..3166c24bf
 --- /dev/null
 +++ b/drivers/input/joystick/mangmi.c
-@@ -0,0 +1,753 @@
+@@ -0,0 +1,662 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * MANGMI Air X / Air Y Joypad Driver
@@ -66,6 +72,7 @@ new file mode 100644
 +#include <linux/interrupt.h>
 +#include <linux/init.h>
 +#include <linux/input.h>
++#include <linux/input/joypad-cal.h>
 +#include <linux/jiffies.h>
 +#include <linux/kernel.h>
 +#include <linux/module.h>
@@ -97,67 +104,15 @@ new file mode 100644
 +
 +#define MANGMI_TRIG_LO      2900
 +#define MANGMI_TRIG_HI      4000
-+#define MANGMI_TRIG_SPAN    (MANGMI_TRIG_HI - MANGMI_TRIG_LO)
 +
-+#define INT_SIGN(X) ((X > 0) - (X < 0))
-+
-+/* Same sysfs ABI as retroid/rsinput for GPcal (gamepadcalibration). */
-+static int update_params;
-+static int trigger_left_max = 0x610;
-+static int trigger_left_deadzone;
-+static int trigger_left_antideadzone;
-+static int trigger_right_max = 0x610;
-+static int trigger_right_deadzone;
-+static int trigger_right_antideadzone;
-+static int axis_leftx_min = -0x580;
-+static int axis_leftx_center;
-+static int axis_leftx_max = 0x580;
-+static int axis_leftx_deadzone;
-+static int axis_leftx_antideadzone;
-+static int axis_lefty_min = -0x580;
-+static int axis_lefty_center;
-+static int axis_lefty_max = 0x580;
-+static int axis_lefty_deadzone;
-+static int axis_lefty_antideadzone;
-+static int axis_rightx_min = -0x580;
-+static int axis_rightx_center;
-+static int axis_rightx_max = 0x580;
-+static int axis_rightx_deadzone;
-+static int axis_rightx_antideadzone;
-+static int axis_righty_min = -0x580;
-+static int axis_righty_center;
-+static int axis_righty_max = 0x580;
-+static int axis_righty_deadzone;
-+static int axis_righty_antideadzone;
-+
-+module_param(update_params, int, 0660);
-+module_param(trigger_left_max, int, 0660);
-+module_param(trigger_left_deadzone, int, 0660);
-+module_param(trigger_left_antideadzone, int, 0660);
-+module_param(trigger_right_max, int, 0660);
-+module_param(trigger_right_deadzone, int, 0660);
-+module_param(trigger_right_antideadzone, int, 0660);
-+module_param(axis_leftx_min, int, 0660);
-+module_param(axis_leftx_center, int, 0660);
-+module_param(axis_leftx_max, int, 0660);
-+module_param(axis_leftx_deadzone, int, 0660);
-+module_param(axis_leftx_antideadzone, int, 0660);
-+module_param(axis_lefty_min, int, 0660);
-+module_param(axis_lefty_center, int, 0660);
-+module_param(axis_lefty_max, int, 0660);
-+module_param(axis_lefty_deadzone, int, 0660);
-+module_param(axis_lefty_antideadzone, int, 0660);
-+module_param(axis_rightx_min, int, 0660);
-+module_param(axis_rightx_center, int, 0660);
-+module_param(axis_rightx_max, int, 0660);
-+module_param(axis_rightx_deadzone, int, 0660);
-+module_param(axis_rightx_antideadzone, int, 0660);
-+module_param(axis_righty_min, int, 0660);
-+module_param(axis_righty_center, int, 0660);
-+module_param(axis_righty_max, int, 0660);
-+module_param(axis_righty_deadzone, int, 0660);
-+module_param(axis_righty_antideadzone, int, 0660);
-+
++/*
++ * Calibration defaults, in raw ADC counts: a stick spans MANGMI_ADC_HALFSPAN either side of the
++ * variant's nominal rest point (an inverted axis is mirrored about that point first); a trigger
++ * rises from MANGMI_TRIG_LO at rest to MANGMI_TRIG_HI fully pressed. A board overrides them with
++ * joypad,axis-* (joypad-cal.c); userspace calibrates in sysfs.
++ */
++#define MANGMI_STICK_FUZZ   93	/* 4 of the old +-0x580 range, in output units */
++#define MANGMI_TRIGGER_FUZZ 42	/* 2 of the old 0..0x610 range */
 +
 +#define MASK_HAT_RIGHT      0x08
 +#define MASK_HAT_LEFT       0x04
@@ -216,6 +171,7 @@ new file mode 100644
 +struct mcu_joy_drv {
 +	struct serdev_device *serdev;
 +	struct input_dev *input;
++	struct joypad_cal *cal;
 +	const struct mangmi_variant *var;
 +
 +	/* Hardware Control GPIOs */
@@ -252,43 +208,38 @@ new file mode 100644
 +{
 +	struct input_dev *idev = drv->input;
 +
-+	input_set_abs_params(idev, ABS_X,
-+			     INT_SIGN(axis_leftx_min) * (abs(axis_leftx_min) - axis_leftx_antideadzone),
-+			     INT_SIGN(axis_leftx_max) * (abs(axis_leftx_max) - axis_leftx_antideadzone),
-+			     4, 0);
-+	input_set_abs_params(idev, ABS_Y,
-+			     INT_SIGN(axis_lefty_min) * (abs(axis_lefty_min) - axis_lefty_antideadzone),
-+			     INT_SIGN(axis_lefty_max) * (abs(axis_lefty_max) - axis_lefty_antideadzone),
-+			     4, 0);
++	joypad_cal_set_abs_params(drv->cal, idev, MANGMI_STICK_FUZZ, MANGMI_TRIGGER_FUZZ);
 +	input_set_abs_params(idev, ABS_HAT0X, -1, 1, 0, 0);
 +	input_set_abs_params(idev, ABS_HAT0Y, -1, 1, 0, 0);
-+
-+	if (drv->var->single_stick)
-+		return;
-+
-+	input_set_abs_params(idev, ABS_RX,
-+			     INT_SIGN(axis_rightx_min) * (abs(axis_rightx_min) - axis_rightx_antideadzone),
-+			     INT_SIGN(axis_rightx_max) * (abs(axis_rightx_max) - axis_rightx_antideadzone),
-+			     4, 0);
-+	input_set_abs_params(idev, ABS_RY,
-+			     INT_SIGN(axis_righty_min) * (abs(axis_righty_min) - axis_righty_antideadzone),
-+			     INT_SIGN(axis_righty_max) * (abs(axis_righty_max) - axis_righty_antideadzone),
-+			     4, 0);
-+	input_set_abs_params(idev, ABS_Z, 0, trigger_left_max - trigger_left_antideadzone, 2, 30);
-+	input_set_abs_params(idev, ABS_RZ, 0, trigger_right_max - trigger_right_antideadzone, 2, 30);
 +}
 +
-+static int32_t mangmi_stick_from_adc(u16 raw, bool invert_y, int32_t center)
++/* A stick's ADC word, mirrored about the nominal rest point when the axis runs backwards. */
++static int mangmi_stick_raw(const struct mcu_joy_drv *drv, const u8 *word, bool invert)
 +{
-+	int32_t adc = raw;
++	int adc = get_unaligned_le16(word);
 +
-+	if (invert_y)
-+		adc = 2 * center - adc;
++	return invert ? 2 * drv->var->adc_center - adc : adc;
++}
 +
-+	adc -= center;
-+	adc = clamp(adc, -1500L, 1500L);
++static struct joypad_cal *mangmi_cal_create(struct mcu_joy_drv *drv, struct device *dev)
++{
++	const struct joypad_cal_range stick = {
++		.min = drv->var->adc_center - MANGMI_ADC_HALFSPAN,
++		.center = drv->var->adc_center,
++		.max = drv->var->adc_center + MANGMI_ADC_HALFSPAN,
++	};
++	const struct joypad_cal_range trigger = {
++		.center = MANGMI_TRIG_LO,
++		.max = MANGMI_TRIG_HI,
++	};
++	const struct joypad_cal_range defaults[JOYPAD_CAL_NR_AXES] = {
++		[JOYPAD_CAL_LEFT_X] = stick, [JOYPAD_CAL_LEFT_Y] = stick,
++		[JOYPAD_CAL_RIGHT_X] = stick, [JOYPAD_CAL_RIGHT_Y] = stick,
++		[JOYPAD_CAL_LEFT_TRIGGER] = trigger, [JOYPAD_CAL_RIGHT_TRIGGER] = trigger,
++	};
 +
-+	return (int32_t)DIV_ROUND_CLOSEST(adc * (int64_t)0x580, MANGMI_ADC_HALFSPAN);
++	return devm_joypad_cal_create(dev, drv->var->single_stick ? JOYPAD_CAL_LEFT_STICK :
++				      JOYPAD_CAL_STICKS | JOYPAD_CAL_TRIGGERS, defaults);
 +}
 +
 +static void mcu_report_gpio_buttons(struct mcu_joy_drv *drv)
@@ -327,23 +278,12 @@ new file mode 100644
 +static void mcu_process_packet(struct mcu_joy_drv *drv, const u8 *data)
 +{
 +	struct input_dev *dev = drv->input;
-+	u16 raw_val;
-+	int32_t raw_axis;
-+	int32_t x, y, rx, ry, z, rz;
-+	int32_t rl, rr;
-+
 +	if (!dev)
 +		return;
 +
 +	/* Drop settling frames after (re)init to avoid a phantom trigger. */
 +	if (time_before(jiffies, drv->warmup_until))
 +		return;
-+
-+	if (update_params) {
-+		mangmi_set_axis_absinfo(drv);
-+		update_params = 0;
-+		drv->last_pkt_valid = false;
-+	}
 +
 +	if (drv->last_pkt_valid &&
 +	    !memcmp(data, drv->last_pkt, MCU_PKT_LEN))
@@ -373,50 +313,21 @@ new file mode 100644
 +	input_report_key(dev, BTN_TR, !!(data[3] & MASK_BTN_TR));
 +
 +	/* Left Stick */
-+	raw_val = get_unaligned_le16(&data[drv->var->lx_off]);
-+	raw_axis = mangmi_stick_from_adc(raw_val, false, drv->var->adc_center);
-+	x = raw_axis + axis_leftx_center;
-+	x = (abs(x) < axis_leftx_deadzone) ? 0 :
-+	    INT_SIGN(x) * (abs(x) - axis_leftx_antideadzone);
-+	input_report_abs(dev, ABS_X, x);
-+
-+	raw_val = get_unaligned_le16(&data[drv->var->ly_off]);
-+	raw_axis = mangmi_stick_from_adc(raw_val, drv->var->invert_ly, drv->var->adc_center);
-+	y = raw_axis + axis_lefty_center;
-+	y = (abs(y) < axis_lefty_deadzone) ? 0 :
-+	    INT_SIGN(y) * (abs(y) - axis_lefty_antideadzone);
-+	input_report_abs(dev, ABS_Y, y);
++	joypad_cal_report(drv->cal, dev, JOYPAD_CAL_LEFT_X,
++			  mangmi_stick_raw(drv, &data[drv->var->lx_off], false));
++	joypad_cal_report(drv->cal, dev, JOYPAD_CAL_LEFT_Y,
++			  mangmi_stick_raw(drv, &data[drv->var->ly_off], drv->var->invert_ly));
 +
 +	if (drv->var->single_stick)
 +		goto out_sync;
 +
 +	/* Right Stick */
-+	raw_val = get_unaligned_le16(&data[10]);
-+	raw_axis = mangmi_stick_from_adc(raw_val, false, drv->var->adc_center);
-+	rx = raw_axis + axis_rightx_center;
-+	rx = (abs(rx) < axis_rightx_deadzone) ? 0 :
-+	     INT_SIGN(rx) * (abs(rx) - axis_rightx_antideadzone);
-+	input_report_abs(dev, ABS_RX, rx);
-+
-+	raw_val = get_unaligned_le16(&data[12]);
-+	raw_axis = mangmi_stick_from_adc(raw_val, true, drv->var->adc_center);
-+	ry = raw_axis + axis_righty_center;
-+	ry = (abs(ry) < axis_righty_deadzone) ? 0 :
-+	     INT_SIGN(ry) * (abs(ry) - axis_righty_antideadzone);
-+	input_report_abs(dev, ABS_RY, ry);
++	joypad_cal_report(drv->cal, dev, JOYPAD_CAL_RIGHT_X, mangmi_stick_raw(drv, &data[10], false));
++	joypad_cal_report(drv->cal, dev, JOYPAD_CAL_RIGHT_Y, mangmi_stick_raw(drv, &data[12], true));
 +
 +	/* Analog Triggers */
-+	rl = ((u32)data[14] << 8) | data[4];
-+	rl = clamp(rl, (int32_t)MANGMI_TRIG_LO, (int32_t)MANGMI_TRIG_HI);
-+	z = DIV_ROUND_CLOSEST((rl - MANGMI_TRIG_LO) * (int64_t)trigger_left_max, MANGMI_TRIG_SPAN);
-+	z = (z < trigger_left_deadzone) ? 0 : z - trigger_left_antideadzone;
-+	input_report_abs(dev, ABS_Z, z);
-+
-+	rr = ((u32)data[15] << 8) | data[5];
-+	rr = clamp(rr, (int32_t)MANGMI_TRIG_LO, (int32_t)MANGMI_TRIG_HI);
-+	rz = DIV_ROUND_CLOSEST((rr - MANGMI_TRIG_LO) * (int64_t)trigger_right_max, MANGMI_TRIG_SPAN);
-+	rz = (rz < trigger_right_deadzone) ? 0 : rz - trigger_right_antideadzone;
-+	input_report_abs(dev, ABS_RZ, rz);
++	joypad_cal_report(drv->cal, dev, JOYPAD_CAL_LEFT_TRIGGER, ((u32)data[14] << 8) | data[4]);
++	joypad_cal_report(drv->cal, dev, JOYPAD_CAL_RIGHT_TRIGGER, ((u32)data[15] << 8) | data[5]);
 +
 +out_sync:
 +	input_sync(dev);
@@ -601,6 +512,10 @@ new file mode 100644
 +						     gpios[i].con);
 +		}
 +	}
++
++	drv->cal = mangmi_cal_create(drv, &serdev->dev);
++	if (IS_ERR(drv->cal))
++		return dev_err_probe(&serdev->dev, PTR_ERR(drv->cal), "calibration\n");
 +
 +	input = devm_input_allocate_device(&serdev->dev);
 +	if (!input)

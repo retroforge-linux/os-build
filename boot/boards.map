@@ -38,10 +38,8 @@
 # through the SMMU, and the pool's high-water mark after a 7 h session was 4 KB.
 # SM8750 (Oryon 2+6) rows use irqaffinity=0-1 and nothing else: Oryon has no
 # 32-bit EL0 (so no allow_mismatched), and neither board has a USB gamepad
-# (so no 045e:028e). The Odin 3 row carries its stick calibration as rsinput
-# module params (min/max ±1024, deadzone 70 — ROCKNIX SM8750 1300's values):
-# the peer patch changes the driver's global defaults, which would recalibrate
-# every rsinput board in our combined kernel; the cmdline scopes it per board.
+# (so no 045e:028e). The Odin 3's stick range lives in its DT (joypad,axis-*,
+# kernel patch 0742), no longer as rsinput module params here.
 # SM4450 (Snapdragon G1 Gen 2: 2x A78 + 6x A55) rows — the Anbernic RG 55G1 and four Retroid
 # Pocket Classic revisions — carry only `gpt`, the one arg ROCKNIX's SM4450 EXTRA_CMDLINE adds
 # beyond our common line. No irqaffinity until a tuning pass measures one (ROCKNIX sets none),
@@ -57,7 +55,7 @@ ayaneo-pocket-s2k	AYANEO Pocket S 2K	qcs8550-ayaneo-pockets2k	allow_mismatched_3
 ayn-odin-2	AYN Odin 2	qcs8550-ayn-odin2	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
 ayn-odin-2-mini	AYN Odin 2 Mini	qcs8550-ayn-odin2mini	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
 ayn-odin-2-portal	AYN Odin 2 Portal	qcs8550-ayn-odin2portal	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
-ayn-odin-3	AYN Odin 3	cq8725s-ayn-odin3	irqaffinity=0-1 rsinput.axis_leftx_min=-1024 rsinput.axis_leftx_max=1024 rsinput.axis_leftx_deadzone=70 rsinput.axis_lefty_min=-1024 rsinput.axis_lefty_max=1024 rsinput.axis_lefty_deadzone=70 rsinput.axis_rightx_min=-1024 rsinput.axis_rightx_max=1024 rsinput.axis_rightx_deadzone=70 rsinput.axis_righty_min=-1024 rsinput.axis_righty_max=1024 rsinput.axis_righty_deadzone=70
+ayn-odin-3	AYN Odin 3	cq8725s-ayn-odin3	irqaffinity=0-1
 ayn-thor	AYN Thor	qcs8550-ayn-thor	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
 ayn-thor-lite	AYN Thor Lite	sm8250-ayn-thorlite
 konkr-pocket-fit	KONKR Pocket FIT	sm8650-konkr-pf	irqaffinity=0-1 usbcore.interrupt_interval_override=045e:028e:2

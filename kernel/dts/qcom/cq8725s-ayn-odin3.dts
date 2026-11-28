@@ -449,3 +449,17 @@
 		};
 	};
 };
+
+/*
+ * The sticks span +-1024 MCU counts, not the driver's default 0x580, with 70 counts of deadzone
+ * (ROCKNIX SM8750 1300's values). <min center max deadzone>, joypad-cal (kernel patch 0742);
+ * until the rsinput module parameters went, the boards.map cmdline carried them.
+ */
+&uart15 {
+	gamepad {
+		joypad,axis-left-x = <(-1024) 0 1024 70>;
+		joypad,axis-left-y = <(-1024) 0 1024 70>;
+		joypad,axis-right-x = <(-1024) 0 1024 70>;
+		joypad,axis-right-y = <(-1024) 0 1024 70>;
+	};
+};
