@@ -5,13 +5,15 @@ channels, digital L2/R2) to the Pocket Max driver; Makefile hunk re-rolled on 07
  
 [retroforge: calibration through the shared joypad-cal helper (0742): a fixed output
  range (sticks +-32767, triggers 0..32767 on ABS_Z/ABS_RZ) and a per-axis calibration in
- sysfs (calibration/). The calibration module parameters and the ABS_HAT2X/Y triggers; the power-on auto-centre now moves the defaults are gone; the old defaults
- are the compiled joypad-cal defaults.]
+ sysfs (calibration/). The calibration module parameters and the ABS_HAT2X/Y triggers are
+ gone; the old defaults are the compiled joypad-cal defaults. The power-on auto-centre moves
+ the stick defaults and each analog trigger's rest (a Pocket Max's L2 rests near 1760, not
+ 1910); triggers get a 40-count deadzone.]
 ---
  drivers/input/joystick/Kconfig             |  10 +
  drivers/input/joystick/Makefile            |   1 +
- drivers/input/joystick/mangmi-pocket-max.c | 643 +++++++++++++++++++++++++++++
- 3 files changed, 654 insertions(+)
+ drivers/input/joystick/mangmi-pocket-max.c | 654 +++++++++++++++++++++++++++++
+ 3 files changed, 665 insertions(+)
 
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
 index 21ef7b424..ac915106c 100644
@@ -48,10 +50,10 @@ index 36e30735a..b97110e4c 100644
  obj-$(CONFIG_JOYSTICK_RETROID)		+= retroid.o
 diff --git a/drivers/input/joystick/mangmi-pocket-max.c b/drivers/input/joystick/mangmi-pocket-max.c
 new file mode 100644
-index 000000000..ccbcecaa3
+index 000000000..7e832b99c
 --- /dev/null
 +++ b/drivers/input/joystick/mangmi-pocket-max.c
-@@ -0,0 +1,643 @@
+@@ -0,0 +1,654 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * MANGMI Pocket handheld Joypad Driver SPI
@@ -104,11 +106,15 @@ index 000000000..ccbcecaa3
 +/*
 + * Calibration defaults, in raw ADC counts after the variant's inversion: a stick spans 1000
 + * counts either side of its rest point (sampled at power-on, see mcu_autocenter()), with 50
-+ * counts of deadzone; a trigger falls from its rest value towards 0 fully pressed. A board
-+ * overrides them with joypad,axis-* (joypad-cal.c); userspace calibrates in sysfs.
++ * counts of deadzone; a trigger falls from its rest value towards 0 fully pressed, with 40
++ * counts of deadzone, its rest sampled at power-on too when within MCU_TRIGGER_REST_MAX_OFFSET
++ * of the nominal one (a Pocket Max's L2 rests near 1760, not 1910). A board overrides them with
++ * joypad,axis-* (joypad-cal.c); userspace calibrates in sysfs.
 + */
 +#define MCU_STICK_HALFSPAN	1000
 +#define MCU_STICK_DEADZONE	50
++#define MCU_TRIGGER_DEADZONE	40
++#define MCU_TRIGGER_REST_MAX_OFFSET	300
 +
 +#define MCU_STICK_DEFAULT(c) {						\
 +	.min = (c) - MCU_STICK_HALFSPAN, .center = (c),			\
@@ -120,8 +126,10 @@ index 000000000..ccbcecaa3
 +	[JOYPAD_CAL_LEFT_Y]		= MCU_STICK_DEFAULT(MCU_CENTER_Y),
 +	[JOYPAD_CAL_RIGHT_X]		= MCU_STICK_DEFAULT(MCU_CENTER_Z),
 +	[JOYPAD_CAL_RIGHT_Y]		= MCU_STICK_DEFAULT(MCU_CENTER_RZ),
-+	[JOYPAD_CAL_LEFT_TRIGGER]	= { .center = MCU_BRAKE_MAX, .max = 0 },
-+	[JOYPAD_CAL_RIGHT_TRIGGER]	= { .center = MCU_GAS_MAX, .max = 0 },
++	[JOYPAD_CAL_LEFT_TRIGGER]	= { .center = MCU_BRAKE_MAX, .max = 0,
++					    .deadzone = MCU_TRIGGER_DEADZONE },
++	[JOYPAD_CAL_RIGHT_TRIGGER]	= { .center = MCU_GAS_MAX, .max = 0,
++					    .deadzone = MCU_TRIGGER_DEADZONE },
 +};
 +
 +enum { K_NONE, K_KEY, K_DPAD_X, K_DPAD_Y };
@@ -328,6 +336,11 @@ index 000000000..ccbcecaa3
 +	c = mcu_raw(a[var->ch_ry], var->inv_ry);
 +	if (abs(c - MCU_CENTER_RZ) < 500)
 +		joypad_cal_set_default_center(jp->cal, JOYPAD_CAL_RIGHT_Y, c);
++	/* a trigger's rest only; its full press stays */
++	if (var->ch_tl >= 0 && abs(a[var->ch_tl] - MCU_BRAKE_MAX) <= MCU_TRIGGER_REST_MAX_OFFSET)
++		joypad_cal_set_default_center(jp->cal, JOYPAD_CAL_LEFT_TRIGGER, a[var->ch_tl]);
++	if (var->ch_tr >= 0 && abs(a[var->ch_tr] - MCU_GAS_MAX) <= MCU_TRIGGER_REST_MAX_OFFSET)
++		joypad_cal_set_default_center(jp->cal, JOYPAD_CAL_RIGHT_TRIGGER, a[var->ch_tr]);
 +}
 +
 +static void mcu_report_keys(struct pmax_joypad *jp, u16 keys)
