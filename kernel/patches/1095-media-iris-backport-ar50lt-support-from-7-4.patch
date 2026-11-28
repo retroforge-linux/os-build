@@ -2916,10 +2916,10 @@ index f1d7f186002d..05aab6e3005d 100644
  fail_m2m_ctx_release:
  	v4l2_m2m_ctx_release(inst->m2m_ctx);
  fail_m2m_release:
-@@ -301,11 +323,7 @@ int iris_close(struct file *filp)
- 	iris_check_num_queued_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
- 	iris_remove_session(inst);
+@@ -309,11 +331,7 @@ int iris_close(struct file *filp)
  	mutex_unlock(&inst->lock);
+ 	v4l2_m2m_ctx_release(inst->m2m_ctx);
+ 	v4l2_m2m_release(inst->m2m_dev);
 -	mutex_destroy(&inst->ctx_q_lock);
 -	mutex_destroy(&inst->lock);
 -	kfree(inst->fmt_src);
