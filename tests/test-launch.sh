@@ -163,7 +163,21 @@ GUI_MOUSE="$ROOT/rootfs/overlay/usr/share/retroforge/gamepad/gui-mouse.yaml"
 export RETROFORGE_GUI_MOUSE_PROFILE="$GUI_MOUSE"
 mkdir -p "$HOME"
 
-reset_logs() { rm -f "$T"/{emu,appimage,fusermount}.log "$T/stop-emu" "$T/one-term-seen"; }
+# A case's released mounts may still be running their runtime's HUP trap as it ends (the fake
+# fusermount3 returns at once): wait for those runtimes to be gone first, or a late "hup" lands in the
+# next case's log and its release counts are off by one (CI, 2026-11-28). A runtime whose mount was
+# never released (a launcher killed on purpose) is not waited for.
+runtimes_gone() {
+  local pid
+  for pid in $(sed -n 's/^runtime=//p' "$T/appimage.log" 2>/dev/null); do
+    grep -qx -- "-u $T/mnt.$pid" "$T/fusermount.log" 2>/dev/null && kill -0 "$pid" 2>/dev/null && return 1
+  done
+  return 0
+}
+reset_logs() {
+  wait_for runtimes_gone || true
+  rm -f "$T"/{emu,appimage,fusermount}.log "$T/stop-emu" "$T/one-term-seen"
+}
 field() { sed -n "s/^$1=//p" "$T/emu.log" | head -1; }
 wait_for() { for _ in $(seq 100); do eval "$1" && return 0; sleep 0.05; done; return 1; }
 emu_up() { grep -qx up "$T/emu.log" 2>/dev/null; }
