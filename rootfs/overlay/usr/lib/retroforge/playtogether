@@ -111,7 +111,8 @@ def _hosts_list(problem=None):
     rows = hosts.load(hosts.path())
     if rows is None:
         return {"hosts": [], "problem": "The list of hosts cannot be read"}
-    return {"hosts": [{"uuid": uuid, **row} for uuid, row in sorted(rows.items())], "problem": problem}
+    listed = sorted(rows.items(), key=lambda kv: (kv[1]["name"].casefold(), kv[0]))
+    return {"hosts": [{"uuid": uuid, **row} for uuid, row in listed], "problem": problem}
 
 
 async def join_pair(address):
@@ -172,13 +173,15 @@ async def run(argv):
 
 
 def main():
-    # SIGTERM cancels: asyncio.run() then stops Moonlight's pairing process on the way out (join._stop).
+    # SIGTERM, SIGINT or SIGHUP cancel: asyncio.run() then stops Moonlight's pairing process on the way
+    # out (join._stop). SIGKILL leaves no way out: Moonlight then gets its PR_SET_PDEATHSIG.
     loop_task = None
 
     async def guarded():
         nonlocal loop_task
         loop_task = asyncio.current_task()
-        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, loop_task.cancel)
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            asyncio.get_running_loop().add_signal_handler(sig, loop_task.cancel)
         return await run(sys.argv[1:])
 
     try:

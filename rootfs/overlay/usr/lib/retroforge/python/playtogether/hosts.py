@@ -5,7 +5,9 @@ Moonlight keeps its own pairing state; this list is only which hosts the player 
 forgetting one here unpairs nobody (as on Nova-Deck), and joining it again needs no PIN.
 
 The file is the player's, written whole (a temporary file renamed over it), so a reader never sees half
-of it. What is read is believed about nothing: it is checked row by row, as from the LAN.
+of it, and synced first, so a battery pull leaves the old file or the new one. What is read is believed
+about nothing: it is checked row by row, as from the LAN. A file that cannot be used at all is moved
+aside (`.bad`) by the next change instead of locking the list for good; reading it never does.
 """
 import json
 import os
@@ -48,6 +50,8 @@ def _save(file, rows):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(rows, f, indent=1, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, file)
         return True
     except OSError:
@@ -58,9 +62,23 @@ def _save(file, rows):
         return False
 
 
-def remember(file, uuid, name, address):
+def _rows_to_change(file):
+    """The rows to change, or None when the file is unusable and could not be moved aside."""
     rows = load(file)
-    if rows is None or not isinstance(uuid, str) or not api.UUID.fullmatch(uuid):
+    if rows is not None:
+        return rows
+    try:
+        os.replace(file, file + ".bad")
+    except OSError:
+        return None
+    return {}
+
+
+def remember(file, uuid, name, address):
+    if not isinstance(uuid, str) or not api.UUID.fullmatch(uuid):
+        return False
+    rows = _rows_to_change(file)
+    if rows is None:
         return False
     if uuid not in rows and len(rows) >= MAX_HOSTS:
         return False
@@ -68,7 +86,7 @@ def remember(file, uuid, name, address):
 
 
 def forget(file, uuid):
-    rows = load(file)
+    rows = _rows_to_change(file)
     if rows is None:
         return False
     return _save(file, {k: v for k, v in rows.items() if k != uuid})

@@ -175,21 +175,37 @@ class Client:
 
         Sunshine keeps the pad of a guest who merely closed Moonlight, so there is no softer way to
         unplug it. Sunshine blocks the guest first and then ends the session, so a block that was not
-        answered has happened: allow them again before reporting it.
+        answered has happened: allow them again before reporting it. The same when the CLI is stopped
+        between the two calls: a guest is never left blocked by a Disconnect.
         """
         try:
             blocked = await self._set_enabled(uuid, False)
-        except ApiError:
+        except BaseException:  # ApiError, or a cancel (SIGTERM) while Sunshine ends the session
             await self._set_enabled(uuid, True)
             raise
-        return blocked and await self._set_enabled(uuid, True)
+        if not blocked:
+            return False
+        try:
+            return await self._set_enabled(uuid, True)
+        except asyncio.CancelledError:
+            await self._set_enabled(uuid, True)
+            raise
 
     async def allow(self, uuid):
         return await self._set_enabled(uuid, True)
 
     async def remove(self, uuid):
-        """Unpair. The session is ended first: unpairing alone does not end it."""
-        if not await self._set_enabled(uuid, False):
-            return False
-        return (await self._call("POST", "/api/clients/unpair", {"uuid": uuid},
-                                 CHANGE_TIMEOUT)).get("status") is True
+        """Unpair. The session is ended first: unpairing alone does not end it. A removal that does
+        not get as far as the unpair allows the guest again, so a failed Remove leaves them as they
+        were (paired, allowed) rather than paired and silently blocked."""
+        try:
+            if not await self._set_enabled(uuid, False):
+                return False
+            unpaired = (await self._call("POST", "/api/clients/unpair", {"uuid": uuid},
+                                         CHANGE_TIMEOUT)).get("status") is True
+        except BaseException:
+            await self._set_enabled(uuid, True)
+            raise
+        if not unpaired:
+            await self._set_enabled(uuid, True)
+        return unpaired

@@ -9,11 +9,13 @@ in a dialog), and without `offscreen` it drives the screen directly, so it is wa
 never run any other way. `moonlight list` is what says whether a host is paired: it exits 0 only then.
 """
 import asyncio
+import ctypes
 import html
 import ipaddress
 import json
 import re
 import secrets
+import signal
 import socket
 
 from playtogether import api
@@ -182,6 +184,13 @@ async def describe(address):
     return {**info, "address": address} if info else None
 
 
+def _die_with_parent():
+    """Moonlight's pairing never exits by itself: if the CLI is killed outright (SIGKILL, no chance to
+    stop it), the kernel sends it SIGTERM (PR_SET_PDEATHSIG), so no pairing is left holding the host's
+    slot (Sunshine then refuses this device with a 409 for minutes). Kept across `env`'s exec."""
+    ctypes.CDLL(None, use_errno=True).prctl(1, int(signal.SIGTERM))  # 1 = PR_SET_PDEATHSIG
+
+
 def _moonlight(*args):
     # env, so the one variable that keeps it off the screen cannot be lost.
     return ["/usr/bin/env", "QT_QPA_PLATFORM=offscreen", MOONLIGHT, *args]
@@ -190,7 +199,7 @@ def _moonlight(*args):
 async def _paired(address):
     proc = await asyncio.create_subprocess_exec(
         *_moonlight("list", address), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL)
+        stderr=asyncio.subprocess.DEVNULL, preexec_fn=_die_with_parent)
     try:
         return await asyncio.wait_for(proc.wait(), LIST_LIMIT) == 0
     except asyncio.TimeoutError:
@@ -228,7 +237,7 @@ async def pair(address, pin):
         return None
     proc = await asyncio.create_subprocess_exec(
         *_moonlight("pair", address, "--pin", pin), stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, preexec_fn=_die_with_parent)
     try:
         problem = await asyncio.wait_for(_answer(proc.stdout), PAIR_LIMIT)
         if problem is None:

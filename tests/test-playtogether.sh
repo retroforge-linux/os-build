@@ -145,10 +145,20 @@ async def main():
     check("a block whose answer never came is an error", await refused(c.disconnect(UUID)))
     check("but the guest is still allowed again", [b["enabled"] for *_, b in stub.reqs], [False, True])
     stub.reqs.clear(); check("a removal whose block never answered is an error", await refused(c.remove(UUID)))
-    check("and does not unpair blindly", [p for _, p, *_ in stub.reqs], ["/api/clients/update"])
+    check("and does not unpair blindly, but allows the guest again", [(p, b["enabled"]) for _, p, _, b in stub.reqs], [("/api/clients/update", False), ("/api/clients/update", True)])
     api.CHANGE_TIMEOUT = keep; stub.hang = False
     check("a change waits longer than Sunshine's own 10 s limit on ending a session", api.CHANGE_TIMEOUT > 10)
     stub.reqs.clear(); check("allows a blocked guest", await c.allow(UUID), True)
+    stub.over[("POST", "/api/clients/unpair")] = (200, {"status": False}); stub.reqs.clear()
+    check("an unpair Sunshine refused is False", await c.remove(UUID), False)
+    check("and leaves the guest allowed, not silently blocked", [(p, b.get("enabled")) for _, p, _, b in stub.reqs],
+          [("/api/clients/update", False), ("/api/clients/unpair", None), ("/api/clients/update", True)])
+    stub.over.clear()
+    # A cancel (SIGTERM to the CLI) while Sunshine ends the session must not leave the guest blocked.
+    stub.hang = True; stub.reqs.clear(); api.CHANGE_TIMEOUT, keep = 5, api.CHANGE_TIMEOUT
+    t = asyncio.create_task(c.disconnect(UUID)); await asyncio.sleep(0.3); t.cancel(); await asyncio.wait({t}, timeout=5)
+    check("a Disconnect cancelled mid-block allows the guest again", [b["enabled"] for *_, b in stub.reqs], [False, True])
+    api.CHANGE_TIMEOUT = keep; stub.hang = False
 
     for label, over in (("a 401", (401, {})), ("a 500", (500, {})), ("not JSON", (200, b"<html>")),
                         ("a JSON list", (200, b"[]")), ("a nested answer", (200, b"[" * 200000)), ("an oversized answer", (200, b" " * (api.MAX_BODY + 1)))):
@@ -283,6 +293,7 @@ async def pairing():
     check("a cancelled pairing stops Moonlight", alive(), False)
     moonlight("yes x | head -c 3000000; " + ok_); check("a lot of output does not stall it", await join.pair("10.0.0.2", "1234"), None)
 asyncio.run(pairing())
+check("Moonlight is told to die with the CLI", sum("preexec_fn=_die_with_parent" in l for l in open(join.__file__)), 2)
 check("PINs are four digits", all(len(p) == 4 and p.isdigit() for p in (join.new_pin() for _ in range(300))))
 
 # -- joining: the hosts this device has a tile for
@@ -300,7 +311,8 @@ check("the file is private", oct(os.stat(H).st_mode & 0o777), "0o600")
 check("no temporary file is left behind", [n for n in os.listdir(os.path.dirname(H)) if n.startswith(".")], [])
 os.symlink(H, P("cfg/link.json")); check("a list that is a link is an error, never an empty list", hosts.load(P("cfg/link.json")), None)
 open(H, "w").write("{broken"); check("a broken file is an error, never an empty list to overwrite", hosts.load(H), None)
-check("and is not overwritten", (hosts.remember(H, U2, "n", ""), open(H).read()), (False, "{broken"))
+check("reading it changes nothing", open(H).read(), "{broken")
+check("the next change moves it aside instead of locking the list for good", (hosts.remember(H, U2, "n", ""), open(H + ".bad").read(), list(hosts.load(H))), (True, "{broken", [U2]))
 open(H, "w").write(json.dumps({U2: {"name": "x‮"}, "bad": {"name": "y"}, UUID: 3})); check("rows that are not hosts are ignored, names cleaned", hosts.load(H), {U2: {"name": "x", "address": ""}})
 os.environ["XDG_CONFIG_HOME"] = P("cfg"); check("the list is the player's, under XDG_CONFIG_HOME", hosts.path(), H)
 
