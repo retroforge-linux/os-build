@@ -7,6 +7,7 @@
 #   SNAPSHOT        Arch Linux Archive date (2026/08/11)
 #   PATCHES         packages/mesa/source.pin's patch list, in order (may be empty)
 #   MESA_VERSION    the string for mesa's VERSION file (lib.sh mx86_mesa_version_string)
+#   GS_LAYER_PATCHES packages/gamescope/source.pin's patches that touch layer/, in order
 #   HOST_UID/GID    owner to hand /out back to
 #   STAGE           build (default) | configure   (configure: stop after `meson setup`)
 #   ARCHES          default "x86_64 i686"
@@ -43,6 +44,7 @@ deps=(
   lib32-glibc lib32-gcc-libs lib32-libdrm lib32-libx11 lib32-libxcb lib32-libxext lib32-libxfixes
   lib32-libxshmfence lib32-libxrandr lib32-libxxf86vm lib32-wayland lib32-expat lib32-zstd
   lib32-zlib lib32-libglvnd
+  git vulkan-headers vulkan-icd-loader lib32-vulkan-icd-loader
 )
 pacman -S --noconfirm --needed "${deps[@]}"
 
@@ -190,13 +192,74 @@ if not os.listdir(os.path.dirname(src)):
     os.rmdir(os.path.dirname(src))
 EOF
 
+# --- gamescope's WSI layer ----------------------------------------------------------------------
+# gamescope sets ENABLE_GAMESCOPE_WSI=1 for what it starts, and an x86 game's loader looks for the
+# layer in the guest, which FEX's rootfs does not carry: without this, x86 games present through
+# plain Xwayland and miss the layer's patches (gamescope 0054, 0055). packages/gamescope's tag and
+# layer patches; only the layer is built. As the VRAM layer: one manifest with a bare library_path,
+# and the same file name in usr/lib and usr/lib32, so each arch's loader finds its own copy.
+GS=/build/gamescope
+rm -rf "$GS" /build/gs-stage && mkdir -p /build/gs-stage
+bash -c 'source /repo/packages/gamescope/PKGBUILD >/dev/null 2>&1
+  printf "pkgname=gamescope\npkgver=%s\nsource=(\n" "$pkgver"
+  for s in "${source[@]}"; do case "$s" in *ValveSoftware/gamescope.git*|*vkroots.git*) printf "  %s\n" "$s" ;; esac; done
+  echo ")"' >/build/gs-stage/PKGBUILD
+/repo/tools/source-mirror/rf-seed /build/gs-stage x86_64
+GS_TAG="$(bash -c 'source /build/gs-stage/PKGBUILD; echo "$pkgver"')"
+[ -d /build/gs-stage/gamescope ] || git clone -q --mirror https://github.com/ValveSoftware/gamescope.git /build/gs-stage/gamescope
+[ -d /build/gs-stage/vkroots ] || git clone -q --mirror https://github.com/Joshua-Ashton/vkroots.git /build/gs-stage/vkroots
+git clone -q /build/gs-stage/gamescope "$GS"
+git -C "$GS" -c advice.detachedHead=false checkout -q "$GS_TAG"
+git -C "$GS" submodule init subprojects/vkroots
+git -C "$GS" config submodule.subprojects/vkroots.url /build/gs-stage/vkroots
+git -C "$GS" -c protocol.file.allow=always submodule update subprojects/vkroots
+(cd "$GS" && meson subprojects download glm stb)
+for p in ${GS_LAYER_PATCHES:-}; do
+  log "gamescope patch $p"
+  patch -d "$GS" -p1 --forward --batch -i "/repo/packages/gamescope/patches/$p"
+done
+for arch in $ARCHES; do
+  libdir="$(libdir_of "$arch")"
+  extra=(--libdir="$libdir")
+  [ "$arch" = i686 ] && extra+=(--cross-file /build/cross-i686.ini)
+  log "gamescope layer ($arch)"
+  rm -rf "/build/gs-$arch" "/build/gs-stage-$arch"
+  CFLAGS="$cflags" CXXFLAGS="$cflags" LDFLAGS="$ldflags" \
+    meson setup "/build/gs-$arch" "$GS" "${extra[@]}" --prefix=/usr --buildtype=plain \
+      --wrap-mode=nodownload -Dforce_fallback_for=glm,stb,libliftoff,vkroots \
+      -Denable_gamescope=false -Denable_gamescope_wsi_layer=true -Denable_tests=false \
+      -Denable_zenity=false -Denable_openvr_support=false -Dpipewire=disabled
+  meson compile -C "/build/gs-$arch"
+  DESTDIR="/build/gs-stage-$arch" meson install -C "/build/gs-$arch" --no-rebuild --strip --quiet
+  # meson names it after the arch (_x86_64, _x86); both ship under one name.
+  so=(/build/gs-stage-"$arch"/usr/"$libdir"/libVkLayer_FROG_gamescope_wsi_*.so)
+  [ "${#so[@]}" = 1 ] && [ -f "${so[0]}" ] || { echo "ERROR: gamescope layer ($arch): ${so[*]}" >&2; exit 1; }
+  install -Dm0755 "${so[0]}" "$PAYLOAD/usr/$libdir/libVkLayer_FROG_gamescope_wsi.so"
+done
+python3 - "/build/gs-stage-x86_64/usr/share/vulkan/implicit_layer.d/VkLayer_FROG_gamescope_wsi.x86_64.json" \
+  "$PAYLOAD/usr/share/vulkan/implicit_layer.d/VkLayer_FROG_gamescope_wsi.json" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+m["layer"]["name"] = "VK_LAYER_FROG_gamescope_wsi"
+m["layer"]["library_path"] = "libVkLayer_FROG_gamescope_wsi.so"
+m["layer"]["description"] = "Gamescope WSI (XWayland Bypass) Layer (x86_64 and i686)"
+if m["layer"].get("enable_environment") != {"ENABLE_GAMESCOPE_WSI": "1"}:
+    sys.exit(f"gamescope layer: unexpected enable_environment {m['layer'].get('enable_environment')!r}")
+with open(sys.argv[2], "w") as f:
+    json.dump(m, f, indent=4)
+    f.write("\n")
+EOF
+install -Dm0644 "$GS/LICENSE" "$PAYLOAD/usr/share/licenses/retroforge-gamescope-layer-x86/LICENSE"
+
 # --- gates ------------------------------------------------------------------------------------
 fail() { echo "ERROR: mesa-x86: $*" >&2; exit 1; }
 
 for arch in $ARCHES; do
   libdir="$(libdir_of "$arch")"
   case "$arch" in x86_64) machine='X86-64'; class=ELF64 ;; i686) machine='80386'; class=ELF32 ;; esac
-  for f in "usr/$libdir/libvulkan_freedreno.so" "usr/$libdir/libEGL_mesa.so.0" \
+  for f in "usr/$libdir/libVkLayer_FROG_gamescope_wsi.so" \
+           "usr/share/vulkan/implicit_layer.d/VkLayer_FROG_gamescope_wsi.json" \
+           "usr/$libdir/libvulkan_freedreno.so" "usr/$libdir/libEGL_mesa.so.0" \
            "usr/$libdir/libGLX_mesa.so.0" "usr/$libdir/libgbm.so.1" "usr/$libdir/gbm/dri_gbm.so" \
            "usr/$libdir/dri/libdril_dri.so" "usr/$libdir/libgallium-$MESA_VERSION.so" \
            "usr/$libdir/libVkLayer_MESA_vram_report_limit.so" \

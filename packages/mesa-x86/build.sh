@@ -65,12 +65,21 @@ for p in $PATCHES; do
 done
 MESA_VERSION="$(mx86_mesa_version_string)"
 
+# gamescope's WSI layer is built for the guest too, with the host's patches that touch layer/.
+GS_DIR="$ROOT/packages/gamescope"
+GS_LAYER_PATCHES=""
+for p in $(sed -n 's/^patches:[[:space:]]*//p' "$GS_DIR/source.pin"); do
+  grep -q '^+++ b/layer/' "$GS_DIR/patches/$p" && GS_LAYER_PATCHES="${GS_LAYER_PATCHES:+$GS_LAYER_PATCHES }$p"
+done
+
 # Committed inputs, in a fixed order, hashed by content only (path-independent, the same rule as
 # packages/inputhash.sh). guest.pin is not one of them: its version is pinned to builder.pin's
 # snapshot above, and a revision bump changes no built byte.
 inputs=("$MX86_DIR/build.sh" "$MX86_DIR/container-build.sh" "$MX86_DIR/pacman-snapshot.sh" "$MX86_DIR/lib.sh"
-        "$MX86_DIR/builder.pin" "$MX86_MESA/PKGBUILD" "$MX86_MESA/source.pin")
+        "$MX86_DIR/builder.pin" "$MX86_MESA/PKGBUILD" "$MX86_MESA/source.pin"
+        "$GS_DIR/PKGBUILD" "$GS_DIR/source.pin")
 for p in $PATCHES; do inputs+=("$MX86_MESA/patches/$p"); done
+for p in $GS_LAYER_PATCHES; do inputs+=("$GS_DIR/patches/$p"); done
 HASH="$(sha256sum "${inputs[@]}" | cut -d' ' -f1 | sha256sum | cut -c1-64)"
 
 complete() {
@@ -82,6 +91,9 @@ complete() {
   done
   [ -s "$WORKDIR/payload/usr/share/vulkan/icd.d/freedreno_icd.x86_64.json" ] &&
   [ -s "$WORKDIR/payload/usr/share/vulkan/icd.d/freedreno_icd.i686.json" ] &&
+  [ -e "$WORKDIR/payload/usr/lib/libVkLayer_FROG_gamescope_wsi.so" ] &&
+  [ -e "$WORKDIR/payload/usr/lib32/libVkLayer_FROG_gamescope_wsi.so" ] &&
+  [ -s "$WORKDIR/payload/usr/share/vulkan/implicit_layer.d/VkLayer_FROG_gamescope_wsi.json" ] &&
   [ -s "$WORKDIR/payload.conf" ]
 }
 
@@ -101,7 +113,7 @@ ctr run --rm --platform linux/amd64 \
   -v "$ROOT":/repo:ro \
   -v "$WORKDIR":/out \
   -e SNAPSHOT="$SNAPSHOT" -e PATCHES="$PATCHES" -e MESA_VERSION="$MESA_VERSION" \
-  -e STAGE="$STAGE" -e ARCHES="$ARCHES" \
+  -e STAGE="$STAGE" -e ARCHES="$ARCHES" -e GS_LAYER_PATCHES="$GS_LAYER_PATCHES" \
   -e HOST_UID="$(ctr_host_owner | cut -d: -f1)" -e HOST_GID="$(ctr_host_owner | cut -d: -f2)" \
   "$IMAGE" bash /repo/packages/mesa-x86/container-build.sh
 

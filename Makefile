@@ -317,7 +317,9 @@ GPTK_SRC     := apps/retroforge-gptk-interpose/Makefile apps/retroforge-gptk-int
 # RETROFORGE_X86_MESA=0 builds an image without it (x86 games then use the guest's own Mesa).
 MESA_X86_STAMP := work/mesa-x86/out/.inputs.sha256
 MESA_X86_SRC   := $(wildcard packages/mesa-x86/*.sh packages/mesa-x86/*.pin) packages/mesa/source.pin \
-                  packages/mesa/PKGBUILD $(wildcard packages/mesa/patches/*.patch)
+                  packages/mesa/PKGBUILD $(wildcard packages/mesa/patches/*.patch) \
+                  packages/gamescope/source.pin packages/gamescope/PKGBUILD \
+                  $(wildcard packages/gamescope/patches/*.patch)
 MESA_X86_DEP   := $(if $(filter 0,$(RETROFORGE_X86_MESA)),,$(MESA_X86_STAMP))
 # The RetroForge OpenGamepadUI plugin (apps/ogui-retroforge-plugin): a reproducible zip of plugin/, shipped
 # read-only in the root and copied into the player's plugins folder by retroforge-session.

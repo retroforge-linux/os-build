@@ -912,8 +912,9 @@ game's `ThunksDB.json`, writes `retroforge-vulkan-icd.json` (the host's Turnip m
 library under `/run/host`) beside it, and each program's app config names it (`HostEnv
 VK_DRIVER_FILES`) and empties `VK_INSTANCE_LAYERS` on the host side (`AppOverrides "*"`, one
 `HostEnv` per block). Megabonk on Vulkan, Air X: its menu 108-111% of a core against 116-118% on x86
-Turnip, a run 207-233% against 237-244%, 19-20 frames a second against 18; it also gets the gamescope
-WSI layer, which x86 Turnip does not load. Game settings > Graphics driver > Native turns these
+Turnip, a run 207-233% against 237-244%, 19-20 frames a second against 18. It also got the gamescope
+WSI layer, which x86 Turnip did not load until the guest payload carried an x86 build of it
+(packages/mesa-x86, 2026-11-29). Game settings > Graphics driver > Native turns these
 thunks on for a game; the default, x86 Mesa, keeps GL and Vulkan on the guest's driver (above). The
 same app config carries the game's FEX TSO either way.
 

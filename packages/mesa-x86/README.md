@@ -57,6 +57,15 @@ both sides.
 | `display-info`, `spirv-tools`, `lmsensors`, `valgrind`, `libunwind` | disabled | various | the guest does not ship these libraries, and an ICD with a missing `NEEDED` is dropped silently |
 | `-march` | `x86-64` | `armv8-a+crc` | the guest's own baseline |
 
+The same container also builds **gamescope's WSI layer** for both arches, from
+[`../gamescope`](../gamescope)'s tag with the patches there that touch `layer/` (0054 bounds the
+FIFO queue, 0055 samples input late). gamescope sets `ENABLE_GAMESCOPE_WSI=1` for what it starts,
+but FEX's guest has no x86 build of the layer, so until 2026-11-29 x86 Vulkan games (native ones
+and x86 Protons) presented through plain Xwayland without either patch. Its git sources come
+through `tools/source-mirror/rf-seed`; only the layer is built (`enable_gamescope=false`). As the
+VRAM layer, it ships as one manifest, `VkLayer_FROG_gamescope_wsi.json`, with a bare
+`library_path` and the same file name in `usr/lib` and `usr/lib32`.
+
 Each arch is checked in the container: the ELF class and machine of every library, the ICD's
 `library_path`, and a glibc symbol ceiling no newer than the snapshot's glibc.
 

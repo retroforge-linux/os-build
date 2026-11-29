@@ -79,6 +79,13 @@ grep -q '/repo/packages/mesa/fetch-source.sh' "$D/container-build.sh" \
 grep -q 'mx86_patches' "$D/build.sh" && grep -q 'patches:\|source.pin' "$D/lib.sh" \
   && ok "the patch list is packages/mesa/source.pin's" \
   || bad "build.sh does not take its patches from packages/mesa/source.pin"
+# gamescope's WSI layer, which FEX's guest lacks: packages/gamescope's sources (through the mirror)
+# and its layer/ patches, one manifest for both arches.
+grep -q 'source-mirror/rf-seed /build/gs-stage' "$D/container-build.sh" \
+  && grep -q 'enable_gamescope=false -Denable_gamescope_wsi_layer=true' "$D/container-build.sh" \
+  && grep -q "'^+++ b/layer/'" "$D/build.sh" \
+  && ok "the guest gets gamescope's layer from packages/gamescope, through the mirror, with its layer patches" \
+  || bad "container-build.sh/build.sh no longer build gamescope's layer from packages/gamescope"
 
 # The stage itself, on a fabricated payload: only our drivers, the guest's hidden behind them.
 A="$T/assemble"; mkdir -p "$A/repo/work/mesa-x86/out" "$A/stage/usr/lib/retroforge"
@@ -179,12 +186,14 @@ mkpayload() {
     elf "$p/usr/$d/libGLX_mesa.so.0.0.0" "$c" ours
     elf "$p/usr/$d/libgallium-26.2.4-retroforge1.2.1.so" "$c" ours
     elf "$p/usr/$d/libVkLayer_MESA_vram_report_limit.so" "$c" ours
+    elf "$p/usr/$d/libVkLayer_FROG_gamescope_wsi.so" "$c" ours
     ln -s libEGL_mesa.so.0.0.0 "$p/usr/$d/libEGL_mesa.so.0"
     ln -s libGLX_mesa.so.0.0.0 "$p/usr/$d/libGLX_mesa.so.0"
   done
   icd "$p/usr/share/vulkan/icd.d/freedreno_icd.x86_64.json" /usr/lib/libvulkan_freedreno.so 64
   icd "$p/usr/share/vulkan/icd.d/freedreno_icd.i686.json" /usr/lib32/libvulkan_freedreno.so 32
   layer "$p/usr/share/vulkan/implicit_layer.d/VkLayer_MESA_vram_report_limit.json" libVkLayer_MESA_vram_report_limit.so
+  layer "$p/usr/share/vulkan/implicit_layer.d/VkLayer_FROG_gamescope_wsi.json" libVkLayer_FROG_gamescope_wsi.so
 }
 layer() {  # layer <file> <library_path>
   mkdir -p "$(dirname "$1")"
