@@ -16,6 +16,7 @@ retroforge patches applied on top of the local mangohud PKGBUILD source (MangoHu
 0005-RAM-name.patch
 0006-SM8750-Battery.patch
 0007-gpu-fdinfo-catch-unreadable-fdinfo.patch
+0008-mangoapp-throttle-overlay-to-one-render-per-game-frame.patch
 ```
 
 `0001`-`0006` are an upstream Qualcomm / SM85xx patch set, each taken at a pinned upstream revision.
@@ -42,6 +43,11 @@ Stock MangoHud only knows how to read desktop GPUs (amdgpu/i915/nvidia) and gene
   the uncaught `ghc::filesystem` error aborted mangoapp every few seconds (blinking, frozen
   overlay; HW 2026-10-04). Caught now, as the `mangohud-next` code on upstream master already does,
   so no upstream PR. Made on branch `retroforge-0.8.4` in `_ref/MangoHud` (v0.8.4 + 0001-0006).
+- `0008` — **upstream 2c1dc5283c (2026-06-06, after 0.8.4): one overlay render per game frame.**
+  0.8.4 sets `new_frame` but never clears it, so once the first game frame arrives mangoapp
+  redraws on every pass of its main loop instead of once per frame. The fix waits on the existing
+  condition variable (at most 100 ms, so keybinds still answer) and clears the flag. Taken as
+  upstream's patch unchanged; drop it at the next MangoHud release.
 
 **SM8650 tuning note:** we ship on SM8650 (Adreno 750), while `0006` was authored for SM8750 and
 `0002` was originally SM8550-only. We take all six anyway — SM8650 shares the Adreno kgsl/devfreq +
