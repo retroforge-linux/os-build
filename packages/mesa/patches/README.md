@@ -282,3 +282,15 @@ work in a frame. The patch is ours, not posted upstream.
   Air X (A610), GPU time per frame, 2026-11-26, against the same Mesa without them: Megabonk's title
   screen in GL 56.6 -> 53.3 ms (-5.9%), in Vulkan 56.3 -> 55.6 ms; Hollow Knight (DXVK) 51.3 -> 50.8 ms.
   The branch's own figures: God of War (ARMSX2) -8.7%, NBA 2K2 (Flycast) -7.4%.
+
+## GMEM restores in GL on the Adreno 610 (0035), added 2026-11-29
+
+- **0035-freedreno-weigh-gmem-restores-against-sysmem-samples-on-a610.patch** — ours, not posted
+  upstream. This is freedreno's GL autotune (freedreno_autotune.c), not Turnip's (0017-0019). It sends a
+  pass with more than five draws, a clear or a GMEM reason to GMEM unless its history says the pass is
+  tiny, so a pass that must restore its attachments reloads and stores the whole framebuffer for every
+  bin, 90 bins at 1280x720 RGBA16F + Z24S8 in the A610's 128 KiB. With `autotune_weigh_restore` (the
+  A610 only), the bytes GMEM moves for the restored attachments are weighed against the bytes the
+  pass's average passed samples touch, and the cheaper one wins. Megabonk (GL through FEX's thunk), its
+  1280x720 forward pass: 5.45 ms in GMEM, 3.63 ms in sysmem; the title screen 56.3 -> 55.3 ms per frame,
+  and the depth-only pass that is faster in GMEM stays there.

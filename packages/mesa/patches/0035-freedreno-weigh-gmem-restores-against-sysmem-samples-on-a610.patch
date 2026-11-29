@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 26 Nov 2026 05:57:55 -0800
+Subject: [PATCH] freedreno: weigh GMEM restores against sysmem samples on A610
+
+freedreno sends a pass with more than five draws, a clear or a GMEM reason
+to GMEM unless its sample history says it is tiny. A pass that has to
+restore its attachments then reloads and stores the whole framebuffer for
+every bin, while in sysmem only the samples its draws pass touch memory.
+On A610, whose 128 KiB GMEM needs 90 bins for 1280x720 RGBA16F plus
+Z24S8, that reload decides it.
+
+With autotune_weigh_restore (set for A610), compare the bytes GMEM moves
+for the restored attachments (load and store over the framebuffer) with
+the bytes the pass's average passed samples touch, and use sysmem when
+that is less.
+
+Megabonk's title screen (Unity, GL through FEX's thunk, Air X): its
+1280x720 forward pass restores colour, depth and stencil in GMEM and took
+5.45 ms there against 3.63 ms in sysmem.
+
+---
+ src/freedreno/common/freedreno_dev_info.h     |  6 ++++
+ src/freedreno/common/freedreno_devices.py     |  3 +-
+ .../drivers/freedreno/freedreno_autotune.c    | 33 +++++++++++++++++++
+ 3 files changed, 41 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index ec16146c918..6b5e5772937 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -169,6 +169,12 @@ struct fd_dev_info {
+ 
+       bool has_8bpp_ubwc;
+ 
++      /* GL autotune: weigh what GMEM spends reloading and storing the
++       * attachments a pass has to restore against what the pass's samples
++       * would touch in sysmem (small GMEM, many bins).
++       */
++      bool autotune_weigh_restore;
++
+       bool has_lpac;
+ 
+       /* True if getfiberid, getlast.w8, brcst.active, and quad_shuffle
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index c7bc47f08eb..43b3173d283 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -405,7 +405,8 @@ add_gpus([
+          GPUProps(prim_alloc_threshold = 0x3, has_8bpp_ubwc = False,
+                   storage_16bit = True, storage_16bit_typed_only = True,
+                   storage_8bit = True,
+-                  supports_fs_double_threadsize = True)],
++                  supports_fs_double_threadsize = True,
++                  autotune_weigh_restore = True)],
+         num_ccu = 1,
+         tile_align_w = 32,
+         tile_align_h = 16,
+diff --git a/src/gallium/drivers/freedreno/freedreno_autotune.c b/src/gallium/drivers/freedreno/freedreno_autotune.c
+index aa8bf9afdcb..e4ed95d4c83 100644
+--- a/src/gallium/drivers/freedreno/freedreno_autotune.c
++++ b/src/gallium/drivers/freedreno/freedreno_autotune.c
+@@ -6,6 +6,7 @@
+ #include "freedreno_autotune.h"
+ #include "freedreno_batch.h"
+ #include "freedreno_util.h"
++#include "util/format/u_format.h"
+ 
+ /**
+  * Tracks, for a given batch key (which maps to a FBO/framebuffer state),
+@@ -222,6 +223,38 @@ fd_autotune_use_bypass(struct fd_autotune *at, struct fd_batch *batch)
+ 
+       if (total_draw_cost < 3000.0f)
+          return true;
++
++      /* A pass that has to restore its attachments makes GMEM reload and
++       * store them for the whole framebuffer, while in sysmem only the
++       * samples the draws touch cost anything. Compare the two in bytes.
++       */
++      if (batch->ctx->screen->info->props.autotune_weigh_restore && batch->restore) {
++         unsigned restore_cpp = 0, sample_cpp = 0, n = 0;
++         for (unsigned i = 0; i < pfb->nr_cbufs; i++) {
++            if (!pfb->cbufs[i].texture)
++               continue;
++            unsigned cpp = util_format_get_blocksize(pfb->cbufs[i].format);
++            if (batch->restore & (PIPE_CLEAR_COLOR0 << i))
++               restore_cpp += cpp;
++            sample_cpp += cpp;
++            n++;
++         }
++         if (pfb->zsbuf.texture) {
++            unsigned cpp = util_format_get_blocksize(pfb->zsbuf.format);
++            if (batch->restore & (FD_BUFFER_DEPTH | FD_BUFFER_STENCIL))
++               restore_cpp += cpp;
++            sample_cpp += cpp;
++            n++;
++         }
++         if (restore_cpp && n) {
++            float gmem_bytes = 2.0f * pfb->width * pfb->height * restore_cpp;
++            float sysmem_bytes = avg_samples * sample_cost * ((float)sample_cpp / n);
++            DBG("%08x: restore %u cpp, gmem_bytes=%f, sysmem_bytes=%f", batch->hash,
++                restore_cpp, gmem_bytes, sysmem_bytes);
++            if (sysmem_bytes < gmem_bytes)
++               return true;
++         }
++      }
+    }
+ 
+    return use_bypass;
+-- 
+2.56.1
+
