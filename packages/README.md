@@ -285,3 +285,7 @@ Current overlay:
   redesigned — the *only* reason we build it is that 1.14 cannot install a dm-verity bundle on a
   kernel `>= 6.19` (upstream fixed it first in `v1.15.1`) and we ship 7.1.x. No retroforge patches.
   Unlike the entries above it outranks holo's build by `pkgver`, not just by repo order.
+- `qcom-va-driver/` — **local PKGBUILD**: Radxa's VA-API driver over the iris V4L2 codec (master
+  `0980a1d`), for Play Together's Sunshine and Moonlight. No `msm_drv_video.so` alias: only a client
+  that sets `LIBVA_DRIVER_NAME=qcom` loads it. 0001 sends `BITRATE_PEAK` only when iris lists it
+  (gen1 has none). Ported from Nova-Deck.
