@@ -294,3 +294,18 @@ work in a frame. The patch is ours, not posted upstream.
   pass's average passed samples touch, and the cheaper one wins. Megabonk (GL through FEX's thunk), its
   1280x720 forward pass: 5.45 ms in GMEM, 3.63 ms in sysmem; the title screen 56.3 -> 55.3 ms per frame,
   and the depth-only pass that is faster in GMEM stays there.
+
+## Conditional rendering hang with a630_sqe.fw (0036), added 2026-11-29
+
+- **0036-tu-restore-old-predicated-binning-workaround-for-a630-sqe-fw.patch** — upstream 8aa6218125a
+  (mesa!45497, Igalia), after 26.3.1; drop at the bump that carries it. In newer a630_sqe.fw builds,
+  linux-firmware's included, CP_DRAW_INDX skips by visibility before it skips by predicate, so a render
+  pass whose draws are only partly predicated hangs the GPU under hardware binning. Turnip renders such
+  a pass in sysmem again (`predicated_binning_quirk`, a6xx gen1_low, gen1 and gen2 but the A620 and
+  A702): on our boards the A610 and A613; the A650 (gen3) and a7xx/a8xx are untouched. Upstream's tests:
+  `dEQP-VK.conditional_rendering.draw_clear.draw.case_*_host_memory` and `.maintenance5`. Not run here.
+
+All four together, on the Air X with the image's Mesa of 2026-11-26 underneath (before 0026-0030):
+Megabonk's title screen 56.6 -> 51.8 ms per frame in GL (-8.4%) and 56.9 -> 54.8 ms in Vulkan (-3.7%);
+Hollow Knight on Proton r3 47.3 -> 45.9 ms (-3.0%). Not run: the Vulkan CTS, and the
+four with 0026-0030 on hardware (the patches apply on them, and on 0031-0032, without fuzz).

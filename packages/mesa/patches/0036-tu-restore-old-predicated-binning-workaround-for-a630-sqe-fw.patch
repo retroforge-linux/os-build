@@ -1,0 +1,124 @@
+From 8aa6218125a2ba3c50f667b4dbf685aecaf6fbab Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 21 Oct 2026 20:15:09 +0200
+Subject: [PATCH] tu: Restore old predicated binning workaround for a630_sqe.fw
+
+In old commit d34b18a6ceb, the workaround for conditional rendering
++ binning was removed, however the removal was incorrect - only
+older fw versions didn't have the issue, while all newer ones actually
+had it.
+
+Latest one from linux-firmware still have the issue.
+
+Fixes CTS tests on A6XX gen1/gen2:
+ dEQP-VK.conditional_rendering.draw_clear.draw.case_*_host_memory
+ dEQP-VK.conditional_rendering.draw_clear.draw.maintenance5
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/45497>
+(cherry picked from commit 8aa6218125a2ba3c50f667b4dbf685aecaf6fbab)
+---
+ src/freedreno/common/freedreno_dev_info.h | 16 ++++++++++++++++
+ src/freedreno/common/freedreno_devices.py |  7 ++++++-
+ src/freedreno/vulkan/tu_cmd_buffer.cc     | 11 +++++++++++
+ 3 files changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index 6b5e5772937..4c2dbce5823 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -147,6 +147,22 @@ struct fd_dev_info {
+        */
+       bool draw_auto_stale_stride_quirk;
+ 
++      /* Many A6XX GEN1/GEN2 devices have a newer a630_sqe.fw in which, only in CP_DRAW_INDX and
++       * CP_DRAW_INDX_OFFSET, visibility-based skipping happens *before* predication-based skipping.
++       * It seems this breaks predication, because draws skipped by predication will not be executed
++       * in the binning phase, and therefore won't have an entry in the draw stream, but the
++       * visibility-based skipping will expect it to have an entry. The result is a GPU hang when
++       * actually executing the first non-predicated draw. However, it seems that things still work
++       * if the whole renderpass is predicated. Affected tests (with hw binning) are:
++       *   dEQP-VK.conditional_rendering.draw_clear.draw.case_*_host_memory
++       *   dEQP-VK.conditional_rendering.draw_clear.draw.maintenance5
++       *
++       * linux-firmware (working) FW version: 016ee176
++       * Last known working FW version: 016ee17a
++       * Latest known broken FW version: 016ee207 (linux-firmware)
++       */
++      bool predicated_binning_quirk;
++
+       /* On some GPUs, the depth test needs to be enabled when the
+        * depth bounds test is enabled and the depth attachment uses UBWC.
+        */
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 43b3173d283..385725aad0c 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -207,6 +207,7 @@ a6xx_gen1_low = GPUProps(
+         instr_cache_size = 64,
+         indirect_draw_wfm_quirk = True,
+         draw_auto_stale_stride_quirk = True,
++        predicated_binning_quirk = True,
+         depth_bounds_require_depth_test_quirk = True,
+ 
+         has_gmem_fast_clear = False,
+@@ -227,6 +228,7 @@ a6xx_gen1 = GPUProps(
+         instr_cache_size = 64,
+         indirect_draw_wfm_quirk = True,
+         draw_auto_stale_stride_quirk = True,
++        predicated_binning_quirk = True,
+         depth_bounds_require_depth_test_quirk = True,
+     )
+ 
+@@ -237,6 +239,7 @@ a6xx_gen2 = GPUProps(
+         has_z24uint_s8uint = True,
+         indirect_draw_wfm_quirk = True,
+         draw_auto_stale_stride_quirk = True,
++        predicated_binning_quirk = True,
+         depth_bounds_require_depth_test_quirk = True, # TODO: check if true
+         has_dp2acc = False, # TODO: check if true
+         has_8bpp_ubwc = False,
+@@ -507,7 +510,8 @@ add_gpus([
+         GPUId(620),
+     ], A6xxGPUInfo(
+         CHIP.A6XX,
+-        [a6xx_base, a6xx_gen1, GPUProps(draw_auto_stale_stride_quirk = False)],
++        [a6xx_base, a6xx_gen1, GPUProps(draw_auto_stale_stride_quirk = False,
++                                         predicated_binning_quirk = False)],
+         num_ccu = 1,
+         tile_align_w = 32,
+         tile_align_h = 16,
+@@ -846,6 +850,7 @@ add_gpus([
+             storage_16bit = True,
+             is_a702 = True,
+             draw_auto_stale_stride_quirk = False,
++            predicated_binning_quirk = False,
+             )
+         ],
+         num_ccu = 1,
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 4a2d24a3de1..7031c0d98aa 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -10559,6 +10559,17 @@ tu_CmdBeginConditionalRenderingEXT(VkCommandBuffer commandBuffer,
+ 
+    cmd->state.predication_active = true;
+ 
++   /* Conditional rendering inside a renderpass predicates only some of its draws,
++    * which hangs hw binning with some a630_sqe.fw versions (see predicated_binning_quirk).
++    * XFB and primitives-generated queries require hw binning, and gmem rendering without
++    * binning almost never makes sense anyway.
++    */
++   if (cmd->state.pass && cmd->device->physical_device->info->props.predicated_binning_quirk &&
++       !cmd->state.rp.disable_gmem) {
++      cmd->state.rp.disable_gmem = true;
++      cmd->state.rp.force_render_mode_reason = "Conditional rendering inside a renderpass with buggy a630_sqe.fw";
++   }
++
+    struct tu_cs *cs = cmd->state.pass ? &cmd->draw_cs : &cmd->cs;
+ 
+    /* Wait for any writes to the predicate to land */
+-- 
+2.56.1
+
