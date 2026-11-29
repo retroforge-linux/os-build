@@ -56,6 +56,11 @@ makedepends=('vulkan-headers')
 source=("${url}/releases/download/v${pkgver}/MoonlightSrc-${pkgver}.tar.gz")
 sha256sums=('217afac54e4f8734f3d97b32cb8c8b46b677e87f25b77c945343dd06f359e189')
 
+# The release tarball has no top directory. The cd is where build-overlay.sh applies our patches.
+prepare() {
+  cd "${srcdir}"
+}
+
 build() {
   qmake6 PREFIX=/usr CONFIG+=release moonlight-qt.pro
   make release
