@@ -1,0 +1,10 @@
+[Unit]
+Description=Perfetto tracing service (developer tools)
+PartOf=retroforge-devtools.target
+
+[Service]
+# Default sockets, /tmp/perfetto-producer and /tmp/perfetto-consumer, so Mesa in games and the
+# perfetto client find them without settings. UMask 0 lets the player's processes connect.
+UMask=0000
+ExecStart=/usr/bin/tracebox traced
+Restart=on-failure

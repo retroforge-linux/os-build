@@ -7,6 +7,10 @@
 #   * gallium-rusticl=false — no OpenCL on a handheld; avoids dragging the Rust toolchain + a
 #                             per-release rust-crate table that would need regenerating each bump.
 #   * html-docs=disabled    — no Sphinx HTML docs in the image.
+#   * perfetto=true, tools=freedreno — Perfetto tracks in the drivers (one idle thread per process
+#                             until traced runs) and two tool packages for Settings > General >
+#                             Developer tools: mesa-freedreno-tools in every image,
+#                             mesa-freedreno-extra-tools in dev images only.
 #   * vram-report-limit is an IMPLICIT layer (upstream installs it explicit), gated on
 #                             ENABLE_MESA_VRAM_REPORT_LIMIT=1 / DISABLE_MESA_VRAM_REPORT_LIMIT=1,
 #                             the shape Valve ships it in on the Steam Frame. retroforge-session
@@ -31,6 +35,8 @@ pkgname=(
   vulkan-freedreno
   vulkan-mesa-device-select
   vulkan-mesa-layers
+  mesa-freedreno-tools
+  mesa-freedreno-extra-tools
 )
 pkgver=26.3.1
 _pkgver=${pkgver/[a-z]/-&}
@@ -92,6 +98,13 @@ makedepends=(
   # mesa-only deps
   libsysprof-capture
   valgrind
+
+  # retroforge: mesa-freedreno-tools (tools=freedreno): fdperf needs libconfig + curses,
+  # cffdump/crashdec lua 5.4, replay/rddecompiler libarchive.
+  libarchive
+  libconfig
+  lua54
+  ncurses
 )
 options=(
   # GCC LTO is considered broken by upstream until explicit notice.
@@ -147,6 +160,9 @@ prepare() {
   # configure. meson checks the tarball against the wrap's source_hash, which comes from inside the
   # signature-verified mesa tarball. (Same as Nova-Deck's mesa PKGBUILD.)
   meson subprojects download wayland-protocols
+  # perfetto=true builds against mesa's own perfetto-sdk.wrap (hash-pinned the same way); the
+  # snapshot has no perfetto SDK package.
+  meson subprojects download perfetto-sdk
 }
 
 # llvm=disabled is a SIZE decision with no functional cost here, and it is worth spelling out
@@ -163,7 +179,9 @@ prepare() {
 build() {
   local meson_options=(
     -D android-libbacktrace=disabled
+    -D android-libperfetto=disabled           # retroforge: auto-features would pick Android's headers
     -D b_ndebug=true
+    -D datasources=freedreno                  # retroforge: pps-producer's GPU counters (perfetto)
     -D force_fallback_for=wayland-protocols   # retroforge: the snapshot's copy is below mesa's floor
     -D gallium-drivers=freedreno              # retroforge: Adreno only (upstream builds every vendor)
     -D gallium-extra-hud=true
@@ -176,7 +194,9 @@ build() {
     -D libunwind=disabled
     -D llvm=disabled                          # retroforge: nothing in this build uses it (see above)
     -D microsoft-clc=disabled
+    -D perfetto=true                          # retroforge: Turnip/freedreno tracks for Perfetto
     -D sysprof=true
+    -D tools=freedreno                        # retroforge: fdperf, cffdump, crashdec (split below)
     -D valgrind=enabled
     -D video-codecs=all
     -D vulkan-drivers=freedreno               # retroforge: Turnip only
@@ -271,9 +291,10 @@ package_mesa() {
     'mesa-vdpau<1:24.2.7-1'
   )
 
-  # --skip-subprojects: the wayland-protocols fallback (see build()) is a build input only; its
-  # XML and .pc must not ship in the mesa package.
-  meson install -C build --destdir "$pkgdir" --no-rebuild --skip-subprojects wayland-protocols
+  # --skip-subprojects: the wayland-protocols fallback (see build()) and the perfetto SDK are build
+  # inputs only (the SDK links in statically); their files must not ship in the mesa package.
+  meson install -C build --destdir "$pkgdir" --no-rebuild \
+    --skip-subprojects wayland-protocols,perfetto-sdk
 
   (
     local libdir=usr/lib icddir=usr/share/vulkan/icd.d
@@ -291,6 +312,12 @@ package_mesa() {
     _pick vklayer $libdir/libVkLayer_*.so
     _pick vklayer usr/bin/mesa-*-control.py
     _pick vklayer usr/share/vulkan/explicit_layer.d
+
+    # retroforge: tools=freedreno and pps-producer. The profiling and hang-decoding ones ship in
+    # every image; the rest (computerator alone is 14 MB) only in dev images.
+    _pick fdtools usr/bin/{cffdump,crashdec,fdperf,pps-producer,replay}
+    _pick fdtools usr/share/freedreno
+    _pick fdextra usr/bin/*
 
     # indirect rendering
     ln -sr $libdir/libGLX_{mesa,indirect}.so.0
@@ -324,6 +351,46 @@ package_vulkan-freedreno() {
   provides=(vulkan-driver)
 
   mv vkfdreno/* "$pkgdir"
+
+  install -Dm644 mesa-$_pkgver/docs/license.rst -t "$pkgdir/usr/share/licenses/$pkgname"
+}
+
+package_mesa-freedreno-tools() {
+  pkgdesc="Freedreno GPU tools: fdperf, pps-producer, cffdump, crashdec, replay"
+  depends=(
+    expat
+    gcc-libs
+    glibc
+    libarchive
+    libconfig
+    libdrm
+    libelf
+    libxml2
+    lua54
+    ncurses
+    zlib
+    zstd
+  )
+
+  mv fdtools/* "$pkgdir"
+
+  install -Dm644 mesa-$_pkgver/docs/license.rst -t "$pkgdir/usr/share/licenses/$pkgname"
+}
+
+package_mesa-freedreno-extra-tools() {
+  pkgdesc="Freedreno reverse-engineering tools: computerator, rddecompiler, generate_rd, qrisc"
+  depends=(
+    gcc-libs
+    glibc
+    libarchive
+    libdrm
+    libelf
+    mesa-freedreno-tools
+    zlib
+    zstd
+  )
+
+  mv fdextra/* "$pkgdir"
 
   install -Dm644 mesa-$_pkgver/docs/license.rst -t "$pkgdir/usr/share/licenses/$pkgname"
 }

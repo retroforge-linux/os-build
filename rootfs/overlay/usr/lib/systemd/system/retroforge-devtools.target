@@ -1,0 +1,5 @@
+[Unit]
+Description=RetroForge developer tools (Settings > General > Developer tools)
+# Off until the player turns the switch on: no [Install], no preset. The plugin starts and stops
+# this target (polkit 50-retroforge-devtools.rules); every unit here is PartOf it.
+Wants=retroforge-devtools-access.service retroforge-traced.service retroforge-traced-probes.service retroforge-pps-producer.service

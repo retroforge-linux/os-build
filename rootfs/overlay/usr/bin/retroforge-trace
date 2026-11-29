@@ -1,0 +1,17 @@
+#!/bin/sh
+# retroforge-trace [SECONDS] [FILE]: record a Perfetto trace of the whole device (CPU, GPU, msm
+# events, Mesa counters) while Settings > General > Developer tools is on. Open it at
+# https://ui.perfetto.dev.
+set -eu
+secs=${1:-10}
+out=${2:-$HOME/retroforge-trace-$(date +%Y%m%d-%H%M%S).pftrace}
+case $secs in ''|*[!0-9]*) echo "usage: retroforge-trace [SECONDS] [FILE]" >&2; exit 2 ;; esac
+if ! systemctl is-active -q retroforge-devtools.target; then
+  echo "retroforge-trace: turn on Settings > General > Developer tools first" >&2
+  exit 1
+fi
+cfg=$(mktemp)
+trap 'rm -f "$cfg"' EXIT
+sed "s/@DURATION_MS@/$((secs * 1000))/" /usr/share/retroforge/perfetto/system.pbtxt >"$cfg"
+tracebox perfetto --txt -c "$cfg" -o "$out"
+echo "$out"

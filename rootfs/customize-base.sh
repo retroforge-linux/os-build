@@ -220,7 +220,14 @@ BOOTSTRAP_PKGS=(base)
 #                       default): someone remote attaches to a shell on the device through an
 #                       outbound connection, no port forward. Overlay (packages/upterm): not in the
 #                       snapshot. One static Go binary, client only; nothing starts it.
-PKGS=(wpa_supplicant wireless-regdb openssh vulkan-icd-loader vulkan-freedreno vulkan-mesa-layers vulkan-tools retroforge-gpu-priority mesa gamescope seatd mangohud bluez bluez-utils networkmanager alsa-ucm-conf pipewire wireplumber pipewire-pulse pipewire-alsa rtkit e2fsprogs xorg-xwayland noto-fonts noto-fonts-emoji python python-gobject scx-scheds rauc btrfs-progs rsync gptfdisk dosfstools exfatprogs mtools parted earlyoom zram-generator udisks2 f3 upower libinput-tools brightnessctl opengamepadui powerstation inputplumber which fuse3 ksmbd-tools avahi sdl2_ttf sdl2_image sdl2_mixer squashfuse mesa-utils unzip openal libtheora rmtfs msm-firmware-loader hexagonrpcd xxhash fuse-overlayfs gtk2 libibus lsof tailscale zlib-ng-compat upterm)
+#   trace-cmd nvtop htop strace mesa-freedreno-tools
+#                       developer tools, ~13 MB installed with their libraries: ftrace capture,
+#                       per-process GPU use (msm fdinfo), process view, syscall trace, and
+#                       fdperf/pps-producer/cffdump/crashdec from our mesa. Nothing starts them;
+#                       Settings > General > Developer tools starts retroforge-devtools.target
+#                       (tracebox from packages/tracebox, pps-producer). perf is not here: the
+#                       snapshot's pulls in llvm-libs and perl, ~250 MB.
+PKGS=(wpa_supplicant wireless-regdb openssh vulkan-icd-loader vulkan-freedreno vulkan-mesa-layers vulkan-tools retroforge-gpu-priority mesa gamescope seatd mangohud bluez bluez-utils networkmanager alsa-ucm-conf pipewire wireplumber pipewire-pulse pipewire-alsa rtkit e2fsprogs xorg-xwayland noto-fonts noto-fonts-emoji python python-gobject scx-scheds rauc btrfs-progs rsync gptfdisk dosfstools exfatprogs mtools parted earlyoom zram-generator udisks2 f3 upower libinput-tools brightnessctl opengamepadui powerstation inputplumber which fuse3 ksmbd-tools avahi sdl2_ttf sdl2_image sdl2_mixer squashfuse mesa-utils unzip openal libtheora rmtfs msm-firmware-loader hexagonrpcd xxhash fuse-overlayfs gtk2 libibus lsof tailscale zlib-ng-compat upterm trace-cmd nvtop htop strace mesa-freedreno-tools)
 
 # Dev-only packages — installed ONLY under RETROFORGE_DEV=1, NEVER in a release base.
 # On-device bring-up tools: evtest reads raw /dev/input events; usbutils provides lsusb.
@@ -242,7 +249,10 @@ PKGS=(wpa_supplicant wireless-regdb openssh vulkan-icd-loader vulkan-freedreno v
 # hardware video decode bring-up is validated with `ffmpeg -c:v h264_v4l2m2m` (kernel/SOURCE.pin).
 # nano: a terminal editor for SSH / console sessions, so a config file can be edited on the
 # device. 2.9 MB installed; ncurses, file and glibc are already in the release closure.
-DEV_PKGS=(evtest usbutils xorg-xprop xorg-xwininfo alsa-utils ffmpeg nano)
+# mesa-freedreno-extra-tools: computerator, rddecompiler, generate_rd, qrisc (19 MB installed).
+# gdb (154 MB with guile and boost), valgrind (132 MB with perl) and renderdoc (130 MB with Qt 5)
+# do not fit: the Air X's dev root had 316 MB free on 2026-11-29.
+DEV_PKGS=(evtest usbutils xorg-xprop xorg-xwininfo alsa-utils ffmpeg nano mesa-freedreno-extra-tools)
 
 # Precompiled external packages: every packages/<name>/prebuilt.pin (url + sha256 + strip)
 # is fetched on the host and extracted into the base. PREBUILT_DIR stages the verified

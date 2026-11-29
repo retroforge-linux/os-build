@@ -1,0 +1,20 @@
+# tracebox — Perfetto's one-binary tracing service and client (traced, traced_probes, perfetto),
+# for Settings > General > Developer tools (retroforge-devtools.target). Not in the holo snapshot.
+#
+# The single file Perfetto's own tools/tracebox launcher downloads, from Perfetto's release bucket.
+# v56.1 matches the perfetto-sdk.wrap that mesa 26.3.1 builds its Perfetto producers against.
+# Dynamically linked against glibc only (libc, libm, libdl, libpthread, librt, libgcc_s).
+#
+# It carries 19 inline LSE atomics. The SM6115's Cortex-A73/A53 lack LSE; kernel 0025-0027 emulate
+# them and patch hot sites to LL/SC. Checked on the MANGMI Air X (2026-11-29): --version and a 2 s
+# capture of sched + drm_msm_gpu events.
+#
+# To bump: take <version>/linux-arm64/tracebox from the same bucket, check its md5 against the
+# object's x-goog-hash header, and set version + url + sha256 together.
+name: tracebox
+version: 56.1
+url: https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v56.1/linux-arm64/tracebox
+sha256: cc9c4dde65230d875470beef6afc41940c62690a593b0b1ec4c698e72ff3987f
+kind: file
+dest: /usr/bin/tracebox
+mode: 0755

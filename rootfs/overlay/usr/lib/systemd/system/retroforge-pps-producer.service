@@ -1,0 +1,13 @@
+[Unit]
+Description=Mesa GPU counters for Perfetto (developer tools)
+# Root: it reads the GPU's counters through /dev/mem. While it runs, msm sysprof keeps the
+# counters across context switches and blocks inter-frame power collapse.
+PartOf=retroforge-devtools.target
+Requires=retroforge-traced.service
+After=retroforge-traced.service
+ConditionPathExists=/usr/bin/pps-producer
+
+[Service]
+ExecStart=/usr/bin/pps-producer
+Restart=on-failure
+RestartSec=5

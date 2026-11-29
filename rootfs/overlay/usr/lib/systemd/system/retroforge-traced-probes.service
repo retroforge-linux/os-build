@@ -1,0 +1,9 @@
+[Unit]
+Description=Perfetto system probes: ftrace, process and system stats (developer tools)
+PartOf=retroforge-devtools.target
+Requires=retroforge-traced.service
+After=retroforge-traced.service
+
+[Service]
+ExecStart=/usr/bin/tracebox traced_probes
+Restart=on-failure

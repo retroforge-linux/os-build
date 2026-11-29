@@ -192,6 +192,51 @@ JS
     || bad "50-retroforge-tailscale.rules verdicts: $verdicts"
 fi
 
+# Developer tools: off until the switch starts retroforge-devtools.target, the same shape as Tailscale.
+DT_UNITS="$ROOT/rootfs/overlay/usr/lib/systemd/system"
+dt_enabled=0
+grep -qs '^\[Install\]' "$DT_UNITS/retroforge-devtools.target" && dt_enabled=1
+grep -rqsE '^enable[[:space:]]+retroforge-(devtools|traced|pps-producer)' "$ROOT/rootfs/overlay/usr/lib/systemd/system-preset" && dt_enabled=1
+[ -n "$(find "$ROOT/rootfs/overlay" -path '*.wants/retroforge-devtools*' -o -path '*.wants/retroforge-traced*' -o -path '*.wants/retroforge-pps-producer*' 2>/dev/null)" ] && dt_enabled=1
+[ "$dt_enabled" = 0 ] && ok "nothing starts retroforge-devtools.target at boot" \
+  || bad "something enables the developer tools at boot: they must stay off until the player turns them on"
+dt_partof=1
+for u in retroforge-devtools-access retroforge-traced retroforge-traced-probes retroforge-pps-producer; do
+  grep -q "Wants=.*$u.service" "$DT_UNITS/retroforge-devtools.target" || dt_partof=0
+  grep -qx 'PartOf=retroforge-devtools.target' "$DT_UNITS/$u.service" || dt_partof=0
+done
+[ "$dt_partof" = 1 ] && ok "the target wants each developer-tools unit and each stops with it (PartOf)" \
+  || bad "a developer-tools unit is not wanted by, or not PartOf, retroforge-devtools.target"
+grep -q 'settings.get_value(SECTION, KEY, false)' "$SRC/devtools_setting.gd" \
+  && grep -q 'devtools_setting.gd' "$SRC/plugin.gd" \
+  && ok "plugin.gd adds the Developer tools switch, off by default" \
+  || bad "devtools_setting.gd: not wired in plugin.gd, or the stored choice does not default to off"
+DT_RULE="$ROOT/rootfs/overlay/usr/share/polkit-1/rules.d/50-retroforge-devtools.rules"
+if [ ! -f "$DT_RULE" ]; then
+  bad "missing: ${DT_RULE#"$ROOT"/}"
+elif ! command -v node >/dev/null; then
+  printf '  skip %s -- no node to evaluate %s\n' "$CASE" "${DT_RULE#"$ROOT"/}"
+else
+  verdicts="$(node - "$DT_RULE" <<'JS'
+const fs = require("fs");
+let rule;
+global.polkit = { Result: { YES: "yes", NO: "no" }, addRule: f => { rule = f; } };
+eval(fs.readFileSync(process.argv[2], "utf8"));
+const ask = (id, unit, verb, active = true, wheel = true, local = true) =>
+  rule({ id, lookup: k => ({ unit, verb })[k] }, { active, local, isInGroup: g => g === "wheel" && wheel }) || "pass";
+const M = "org.freedesktop.systemd1.manage-units", U = "retroforge-devtools.target";
+console.log([
+  ask(M, U, "start"), ask(M, U, "stop"), ask(M, U, "restart"), ask(M, "retroforge-traced.service", "start"),
+  ask(M, U, "start", false), ask(M, U, "start", true, false), ask(M, U, "start", true, true, false),
+  ask("org.freedesktop.systemd1.manage-unit-files", U, "enable"),
+].join(" "));
+JS
+)"
+  [ "$verdicts" = "yes yes pass pass pass pass pass pass" ] \
+    && ok "polkit grants start/stop of retroforge-devtools.target to the active local wheel session, nothing else" \
+    || bad "50-retroforge-devtools.rules verdicts: $verdicts"
+fi
+
 # OGUI never calls ready() on our OS platform (it knows no `retroforge` OS): plugin.gd must, and
 # only where OGUI detected none.
 grep -q 'if platform.os or not platform.os_info or platform.os_info.id != "retroforge":' "$SRC/plugin.gd" \

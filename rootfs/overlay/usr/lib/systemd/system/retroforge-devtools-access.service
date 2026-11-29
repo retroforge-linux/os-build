@@ -1,0 +1,11 @@
+[Unit]
+Description=Let the player profile with perf while developer tools are on
+PartOf=retroforge-devtools.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=retroforge-devtools
+RuntimeDirectoryPreserve=yes
+ExecStart=/bin/sh -c 'cat /proc/sys/kernel/perf_event_paranoid > /run/retroforge-devtools/paranoid && echo -1 > /proc/sys/kernel/perf_event_paranoid'
+ExecStop=/bin/sh -c 'cat /run/retroforge-devtools/paranoid > /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo 2 > /proc/sys/kernel/perf_event_paranoid'

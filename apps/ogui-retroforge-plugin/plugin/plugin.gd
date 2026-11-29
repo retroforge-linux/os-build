@@ -53,6 +53,7 @@ var _buttons: RefCounted  # button_layout.gd
 var _pause: RefCounted  # pause_on_menu.gd
 var _fast_cores: RefCounted  # fast_cores_setting.gd: Settings > General > Fast cores only
 var _crash_dumps: RefCounted  # crash_dumps_setting.gd: Settings > General > Game crash dumps
+var _devtools: RefCounted  # devtools_setting.gd: Settings > General > Developer tools
 var _screensaver: RefCounted  # screensaver.gd: Settings > General > Screensaver
 var _time_zone: RefCounted  # time_zone_settings.gd
 var _scraper: RefCounted  # scraper_settings.gd
@@ -126,6 +127,9 @@ func _ready() -> void:
 	_crash_dumps = load(plugin_base.path_join("crash_dumps_setting.gd")).new().setup(get_tree())
 	if not _crash_dumps.attach():
 		logger.warn("OGUI general settings layout not found; no Game crash dumps toggle")
+	_devtools = load(plugin_base.path_join("devtools_setting.gd")).new().setup(get_tree())
+	if not _devtools.attach():
+		logger.warn("OGUI general settings layout not found; no Developer tools toggle")
 	_screensaver = load(plugin_base.path_join("screensaver.gd")).new().setup(get_tree(), plugin_base)
 	if not _screensaver.attach():
 		logger.warn("OGUI general settings layout not found; no Screensaver rows (it runs with the stored settings)")
@@ -202,6 +206,8 @@ func unload() -> void:
 		_fast_cores.detach()
 	if _crash_dumps:
 		_crash_dumps.detach()
+	if _devtools:
+		_devtools.detach()
 	if _screensaver:
 		_screensaver.detach()
 	if _time_zone:
