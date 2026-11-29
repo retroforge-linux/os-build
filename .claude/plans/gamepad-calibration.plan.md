@@ -60,6 +60,46 @@ to calibrate.
 - DT defaults: `joypad,axis-<left-x|left-y|right-x|right-y> = <min center max deadzone>`,
   `joypad,axis-<left|right>-trigger = <rest full deadzone>`.
 
+### Range normalization
+
+Every driver feeds the helper its raw sample in its own units, after orientation only (invert,
+mirror, axis swap); the helper maps it onto the one fixed output range, so InputPlumber, Steam and
+the emulators see the same scale on every board.
+
+| driver | raw unit at `calibration/raw` | typical span |
+|---|---|---|
+| rsinput, retroid | MCU signed stick word (negated: left/up low); trigger word, falls when pressed | sticks +-1000..1800, triggers ~1500..1870 -> 0 |
+| mangmi (Air X/Y) | 12-bit ADC, inverted axes mirrored about the nominal rest | sticks ~650..3500, triggers 2900 -> 4080 |
+| mangmi-pocket-max | 12-bit ADC after the variant's inversion; trigger falls when pressed | sticks rest +-1000..1400, triggers ~1760 -> 10 |
+| singleadc (RG55G1) | 15-bit ADC; trigger fed as `abs(raw - boot rest)` | sticks ~4200..29000, triggers 0 -> 14500 |
+
+Stick (per axis, `min center max deadzone`, asymmetric: each side scaled by its own half-span):
+
+```
+d = raw - center
+side = d < 0 ? center - min : max - center
+|d| <= deadzone          -> 0
+|d| >= side              -> +-32767            (clamped)
+otherwise                -> sign(d) * (|d| - deadzone) * 32767 / (side - deadzone)
+```
+
+Trigger (`rest full deadzone`, `full` above or below `rest`): `travel = (raw - rest)` in the
+direction of `full`, `span = |full - rest|`; `travel <= deadzone` -> 0, `travel >= span` -> 32767,
+else `(travel - deadzone) * 32767 / (span - deadzone)`. Raw on the far side of rest reads 0.
+
+Consequences for userspace (steps 5-10):
+
+- The daemon, the state file and the wizard work in **raw units of that device**: the wizard
+  records `min/center/max` from `calibration/raw` and writes them as they are; nothing converts
+  between boards.
+- The page's deadzone stepper (0-15 %) is converted per axis to raw counts as
+  `pct * min(center - min, max - center)` (the shorter side), and shown back the same way.
+- Validation mirrors the kernel's `joypad_cal_valid()` (deadzone >= 0; stick `min < center < max`
+  and deadzone smaller than the shorter side; trigger `rest != full` and deadzone smaller than
+  `|full - rest|`), so a bad candidate is refused before the sysfs write (which returns EINVAL).
+- The live test (wizard step 4) reads the calibrated output through Godot `Input`, i.e. the fixed
+  range, not raw.
+
 ### Compiled defaults per driver (after the HW pass)
 
 | driver | sticks | triggers | rest sampling |
