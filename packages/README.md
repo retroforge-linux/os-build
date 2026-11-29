@@ -289,3 +289,7 @@ Current overlay:
   `0980a1d`), for Play Together's Sunshine and Moonlight. No `msm_drv_video.so` alias: only a client
   that sets `LIBVA_DRIVER_NAME=qcom` loads it. 0001 sends `BITRATE_PEAK` only when iris lists it
   (gen1 has none). Ported from Nova-Deck.
+- `sunshine/` — **local PKGBUILD**: LizardByte's Sunshine (tag `v2026.914.233613`), Play Together's
+  host. Builds its own trimmed static FFmpeg (VA-API, libx264, CBS) from the build-deps submodule the
+  tag pins, a static miniupnpc, and fetches Boost 1.89.0 (URL_HASH-pinned) as upstream's CMake does.
+  Tray, CUDA, Vulkan, KWin and portal capture off. Ported from Nova-Deck.
