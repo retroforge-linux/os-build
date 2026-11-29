@@ -528,6 +528,7 @@ test: verify-lock ## Run every offline suite (host, no build needed)
 	bash $(TESTS_DIR)/test-achievements.sh
 	bash $(TESTS_DIR)/test-scrape.sh
 	bash $(TESTS_DIR)/test-sysctl.sh
+	bash $(TESTS_DIR)/test-sunshine.sh
 	bash $(TESTS_DIR)/test-oom.sh
 	bash $(TESTS_DIR)/test-key-drift.sh
 	bash $(TESTS_DIR)/test-portmaster.sh

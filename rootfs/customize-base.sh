@@ -226,8 +226,11 @@ BOOTSTRAP_PKGS=(base)
 #                       client that sets LIBVA_DRIVER_NAME=qcom loads it. Ported from Nova-Deck.
 #   sunshine            the Moonlight game-stream host, Play Together's host side. Overlay
 #                       (packages/sunshine): AUR only; links its own trimmed static FFmpeg, so it adds
-#                       only libva. Installed, not started: nothing runs it yet. Its package ships a
-#                       udev rule (group `input` + uaccess on /dev/uinput and /dev/uhid) and loads uhid.
+#                       only libva. Not started: hosting is the player's choice, through
+#                       retroforge-sunshine.service, which nothing enables. Its own user unit stays
+#                       unused (a user manager cannot grant the capability KMS capture needs). Its package
+#                       ships a udev rule (group `input` + uaccess on /dev/uinput and /dev/uhid) and
+#                       loads uhid.
 #   ffmpeg              moonlight-qt (Play Together's join side) links it for decoding (VA-API to
 #                       qcom-va-driver). Our overlay build (packages/ffmpeg: the snapshot's recipe plus
 #                       FFmpeg master's V4L2 M2M encoder fix); was in DEV_PKGS only since the 2026-10-03
