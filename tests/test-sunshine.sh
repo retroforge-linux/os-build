@@ -167,5 +167,32 @@ check "refuses to start when the credentials were not written" "$([[ $rc -ne 0 ]
 env -u RUNTIME_DIRECTORY SUNSHINE="$TMP/bin/sunshine" STUB_ARGS="$TMP/args" bash "$CREDS" >/dev/null 2>&1; rc=$?
 check "refuses to start without a runtime directory" "$([[ $rc -ne 0 ]] && echo refused)" refused
 
+echo "6. who may switch hosting on"
+# The Play Together page runs as player and starts and stops the unit through systemctl; polkit's
+# default for manage-units would ask for a password. Only start and stop, only this unit, only the
+# active local wheel session (not an ssh login).
+RULE="$OVL/usr/share/polkit-1/rules.d/50-retroforge-sunshine.rules"
+if ! command -v node >/dev/null; then
+  echo "  skip  no node to evaluate ${RULE#"$ROOT"/}"
+else
+  verdicts="$(node - "$RULE" <<'JS'
+const fs = require("fs");
+let rule;
+global.polkit = { Result: { YES: "yes", NO: "no" }, addRule: f => { rule = f; } };
+eval(fs.readFileSync(process.argv[2], "utf8"));
+const ask = (id, unit, verb, active = true, wheel = true, local = true) =>
+  rule({ id, lookup: k => ({ unit, verb })[k] }, { active, local, isInGroup: g => g === "wheel" && wheel }) || "pass";
+const M = "org.freedesktop.systemd1.manage-units", U = "retroforge-sunshine.service";
+console.log([
+  ask(M, U, "start"), ask(M, U, "stop"), ask(M, U, "restart"), ask(M, "sshd.service", "start"),
+  ask(M, U, "start", false), ask(M, U, "start", true, false), ask(M, U, "start", true, true, false),
+  ask("org.freedesktop.systemd1.manage-unit-files", U, "enable"),
+].join(" "));
+JS
+)"
+  check "polkit grants start/stop of the host to the active local wheel session, nothing else" \
+      "$verdicts" "yes yes pass pass pass pass pass pass"
+fi
+
 printf '\n%s: %d passed, %d failed\n' "$(basename "$0")" "$PASS" "$FAIL"
 [[ $FAIL -eq 0 ]]
