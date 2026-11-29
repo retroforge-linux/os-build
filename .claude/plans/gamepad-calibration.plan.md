@@ -2,8 +2,8 @@
 
 Status: agreed in chat 2026-11-28 (branch feat/gamepad-calibration). Kernel phase (steps 1-4)
 DONE and HW-OK 2026-11-29 on seven boards (RG55G1, Air X, Thor Lite, Pocket Max, Air Y Pro,
-Odin 3, Odin 2); RP Classic not tested (no unit). Userspace (steps 5-9), plugin (10-11), docs (12)
-and the final HW pass (13) are next.
+Odin 3, Odin 2); RP Classic not tested (no unit). Userspace (steps 5-9) written 2026-11-29,
+offline-tested; plugin (10-11), docs (12) and the final HW pass (13) are next.
 
 ## Why
 
@@ -138,17 +138,27 @@ time with `time.monotonic()` (a fresh card's clock jumps at NTP sync).
 
 ## Remaining phases
 
-5. **`retroforge_gamepad.py` + `gamepad-calibration` CLI** (`status|apply|reset|set`) in
-   `/usr/lib/retroforge/`, mirroring panel calibration (`docs/panel-calibration.md`).
-6. **`retroforge-gamepadd`**, D-Bus activated, `org.retroforge.Gamepad1`: `Status()`, `Save(json)`,
-   `Preview(json)`, `Revert()`, `Reset()`; idle exit; `wheel` policy.
-7. **Re-apply at boot/hotplug:** udev rule on input devices whose parent has `calibration/axes`
-   starts `retroforge-gamepad-calibration@` (oneshot) which writes the saved values. A saved
-   calibration overrides the sampled defaults (sysfs writes mark the axis custom).
-8. **State** `/var/lib/retroforge/gamepad-calibration.json`, keyed by SoC serial + the device's
-   compatible (a card moved to another unit applies nothing).
-9. **`tests/test-gamepad-calibration.sh`:** fake sysfs tree + session bus via
-   `RETROFORGE_GAMEPAD_*` overrides, like `tests/test-panel-calibration.sh`.
+Steps 5-9 written 2026-11-29 (offline tests green, not committed, no HW yet):
+
+5. **`retroforge_gamepad.py` + `gamepad-calibration` CLI** in `/usr/lib/retroforge/`, mirroring
+   panel calibration: `status`, `apply [inputN]`, `set AXIS V... [--device ID] [--preview]`,
+   `revert`, `reset`; JSON out, `{"error"}` + exit 1.
+6. **`retroforge-gamepadd`**, D-Bus activated, `org.retroforge.Gamepad1`, every method returns one
+   JSON string: `Status()`, `Preview(s req)` (write, persist nothing), `Save(s req)` (write + merge
+   into the saved entry), `Revert()` (sysfs `reset`, then the saved values), `Reset()` (defaults,
+   saved entry deleted); `req` = `{"device": id (optional with one pad), "axes": {axis: [values]}}`
+   in raw units, whole candidate validated before any write. Synchronous on the main loop (sysfs
+   writes only); idle exit; `wheel` policy; failures `Error.Failed`.
+7. **Re-apply at boot/hotplug:** `70-retroforge-gamepad-calibration.rules` (`TEST=="device/calibration/axes"`,
+   `TAG+="systemd"`: systemd does not tag input devices) wants
+   `retroforge-gamepad-calibration@inputN` (oneshot, `apply inputN`, Condition on the state file).
+   A saved calibration overrides the sampled defaults (sysfs writes mark the axis custom).
+8. **State** `/var/lib/retroforge/gamepad-calibration.json` = `{serial: {compatible: {axis:
+   values}}}` (compatible = first DT string, else driver name); invalid or unknown entries are
+   skipped, a corrupt file reads as nothing saved.
+9. **`tests/test-gamepad-calibration.sh`** (in `make test`): fake `/sys/class/input` tree,
+   validation table, keying, revert/reset, CLI, daemon on `dbus-run-session`, wiring +
+   `udevadm verify`.
 10. **Plugin Settings > Controller** (only when `Status()` lists a calibratable device), built like
     Settings > Stores on `steam_settings.gd`'s page builder: state per stick, **Calibrate sticks**,
     **Calibrate triggers** (analog only), deadzone stepper per stick (0-15 %), **Reset to
