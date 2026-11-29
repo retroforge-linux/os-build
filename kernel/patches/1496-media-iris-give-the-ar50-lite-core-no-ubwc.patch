@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 29 Nov 2026 01:32:38 -0800
+Subject: [PATCH] media: iris: give the AR50_LITE core no UBWC
+
+iris takes its UBWC setup from the SoC's table, which describes the GPU
+and display: UBWC 1.0 on SM6115, 2.0 on SM4450. The AR50_LITE video core
+has none. Its gen2 firmware stops with a fatal error parsing the UBWC
+properties sent at init, which on SM6115 resets the SoC, and neither
+firmware generation can stream QC08C frames. Qualcomm's msm_vidc gives
+this core no UBWC configuration and offers clients NV12 only.
+
+Use QCM2290's setting, no UBWC, on every AR50_LITE SoC.
+---
+ drivers/media/platform/qcom/iris/iris_platform_common.h    | 2 ++
+ .../media/platform/qcom/iris/iris_platform_vpu_ar50lt.c    | 7 +++++++
+ drivers/media/platform/qcom/iris/iris_probe.c              | 6 ++++++
+ 3 files changed, 15 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_platform_common.h b/drivers/media/platform/qcom/iris/iris_platform_common.h
+index 4a74a96eb..8191e082f 100644
+--- a/drivers/media/platform/qcom/iris/iris_platform_common.h
++++ b/drivers/media/platform/qcom/iris/iris_platform_common.h
+@@ -365,6 +365,8 @@ struct iris_platform_data {
+ 	bool no_rpmh;
+ 	/* Map decoded MMAP frames cached (non-coherent memory). */
+ 	bool cached_dec_capture;
++	/* The video core has no UBWC, whatever the SoC's UBWC table says. */
++	bool no_ubwc;
+ 	u32 wd_intr_mask;
+ 	u32 icc_ib_multiplier;
+ 	u32 max_session_count;
+diff --git a/drivers/media/platform/qcom/iris/iris_platform_vpu_ar50lt.c b/drivers/media/platform/qcom/iris/iris_platform_vpu_ar50lt.c
+index 8efa1e77c..d128a8dbb 100644
+--- a/drivers/media/platform/qcom/iris/iris_platform_vpu_ar50lt.c
++++ b/drivers/media/platform/qcom/iris/iris_platform_vpu_ar50lt.c
+@@ -109,6 +109,13 @@ const struct iris_platform_data qcm2290_data = {
+ 	.num_vpp_pipe = 1,
+ 	.no_rpmh = true,
+ 	.cached_dec_capture = true,
++	/*
++	 * The SoC's table describes the GPU and display. The video core
++	 * takes no UBWC configuration (the gen2 firmware stops with a fatal
++	 * error parsing it) and writes no UBWC frames for clients, as on
++	 * QCM2290; msm_vidc gives it none either.
++	 */
++	.no_ubwc = true,
+ 	.wd_intr_mask = WRAPPER_INTR_STATUS_A2HWD_BMSK,
+ 	.icc_ib_multiplier = 2,
+ 	.max_session_count = 8,
+diff --git a/drivers/media/platform/qcom/iris/iris_probe.c b/drivers/media/platform/qcom/iris/iris_probe.c
+index 41dec90f3..baa2d0abc 100644
+--- a/drivers/media/platform/qcom/iris/iris_probe.c
++++ b/drivers/media/platform/qcom/iris/iris_probe.c
+@@ -16,6 +16,10 @@
+ #include "iris_ctrls.h"
+ #include "iris_vidc.h"
+ 
++static const struct qcom_ubwc_cfg_data iris_no_ubwc_cfg = {
++	/* no UBWC */
++};
++
+ static int iris_init_icc(struct iris_core *core)
+ {
+ 	const struct icc_info *icc_tbl;
+@@ -310,6 +314,8 @@ static int iris_probe(struct platform_device *pdev)
+ 	core->ubwc_cfg = qcom_ubwc_config_get_data();
+ 	if (IS_ERR(core->ubwc_cfg))
+ 		return PTR_ERR(core->ubwc_cfg);
++	if (core->iris_platform_data->no_ubwc)
++		core->ubwc_cfg = &iris_no_ubwc_cfg;
+ 
+ 	ret = devm_request_threaded_irq(core->dev, core->irq, iris_hfi_isr,
+ 					iris_hfi_isr_handler,
