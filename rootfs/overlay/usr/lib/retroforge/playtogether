@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+# playtogether — Play Together: host this device's session for friends who join with Moonlight, and
+# join theirs. The OGUI plugin's Play Together page and library drive it, as player. Plan:
+# .claude/plans/play-together.plan.md, Phase 3. Ported from Nova-Deck's Decky backend.
+#
+#   playtogether host status            JSON state (HOST STATE below)
+#   playtogether host on|off            start / stop retroforge-sunshine.service; then the state
+#   playtogether host pair <pairing id> <PIN> [<name>]
+#                                       let in the guest asking with that id, under that name
+#   playtogether host dismiss <pairing id>
+#   playtogether host disconnect <guest id>   end their stream, unplug their pad; they may come back
+#   playtogether host allow <guest id>
+#   playtogether host remove <guest id>       unpair (their stream ends first)
+#   playtogether join find              JSON {"found": [{name, uuid, address}]}: hosts on the network
+#   playtogether join pair <address>    one JSON line {"pin", "host"} at once (the PIN to type on the
+#                                       host), then {"paired": bool, "problem"} when it is over. Ending
+#                                       the process (SIGTERM) cancels the pairing.
+#   playtogether join hosts             JSON {"hosts": [{uuid, name, address}]}: the joined hosts' tiles
+#   playtogether join forget <host id>  drop that host's tile; nobody is unpaired
+#   playtogether join stream <host id>  what a host's tile runs: Moonlight streams its "Desktop"
+#
+# HOST STATE: {"hosting": "on|off|starting|stopping|failed|unknown", "ready": bool, "streaming": N,
+# "address": "<this device's LAN address>"|null, "guests": [{uuid, name, enabled}]|null,
+# "pending": [{id, address}]|null, "problem": "..."|null}. The lists are null while Sunshine is up but
+# not answering yet: unknown, not empty. Every change prints the whole new state with what happened
+# in "problem", never an acknowledgement: Sunshine is the record of who is paired.
+#
+# Exit 0, also for a change Sunshine refused (it is in "problem"); 2 for a bad invocation.
+import asyncio
+import json
+import os
+import signal
+import socket
+import sys
+
+# Its modules sit beside it (/usr/lib/retroforge/python); the same layout in the source tree.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "python"))
+from playtogether import api, hosts, join, sessions, unit  # noqa: E402
+
+PASSWORD_FILE = "/run/retroforge-sunshine/webui-password"
+MOONLIGHT = os.environ.get("RETROFORGE_MOONLIGHT", join.MOONLIGHT)
+
+
+def _client():
+    home = os.path.expanduser("~")
+    return api.Client(os.getuid(), os.environ.get("RETROFORGE_SUNSHINE_PASSWORD", PASSWORD_FILE),
+                      os.path.join(home, ".config", "sunshine", "credentials", "cacert.pem"))
+
+
+def _address():
+    """The address to type into Moonlight, or None. Connecting a UDP socket sends nothing."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+        except OSError:
+            return None
+
+
+def _print(obj):
+    print(json.dumps(obj), flush=True)
+
+
+async def host_state(problem=None):
+    status = await unit.status()
+    state = {"hosting": status["state"], "ready": False, "streaming": 0, "address": _address(),
+             "guests": None, "pending": None, "problem": problem}
+    if status["state"] != "on":
+        return state
+    streaming = sessions.count(status["pid"])
+    try:
+        client = _client()
+        guests, pending = await client.guests(), await client.pending()
+    except (api.ApiError, KeyError):
+        return {**state, "streaming": streaming}
+    return {**state, "ready": True, "streaming": streaming, "guests": guests, "pending": pending}
+
+
+async def _change(action, refusal):
+    try:
+        problem = None if await action(_client()) else refusal
+    except api.ApiError as exc:
+        problem = str(exc)
+    return await host_state(problem)
+
+
+HOST_CHANGES = {
+    "pair": (lambda a: lambda c: c.pair(a[0], a[1], a[2] if len(a) > 2 else ""), (2, 3),
+             "Not paired: the PIN was wrong, or the guest gave up"),
+    "dismiss": (lambda a: lambda c: c.dismiss(a[0]), (1, 1), "Sunshine did not dismiss this request"),
+    "disconnect": (lambda a: lambda c: c.disconnect(a[0]), (1, 1), "Sunshine did not disconnect this guest"),
+    "allow": (lambda a: lambda c: c.allow(a[0]), (1, 1), "Sunshine did not allow this guest"),
+    "remove": (lambda a: lambda c: c.remove(a[0]), (1, 1), "Sunshine did not remove this guest"),
+}
+
+
+async def host(verb, args):
+    if verb == "status" and not args:
+        return await host_state()
+    if verb in ("on", "off") and not args:
+        done = await (unit.start() if verb == "on" else unit.stop())
+        return await host_state(None if done else ("Hosting did not start" if verb == "on" else "Hosting did not stop"))
+    if verb in HOST_CHANGES:
+        make, (low, high), refusal = HOST_CHANGES[verb]
+        if low <= len(args) <= high:
+            return await _change(make(args), refusal)
+    return None
+
+
+def _hosts_list(problem=None):
+    rows = hosts.load(hosts.path())
+    if rows is None:
+        return {"hosts": [], "problem": "The list of hosts cannot be read"}
+    return {"hosts": [{"uuid": uuid, **row} for uuid, row in sorted(rows.items())], "problem": problem}
+
+
+async def join_pair(address):
+    """Prints the PIN line, then the outcome; returns nothing (both are printed here)."""
+    valid = join.valid_address(address)
+    if valid is None:
+        _print({"pin": None, "host": None, "problem": "That is not an address on this network"})
+        return
+    found = await join.describe(valid)
+    if found is None:
+        _print({"pin": None, "host": None, "problem": f"No host answers at {valid}. Is it turned on there?"})
+        return
+    pin = join.new_pin()
+    _print({"pin": pin, "host": found, "problem": None})
+    try:
+        problem = await join.pair(found["address"], pin)
+    except Exception as exc:  # noqa: BLE001 - whatever it was, the page must be told
+        print(f"playtogether: pairing failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        problem = "Moonlight could not be run"
+    if problem is None and not hosts.remember(hosts.path(), found["uuid"], found["name"], found["address"]):
+        problem = "Paired, but this host's tile could not be saved"
+    _print({"paired": problem is None, "problem": problem})
+
+
+def join_stream(uuid):
+    if not api.UUID.fullmatch(uuid):
+        return 2
+    env = {**os.environ, "LIBVA_DRIVER_NAME": "qcom", "HAS_DESKTOP_ENVIRONMENT": "0"}
+    os.execve(MOONLIGHT, [MOONLIGHT, "stream", uuid, "Desktop"], env)
+    return 1  # not reached
+
+
+async def run(argv):
+    if len(argv) < 2:
+        return 2
+    side, verb, args = argv[0], argv[1], argv[2:]
+    if side == "host":
+        state = await host(verb, args)
+        if state is None:
+            return 2
+        _print(state)
+        return 0
+    if side == "join":
+        if verb == "find" and not args:
+            _print({"found": await join.discover(_address())})
+        elif verb == "pair" and len(args) == 1:
+            await join_pair(args[0])
+        elif verb == "hosts" and not args:
+            _print(_hosts_list())
+        elif verb == "forget" and len(args) == 1:
+            _print(_hosts_list(None if hosts.forget(hosts.path(), args[0]) else "This host could not be forgotten"))
+        elif verb == "stream" and len(args) == 1:
+            return join_stream(args[0])
+        else:
+            return 2
+        return 0
+    return 2
+
+
+def main():
+    # SIGTERM cancels: asyncio.run() then stops Moonlight's pairing process on the way out (join._stop).
+    loop_task = None
+
+    async def guarded():
+        nonlocal loop_task
+        loop_task = asyncio.current_task()
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, loop_task.cancel)
+        return await run(sys.argv[1:])
+
+    try:
+        code = asyncio.run(guarded())
+    except asyncio.CancelledError:
+        code = 130
+    if code == 2:
+        print("usage: playtogether host status|on|off|pair|dismiss|disconnect|allow|remove ... | "
+              "join find|pair|hosts|forget|stream ...", file=sys.stderr)
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()
