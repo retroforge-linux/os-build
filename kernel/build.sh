@@ -208,7 +208,7 @@ fi
   #   =y  SQUASHFS + OVERLAY_FS: the /etc overlay mounts a squashfs seed. Losing either leaves
   #       a root that boots with an empty or read-only /etc.
   #   =m  VIDEO_QCOM_IRIS: the video codec on every SoC we ship (SM6115 and SM4450 through
-  #       patch 1095's AR50_LITE support), and venus is off. venus/core.c hides its
+  #       patch 1280's AR50_LITE support), and venus is off. venus/core.c hides its
   #       qcom,sm8250-venus and qcom,qcm2290-venus entries behind
   #       #if !IS_ENABLED(CONFIG_VIDEO_QCOM_IRIS), and firmware/LINUX_FW.pin ships the blobs
   #       under iris's names. Lose iris and no SoC has a /dev/video*: Steam's Remote Play

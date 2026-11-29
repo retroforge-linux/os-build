@@ -17,7 +17,7 @@ The encoder keeps the source size twice: fmt_src is the padded buffer
 crop rectangle, the scaling check and the S_SELECTION bound used the
 padded one. On gen2 (the SM4450 here) a 1280x720 session sent a bottom
 crop offset of 720 - 736, which wraps; on gen1 a 1280x720 CAPTURE format
-was taken for a 736 -> 720 scale. Our 1094 sends enc_raw_* and
+was taken for a 736 -> 720 scale. Our 1270 sends enc_raw_* and
 enc_scale_* to the gen1 firmware, the sizes this series keeps visible.
 
 Tested by the author on QCS8300 (gen2). v2 splits the crop and scale

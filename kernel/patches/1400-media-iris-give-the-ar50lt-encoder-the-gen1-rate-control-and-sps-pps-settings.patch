@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 28 Nov 2026 10:30:00 -0800
+Subject: [PATCH] media: iris: give the AR50_LITE encoder the gen1 rate control
+ and SPS/PPS settings
+
+The two gen1 encoder fixes before this one add their capabilities to the
+SM8250 encoder table only, but AR50_LITE (SM6115, SM4450) runs the same
+gen1 HFI from its own table:
+
+- TIME_DELTA_BASED_RC sends HFI_PROPERTY_PARAM_VENC_DISABLE_RC_TIMESTAMP
+  = 1, so rate control works from the frame rate instead of the
+  nanosecond buffer timestamps iris passes to the firmware. The bengal
+  vendor driver sends the same property (msm_venc_set_input_timestamp_rc).
+- PREPEND_SPSPPS_TO_IDR maps onto HFI_PROPERTY_CONFIG_VENC_SYNC_FRAME_
+  SEQUENCE_HEADER, which this table's HEADER_MODE already sets through
+  iris_set_header_mode_gen1().
+
+Add both, in the same places as in the SM8250 table.
+
+Signed-off-by: sunshineinabox <aqemail@gmail.com>
+---
+ .../media/platform/qcom/iris/iris_hfi_gen1.c   | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
+index 535849742..a99613a57 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
+@@ -562,6 +562,13 @@ static const struct platform_inst_fw_cap inst_fw_cap_gen1_ar50lt_enc[] = {
+ 		.flags = CAP_FLAG_OUTPUT_PORT | CAP_FLAG_MENU,
+ 		.set = iris_set_header_mode_gen1,
+ 	},
++	{
++		.cap_id = PREPEND_SPSPPS_TO_IDR,
++		.min = 0,
++		.max = 1,
++		.step_or_mask = 1,
++		.value = 0,
++	},
+ 	{
+ 		.cap_id = BITRATE,
+ 		.min = BITRATE_MIN,
+@@ -584,6 +591,17 @@ static const struct platform_inst_fw_cap inst_fw_cap_gen1_ar50lt_enc[] = {
+ 		.flags = CAP_FLAG_OUTPUT_PORT | CAP_FLAG_MENU,
+ 		.set = iris_set_bitrate_mode_gen1,
+ 	},
++	{
++		/* The gen1 property disables, so 1 here is 0 on gen2. */
++		.cap_id = TIME_DELTA_BASED_RC,
++		.min = 0,
++		.max = 1,
++		.step_or_mask = 1,
++		.value = 1,
++		.hfi_id = HFI_PROPERTY_PARAM_VENC_DISABLE_RC_TIMESTAMP,
++		.flags = CAP_FLAG_OUTPUT_PORT,
++		.set = iris_set_time_delta_based_rc,
++	},
+ 	{
+ 		.cap_id = FRAME_SKIP_MODE,
+ 		.min = V4L2_MPEG_VIDEO_FRAME_SKIP_MODE_DISABLED,
+-- 
+2.56.1
+

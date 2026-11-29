@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 28 Nov 2026 19:40:00 -0800
+Subject: [PATCH] media: iris: flush every port when a decoding gen1
+ session stops capture
+
+Stopping the capture queue of a gen1 decoder sends HFI_FLUSH_OUTPUT. In
+split mode the output port is the DPB, and flushing it while input is
+still being decoded takes the firmware down with a system error
+(0xdeadbead). Closing a decoder mid-stream does exactly that, since the
+capture queue is stopped first.
+
+venus flushes every port when capture stops during decoding, and the
+output alone only during a resolution change. Do the same: flush the
+output alone while a source change holds the decoder, every port
+otherwise.
+
+Signed-off-by: sunshineinabox <aqemail@gmail.com>
+---
+ .../platform/qcom/iris/iris_hfi_gen1_command.c     | 14 ++++++++++++--
+ 1 file changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+index f43fcd9e5..2a289107b 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+@@ -219,9 +219,19 @@ static int iris_hfi_gen1_session_stop(struct iris_inst *inst, u32 plane)
+ 		 */
+ 		if (inst->state == IRIS_INST_STREAMING ||
+ 		    inst->sub_state & IRIS_INST_SUB_LOAD_RESOURCES) {
+-			if (V4L2_TYPE_IS_OUTPUT(plane))
++			/*
++			 * A capture stop while the input is still being decoded
++			 * flushes every port, as venus does: flushing the output
++			 * (in split mode the DPB) under a running decode takes the
++			 * firmware down with a system error. The output alone is
++			 * flushed only while a source change holds the decoder.
++			 */
++			if (V4L2_TYPE_IS_OUTPUT(plane) ||
++			    (inst->state == IRIS_INST_STREAMING &&
++			     !(inst->sub_state & (IRIS_INST_SUB_DRC | IRIS_INST_SUB_DRC_LAST |
++						  IRIS_INST_SUB_INPUT_PAUSE))))
+ 				flush_type = HFI_FLUSH_ALL;
+-			else if (V4L2_TYPE_IS_CAPTURE(plane))
++			else
+ 				flush_type = HFI_FLUSH_OUTPUT;
+ 
+ 			reinit_completion(&inst->flush_completion);
+-- 
+2.56.1
+

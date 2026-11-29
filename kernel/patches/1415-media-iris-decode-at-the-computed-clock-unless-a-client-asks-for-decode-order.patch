@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 28 Nov 2026 11:30:00 -0800
+Subject: [PATCH] media: iris: decode at the computed clock unless a client
+ asks for decode order
+
+The low latency patch before this one decodes every session up to the
+macroblock count of 4096x2160 in stage 1 at the top clock by default.
+That also covers the videos a desktop or game UI plays (Steam's Big
+Picture clips loop all the time on its main menu), which then run the
+video core flat out where the computed clock is enough: they were moved
+to the decoder to save power.
+
+Make low latency opt-in: qcom_iris.low_latency=1 restores the default of
+that patch. A client asking for decode order (DISPLAY_DELAY_ENABLE with a
+delay of 0) still gets stage 1 and the top clock, and the clock estimate
+and DDR vote fixes of that patch apply either way.
+
+Signed-off-by: sunshineinabox <aqemail@gmail.com>
+---
+ drivers/media/platform/qcom/iris/iris_ctrls.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_ctrls.c b/drivers/media/platform/qcom/iris/iris_ctrls.c
+index c1f50d491..7a64c8581 100644
+--- a/drivers/media/platform/qcom/iris/iris_ctrls.c
++++ b/drivers/media/platform/qcom/iris/iris_ctrls.c
+@@ -15,10 +15,10 @@
+ #define CABAC_MAX_BITRATE 160000000
+ #define CAVLC_MAX_BITRATE 220000000
+ 
+-static bool iris_low_latency = true;
++static bool iris_low_latency;
+ module_param_named(low_latency, iris_low_latency, bool, 0444);
+ MODULE_PARM_DESC(low_latency,
+-		 "decode up to the macroblock count of 4096x2160 in stage 1 at the top clock (default: on)");
++		 "decode up to the macroblock count of 4096x2160 in stage 1 at the top clock (default: off)");
+ 
+ static inline bool iris_valid_cap_id(enum platform_inst_fw_cap_type cap_id)
+ {
+-- 
+2.56.1
+

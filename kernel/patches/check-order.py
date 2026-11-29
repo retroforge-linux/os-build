@@ -36,6 +36,7 @@ BANDS = [
     (900, 999, "power/misc"),
     (1000, 1099, "net/usb/pci/crypto"),
     (1100, 1199, "dts"),
+    (1200, 1499, "media"),
 ]
 
 

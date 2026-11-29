@@ -13,7 +13,7 @@
 #   - Valve's rules must stay verbatim below their header (the header names the upstream blob), or a
 #     hand edit hides behind "Valve's file".
 #   - the codec links must name iris's encoder and decoder on every SoC: /dev/video-dec0 puts the
-#     Steam UI's video on the hardware (user, 2026-11-28, with kernel patches 1076-1080, 1097, 1098).
+#     Steam UI's video on the hardware (user, 2026-11-28, with kernel patches 1210-1250, 1290, 1300).
 #   - udev syntax is checked with `udevadm verify` where the host has it (systemd >= 255).
 set -uo pipefail
 

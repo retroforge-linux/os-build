@@ -149,7 +149,7 @@ git_commit: 988117cc1bb17338c586a4e21ade88b5397eac33
 #   lpass-wsa-macro.c (0855)       Compander1 CTL3/CTL7 at the v2.5 addresses on v2.5+ silicon, in
 #                                  wsa_macro_set_spkr_mode(); 0855 only adds sleep handlers.
 #   fastrpc.c (0975)               the probe-time assign above, plus a map_attach double free.
-#   iris_vpu_common.c (1099)       power domain dropped after the clocks, AHB bridge reset.
+#   iris_vpu_common.c (1310)       power domain dropped after the clocks, AHB bridge reset.
 #   dsi_host.c (0410 0420 0430)    a VM leak in dsi_tx_buf_alloc_6g().
 #   qcom-ipcc.c (0055)             NULL chan guard + lock in shutdown; 0055 is the IRQ flag.
 #   qcom_battmgr.c (0930 0940-0943)  charger supplies notified of online changes.

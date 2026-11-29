@@ -1,21 +1,22 @@
 # retroforge video codec links — /dev/video-enc0 for the hardware encoder, /dev/video-dec0 for the decoder.
 #
 # The SoCs' video block is a stateful V4L2 mem2mem device, driven by qcom-iris on every SoC we ship
-# (SM6115 and SM4450 since 2026-11-23, kernel/patches/1095; venus before). Its nodes are
+# (SM6115 and SM4450 since 2026-11-23, kernel/patches/1280; venus before). Its nodes are
 # /dev/videoN with N in probe order.
 #
 # The Steam UI's Chromium (libcef) decodes video through V4L2 only when /dev/video-dec0 exists when
 # its GPU process starts. Every SoC gets the link (user, 2026-11-28), with the kernel patches that
 # make Chromium's use of the decoder work:
-#   - 1076-1078 (gen1 firmware: SM6115, SM8250) and 1079-1080 (gen2: SM8550, SM8650, SM8750): frames
-#     the firmware decodes but does not show come back empty, and a loop or seek no longer stalls
-#     the decoder. Without 1080 every video stopped after its first pass and Chromium then decoded
+#   - 1210-1230 and 1480 (gen1 firmware: SM6115, SM8250), 1250 and 1440 (gen2: SM8550, SM8650, SM8750):
+#     frames the firmware decodes but does not show never reach the client as pictures, and a loop or seek no longer stalls
+#     the decoder. 1490 and 1495 (gen1): a client stopping mid-stream no longer crashes the firmware, and VP9 at sizes
+#     about 1280x720 no longer stalls after 12 frames. Without 1250 every video stopped after its first pass and Chromium then decoded
 #     all of them in software; the 2026-10-29 Pocket FIT (SM8650) case, four cores at 95 C, was this
 #     path before the fixes.
-#   - 1097: every decoder reports the frame sizes it takes: AR50_LITE (SM6115, SM4450) 1920x1088, so
+#   - 1290: every decoder reports the frame sizes it takes: AR50_LITE (SM6115, SM4450) 1920x1088, so
 #     Steam's 1920x1200 startup movies stay in software there; SM8250 8192x4320; SM8550-SM8750
 #     8192x4352, and 4096x2304 for VP9 (msm_vidc's limits).
-#   - 1098: decoded frames are mapped cached where the video core is not cache-coherent (SM6115,
+#   - 1300: decoded frames are mapped cached where the video core is not cache-coherent (SM6115,
 #     SM8250). Chromium reads every frame on the CPU: uncached, a 1080p30 VP9 clip on the MANGMI Air X
 #     showed 180-188 of 300 frames at 167-175% CPU, worse than software; cached, 297-298 at 106-112%,
 #     against software's 300 at 161-170%.

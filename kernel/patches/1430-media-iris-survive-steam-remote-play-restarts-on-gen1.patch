@@ -1,0 +1,264 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shuuri-labs <61762328+shuuri-labs@users.noreply.github.com>
+Subject: [PATCH] media: iris: survive Steam Remote Play's decoder restarts on gen1
+
+Steam's arm64 streaming client starts both queues before the first
+frame and restarts the decoder freely. Gen2 firmware copes; gen1
+(SM8250) does not. Three fixes, carried as one, all gen1 only (gen2
+is unchanged):
+
+1. Release the input internal buffers when the input queue stops
+   before capture is set up. SESSION_STOP + RELEASE_RESOURCES left them
+   marked as queued to the firmware, so the next input STREAMON
+   allocated a second set and kept the first until close. Steam
+   restarts about 30 times a second while it waits for a keyframe; at
+   1728x1080 each set is ~64 MB, so the device ran out of memory within
+   seconds and reset.
+
+2. Defer capture setup until the sequence is known. Steam streams on
+   OUTPUT and CAPTURE back to back and queues its capture buffers once.
+   Gen1 then set up the output port and queued DPB buffers before the
+   firmware had parsed a sequence header, and the firmware raised
+   SYS_ERROR: the stream stayed green. Capture buffers queued meanwhile
+   are kept as deferred and the source change finishes the setup from a
+   work item, since the client may never queue again. If setup fails
+   the queues are errored so the client wakes up; stopping capture first
+   returns the held buffers; close disables the work before the queues
+   are released.
+
+3. Never return a decoded frame stamped 0. Steam numbers its bitstream
+   buffers from 0 and reads a capture buffer with timestamp 0 as a
+   failed decode, so every stream started with a restart fed P-frames
+   only. Gen1 needs a new keyframe after that and returns nothing: H.264
+   started frozen for seconds and HEVC fell back to H.264 after ~3 s.
+   A frame stamped 0 now comes back stamped 1 us; nothing else changes.
+   Drop (3) once Steam stops treating 0 as a failure.
+
+(1)'s iris_buffer.c hunk is regenerated against this tree's context;
+the change itself is identical.
+
+[sunshineinabox: ported onto RetroForge's stack with (2) and (3) only. (1) is not needed there: 1230 keeps a gen1 decoder session across a stop with a flush instead of STOP + RELEASE_RESOURCES, so the next input STREAMON allocates no second set of internal buffers (on this stack (1)'s hunk would land in the encoder's stop). Both flags are also set in iris_hfi_gen1_ar50lt_data (SM6115, SM4450), v7.4's separate gen1 data for AR50_LITE. The iris_instance.h fields sit after 1330's drc_wq.]
+---
+ .../media/platform/qcom/iris/iris_buffer.c    |  4 ++
+ .../media/platform/qcom/iris/iris_hfi_gen1.c  |  4 ++
+ .../media/platform/qcom/iris/iris_instance.h  |  7 +++
+ .../platform/qcom/iris/iris_platform_common.h |  4 ++
+ drivers/media/platform/qcom/iris/iris_vb2.c   |  8 ++++
+ drivers/media/platform/qcom/iris/iris_vdec.c  | 48 ++++++++++++++++++-
+ drivers/media/platform/qcom/iris/iris_vidc.c  |  3 ++
+ 7 files changed, 77 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_buffer.c b/drivers/media/platform/qcom/iris/iris_buffer.c
+index 178e50ead..c20b526b4 100644
+--- a/drivers/media/platform/qcom/iris/iris_buffer.c
++++ b/drivers/media/platform/qcom/iris/iris_buffer.c
+@@ -936,6 +936,10 @@ int iris_vb2_buffer_done(struct iris_inst *inst, struct iris_buffer *buf)
+ 
+ 	state = VB2_BUF_STATE_DONE;
+ 	vb2->timestamp = buf->timestamp;
++	/* Steam's client reads a decoded frame stamped 0 as a failed decode and restarts */
++	if (V4L2_TYPE_IS_CAPTURE(type) && !vb2->timestamp &&
++	    inst->core->iris_firmware_data->nonzero_capture_ts)
++		vb2->timestamp = NSEC_PER_USEC;
+ 	v4l2_m2m_buf_done(vbuf, state);
+ 
+ 	return 0;
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
+index e58a31725..9ea938e77 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
+@@ -458,6 +458,8 @@ static const u32 sm8250_enc_ip_int_buf_tbl[] = {
+ 
+ const struct iris_firmware_data iris_hfi_gen1_data = {
+ 	.init_hfi_ops = &iris_hfi_gen1_sys_ops_init,
++	.defer_capture_until_seq = true,
++	.nonzero_capture_ts = true,
+ 
+ 	.inst_fw_caps_dec = inst_fw_cap_sm8250_dec,
+ 	.inst_fw_caps_dec_size = ARRAY_SIZE(inst_fw_cap_sm8250_dec),
+@@ -878,6 +880,8 @@ static const u32 iris_hfi_gen1_ar50lt_venc_input_config_param[] = {
+ 
+ const struct iris_firmware_data iris_hfi_gen1_ar50lt_data = {
+ 	.init_hfi_ops = &iris_hfi_gen1_sys_ops_init,
++	.defer_capture_until_seq = true,
++	.nonzero_capture_ts = true,
+ 
+ 	.query_buffer_requirements = true,
+ 
+diff --git a/drivers/media/platform/qcom/iris/iris_instance.h b/drivers/media/platform/qcom/iris/iris_instance.h
+index 1013ed291..c3d383c2f 100644
+--- a/drivers/media/platform/qcom/iris/iris_instance.h
++++ b/drivers/media/platform/qcom/iris/iris_instance.h
+@@ -8,6 +8,7 @@
+ 
+ #include <linux/kref.h>
+ #include <linux/wait.h>
++#include <linux/workqueue.h>
+ 
+ #include <media/v4l2-ctrls.h>
+ 
+@@ -58,6 +59,9 @@ struct iris_hfi_session_ops;
+  * @codec: codec type
+  * @last_buffer_dequeued: a flag to indicate that last buffer is sent by driver
+  * @drc_wq: woken when IRIS_INST_SUB_DRC_LAST is set
++ * @seq_seen: firmware has reported the sequence since input streaming started
++ * @capture_deferred: capture is streaming but not yet set up in firmware
++ * @deferred_capture_work: sets up a deferred capture once the sequence is known
+  * @last_buf_ns: start time of received input buffer for current one second FPS window
+  * @frame_counter: input buffer counter for current one second FPS window
+  * @frame_rate: frame rate of current instance
+@@ -107,6 +111,9 @@ struct iris_inst {
+ 	u32				codec;
+ 	bool				last_buffer_dequeued;
+ 	wait_queue_head_t		drc_wq;
++	bool				seq_seen;
++	bool				capture_deferred;
++	struct work_struct		deferred_capture_work;
+ 	u64				last_buf_ns;
+ 	u32				frame_counter;
+ 	u32				frame_rate;
+diff --git a/drivers/media/platform/qcom/iris/iris_platform_common.h b/drivers/media/platform/qcom/iris/iris_platform_common.h
+index 441aa6f28..ecbb5bb97 100644
+--- a/drivers/media/platform/qcom/iris/iris_platform_common.h
++++ b/drivers/media/platform/qcom/iris/iris_platform_common.h
+@@ -271,6 +271,10 @@ enum platform_pm_domain_type {
+ 
+ struct iris_firmware_data {
+ 	void (*init_hfi_ops)(struct iris_core *core);
++	/* firmware cannot take output port setup before it has parsed a sequence header */
++	bool defer_capture_until_seq;
++	/* firmware cannot resume after a client restart without a new keyframe */
++	bool nonzero_capture_ts;
+ 
+ 	u32 core_arch;
+ 
+diff --git a/drivers/media/platform/qcom/iris/iris_vb2.c b/drivers/media/platform/qcom/iris/iris_vb2.c
+index 1a9a28d51..a60783ffe 100644
+--- a/drivers/media/platform/qcom/iris/iris_vb2.c
++++ b/drivers/media/platform/qcom/iris/iris_vb2.c
+@@ -241,6 +241,14 @@ void iris_vb2_stop_streaming(struct vb2_queue *q)
+ 
+ 	inst = vb2_get_drv_priv(q);
+ 
++	if (V4L2_TYPE_IS_CAPTURE(q->type) && inst->capture_deferred) {
++		mutex_lock(&inst->lock);
++		inst->capture_deferred = false;
++		iris_helper_buffers_done(inst, q->type, VB2_BUF_STATE_ERROR);
++		mutex_unlock(&inst->lock);
++		return;
++	}
++
+ 	if (V4L2_TYPE_IS_CAPTURE(q->type) && inst->state == IRIS_INST_INIT)
+ 		return;
+ 
+diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platform/qcom/iris/iris_vdec.c
+index 0a44712c4..3b183ee0e 100644
+--- a/drivers/media/platform/qcom/iris/iris_vdec.c
++++ b/drivers/media/platform/qcom/iris/iris_vdec.c
+@@ -17,6 +17,32 @@
+ 
+ #define DEFAULT_CODEC_ALIGNMENT 16
+ 
++static void iris_vdec_deferred_capture_work(struct work_struct *work)
++{
++	struct iris_inst *inst = container_of(work, struct iris_inst, deferred_capture_work);
++	int ret;
++
++	/* ctx_q_lock is the queues' lock, so STREAMON/STREAMOFF cannot interleave */
++	mutex_lock(&inst->ctx_q_lock);
++	mutex_lock(&inst->lock);
++	if (!inst->capture_deferred || inst->state != IRIS_INST_INPUT_STREAMING)
++		goto unlock;
++
++	inst->capture_deferred = false;
++	ret = iris_vdec_streamon_output(inst);
++	if (!ret)
++		ret = iris_queue_internal_deferred_buffers(inst, BUF_DPB);
++	if (!ret)
++		ret = iris_queue_deferred_buffers(inst, BUF_OUTPUT);
++	if (ret) {
++		iris_inst_change_state(inst, IRIS_INST_ERROR);
++		iris_vb2_queue_error(inst);
++	}
++unlock:
++	mutex_unlock(&inst->lock);
++	mutex_unlock(&inst->ctx_q_lock);
++}
++
+ int iris_vdec_inst_init(struct iris_inst *inst)
+ {
+ 	struct iris_core *core = inst->core;
+@@ -26,6 +52,7 @@ int iris_vdec_inst_init(struct iris_inst *inst)
+ 	inst->fmt_dst = kzalloc_obj(*inst->fmt_dst);
+ 
+ 	inst->fw_min_count = 0;
++	INIT_WORK(&inst->deferred_capture_work, iris_vdec_deferred_capture_work);
+ 
+ 	f = inst->fmt_src;
+ 	f->type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
+@@ -394,6 +421,10 @@ void iris_vdec_src_change(struct iris_inst *inst)
+ 	struct v4l2_event event = {0};
+ 	struct vb2_queue *src_q;
+ 
++	inst->seq_seen = true;
++	if (inst->capture_deferred)
++		schedule_work(&inst->deferred_capture_work);
++
+ 	src_q = v4l2_m2m_get_src_vq(m2m_ctx);
+ 	if (!vb2_is_streaming(src_q))
+ 		return;
+@@ -413,6 +444,9 @@ int iris_vdec_streamon_input(struct iris_inst *inst)
+ 		return iris_process_streamon_input(inst);
+ 	}
+ 
++	if (inst->state == IRIS_INST_INIT)
++		inst->seq_seen = false;
++
+ 	ret = iris_set_properties(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
+ 	if (ret)
+ 		return ret;
+@@ -446,6 +480,18 @@ int iris_vdec_streamon_output(struct iris_inst *inst)
+ 	bool resume;
+ 	int ret;
+ 
++	/*
++	 * Clients may start capture before the first source change. Gen1 firmware
++	 * crashes when the output port is set up that early, so hold the setup until
++	 * the sequence is known; iris_vdec_deferred_capture_work() finishes it.
++	 */
++	if (inst->core->iris_firmware_data->defer_capture_until_seq &&
++	    (inst->state == IRIS_INST_INIT ||
++	     (inst->state == IRIS_INST_INPUT_STREAMING && !inst->seq_seen))) {
++		inst->capture_deferred = true;
++		return 0;
++	}
++
+ 	ret = hfi_ops->session_set_config_params(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
+ 	if (ret)
+ 		return ret;
+@@ -502,7 +548,7 @@ int iris_vdec_qbuf(struct iris_inst *inst, struct vb2_v4l2_buffer *vbuf)
+ 		iris_set_ts_metadata(inst, vbuf);
+ 
+ 	q = v4l2_m2m_get_vq(inst->m2m_ctx, vb2->type);
+-	if (!vb2_is_streaming(q)) {
++	if (!vb2_is_streaming(q) || (buf->type == BUF_OUTPUT && inst->capture_deferred)) {
+ 		buf->attr |= BUF_ATTR_DEFERRED;
+ 		return 0;
+ 	}
+diff --git a/drivers/media/platform/qcom/iris/iris_vidc.c b/drivers/media/platform/qcom/iris/iris_vidc.c
+index f300ae7f5..5818c5348 100644
+--- a/drivers/media/platform/qcom/iris/iris_vidc.c
++++ b/drivers/media/platform/qcom/iris/iris_vidc.c
+@@ -314,6 +314,9 @@ int iris_close(struct file *filp)
+ {
+ 	struct iris_inst *inst = iris_get_inst(filp);
+ 
++	/* a source change can still queue it while the queues are released below */
++	if (inst->domain == DECODER)
++		disable_work_sync(&inst->deferred_capture_work);
+ 	v4l2_ctrl_handler_free(&inst->ctrl_handler);
+ 	/*
+ 	 * Stop both queues while the firmware can still answer, but keep the m2m
+-- 
+2.56.1
+
