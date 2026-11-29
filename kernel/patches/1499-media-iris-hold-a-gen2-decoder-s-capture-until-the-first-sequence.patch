@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 29 Nov 2026 15:46:18 -0800
+Subject: [PATCH] media: iris: hold a gen2 decoder's capture until the first
+ sequence
+
+A client may start capture before the firmware has parsed the first
+sequence: ffmpeg does, and so does Steam's Remote Play client. Gen2 then
+sets up the output port from the client's format straight away. When the
+sequence needs other buffers, as an H.264 stream below 720p does, its
+source change arrives while both queues stream, iris takes it for a
+mid-stream resolution change, and the firmware ends the session with a
+fatal error. The client gets one frame or none.
+
+Hold the capture setup until the sequence is known, as gen1 already
+does: the first source change is then handled as the first one, and the
+deferred work sets the output port up from it. The SM8550-class and the
+AR50_LITE gen2 firmware are flagged.
+
+Signed-off-by: sunshineinabox <aqemail@gmail.com>
+---
+ drivers/media/platform/qcom/iris/iris_hfi_gen2.c | 4 ++++
+ drivers/media/platform/qcom/iris/iris_vdec.c     | 5 +++--
+ 2 files changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen2.c b/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
+index 04224a9..5910cb8 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
+@@ -2064,6 +2064,8 @@ static const u32 sm8550_enc_op_int_buf_tbl[] = {
+ 
+ const struct iris_firmware_data iris_hfi_gen2_data = {
+ 	.init_hfi_ops = iris_hfi_gen2_sys_ops_init,
++	/* ends the session if a sequence finds the output port set up early */
++	.defer_capture_until_seq = true,
+ 	/* holds a picture of a stream without VUI until later ones arrive */
+ 	.dec_order_for_early_capture = true,
+ 
+@@ -3107,6 +3109,8 @@ static const u32 iris_hfi_gen2_ar50lt_dec_ip_int_buf_tbl[] = {
+ 
+ const struct iris_firmware_data iris_hfi_gen2_ar50lt_data = {
+ 	.init_hfi_ops = iris_hfi_gen2_sys_ops_init,
++	/* ends the session if a sequence finds the output port set up early */
++	.defer_capture_until_seq = true,
+ 	/* holds a picture of a stream without VUI until later ones arrive */
+ 	.dec_order_for_early_capture = true,
+ 	/* and keeps returning the old frames after reporting a resolution change */
+diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platform/qcom/iris/iris_vdec.c
+index 3672a9b..1438d81 100644
+--- a/drivers/media/platform/qcom/iris/iris_vdec.c
++++ b/drivers/media/platform/qcom/iris/iris_vdec.c
+@@ -498,8 +498,9 @@ int iris_vdec_streamon_output(struct iris_inst *inst)
+ 
+ 	/*
+ 	 * Clients may start capture before the first source change. Gen1 firmware
+-	 * crashes when the output port is set up that early, so hold the setup until
+-	 * the sequence is known; iris_vdec_deferred_capture_work() finishes it.
++	 * crashes when the output port is set up that early, and gen2 firmware ends
++	 * the session when the sequence then needs other buffers, so hold the setup
++	 * until the sequence is known; iris_vdec_deferred_capture_work() finishes it.
+ 	 */
+ 	if (inst->core->iris_firmware_data->defer_capture_until_seq &&
+ 	    (inst->state == IRIS_INST_INIT ||

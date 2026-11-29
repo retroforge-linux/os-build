@@ -6,30 +6,31 @@ Subject: [PATCH] media: iris: decode in decode order for a client that waits
 
 Steam's Remote Play client starts both queues before the first frame,
 never subscribes to source changes, and after a restart feeds one
-keyframe and waits for its picture before it sends more. The AR50_LITE
-gen2 firmware holds the picture of a stream without VUI reorder
-information (a Mac host's VideoToolbox stream) until later pictures
-arrive, so the client timed out, restarted and asked for another
-keyframe, over and over.
+keyframe and waits for its picture before it sends more. Gen2 firmware
+holds the picture of a stream without VUI reorder information (a Mac
+host's VideoToolbox stream) until later pictures arrive, so the client
+timed out, restarted and asked for another keyframe, over and over, and
+then fell back to software decoding and disconnected.
 
 Output in decode order when a client starts capture before the firmware
 has parsed the sequence and has not subscribed to source changes, unless
 it set a display delay itself. A player that waits for the source change
 keeps display order, so B-frame video is unaffected. The property goes
 out at the capture STREAMON, while the firmware still takes input
-properties. Only the AR50_LITE gen2 firmware is flagged.
+properties. The AR50_LITE and the SM8550-class gen2 firmware are
+flagged; milos is left as it was.
 
-Also give that decoder the two display delay controls the other gen2
-decoders have, so a client can ask for decode order.
+Also give the AR50_LITE decoder the two display delay controls the other
+gen2 decoders have, so a client can ask for decode order.
 
 Signed-off-by: sunshineinabox <aqemail@gmail.com>
 ---
  drivers/media/platform/qcom/iris/iris_ctrls.c | 25 ++++++++++++++++---
- .../media/platform/qcom/iris/iris_hfi_gen2.c  | 19 ++++++++++++++
+ .../media/platform/qcom/iris/iris_hfi_gen2.c  | 21 ++++++++++++++++
  .../media/platform/qcom/iris/iris_instance.h  |  4 +++
  .../platform/qcom/iris/iris_platform_common.h |  2 ++
  drivers/media/platform/qcom/iris/iris_vdec.c  | 13 ++++++++++
- 5 files changed, 60 insertions(+), 3 deletions(-)
+ 5 files changed, 62 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/media/platform/qcom/iris/iris_ctrls.c b/drivers/media/platform/qcom/iris/iris_ctrls.c
 index 758a05b..633380b 100644
@@ -77,10 +78,19 @@ index 758a05b..633380b 100644
  
  	return hfi_ops->session_set_property(inst, hfi_id,
 diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen2.c b/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
-index e2f98c4..45f753f 100644
+index e2f98c4..04224a9 100644
 --- a/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
 +++ b/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
-@@ -2343,6 +2343,23 @@ static const struct platform_inst_fw_cap inst_fw_cap_gen2_ar50lt_dec[] = {
+@@ -2064,6 +2064,8 @@ static const u32 sm8550_enc_op_int_buf_tbl[] = {
+ 
+ const struct iris_firmware_data iris_hfi_gen2_data = {
+ 	.init_hfi_ops = iris_hfi_gen2_sys_ops_init,
++	/* holds a picture of a stream without VUI until later ones arrive */
++	.dec_order_for_early_capture = true,
+ 
+ 	.core_arch = VIDEO_ARCH_LX,
+ 
+@@ -2343,6 +2345,23 @@ static const struct platform_inst_fw_cap inst_fw_cap_gen2_ar50lt_dec[] = {
  		.flags = CAP_FLAG_INPUT_PORT,
  		.set = iris_set_u32,
  	},
@@ -104,7 +114,7 @@ index e2f98c4..45f753f 100644
  };
  
  static const struct platform_inst_fw_cap inst_fw_cap_gen2_ar50lt_enc[] = {
-@@ -3088,6 +3105,8 @@ static const u32 iris_hfi_gen2_ar50lt_dec_ip_int_buf_tbl[] = {
+@@ -3088,6 +3107,8 @@ static const u32 iris_hfi_gen2_ar50lt_dec_ip_int_buf_tbl[] = {
  
  const struct iris_firmware_data iris_hfi_gen2_ar50lt_data = {
  	.init_hfi_ops = iris_hfi_gen2_sys_ops_init,
