@@ -293,3 +293,6 @@ Current overlay:
   host. Builds its own trimmed static FFmpeg (VA-API, libx264, CBS) from the build-deps submodule the
   tag pins, a static miniupnpc, and fetches Boost 1.89.0 (URL_HASH-pinned) as upstream's CMake does.
   Tray, CUDA, Vulkan, KWin and portal capture off. Ported from Nova-Deck.
+- `moonlight-qt/` — **local PKGBUILD**: Moonlight-qt `6.2.0` from the release's MoonlightSrc
+  tarball (submodules included), Play Together's join side, against our ffmpeg and the snapshot's
+  Qt6/SDL. Ported from Nova-Deck.
