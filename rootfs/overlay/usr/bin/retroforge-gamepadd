@@ -10,16 +10,19 @@ org.retroforge.Panel.
 The work is retroforge_gamepad.py's, the same module the gamepad-calibration CLI drives. Every
 method answers its JSON as one string:
 
-  Status()       -> s   status(): serial, pads, axes, current and saved values
-  Preview(s req) -> s   preview(req): write a candidate, persist nothing (the wizard's live test)
-  Save(s req)    -> s   save(req): write it and merge it into this unit's saved entry
-  Revert()       -> s   revert(): drop unsaved writes (defaults, then the saved values)
-  Reset()        -> s   reset(): driver defaults, this unit's saved entries deleted
+  Status()                          -> s   status(): serial, pads, axes, current and saved values
+  Preview(s device, a{sai} axes)    -> s   preview(): write a candidate, persist nothing (the
+                                           wizard's live test)
+  Save(s device, a{sai} axes)       -> s   save(): write it and merge it into the saved entry
+  Revert()                          -> s   revert(): drop unsaved writes (defaults, then saved)
+  Reset()                           -> s   reset(): driver defaults, saved entries deleted
 
-req is {"device": id (optional with one pad), "axes": {axis: [values]}}, values in the pad's
-raw units. Each call is a handful of sysfs writes, so they run on the main loop, one at a time.
-Failures (bad JSON, a value the kernel would refuse, no such pad) are Error.Failed with the
-module's message.
+device is a pad id from Status() ("" with one pad); axes maps an axis name to its values in the
+pad's raw units. Typed arguments, not a JSON string: the shell's busctl call then carries only
+words and integers (Godot's OS.execute with captured output runs through sh with naive quoting,
+which strips a JSON argument's quotes). Each call is a handful of sysfs writes, so they run on
+the main loop, one at a time. Failures (a value the kernel would refuse, no such pad) are
+Error.Failed with the module's message.
 """
 import json
 import os
@@ -41,11 +44,13 @@ XML = f"""
   <interface name="{IFACE}">
     <method name="Status"><arg type="s" name="json" direction="out"/></method>
     <method name="Preview">
-      <arg type="s" name="request" direction="in"/>
+      <arg type="s" name="device" direction="in"/>
+      <arg type="a{{sai}}" name="axes" direction="in"/>
       <arg type="s" name="json" direction="out"/>
     </method>
     <method name="Save">
-      <arg type="s" name="request" direction="in"/>
+      <arg type="s" name="device" direction="in"/>
+      <arg type="a{{sai}}" name="axes" direction="in"/>
       <arg type="s" name="json" direction="out"/>
     </method>
     <method name="Revert"><arg type="s" name="json" direction="out"/></method>
@@ -58,17 +63,18 @@ sys.path.insert(0, LIB_DIR)
 import retroforge_gamepad  # noqa: E402
 
 
-def parse_request(text):
-    try:
-        return json.loads(text)
-    except ValueError as e:
-        raise RuntimeError(f"request is not JSON: {e}") from e
+def request(device, axes):
+    """The module's request from the typed arguments; "" names no pad (the only one)."""
+    req = {"axes": {axis: list(values) for axis, values in axes.items()}}
+    if device:
+        req["device"] = device
+    return req
 
 
 METHODS = {
     "Status": lambda: retroforge_gamepad.status(),
-    "Preview": lambda req: retroforge_gamepad.preview(parse_request(req)),
-    "Save": lambda req: retroforge_gamepad.save(parse_request(req)),
+    "Preview": lambda device, axes: retroforge_gamepad.preview(request(device, axes)),
+    "Save": lambda device, axes: retroforge_gamepad.save(request(device, axes)),
     "Revert": lambda: retroforge_gamepad.revert(),
     "Reset": lambda: retroforge_gamepad.reset(),
 }

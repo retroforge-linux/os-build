@@ -326,8 +326,8 @@ from gi.repository import Gio, GLib
 daemon = threading.Thread(target=gamepadd.main)
 daemon.start()
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-def call(method, arg=None):
-    args = GLib.Variant("(s)", (json.dumps(arg) if not isinstance(arg, str) else arg,)) if arg is not None else None
+def call(method, axes=None, device=""):
+    args = GLib.Variant("(sa{sai})", (device, axes)) if axes is not None else None
     try:
         reply = bus.call_sync("org.retroforge.Gamepad", "/org/retroforge/Gamepad", "org.retroforge.Gamepad1", method,
                               args, GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 10000, None)
@@ -346,16 +346,22 @@ rd = lambda a: open(cal + a).read().strip()
 
 s = call("Status")
 check("Status is the module's JSON", s.get("serial") == "SERIAL-A" and s["devices"][0]["id"] == "gamepad,rsinput")
-p = call("Preview", {"axes": {"left_x": [-1250, 0, 1250, 64]}})
+p = call("Preview", {"left_x": [-1250, 0, 1250, 64]})
 check("Preview writes", p.get("applied") == {"left_x": [-1250, 0, 1250, 64]} and rd("left_x") == "-1250 0 1250 64")
 check("Preview persists nothing", not os.path.exists(os.environ["RETROFORGE_GAMEPAD_STATE"]))
-sv = call("Save", {"axes": {"left_y": [-1240, 3, 1260, 64]}})
+sv = call("Save", {"left_y": [-1240, 3, 1260, 64]}, "gamepad,rsinput")
 check("Save persists", sv.get("saved") == {"left_y": [-1240, 3, 1260, 64]})
-bad = call("Save", {"axes": {"left_y": [0, 0, 1, 0]}})
+bad = call("Save", {"left_y": [0, 0, 1, 0]})
 check("an invalid range is Error.Failed with the reason",
       bad.get("dbus_error") == "org.retroforge.Gamepad.Error.Failed" and "min < center" in bad.get("message", ""))
-junk = call("Preview", "{not json")
-check("a malformed request is Error.Failed", junk.get("dbus_error") == "org.retroforge.Gamepad.Error.Failed" and "not JSON" in junk.get("message", ""))
+nopad = call("Preview", {"left_y": [-1240, 3, 1260, 64]}, "retroid,retroid-pocket-gamepad")
+check("an unknown pad is Error.Failed", nopad.get("dbus_error") == "org.retroforge.Gamepad.Error.Failed" and "no calibratable pad" in nopad.get("message", ""))
+try:
+    bus.call_sync("org.retroforge.Gamepad", "/org/retroforge/Gamepad", "org.retroforge.Gamepad1", "Save",
+                  GLib.Variant("(s)", ("{}",)), GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 10000, None)
+    check("the old JSON-string signature is refused by the bus", False)
+except GLib.Error as e:
+    check("the old JSON-string signature is refused by the bus", "InvalidArgs" in (Gio.DBusError.get_remote_error(e) or ""))
 open(cal + "reset", "w").write("")
 rv = call("Revert")
 check("Revert resets and re-applies the saved values", rv == {"applied": {"gamepad,rsinput": {"left_y": [-1240, 3, 1260, 64]}}} and rd("reset") == "1")
