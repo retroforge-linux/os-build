@@ -1,0 +1,149 @@
+From: retroforge
+Subject: [PATCH] pipewire: capture at the size of Steam's X screen
+
+Steam streams at the size of the X screen it runs on, and on V4L2 it
+copies a larger PipeWire frame into its encoder without scaling. The
+capture followed the output, which is the size of the first XWayland,
+where Steam runs upstream. Under OpenGamepadUI Steam runs on the game
+XWayland, which -w/-h can make smaller than the output: with a 1280x720
+game display on a 1920x1080 panel, Remote Play from the device showed
+only the top-left 1280x720 of the screen, unless the client limited the
+stream to 720p.
+
+Size the capture from the X screen Steam's windows are on, and from the
+output until they map. The client's requested size still scales it down
+as before.
+
+---
+  src/pipewire.cpp     | 32 ++++++++++++++++++++++++++------
+  src/pipewire.hpp     |  4 ++++
+  src/steamcompmgr.cpp | 30 ++++++++++++++++++++++++++++++
+  3 files changed, 60 insertions(+), 6 deletions(-)
+
+diff --git a/src/pipewire.cpp b/src/pipewire.cpp
+index 76b3ea8c..16fd07a6 100644
+--- a/src/pipewire.cpp
++++ b/src/pipewire.cpp
+@@ -69,6 +69,23 @@ void pipewire_destroy_buffer(struct pipewire_buffer *buffer)
+ 	destroy_buffer(buffer);
+ }
+ 
++std::atomic<uint32_t> g_nSteamScreenWidth{ 0 };
++std::atomic<uint32_t> g_nSteamScreenHeight{ 0 };
++
++// The full-size capture: the X screen Steam runs on, else the output. Steam encodes a stream at
++// its own screen's size and copies a larger frame into a V4L2 encoder unscaled. Steam on the first
++// XWayland has the output size; a shell that runs it on a game XWayland smaller than the output
++// (-w/-h) got output-sized frames and a stream of their top-left corner.
++static void get_capture_base_size(uint32_t *width, uint32_t *height)
++{
++	*width = g_nSteamScreenWidth;
++	*height = g_nSteamScreenHeight;
++	if (*width == 0 || *height == 0) {
++		*width = g_nOutputWidth;
++		*height = g_nOutputHeight;
++	}
++}
++
+ static void calculate_capture_size()
+ {
+ 	s_nCaptureWidth = s_nOutputWidth;
+@@ -207,7 +224,9 @@ static void copy_buffer(struct pipewire_state *state, struct pipewire_buffer *bu
+ 
+ 	float *requested_size_scale = (float *) spa_buffer_find_meta_data(spa_buffer, SPA_META_requested_size_scale, sizeof(*requested_size_scale));
+ 	if (requested_size_scale != nullptr) {
+-		*requested_size_scale = ((float)tex->width() / g_nOutputWidth);
++		uint32_t base_width, base_height;
++		get_capture_base_size(&base_width, &base_height);
++		*requested_size_scale = ((float)tex->width() / base_width);
+ 	}
+ 
+ 	struct spa_chunk *chunk = spa_buffer->datas[0].chunk;
+@@ -280,9 +299,11 @@ static void dispatch_nudge(struct pipewire_state *state, int fd)
+ 		}
+ 	}
+ 
+-	if (g_nOutputWidth != s_nOutputWidth || g_nOutputHeight != s_nOutputHeight) {
+-		s_nOutputWidth = g_nOutputWidth;
+-		s_nOutputHeight = g_nOutputHeight;
++	uint32_t base_width, base_height;
++	get_capture_base_size(&base_width, &base_height);
++	if (base_width != s_nOutputWidth || base_height != s_nOutputHeight) {
++		s_nOutputWidth = base_width;
++		s_nOutputHeight = base_height;
+ 		calculate_capture_size();
+ 	}
+ 	if (s_nCaptureWidth != state->video_info.size.width || s_nCaptureHeight != state->video_info.size.height) {
+@@ -711,8 +732,7 @@ bool init_pipewire(void)
+ 
+ 	s_nRequestedWidth = 0;
+ 	s_nRequestedHeight = 0;
+-	s_nOutputWidth = g_nOutputWidth;
+-	s_nOutputHeight = g_nOutputHeight;
++	get_capture_base_size(&s_nOutputWidth, &s_nOutputHeight);
+ 	calculate_capture_size();
+ 
+ 	uint8_t buf[4096];
+diff --git a/src/pipewire.hpp b/src/pipewire.hpp
+index b4d7e296..c2c2f4dc 100644
+--- a/src/pipewire.hpp
++++ b/src/pipewire.hpp
+@@ -55,6 +55,10 @@ struct pipewire_buffer {
+ 	bool copying;
+ };
+ 
++// The size of the X screen Steam runs on, published by steamcompmgr; 0 until known.
++extern std::atomic<uint32_t> g_nSteamScreenWidth;
++extern std::atomic<uint32_t> g_nSteamScreenHeight;
++
+ bool init_pipewire(void);
+ uint32_t get_pipewire_stream_node_id(void);
+ struct pipewire_buffer *dequeue_pipewire_buffer(void);
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 4afac805..1c61b30e 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -5363,6 +5363,33 @@ publish_focus_on_other_xwaylands( global_focus_t *pFocus, const std::vector< ste
+ 	}
+ }
+ 
++#if HAVE_PIPEWIRE
++// retroforge: Steam streams at the size of the X screen it runs on, which under OpenGamepadUI is the
++// game XWayland (:1, -w/-h), not the output. Publish that screen to the PipeWire capture.
++static void
++publish_steam_screen_size( const std::vector< steamcompmgr_win_t* > &vecPossibleFocusWindows )
++{
++	for ( steamcompmgr_win_t *w : vecPossibleFocusWindows )
++	{
++		if ( w->type != steamcompmgr_win_type_t::XWAYLAND ||
++		     !( window_is_steam( w ) || w->bIsSteamPid || w->bIsSteamWebHelperPid ) )
++			continue;
++
++		xwayland_ctx_t *ctx = w->xwayland().ctx;
++		uint32_t uWidth = ctx->root_width;
++		uint32_t uHeight = ctx->root_height;
++		if ( uWidth != g_nSteamScreenWidth || uHeight != g_nSteamScreenHeight )
++		{
++			xwm_log.infof( "Steam's X screen is %ux%u, sizing the pipewire capture from it", uWidth, uHeight );
++			g_nSteamScreenWidth = uWidth;
++			g_nSteamScreenHeight = uHeight;
++			nudge_pipewire();
++		}
++		return;
++	}
++}
++#endif
++
+ static void
+ determine_and_apply_focus( global_focus_t *pFocus )
+ {
+@@ -5760,6 +5787,9 @@ determine_and_apply_focus( global_focus_t *pFocus )
+ 
+ 		if ( steamMode )
+ 			publish_focus_on_other_xwaylands( pFocus, vecPossibleFocusWindows );
++#if HAVE_PIPEWIRE
++		publish_steam_screen_size( vecPossibleFocusWindows );
++#endif
+ 	}
+ 
+ 	// Sort out fading.

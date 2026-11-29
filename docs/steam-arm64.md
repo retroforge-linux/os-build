@@ -1209,7 +1209,9 @@ paths (VR streaming, pairing over the Frame's own hotspot, echo cancellation) sw
   `1210`-`1230` and `1480` (gen1 firmware: SM8250), `1250` and `1440` (gen2: SM8550, SM8650,
   SM8750), and `1491` (gen2 AR50_LITE: SM6115 since 2026-11-29, SM4450) keep frames the firmware decodes
   but does not show away from the client, and keep a loop or seek from stalling the decoder; `1492` keeps
-  the frames from before a resolution change on AR50_LITE gen2; `1490` and `1495` (gen1) keep a client
+  the frames from before a resolution change on AR50_LITE gen2; `1498` gives the client decode order
+  on AR50_LITE gen2, whose firmware otherwise holds a Mac host's keyframe until later pictures arrive
+  (the client waits for each picture, so it restarted every ~90 ms until it crashed); `1490` and `1495` (gen1) keep a client
   stopping mid-stream from crashing the firmware and VP9 at sizes about 1280x720 from stalling after 12
   frames. Without `1250` every video
   stopped after its first pass and Chromium
@@ -1229,8 +1231,11 @@ paths (VR streaming, pairing over the Frame's own hotspot, echo cancellation) sw
   (UDP 27031-27036, TCP 27036-27037) are open. A firewall added later must keep those open.
 - **Audio** goes through pipewire-pulse, as for everything else.
 
-Hosting is not offered: the client's encoders are x264, VA-API and NVENC, and Adreno has no VA-API,
-so the handheld would encode in software next to the game.
+Hosting works through the client's V4L2 encoder (`Desktop PipeWire NV12 + V4L2 H264` or `HEVC`, on
+iris at `/dev/video-enc0`). Steam encodes at the size of the X screen it runs on, the game resolution
+under OGUI, and copies gamescope's PipeWire frame into the encoder unscaled, so gamescope `0057` sizes
+the capture from that screen; before it, a game resolution below the panel's streamed only the
+top-left corner of the screen.
 
 To check on hardware, per board: the Stream button finding a PC over Wi-Fi; the client naming
 "V4L2 ... hardware decoding" as its decoder (and no `CV4L2Accel:` errors); a stall after the first

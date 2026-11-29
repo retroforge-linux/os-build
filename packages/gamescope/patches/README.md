@@ -665,6 +665,18 @@ stops. mangoapp's own abort on a stop (`X connection to :0 broken`, then `termin
 an active exception`) is a different race and happens with or without this patch. Not fixed
 upstream as of master 89b9e6e.
 
+`0057` — **the PipeWire capture is sized from Steam's X screen** (ours, 2026-11-29). Steam encodes a
+Remote Play stream at the size of the X screen it runs on, and on its V4L2 path (`Desktop PipeWire
+NV12 + V4L2 H264/HEVC`) copies a larger PipeWire frame into the encoder without scaling. gamescope
+sizes the capture from the output, the size of the first XWayland, where upstream runs Steam.
+OpenGamepadUI runs Steam on the game XWayland, which Settings > Display > Game resolution (`-w/-h`)
+makes smaller than the panel: at 720p on the Air X's 1920x1080 panel the capture was 1920x1080,
+Steam's encoder 1280x720 (iris was set and fed exactly that), and a Mac client showed the top-left
+1280x720 of the screen, enlarged, unless its own limit was 720p. steamcompmgr now publishes the root
+size of the XWayland Steam's windows are on and the capture starts from it (from the output until
+they map); the client's requested size still scales it down. HW 2026-11-29, MANGMI Air X, Mac
+client at Native and 1080p: the capture logs 1280x720 and the whole screen shows.
+
 Drop the patch files here with those exact names (or rename and update `source.pin`'s
 `patches:` line). **Until a declared patch is present, `make overlay` / `make base` fail fast**
 with a clear "missing patch" message from `build-overlay.sh`.
