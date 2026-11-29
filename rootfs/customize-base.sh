@@ -105,8 +105,7 @@ BOOTSTRAP_PKGS=(base)
 # No display manager. retroforge-session.service (rootfs/overlay) logs player in through PAM itself,
 # which gives the ACTIVE seat0 logind session stock polkit (allow_active) authorizes Wi-Fi +
 # timezone against. SDDM did the same job and dragged in qt6-declarative (122 MiB) for a greeter
-# that was never shown. No ffmpeg either (190 MiB with its codec libs, nothing in PKGS needs it):
-# an emulator that wants it pulls it in as its own dependency.
+# that was never shown.
 #   mangohud            the performance overlay gamescope spawns with --mangoapp. Overlay build with
 #                       the Qualcomm/Adreno GPU + battery patches (packages/mangohud).
 #   retroforge-gpu-priority  implicit Vulkan layer: an emulator's queues at LOW GPU priority, so the
@@ -229,7 +228,11 @@ BOOTSTRAP_PKGS=(base)
 #                       (packages/sunshine): AUR only; links its own trimmed static FFmpeg, so it adds
 #                       only libva. Installed, not started: nothing runs it yet. Its package ships a
 #                       udev rule (group `input` + uaccess on /dev/uinput and /dev/uhid) and loads uhid.
-PKGS=(wpa_supplicant wireless-regdb openssh vulkan-icd-loader vulkan-freedreno vulkan-mesa-layers vulkan-tools retroforge-gpu-priority mesa gamescope seatd mangohud bluez bluez-utils networkmanager alsa-ucm-conf pipewire wireplumber pipewire-pulse pipewire-alsa rtkit e2fsprogs xorg-xwayland noto-fonts noto-fonts-emoji python python-gobject scx-scheds rauc btrfs-progs rsync gptfdisk dosfstools exfatprogs mtools parted earlyoom zram-generator udisks2 f3 upower libinput-tools brightnessctl opengamepadui powerstation inputplumber which fuse3 ksmbd-tools avahi sdl2_ttf sdl2_image sdl2_mixer squashfuse mesa-utils unzip openal libtheora rmtfs msm-firmware-loader hexagonrpcd xxhash fuse-overlayfs gtk2 libibus lsof tailscale zlib-ng-compat upterm qcom-va-driver sunshine)
+#   ffmpeg              moonlight-qt (Play Together's join side) links it for decoding (VA-API to
+#                       qcom-va-driver). Our overlay build (packages/ffmpeg: the snapshot's recipe plus
+#                       FFmpeg master's V4L2 M2M encoder fix); was in DEV_PKGS only since the 2026-10-03
+#                       space trim (~190 MiB with its codec libraries).
+PKGS=(wpa_supplicant wireless-regdb openssh vulkan-icd-loader vulkan-freedreno vulkan-mesa-layers vulkan-tools retroforge-gpu-priority mesa gamescope seatd mangohud bluez bluez-utils networkmanager alsa-ucm-conf pipewire wireplumber pipewire-pulse pipewire-alsa rtkit e2fsprogs xorg-xwayland noto-fonts noto-fonts-emoji python python-gobject scx-scheds rauc btrfs-progs rsync gptfdisk dosfstools exfatprogs mtools parted earlyoom zram-generator udisks2 f3 upower libinput-tools brightnessctl opengamepadui powerstation inputplumber which fuse3 ksmbd-tools avahi sdl2_ttf sdl2_image sdl2_mixer squashfuse mesa-utils unzip openal libtheora rmtfs msm-firmware-loader hexagonrpcd xxhash fuse-overlayfs gtk2 libibus lsof tailscale zlib-ng-compat upterm qcom-va-driver sunshine ffmpeg)
 
 # Dev-only packages — installed ONLY under RETROFORGE_DEV=1, NEVER in a release base.
 # On-device bring-up tools: evtest reads raw /dev/input events; usbutils provides lsusb.
@@ -247,11 +250,9 @@ PKGS=(wpa_supplicant wireless-regdb openssh vulkan-icd-loader vulkan-freedreno v
 # every control query print nothing, which reads exactly like "the control does not exist" and
 # sent that investigation down a wrong path (see docs/worklog/DONE.md). The card is a handheld whose audio
 # routing is per-board UCM; not being able to inspect it is a permanent tax.
-# ffmpeg: dropped from the release root for space (2026-10-03), kept here because the iris/venus
-# hardware video decode bring-up is validated with `ffmpeg -c:v h264_v4l2m2m` (kernel/SOURCE.pin).
 # nano: a terminal editor for SSH / console sessions, so a config file can be edited on the
 # device. 2.9 MB installed; ncurses, file and glibc are already in the release closure.
-DEV_PKGS=(evtest usbutils xorg-xprop xorg-xwininfo alsa-utils ffmpeg nano)
+DEV_PKGS=(evtest usbutils xorg-xprop xorg-xwininfo alsa-utils nano)
 
 # The developer tools pack, dev builds only. It doesn't fit in the root slot (the Air X's dev root
 # had 316 MB free on 2026-11-29; gdb is 154 MB with guile and boost, valgrind 132 MB with perl,

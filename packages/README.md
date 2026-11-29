@@ -272,9 +272,9 @@ Current overlay:
 - `ffmpeg/` — **local PKGBUILD**: the snapshot's own ffmpeg `2:8.1.2-7` recipe (read from its
   `sources/packages/`), plus FFmpeg master's V4L2 M2M encoder fix (`b8f159858e`, `c0c7f3366a`):
   8.1.2 copies the driver's padded height from a shorter frame, and `h264_v4l2m2m` segfaults on
-  iris at 1280x720 (padded to 736). Dev images only: ffmpeg is in `DEV_PKGS`, no release package
-  needs it, and `rootfs/manifest.lock` has no row for it. Drop it once the snapshot's ffmpeg has
-  both commits. Ours, `0004`: with the OUTPUT queue full at the end of a stream,
+  iris at 1280x720 (padded to 736). In the release image since Play Together (moonlight-qt links it;
+  was `DEV_PKGS` only). Drop the local recipe once the snapshot's ffmpeg has both commits. Ours,
+  `0004`: with the OUTPUT queue full at the end of a stream,
   `v4l2_receive_frame()` returned EAGAIN while still holding a packet, so ffmpeg asserted
   (`Assertion pkt failed at fftools/ffmpeg_dec.c`) before ever sending V4L2_DEC_CMD_STOP, on most
   short H.264 clips at 640x360 on the Air X (gen1 and gen2); it now queues that packet and starts
