@@ -1,0 +1,162 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 26 Sep 2026 11:21:27 -0700
+Subject: [PATCH] freedreno: allow double threadsize for fragment shaders on
+ A610
+
+A610 was marked as not supporting double threadsize because compute can't
+use it, but fragment shaders run fine with THREAD128. Fragment shaders
+there can't use subgroup operations, so the wave size is not visible to
+the application, and ir3 can pick it per shader.
+
+Keep single wave size for any fragment shader that uses subgroup
+intrinsics or reads a subgroup system value, since gallium exposes
+ARB_shader_ballot to every stage.
+
+On A610, God of War (ARMSX2) GPU time per frame drops 8.7% and NBA 2K2
+(Flycast) 7.4%.
+
+---
+ src/freedreno/common/freedreno_dev_info.h     |  3 ++
+ src/freedreno/common/freedreno_devices.py     |  5 ++--
+ src/freedreno/ir3/ir3_shader.c                | 30 +++++++++++++++++++
+ src/freedreno/ir3/ir3_shader.h                |  3 ++
+ src/freedreno/vulkan/tu_shader.cc             | 10 +++++--
+ .../drivers/freedreno/ir3/ir3_gallium.c       |  7 +++--
+ 6 files changed, 52 insertions(+), 6 deletions(-)
+
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index ed121c6eb69..ec16146c918 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -240,6 +240,9 @@ struct fd_dev_info {
+ 
+       bool supports_double_threadsize;
+ 
++      /* Fragment shaders can use THREAD128 even when compute can't. */
++      bool supports_fs_double_threadsize;
++
+       /* Dual-wave dispatch replaces THREAD128 (supports_double_threadsize)
+        * on newer devices.
+        *
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 5747e8b6116..c7bc47f08eb 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -336,7 +336,7 @@ add_gpus([
+         GPUId(605), # TODO: Test it, based only on libwrapfake dumps
+     ], A6xxGPUInfo(
+         CHIP.A6XX,
+-        [a6xx_base, a6xx_gen1_low],
++        [a6xx_base, a6xx_gen1_low, GPUProps(supports_fs_double_threadsize = True)],
+         num_ccu = 1,
+         tile_align_w = 32,
+         tile_align_h = 16,
+@@ -404,7 +404,8 @@ add_gpus([
+         [a6xx_base, a6xx_gen1_low,
+          GPUProps(prim_alloc_threshold = 0x3, has_8bpp_ubwc = False,
+                   storage_16bit = True, storage_16bit_typed_only = True,
+-                  storage_8bit = True)],
++                  storage_8bit = True,
++                  supports_fs_double_threadsize = True)],
+         num_ccu = 1,
+         tile_align_w = 32,
+         tile_align_h = 16,
+diff --git a/src/freedreno/ir3/ir3_shader.c b/src/freedreno/ir3/ir3_shader.c
+index a3176564c78..f7e34ccd1a2 100644
+--- a/src/freedreno/ir3/ir3_shader.c
++++ b/src/freedreno/ir3/ir3_shader.c
+@@ -997,6 +997,36 @@ translate_xfb_info(nir_shader *nir, struct ir3_stream_output_info *info)
+    }
+ }
+ 
++/* Whether a fragment shader may use the doubled wave size on GPUs where only
++ * fragment shaders support it. The API wave size stays single, so the shader
++ * must not be able to observe the subgroup size.
++ */
++bool
++ir3_fs_can_double_threadsize(const struct ir3_compiler *compiler,
++                             const nir_shader *nir)
++{
++   if (nir->info.stage != MESA_SHADER_FRAGMENT ||
++       !compiler->info->props.supports_fs_double_threadsize)
++      return false;
++
++   if (nir->info.uses_wide_subgroup_intrinsics)
++      return false;
++
++   static const gl_system_value subgroup_sysvals[] = {
++      SYSTEM_VALUE_SUBGROUP_SIZE,     SYSTEM_VALUE_SUBGROUP_INVOCATION,
++      SYSTEM_VALUE_SUBGROUP_EQ_MASK,  SYSTEM_VALUE_SUBGROUP_GE_MASK,
++      SYSTEM_VALUE_SUBGROUP_GT_MASK,  SYSTEM_VALUE_SUBGROUP_LE_MASK,
++      SYSTEM_VALUE_SUBGROUP_LT_MASK,  SYSTEM_VALUE_NUM_SUBGROUPS,
++      SYSTEM_VALUE_SUBGROUP_ID,
++   };
++   for (unsigned i = 0; i < ARRAY_SIZE(subgroup_sysvals); i++) {
++      if (BITSET_TEST(nir->info.system_values_read, subgroup_sysvals[i]))
++         return false;
++   }
++
++   return true;
++}
++
+ struct ir3_shader *
+ ir3_shader_from_nir(struct ir3_compiler *compiler, nir_shader *nir,
+                     const struct ir3_shader_options *options)
+diff --git a/src/freedreno/ir3/ir3_shader.h b/src/freedreno/ir3/ir3_shader.h
+index 1af23564166..b5c834d1d70 100644
+--- a/src/freedreno/ir3/ir3_shader.h
++++ b/src/freedreno/ir3/ir3_shader.h
+@@ -1243,6 +1243,9 @@ ir3_shader_get_variant(struct ir3_shader *shader, const struct ir3_shader_key *k
+                        void (*upload)(struct ir3_shader_variant *v, void *),
+                        void *arg);
+ 
++bool ir3_fs_can_double_threadsize(const struct ir3_compiler *compiler,
++                                  const nir_shader *nir);
++
+ struct ir3_shader *
+ ir3_shader_from_nir(struct ir3_compiler *compiler, nir_shader *nir,
+                     const struct ir3_shader_options *options);
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index cdddd19c40d..732d5ec900f 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3751,9 +3751,15 @@ tu_shader_create(struct tu_device *dev,
+       NIR_PASS(_, nir, tu_nir_lower_ssbo_address_size, &lower_ssbo_state);
+    }
+ 
++   enum ir3_wavesize_option api_wavesize = key->api_wavesize;
++   enum ir3_wavesize_option real_wavesize = key->real_wavesize;
++   if (!dev->physical_device->info->props.supports_double_threadsize &&
++       ir3_fs_can_double_threadsize(dev->compiler, nir))
++      api_wavesize = real_wavesize = IR3_SINGLE_OR_DOUBLE;
++
+    const struct ir3_shader_options options = {
+-      .api_wavesize = key->api_wavesize,
+-      .real_wavesize = key->real_wavesize,
++      .api_wavesize = api_wavesize,
++      .real_wavesize = real_wavesize,
+       .push_consts_type = shader->const_state.push_consts.type,
+       .push_consts_base = shader->const_state.push_consts.lo_dwords,
+       .push_consts_dwords = shader->const_state.push_consts.dwords,
+diff --git a/src/gallium/drivers/freedreno/ir3/ir3_gallium.c b/src/gallium/drivers/freedreno/ir3/ir3_gallium.c
+index 700b364f101..4ea773ce15b 100644
+--- a/src/gallium/drivers/freedreno/ir3/ir3_gallium.c
++++ b/src/gallium/drivers/freedreno/ir3/ir3_gallium.c
+@@ -366,8 +366,11 @@ ir3_shader_state_create(struct pipe_context *pctx,
+    enum ir3_wavesize_option real_wavesize = IR3_SINGLE_OR_DOUBLE;
+ 
+    if (ctx->screen->gen >= 6 && !ctx->screen->info->props.supports_double_threadsize) {
+-      api_wavesize = IR3_SINGLE_ONLY;
+-      real_wavesize = IR3_SINGLE_ONLY;
++      nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
++      if (!ir3_fs_can_double_threadsize(compiler, nir)) {
++         api_wavesize = IR3_SINGLE_ONLY;
++         real_wavesize = IR3_SINGLE_ONLY;
++      }
+    }
+ 
+    /*
+-- 
+2.56.1
+

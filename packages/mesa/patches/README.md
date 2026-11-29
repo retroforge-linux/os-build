@@ -265,3 +265,20 @@ work in a frame. The patch is ours, not posted upstream.
   struct_mixed_types tessellation tests, which now compile once to their old safe variant, byte for
   byte; Megabonk's largest preamble is 8 vec4 (230 shaders, none compiled twice). The geometry test:
   7.6 -> 3.8 s on drm-shim, 102 -> 41 s on the Air X, and the 8/16-bit storage group passes with 2 jobs.
+
+## Fragment shader wave size on the Adreno 610 (0033, 0034), added 2026-11-29
+
+- **0033-freedreno-allow-double-threadsize-for-fragment-shaders-on-a610.patch** — ours, the pending
+  branch MR_A610FsThreadsize (not in 26.3.1). The A610 was marked as having no double threadsize
+  because compute cannot use it, so every fragment shader ran at THREAD64. Fragment shaders run fine
+  at THREAD128, as the stock Android driver programs them (SP_PS_CNTL_0 bit 20 in the blob capture),
+  and ir3 can pick it per shader: `supports_fs_double_threadsize` on the A610's entry. A fragment
+  shader that uses subgroup operations or reads a subgroup value keeps the single size, since gallium
+  offers ARB_shader_ballot to every stage. GL and Turnip both.
+- **0034-freedreno-fix-the-compute-threadsize-explanation-for-a610.patch** — ours, the same branch. On
+  the A610 compute's wave width follows SP_CS_CNTL_0/SP_CS_WGE_CNTL (THREAD64 = 32-wide, THREAD128 =
+  64-wide, counted with subgroupAdd(1) and ballots), not SP_PS_WAVE_CNTL, so the compute state's
+  SP_PS_WAVE_CNTL write did nothing; it goes, and the comments say what the hardware does.
+  Air X (A610), GPU time per frame, 2026-11-26, against the same Mesa without them: Megabonk's title
+  screen in GL 56.6 -> 53.3 ms (-5.9%), in Vulkan 56.3 -> 55.6 ms; Hollow Knight (DXVK) 51.3 -> 50.8 ms.
+  The branch's own figures: God of War (ARMSX2) -8.7%, NBA 2K2 (Flycast) -7.4%.

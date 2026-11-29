@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 26 Sep 2026 11:21:51 -0700
+Subject: [PATCH] freedreno: fix the compute threadsize explanation for A610
+
+On A610 the compute wave width follows SP_CS_CNTL_0/SP_CS_WGE_CNTL, not
+SP_PS_WAVE_CNTL: THREAD64 gives 32-wide waves and THREAD128 64-wide
+ones, measured with subgroupAdd(1) and ballot counts. Programming
+THREAD128 there is still right, but writing SP_PS_WAVE_CNTL from the
+compute state has no effect, so drop it.
+
+---
+ src/freedreno/vulkan/tu_shader.cc                 |  9 ++-------
+ src/gallium/drivers/freedreno/a6xx/fd6_compute.cc | 14 ++++----------
+ 2 files changed, 6 insertions(+), 17 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 732d5ec900f..ab1a33f9e30 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -2491,9 +2491,8 @@ tu6_emit_cs_config(struct tu_cs *cs,
+       ir3_find_sysval_regid(v, SYSTEM_VALUE_WORKGROUP_ID);
+ 
+    /*
+-    * Devices that do not support double threadsize take the threadsize from
+-    * A6XX_SP_PS_WAVE_CNTL_THREADSIZE instead of A6XX_SP_CS_WGE_CNTL_THREADSIZE
+-    * which is always set to THREAD128.
++    * On devices without double threadsize THREAD64 gives 32-wide compute
++    * waves, so THREAD128 is used to get the single wave size.
+     */
+    enum a6xx_threadsize thrsz = v->info.double_threadsize ? THREAD128 : THREAD64;
+    enum a6xx_threadsize thrsz_cs = cs->device->physical_device->info->props
+@@ -2506,10 +2505,6 @@ tu6_emit_cs_config(struct tu_cs *cs,
+       crb.add(SP_CS_WGE_CNTL(CHIP, .linearlocalidregid = regid(63, 0),
+                                   .threadsize = thrsz_cs));
+ 
+-      if (!cs->device->physical_device->info->props.supports_double_threadsize) {
+-         crb.add(SP_PS_WAVE_CNTL(CHIP, .threadsize = thrsz));
+-      }
+-
+       if (cs->device->physical_device->info->props.has_lpac) {
+          crb.add(A6XX_SP_CS_WIE_CNTL_0(.wgidconstid = work_group_id,
+                                         .wgsizeconstid = regid(63, 0),
+diff --git a/src/gallium/drivers/freedreno/a6xx/fd6_compute.cc b/src/gallium/drivers/freedreno/a6xx/fd6_compute.cc
+index 59d7b9cecc1..99207350e2c 100644
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_compute.cc
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_compute.cc
+@@ -30,9 +30,8 @@ cs_program_emit_local_size(struct fd_screen *screen, fd_crb &crb,
+                            struct ir3_shader_variant *v, uint16_t local_size[3])
+ {
+    /*
+-    * Devices that do not support double threadsize take the threadsize from
+-    * A6XX_SP_PS_WAVE_CNTL_THREADSIZE instead of A6XX_SP_CS_WGE_CNTL_THREADSIZE
+-    * which is always set to THREAD128.
++    * On devices without double threadsize THREAD64 gives 32-wide compute
++    * waves, so THREAD128 is used to get the single wave size.
+     */
+    enum a6xx_threadsize thrsz = v->info.double_threadsize ? THREAD128 : THREAD64;
+    enum a6xx_threadsize thrsz_cs = screen->info->props
+@@ -93,9 +92,8 @@ cs_program_emit(struct fd_screen *screen, fd_crb &crb, struct ir3_shader_variant
+    uint32_t work_group_id = v->cs.work_group_id;
+ 
+    /*
+-    * Devices that do not support double threadsize take the threadsize from
+-    * A6XX_SP_PS_WAVE_CNTL_THREADSIZE instead of A6XX_SP_CS_WGE_CNTL_THREADSIZE
+-    * which is always set to THREAD128.
++    * On devices without double threadsize THREAD64 gives 32-wide compute
++    * waves, so THREAD128 is used to get the single wave size.
+     */
+    enum a6xx_threadsize thrsz = v->info.double_threadsize ? THREAD128 : THREAD64;
+    enum a6xx_threadsize thrsz_cs = screen->info->props
+@@ -113,10 +111,6 @@ cs_program_emit(struct fd_screen *screen, fd_crb &crb, struct ir3_shader_variant
+          .threadsize = thrsz_cs,
+       ));
+ 
+-      if (!screen->info->props.supports_double_threadsize) {
+-         crb.add(SP_PS_WAVE_CNTL(CHIP, .threadsize = thrsz));
+-      }
+-
+       if (screen->info->props.has_lpac) {
+          crb.add(A6XX_SP_CS_WIE_CNTL_0(
+             .wgidconstid = work_group_id,
+-- 
+2.56.1
+
