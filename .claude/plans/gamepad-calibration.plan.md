@@ -171,7 +171,7 @@ the page, so the wizard cancels on losing the focus), no focus wandering with st
 deadzone sliders saved per stick, a reboot re-applies everything saved through the page. Retry is
 on OGUI's north action: on the Max that is physical X (pre-existing X/Y mapping, same on main; user:
 keep "Y", do not touch InputPlumber config). Not yet: a game seeing the range, other boards,
-docs/gamepad-calibration.md (step 12).
+docs/gamepad-calibration.md (step 12) written 2026-11-29.
 Changes from the plan below, all decided on the way:
 - **Placement (user, 2026-11-29):** OGUI already has Settings > Controllers (a "Gamepad Settings"
   button); the rows are a **Calibration** section on that page, not a new entry.
