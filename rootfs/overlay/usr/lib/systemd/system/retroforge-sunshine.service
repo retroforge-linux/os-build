@@ -41,7 +41,8 @@ RuntimeDirectoryPreserve=restart
 
 # Fails the start when it cannot set a password, so the port never opens without one.
 ExecStartPre=/usr/lib/retroforge/sunshine-creds
-ExecStart=/usr/bin/sunshine /etc/retroforge/sunshine.conf
+# Sunshine on /etc/retroforge/sunshine.conf, under the device's name.
+ExecStart=/usr/lib/retroforge/sunshine-start
 
 # A crash while the user has hosting on should not end it. A clean stop is not a failure.
 Restart=on-failure
