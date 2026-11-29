@@ -456,11 +456,9 @@
  * (ROCKNIX SM8750 1300's deadzone). <min center max deadzone>, joypad-cal (kernel patch 0742);
  * until the rsinput module parameters went, the boards.map cmdline carried them.
  */
-&uart15 {
-	gamepad {
-		joypad,axis-left-x = <(-980) 0 980 70>;
-		joypad,axis-left-y = <(-980) 0 980 70>;
-		joypad,axis-right-x = <(-980) 0 980 70>;
-		joypad,axis-right-y = <(-980) 0 980 70>;
-	};
+&gamepad {
+	joypad,axis-left-x = <(-980) 0 980 70>;
+	joypad,axis-left-y = <(-980) 0 980 70>;
+	joypad,axis-right-x = <(-980) 0 980 70>;
+	joypad,axis-right-y = <(-980) 0 980 70>;
 };
