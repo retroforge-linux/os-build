@@ -1,4 +1,4 @@
-# retroforge: the second run of packages/msm-firmware-loader (patch 0009). It mounts dsp and persist
+# retroforge: the second run of packages/msm-firmware-loader (patch 0003). It mounts dsp and persist
 # and builds the tree hexagonrpcd serves, after boot: the loader's first run gates udevd, and none of
 # this is needed before the sensors servers start. Pulled in by their drop-ins, never enabled itself.
 [Unit]
