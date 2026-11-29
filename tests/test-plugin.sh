@@ -247,6 +247,37 @@ JS
     || bad "50-retroforge-devtools.rules verdicts: $verdicts"
 fi
 
+# Play Together (.claude/plans/play-together.plan.md): what Nova-Deck's panel checks asserted, on our page.
+PT="$SRC/playtogether_page.gd"
+grep -q 'func _remove_guest' "$PT" && grep -A2 'func _remove_guest' "$PT" | grep -q '_confirm(' \
+  && ok "Play Together: removing a guest asks first" || bad "playtogether_page.gd removes a guest without asking"
+grep -A2 'func _forget' "$PT" | grep -q '_confirm(' \
+  && ok "Play Together: forgetting a host asks first" || bad "playtogether_page.gd forgets a host without asking"
+grep -A4 'func _on_host_toggled' "$PT" | grep -q 'streaming' && grep -q 'Stop hosting?' "$PT" \
+  && ok "Play Together: turning hosting off while someone plays asks first" || bad "hosting can be turned off under a guest without a question"
+grep -q '"Device at %s" % address' "$PT" && ! grep -qE 'asking(\.get\("name"|\["name"\])' "$PT" \
+  && ok "Play Together: a guest who asks is shown by address, never by the name their device sends" \
+  || bad "playtogether_page.gd shows the name a guest's device sent (every Moonlight sends the same one)"
+grep -q 'menus included' "$PT" && grep -q 'run programs' "$PT" && grep -q 'Anyone on this network can ask to join' "$PT" \
+  && ok "Play Together: the page says guests reach the menus and can run programs, and who can ask" \
+  || bad "playtogether_page.gd understates what a guest can do"
+grep -A3 'func _poll' "$PT" | grep -q 'if _polling' && ! grep -q 'Timer.new' "$PT" \
+  && ok "Play Together: one state read at a time, no free-running timer" || bad "Play Together polls can overlap"
+grep -A8 'func show_emulator' "$PT" | grep -q '_search()' \
+  && ok "Play Together: the join page searches when it opens" || bad "the join page waits for the player to search"
+grep -q 'set_block_signals(true)' "$PT" \
+  && ok "Play Together: showing the host's state never acts on it" || bad "setting the switch from the state would start or stop hosting"
+grep -q 'PackedStringArray(\["join", "stream", str(host\["uuid"\])\])' "$SRC/library_playtogether.gd" \
+  && ok "Play Together: a tile streams its host by id" || bad "library_playtogether.gd: a tile must run \`playtogether join stream <id>\`"
+grep -A2 'func _add_playtogether_screen' "$SRC/plugin.gd" | grep -q 'cli.available()' \
+  && ok "Play Together: no menu entry without the CLI in the image" || bad "plugin.gd adds Play Together without its CLI"
+grep -A3 'func _on_visibility_changed' "$PT" | grep -q 'pair.cancel()' \
+  && ok "Play Together: leaving the screen ends a join in progress" || bad "a PIN window outlives the screen"
+grep -q 'OS.execute("kill", \["-TERM", str(_pid)\])' "$SRC/playtogether_pair.gd" \
+  && ok "Play Together: Cancel ends the pairing CLI (SIGTERM, which stops Moonlight)" || bad "playtogether_pair.gd cannot cancel a join"
+! grep -qE 'RichTextLabel|bbcode' "$PT" "$SRC/playtogether_pair.gd" "$SRC/library_playtogether.gd" \
+  && ok "Play Together: names from the LAN are shown as plain text (no BBCode)" || bad "a LAN host's name reaches a BBCode label"
+
 # OGUI never calls ready() on our OS platform (it knows no `retroforge` OS): plugin.gd must, and
 # only where OGUI detected none.
 grep -q 'if platform.os or not platform.os_info or platform.os_info.id != "retroforge":' "$SRC/plugin.gd" \

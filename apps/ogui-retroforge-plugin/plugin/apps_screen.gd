@@ -23,6 +23,9 @@ var state_machine_watcher_script := load("res://core/systems/state/state_machine
 
 ## The screen's state on the menu state machine; the main menu's Apps entry pushes it.
 var state: State
+## The heading when no entry is focused, and the logger's word for it: "Apps", or "Play Together"
+## (playtogether_page.gd, the same layout with two entries).
+var title := "Apps"
 var page: Control  # apps_page.gd
 var logger := Log.get_logger("RetroForgeEmulators", Log.LEVEL.INFO)
 var _page_machine := StateMachine.new()
@@ -33,9 +36,10 @@ var _content: MarginContainer
 var _right: Control  # the title and the page: Left in it goes back to the list (_input)
 
 
-func setup(screen_state: State, page_script: GDScript) -> void:
+func setup(screen_state: State, page_script: GDScript, screen_title := "Apps", node_name := "RetroForgeEmulatorsScreen") -> void:
 	state = screen_state
-	name = "RetroForgeEmulatorsScreen"
+	title = screen_title
+	name = node_name
 	visible = false
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	# StateMachine keeps one state by default: the page's must pop (settings_state_machine.tres has 0).
@@ -126,7 +130,7 @@ func _build_layout() -> void:
 	title_panel.add_child(title_margin)
 	_title = section_scene.instantiate()
 	_title.uppercase = true
-	_title.text = "Apps"
+	_title.text = title
 	title_margin.add_child(_title)
 	var content_panel := _panel()
 	content_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -216,7 +220,7 @@ func _fill() -> void:
 	_list_focus.recalculate_focus()
 	page.emulator_id = ""  # rebuild the page from the catalog just read
 	_show(focus.get_meta("emulator") if focus else "")
-	logger.info("Apps screen: %d app(s)" % ids.size())
+	logger.info("%s screen: %d entr%s" % [title, ids.size(), "y" if ids.size() == 1 else "ies"])
 
 
 func _name(id: String) -> String:
@@ -240,6 +244,6 @@ func _entry(id: String) -> Control:
 
 
 func _show(id: String) -> void:
-	_title.text = _name(id) if id != "" else "Apps"
+	_title.text = _name(id) if id != "" else title
 	if id != page.emulator_id:
 		page.show_emulator(id)

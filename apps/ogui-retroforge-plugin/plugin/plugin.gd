@@ -14,6 +14,9 @@ const STEAM_TAB := "steam"
 ## The GOG and Epic games (library_store.gd, .claude/plans/stores.plan.md): store -> its tab's title.
 ## Each store's library is "retroforge-<store>" and its tab is keyed by the store.
 const STORE_TABS := {"gog": "GOG", "epic": "Epic Games"}
+## Play Together's tiles (library_playtogether.gd) and their tab, there while a host is joined.
+const PLAYTOGETHER_LIBRARY_ID := "retroforge-playtogether"
+const PLAYTOGETHER_TAB := "playtogether"
 ## OGUI's own library of .desktop files (core/systems/library/library_desktop.tscn).
 const DESKTOP_LIBRARY_ID := "desktop"
 const SteamApps := preload("steam_apps.gd")
@@ -34,12 +37,15 @@ var scroller_scene := load("res://core/systems/input/scroller_joystick.tscn") as
 var roms  # our Library subclass; untyped so roms.SYSTEMS resolves at runtime
 var steam  # library_steam.gd
 var stores := {}  # store -> its library_store.gd
+var playtogether  # library_playtogether.gd: a tile per host this device joined
 ## system (or STEAM_TAB, or a store) -> {"tab": ScrollContainer, "grid": HFlowContainer}
 var _tabs := {}
 var _scroll_tween: Tween  # a library tab's scroll to its focused card (_scroll_to_card)
 var _emulators_button: Control
 var _emulators_screen: Control
 var _steam_button: Control  # Main menu > Steam (_add_menu_button)
+var _playtogether_button: Control  # Main menu > Play Together
+var _playtogether_screen: Control  # apps_screen.gd with playtogether_page.gd
 var _game_settings_page: Control
 var _hardware_card: Control
 ## Input boost (see _input): how long the UI renders every frame after the last input.
@@ -87,6 +93,8 @@ func _ready() -> void:
 		stores[store] = load(plugin_base.path_join("library_store.gd")).new()
 		stores[store].store = store
 		add_library(stores[store])
+	playtogether = load(plugin_base.path_join("library_playtogether.gd")).new()
+	add_library(playtogether)
 	library_manager.library_launch_item_added.connect(_drop_steam_shortcut)
 	for app in library_manager.get_library_items([]):
 		var shortcut := app.get_launch_item(DESKTOP_LIBRARY_ID)
@@ -187,7 +195,7 @@ func unload() -> void:
 	_tabs.clear()
 	if main_menu_state.state_entered.is_connected(_show_app_buttons):
 		main_menu_state.state_entered.disconnect(_show_app_buttons)
-	for node in [_emulators_button, _emulators_screen, _steam_button]:
+	for node in [_emulators_button, _emulators_screen, _steam_button, _playtogether_button, _playtogether_screen]:
 		if is_instance_valid(node):
 			node.queue_free()
 	if is_instance_valid(_game_settings_page):
@@ -289,10 +297,27 @@ func _add_emulators_screen() -> void:
 	_emulators_screen.setup(screen_state, load(plugin_base.path_join("apps_page.gd")))
 	holder.add_child(_emulators_screen)
 
-	_emulators_button = load("res://core/ui/components/card_button.tscn").instantiate()
-	_emulators_button.name = "RetroForgeEmulatorsButton"
-	_emulators_button.text = "Apps"
-	_emulators_button.click_focuses = false
+	_emulators_button = _screen_button("RetroForgeEmulatorsButton", "Apps", screen_state)
+	var library_button := buttons.find_child("LibraryButton", false, false)
+	buttons.add_child(_emulators_button)
+	if library_button:
+		buttons.move_child(_emulators_button, library_button.get_index() + 1)
+	_steam_button = _add_menu_button(buttons, "RetroForgeSteamButton", "Steam", _emulators_button, _open_steam)
+	_add_playtogether_screen(buttons, holder)
+	main_menu_state.state_entered.connect(_show_app_buttons)
+	_show_app_buttons(null)
+	var focus_group := buttons.find_child("FocusGroup", false, false)
+	if focus_group:
+		focus_group.recalculate_focus()
+	logger.info("Main menu > Apps added")
+
+
+## A main menu entry that opens one of our screens, wired like OGUI's own (main_menu.tscn).
+func _screen_button(node_name: String, text: String, screen_state: State) -> Control:
+	var button: Control = load("res://core/ui/components/card_button.tscn").instantiate()
+	button.name = node_name
+	button.text = text
+	button.click_focuses = false
 	for step in [
 		[menu_state_machine, screen_state, 0],  # PUSH
 		[load("res://assets/state/state_machines/global_state_machine.tres"), load("res://assets/state/states/menu.tres"), 0],
@@ -303,19 +328,27 @@ func _add_emulators_screen() -> void:
 		updater.state = step[1]
 		updater.action = step[2]
 		updater.on_signal = "button_up"
-		_emulators_button.add_child(updater)
+		button.add_child(updater)
+	return button
 
-	var library_button := buttons.find_child("LibraryButton", false, false)
-	buttons.add_child(_emulators_button)
-	if library_button:
-		buttons.move_child(_emulators_button, library_button.get_index() + 1)
-	_steam_button = _add_menu_button(buttons, "RetroForgeSteamButton", "Steam", _emulators_button, _open_steam)
-	main_menu_state.state_entered.connect(_show_app_buttons)
-	_show_app_buttons(null)
-	var focus_group := buttons.find_child("FocusGroup", false, false)
-	if focus_group:
-		focus_group.recalculate_focus()
-	logger.info("Main menu > Apps added")
+
+## Main menu > Play Together (.claude/plans/play-together.plan.md, D5), right under Apps (and Steam
+## when shown): the Apps screen's layout with two entries, Host and Join (playtogether_page.gd). Left
+## out when the image has no Play Together CLI.
+func _add_playtogether_screen(buttons: Node, holder: Node) -> void:
+	if not playtogether or not playtogether.cli.available():
+		return
+	var screen_state := State.new()
+	screen_state.name = "retroforge_playtogether"
+	_playtogether_screen = load(plugin_base.path_join("apps_screen.gd")).new()
+	_playtogether_screen.setup(screen_state, load(plugin_base.path_join("playtogether_page.gd")),
+		"Play Together", "RetroForgePlayTogetherScreen")
+	holder.add_child(_playtogether_screen)
+	_playtogether_screen.page.hosts_changed.connect(func() -> void: library_manager.load_library(PLAYTOGETHER_LIBRARY_ID))
+	_playtogether_button = _screen_button("RetroForgePlayTogetherButton", "Play Together", screen_state)
+	buttons.add_child(_playtogether_button)
+	buttons.move_child(_playtogether_button, _steam_button.get_index() + 1)
+	logger.info("Main menu > Play Together added")
 
 
 ## Apps > Steam Client's page ends with these, under its own rows (apps_page.gd builds the page
@@ -391,6 +424,9 @@ func _on_library_loaded(library_id: String) -> void:
 		if library_id == "retroforge-" + store:
 			_refresh_system(store)
 			return
+	if library_id == PLAYTOGETHER_LIBRARY_ID:
+		_refresh_system(PLAYTOGETHER_TAB)
+		return
 	if library_id != LIBRARY_ID:
 		return
 	_watch.mark_loaded()
@@ -415,7 +451,7 @@ func _drop_steam_shortcut(item: LibraryLaunchItem) -> void:
 ## Library items of one tab, sorted by name: the ROMs whose retroforge-roms launch item is tagged
 ## with the system, or for STEAM_TAB the Steam games, or for a store its games.
 func _items_for(system: String) -> Array[LibraryItem]:
-	var library := STEAM_LIBRARY_ID if system == STEAM_TAB else ("retroforge-" + system if system in STORE_TABS else LIBRARY_ID)
+	var library := STEAM_LIBRARY_ID if system == STEAM_TAB else ("retroforge-" + system if system in STORE_TABS or system == PLAYTOGETHER_TAB else LIBRARY_ID)
 	var items: Array[LibraryItem] = []
 	for item in library_manager.get_library_items():
 		var launch := item.get_launch_item(library)
@@ -446,6 +482,8 @@ func _refresh_system(system: String) -> void:
 func _tab_text(system: String) -> String:
 	if system == STEAM_TAB:
 		return "Steam"
+	if system == PLAYTOGETHER_TAB:
+		return "Play Together"
 	return STORE_TABS[system] if system in STORE_TABS else roms.SYSTEMS[system]["name"]
 
 
