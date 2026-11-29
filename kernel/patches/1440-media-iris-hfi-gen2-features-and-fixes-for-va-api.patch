@@ -18,22 +18,22 @@ patches 2-5 squashed. They make qcom-va-driver work on gen2:
     <20261029-iris-va-fixes-v1-5-44a2783f782b@radxa.com>
 
 1/5 (decode-order output on gen2, Ack Nicolas Dufresne) is NOT taken:
-1092 adds the same two controls and the same HFI_PROP_DECODE_ORDER_OUTPUT,
+1410 adds the same two controls and the same HFI_PROP_DECODE_ORDER_OUTPUT,
 sent only once a client sets them, to inst_fw_cap_sm8550_dec, the
-decoder table of every gen2 SoC novadeck ships. 1/5 also covers Milos,
+decoder table of every gen2 SoC we ship. 1/5 also covers Milos,
 which no board uses.
 
 Bodies identical, except 5/5's last hunk in
-iris_hfi_gen2_handle_output_buffer(), placed by hand: 1102 had already
+iris_hfi_gen2_handle_output_buffer(), placed by hand: 1320 had already
 widened the zero-size error check to PSC_LAST. 5/5 rewrites that check as
 buf->flags & V4L2_BUF_FLAG_LAST, which iris_hfi_gen2_get_driver_buffer_flags()
-sets for both LAST and PSC_LAST, so 1102's behaviour is kept.
+sets for both LAST and PSC_LAST, so 1320's behaviour is kept.
 
 Review on the list (open as of 2026-11-21): 2/5, why decoder-only and why
 not keep the maximum in the platform data; 5/5, fluster results asked
 for. Bryan O'Donoghue, 2026-11-17: "close to mergable".
 
-[sunshineinabox: regenerated on RetroForge's stack, bodies identical; 5/5's last hunk as Nova-Deck placed it (1330's PSC_LAST exemption kept, through V4L2_BUF_FLAG_LAST). RetroForge's own gen2 handling of non-display pictures (returned empty and flagged ERROR, former 1240) is dropped for 5/5.]
+[sunshineinabox: regenerated on RetroForge's stack, bodies identical; 5/5's last hunk as Nova-Deck placed it (1320's PSC_LAST exemption kept, through V4L2_BUF_FLAG_LAST). RetroForge's own gen2 handling of non-display pictures (returned empty and flagged ERROR, former 1240) is dropped for 5/5.]
 
 Signed-off-by: Xilin Wu <sophon@radxa.com>
 ---
