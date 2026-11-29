@@ -1744,6 +1744,291 @@ GD
     fi
   fi
 
+
+  # gamepad_math.gd and gamepad_wizard.gd: Settings > Controllers' calibration. The maths is the
+  # kernel helper's (patch 0742) copied, so the wizard's live test shows what the pad will report:
+  # pinned against values measured on HW (Pocket Max: center moved 500 -> X = -15263). The wizard
+  # is driven step by step against a fake client and a fake calibration/raw: the candidate it
+  # previews, the travel check, retry/cancel reverting what was previewed (also a Preview still in
+  # flight), the trap acting on B's release, and a hidden page cancelling.
+  CASE="gamepad wizard"
+  mkdir -p "$T/gp/cal"
+  cat >"$T/gamepad_test.gd" <<GD
+extends SceneTree
+
+const GamepadMath := preload("$SRC/gamepad_math.gd")
+const GamepadWizard := preload("$SRC/gamepad_wizard.gd")
+const RAW := "$T/gp/cal/raw"
+var failed := 0
+
+class FakeClient:
+	extends RefCounted
+	signal replied(method: String, result: Dictionary)
+	var calls := []
+	func preview(r: Dictionary) -> void: calls.append(["Preview", r])
+	func save(r: Dictionary) -> void: calls.append(["Save", r])
+	func revert() -> void: calls.append(["Revert", null])
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+func raw(values: Array) -> void:
+	var f := FileAccess.open(RAW, FileAccess.WRITE)
+	f.store_line(" ".join(values.map(func(v): return str(v))))
+	f.close()
+
+func pad() -> Dictionary:
+	return {"id": "mangmi,pocket-max-joypad", "path": "$T/gp/cal",
+		"axes": ["left_x", "left_y", "right_x", "right_y", "left_trigger", "right_trigger"],
+		"sticks": ["left_x", "left_y", "right_x", "right_y"], "triggers": ["left_trigger", "right_trigger"],
+		"current": {"left_x": [1075, 2075, 3075, 64], "left_y": [1109, 2109, 3109, 64],
+			"right_x": [1003, 2003, 3003, 64], "right_y": [1113, 2113, 3113, 64],
+			"left_trigger": [1758, 0, 40], "right_trigger": [1741, 0, 40]}}
+
+func released(action: String) -> InputEventAction:
+	var e := InputEventAction.new()
+	e.action = action
+	e.pressed = false
+	return e
+
+func _initialize() -> void:
+	run()
+
+func run() -> void:
+	maths()
+	await wizard()
+	quit(1 if failed else 0)
+
+func maths() -> void:
+	check("map: the HW-measured offset", int(GamepadMath.map_stick([1575, 2575, 3575, 64], 2075) * 32767), -15263)
+	check("map: inside the deadzone", GamepadMath.map_stick([1075, 2075, 3075, 64], 2139), 0.0)
+	check("map: clamped past the edge", GamepadMath.map_stick([1075, 2075, 3075, 64], 3500), 1.0)
+	check("map: asymmetric sides", GamepadMath.map_stick([1000, 2000, 2500, 0], 2250), 0.5)
+	check("trigger falling: rest", GamepadMath.map_trigger([1758, 0, 40], 1758), 0.0)
+	check("trigger falling: full", GamepadMath.map_trigger([1758, 0, 40], 0), 1.0)
+	check("trigger rising: half way past the deadzone", GamepadMath.map_trigger([2900, 4000, 40], 3470), 0.5)
+	check("trigger: beyond rest reads 0", GamepadMath.map_trigger([1758, 0, 40], 1900), 0.0)
+	check("valid stick", GamepadMath.valid("left_x", [1075, 2075, 3075, 64]), true)
+	check("invalid: deadzone = shorter side", GamepadMath.valid("left_x", [1975, 2075, 3075, 100]), false)
+	check("invalid: min = center", GamepadMath.valid("left_x", [2075, 2075, 3075, 0]), false)
+	check("invalid: three values for a stick", GamepadMath.valid("left_x", [1, 2, 3]), false)
+	check("invalid: a float", GamepadMath.valid("left_x", [1.0, 2, 3, 0]), false)
+	check("invalid: beyond the int bound", GamepadMath.valid("left_x", [-(1 << 31), 0, 1, 0]), false)
+	check("valid trigger either way", [GamepadMath.valid("left_trigger", [1758, 0, 40]), GamepadMath.valid("left_trigger", [2900, 4000, 40])], [true, true])
+	check("invalid trigger: rest = full", GamepadMath.valid("left_trigger", [5, 5, 0]), false)
+	check("raw parsed in axes order", GamepadMath.parse_raw("3 -5\n", ["left_x", "left_y"]), {"left_x": 3, "left_y": -5})
+	check("raw: count mismatch", GamepadMath.parse_raw("3", ["left_x", "left_y"]), {})
+	check("raw: not numbers", GamepadMath.parse_raw("3 x", ["left_x", "left_y"]), {})
+	check("deadzone %", GamepadMath.deadzone_pct("left_x", [1075, 2075, 3075, 64]), 6)
+	check("deadzone % to raw", GamepadMath.with_deadzone_pct("left_x", [1075, 2075, 3075, 64], 10), [1075, 2075, 3075, 100])
+	check("deadzone % capped", GamepadMath.with_deadzone_pct("left_x", [1075, 2075, 3075, 64], 50), [1075, 2075, 3075, 150])
+	check("trigger deadzone %", GamepadMath.with_deadzone_pct("left_trigger", [1758, 0, 40], 5), [1758, 0, 88])
+	check("stick candidate: edges pulled in 3%", GamepadMath.stick_candidate(2085, 10, 700, 3400, [1075, 2075, 3075, 64]), [742, 2085, 3360, 64])
+	check("stick candidate: noise raises the deadzone", GamepadMath.stick_candidate(2085, 60, 700, 3400, [1075, 2075, 3075, 64])[3], 120)
+	check("stick candidate: a side not reached", GamepadMath.stick_candidate(2085, 10, 1800, 3400, [1075, 2075, 3075, 64]), [])
+	check("trigger candidate: falling", GamepadMath.trigger_candidate(1758, 5, 20, [1758, 0, 40]), [1758, 73, 40])
+	check("trigger candidate: rising", GamepadMath.trigger_candidate(2900, 5, 4080, [2900, 4000, 40]), [2900, 4044, 40])
+	check("trigger candidate: not pulled", GamepadMath.trigger_candidate(1758, 5, 1500, [1758, 0, 40]), [])
+
+func to_range(w: GamepadWizard) -> void:
+	raw([2080, 2105, 2000, 2110, 1758, 1740])
+	w.accept()  # center: start sampling
+	for i in 4:  # 4 x 0.5 s = the 2 s sample, exactly
+		raw([2080 + (i % 2) * 10, 2105, 2000, 2110, 1758, 1740])
+		w._process(0.5)
+
+func sweep(w: GamepadWizard) -> void:
+	for r in [[700, 750, 650, 700, 1758, 1740], [3400, 3450, 3350, 3400, 1758, 1740], [2085, 2105, 2000, 2110, 1758, 1740]]:
+		raw(r)
+		w._process(0.016)
+
+func wizard() -> void:
+	var holder := Control.new()
+	var c := FakeClient.new()
+	var w := GamepadWizard.new()
+	w.client = c
+	holder.add_child(w)
+	root.add_child(holder)
+	await process_frame  # in the tree (and _ready) only after _initialize
+	check("hidden until started", w.visible, false)
+	var done := []
+	w.finished.connect(func(saved: bool): done.append(saved))
+
+	w.start("sticks", pad())
+	check("starts on the center step, holding the focus", [w.active, w.step, w.visible, w.has_focus()], [true, GamepadWizard.Step.CENTER, true, true])
+	to_range(w)
+	check("the rest is averaged after the sample time", [w.step, w._rest["left_x"], w._noise["left_x"]], [GamepadWizard.Step.RANGE, 2085, 5])
+	w.accept()
+	check("A before moving: refused, nothing written", [w.step, c.calls.size(), w._status.text.begins_with("Not far enough")], [GamepadWizard.Step.RANGE, 0, true])
+	sweep(w)
+	check("a full sweep covers the ring", w._covered["left"].count(1) > 0, true)
+	w.accept()
+	check("A after the sweep previews the candidate", c.calls[0][0], "Preview")
+	var req: Dictionary = c.calls[0][1]
+	check("the preview names the pad", req["device"], "mangmi,pocket-max-joypad")
+	check("the left x candidate", req["axes"]["left_x"], [742, 2085, 3360, 64])
+	var all_valid := true
+	for axis in req["axes"]:
+		all_valid = all_valid and GamepadMath.valid(axis, req["axes"][axis])
+	check("every axis valid for the kernel", [all_valid, req["axes"].size()], [true, 4])
+	check("waiting for the preview", w.step, GamepadWizard.Step.WAITING)
+	c.replied.emit("Preview", {"applied": {}})
+	check("the preview reply opens the test", w.step, GamepadWizard.Step.TEST)
+	check("at rest the test dot is centred", w._stick_pos("left", w._candidate), Vector2.ZERO)
+	w.retry()
+	check("Y reverts and starts over", [c.calls[-1][0], w.step], ["Revert", GamepadWizard.Step.CENTER])
+
+	to_range(w)
+	sweep(w)
+	w.accept()
+	c.replied.emit("Preview", {"error": "left_x rejected the write"})
+	check("a failed preview goes back to the range step with the reason", [w.step, w._status.text.contains("rejected")], [GamepadWizard.Step.RANGE, true])
+	w.accept()
+	c.replied.emit("Preview", {"applied": {}})
+	w.accept()
+	check("A on the test saves the same candidate", [c.calls[-1][0], c.calls[-1][1]["axes"]["left_x"]], ["Save", [742, 2085, 3360, 64]])
+	c.replied.emit("Save", {"saved": {}})
+	check("a saved reply finishes", [done, w.active, w.visible], [[true], false, false])
+
+	c.calls.clear()
+	w.start("triggers", pad())
+	w._input(released("ui_left"))
+	check("a stick direction is swallowed", [w.active, w.step], [true, GamepadWizard.Step.CENTER])
+	w._input(released("ogui_east"))
+	check("B before anything was written: cancelled, nothing reverted", [done, c.calls], [[true, false], []])
+
+	w.start("triggers", pad())
+	raw([2080, 2105, 2000, 2110, 1758, 1740])
+	w.accept()
+	for i in 2:  # 2 x 0.5 s = the 1 s trigger sample
+		w._process(0.5)
+	for r in [[2080, 2105, 2000, 2110, 20, 30], [2080, 2105, 2000, 2110, 1758, 1740]]:
+		raw(r)
+		w._process(0.016)
+	w.accept()
+	check("trigger candidates", c.calls[-1][1]["axes"], {"left_trigger": [1758, 73, 40], "right_trigger": [1740, 82, 40]})
+	w.cancel()
+	check("B while the preview is in flight still reverts", [c.calls[-1][0], done], ["Revert", [true, false, false]])
+
+	w.start("sticks", pad())
+	holder.hide()
+	check("the page hidden cancels", [w.active, done], [false, [true, false, false, false]])
+
+	holder.show()
+	var menu := Button.new()  # Guide's main menu opens over the page and takes the focus
+	root.add_child(menu)
+	w.start("sticks", pad())
+	to_range(w)
+	sweep(w)
+	w.accept()
+	c.replied.emit("Preview", {"applied": {}})
+	c.calls.clear()
+	menu.grab_focus()
+	check("losing the focus cancels and reverts the preview", [w.active, c.calls, done.size()], [false, [["Revert", null]], 5])
+GD
+  out="$("$GODOT" --headless --script "$T/gamepad_test.gd" 2>&1)"; rc=$?
+  printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+  n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+  PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+  if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+    bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR|error' | head -3)"
+  fi
+  if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
+    bad "a script did not compile: $(printf '%s\n' "$out" | grep 'SCRIPT ERROR' | head -3)"
+  fi
+
+  # gamepad_client.gd: Settings > Controllers' busctl to retroforge-gamepadd, against the REAL daemon
+  # on a dbus-run-session bus over a fabricated sysfs (busctl --user): its actual --json=short
+  # replies and "Call failed:" text, and calls queued back to back answered in order.
+  CASE="gamepad client"
+  GAMEPADD="$ROOT/rootfs/overlay/usr/bin/retroforge-gamepadd"
+  if ! command -v dbus-run-session >/dev/null || ! command -v busctl >/dev/null || ! python3 -c 'import gi' 2>/dev/null; then
+    printf '  skip %s -- no dbus-run-session, busctl or python gi\n' "$CASE"
+  else
+    GP="$T/gpsys"
+    mkdir -p "$GP/class/input/input5" "$GP/devices/spi19.0/calibration" "$GP/devices/spi19.0/of_node"
+    ln -s "$GP/devices/spi19.0" "$GP/class/input/input5/device"
+    echo "MANGMI Pocket Max Joypad" > "$GP/class/input/input5/name"
+    printf 'mangmi,pocket-max-joypad\0' > "$GP/devices/spi19.0/of_node/compatible"
+    echo "left_x left_y left_trigger" > "$GP/devices/spi19.0/calibration/axes"
+    echo "2075 2108 1759" > "$GP/devices/spi19.0/calibration/raw"
+    echo "1075 2075 3075 64" > "$GP/devices/spi19.0/calibration/left_x"
+    echo "1108 2108 3108 64" > "$GP/devices/spi19.0/calibration/left_y"
+    echo "1758 0 40" > "$GP/devices/spi19.0/calibration/left_trigger"
+    : > "$GP/devices/spi19.0/calibration/reset"
+    printf 'SERIAL-G\0' > "$T/gpserial"
+    cat >"$T/gamepad_client_test.gd" <<GD
+extends SceneTree
+
+const GamepadClient := preload("$SRC/gamepad_client.gd")
+const CAL := "$GP/devices/spi19.0/calibration/"
+var failed := 0
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+func _initialize() -> void:
+	run()
+
+func reply(c: GamepadClient) -> Array:
+	return await c.replied
+
+func run() -> void:
+	var c := GamepadClient.new()
+	c.bus = "--user"
+	c.status()
+	check("busy while a call runs", c.busy(), true)
+	var r: Array = await reply(c)
+	check("Status: the pad", [r[0], r[1]["devices"][0]["id"], r[1]["devices"][0]["triggers"]], ["Status", "mangmi,pocket-max-joypad", ["left_trigger"]])
+	c.preview({"device": "mangmi,pocket-max-joypad", "axes": {"left_x": [1100, 2080, 3050, 64]}})
+	c.status()
+	r = await reply(c)
+	check("Preview answered first", [r[0], r[1]["applied"]["left_x"]], ["Preview", [1100, 2080, 3050, 64]])
+	r = await reply(c)
+	check("then the queued Status sees the write", [r[0], r[1]["devices"][0]["current"]["left_x"]], ["Status", [1100, 2080, 3050, 64]])
+	check("free once the queue is empty", c.busy(), false)
+	c.save({"device": "mangmi,pocket-max-joypad", "axes": {"left_trigger": [1750, 20, 40]}})
+	r = await reply(c)
+	check("Save persists", r[1]["saved"], {"left_trigger": [1750, 20, 40]})
+	c.save({"axes": {"left_x": [0, 0, 1, 0]}})
+	r = await reply(c)
+	check("an invalid range: retroforge-gamepadd's reason", str(r[1].get("error", "")).contains("min < center"), true)
+	c.revert()
+	r = await reply(c)
+	check("Revert re-applies the saved trigger", r[1], {"applied": {"mangmi,pocket-max-joypad": {"left_trigger": [1750, 20, 40]}}})
+	c.reset()
+	r = await reply(c)
+	check("Reset drops the saved entry", r[1], {"reset": ["mangmi,pocket-max-joypad"]})
+	check("whole numbers back to ints, fractions kept", GamepadClient.whole_numbers({"a": [1100.0, -3.0], "b": 0.5, "c": "x"}), {"a": [1100, -3], "b": 0.5, "c": "x"})
+	check("whole numbers really are ints", typeof(GamepadClient.whole_numbers([2.0])[0]), TYPE_INT)
+	check("typed arguments: only words and integers",
+		GamepadClient.typed_args({"device": "gamepad,rsinput", "axes": {"left_x": [-1500, 0, 1500, 96]}}),
+		["sa{sai}", "gamepad,rsinput", "1", "left_x", "4", "-1500", "0", "1500", "96"])
+	quit(1 if failed else 0)
+GD
+    out="$(RETROFORGE_GAMEPAD_SYSFS_GLOB="$GP/class/input/input*" RETROFORGE_GAMEPAD_SERIAL="$T/gpserial" \
+      RETROFORGE_GAMEPAD_STATE="$T/gpstate/gamepad-calibration.json" \
+      RETROFORGE_GAMEPAD_LIB="$ROOT/rootfs/overlay/usr/lib/retroforge" RETROFORGE_GAMEPADD_BUS=session PYTHONDONTWRITEBYTECODE=1 XDG_CONFIG_HOME="$T/config" GODOT="$GODOT" \
+      timeout 60 dbus-run-session -- bash -c '"$1" & for _ in $(seq 100); do busctl --user list 2>/dev/null | grep -q "^org.retroforge.Gamepad " && break; sleep 0.1; done; exec "$GODOT" --headless --script "$2"' _ "$GAMEPADD" "$T/gamepad_client_test.gd" 2>&1)"; rc=$?
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+    PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+    if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR|error' | head -3)"
+    fi
+    if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
+      bad "a script did not compile: $(printf '%s\n' "$out" | grep 'SCRIPT ERROR' | head -3)"
+    fi
+  fi
+
   # =================================================================================================
   # store_runner.gd against a fake /usr/lib/retroforge/store: N% lines, JSON events, a line written to
   # its stdin, the exit code and the last stderr line.

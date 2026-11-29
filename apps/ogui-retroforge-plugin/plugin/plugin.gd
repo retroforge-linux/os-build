@@ -66,6 +66,7 @@ var _direct: RefCounted  # steam_direct.gd
 var _fex: RefCounted  # steam_fex.gd
 var _stores_page: RefCounted  # steam_settings.gd: Settings > Stores
 var _store_rows: RefCounted  # store_settings.gd: GOG and Epic sign-in
+var _gamepad: RefCounted  # gamepad_settings.gd: Settings > Controllers > Calibration
 var _watch: RefCounted  # rom_watch.gd
 var _steam_watch: RefCounted  # steam_watch.gd
 var _rescan_timer: Timer
@@ -162,6 +163,9 @@ func _ready() -> void:
 	else:
 		_stores_page.detach()
 		logger.warn("OGUI settings menu layout or the store tool not found; no Settings > Stores")
+	_gamepad = load(plugin_base.path_join("gamepad_settings.gd")).new().setup(get_tree())
+	if not _gamepad.attach():
+		logger.info("no calibratable pad or no Settings > Controllers page; no calibration rows")
 	_setup_input_boost()
 
 
@@ -219,6 +223,8 @@ func unload() -> void:
 		_fex.detach()
 	if _store_rows:
 		_store_rows.detach()
+	if _gamepad:
+		_gamepad.detach()
 	if _stores_page:
 		_stores_page.detach()
 	if is_instance_valid(_hardware_card):
