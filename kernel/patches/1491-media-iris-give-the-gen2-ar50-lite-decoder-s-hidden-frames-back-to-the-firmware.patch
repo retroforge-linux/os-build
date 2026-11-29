@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 29 Nov 2026 02:05:31 -0800
+Subject: [PATCH] media: iris: give the gen2 AR50_LITE decoder's hidden
+ frames back to the firmware
+
+The AR50_LITE gen2 firmware returns a VP9 frame it decodes but does not
+show as an empty capture buffer, typed as a shown picture: it never sets
+NOSHOW. iris flagged such a buffer as an error, so a client saw a decode
+error for every hidden frame, and one that held on to the buffer left the
+firmware short of capture buffers, and decoding stopped part way through a
+clip. Give the buffer straight back to the firmware, as for a NOSHOW
+picture. msm_vidc does not treat an empty capture buffer as an error either.
+---
+ drivers/media/platform/qcom/iris/iris_hfi_gen2.c          | 2 ++
+ drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c | 4 +++-
+ drivers/media/platform/qcom/iris/iris_platform_common.h   | 2 ++
+ 3 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen2.c b/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
+index 4a99f9302..bba5de16d 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
+@@ -3077,6 +3077,8 @@ static const u32 iris_hfi_gen2_ar50lt_dec_ip_int_buf_tbl[] = {
+ 
+ const struct iris_firmware_data iris_hfi_gen2_ar50lt_data = {
+ 	.init_hfi_ops = iris_hfi_gen2_sys_ops_init,
++	/* a VP9 frame it does not show comes back empty, typed as shown */
++	.dec_noshow_empty = true,
+ 
+ 	.core_arch = VIDEO_ARCH_LX,
+ 
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c b/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
+index 1ea32fd45..e7881bce8 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
+@@ -420,7 +420,9 @@ static int iris_hfi_gen2_handle_output_buffer(struct iris_inst *inst,
+ 	buf->flags = iris_hfi_gen2_get_driver_buffer_flags(inst, hfi_buffer->flags);
+ 
+ 	if (inst->domain == DECODER &&
+-	    inst_hfi_gen2->hfi_frame_info.picture_type & HFI_GEN2_PICTURE_NOSHOW) {
++	    (inst_hfi_gen2->hfi_frame_info.picture_type & HFI_GEN2_PICTURE_NOSHOW ||
++	     (inst->core->iris_firmware_data->dec_noshow_empty && !hfi_buffer->data_size &&
++	      !(hfi_buffer->flags & (HFI_BUF_FW_FLAG_LAST | HFI_BUF_FW_FLAG_PSC_LAST))))) {
+ 		/* A hidden reference picture is neither a display frame nor an error. */
+ 		buf->data_size = 0;
+ 		if (inst->state == IRIS_INST_ERROR)
+diff --git a/drivers/media/platform/qcom/iris/iris_platform_common.h b/drivers/media/platform/qcom/iris/iris_platform_common.h
+index a219f551e..2b4d7d6f3 100644
+--- a/drivers/media/platform/qcom/iris/iris_platform_common.h
++++ b/drivers/media/platform/qcom/iris/iris_platform_common.h
+@@ -281,6 +281,8 @@ struct iris_firmware_data {
+ 	bool defer_capture_until_seq;
+ 	/* firmware cannot resume after a client restart without a new keyframe */
+ 	bool nonzero_capture_ts;
++	/* firmware returns a picture it does not show empty, without NOSHOW */
++	bool dec_noshow_empty;
+ 
+ 	u32 core_arch;
+ 

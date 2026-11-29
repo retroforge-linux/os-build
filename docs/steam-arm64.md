@@ -1206,10 +1206,12 @@ paths (VR streaming, pairing over the Frame's own hotspot, echo cancellation) sw
   needs no package in the image. `70-retroforge-video-codec.rules` links `/dev/video-enc0` and
   `/dev/video-dec0` on every SoC (since 2026-11-28): the UI's Chromium decodes on the codec only
   when `/dev/video-dec0` exists when its GPU process starts. That needs these patches:
-  `1210`-`1230` and `1480` (gen1 firmware: SM6115, SM8250), `1250` and `1440` (gen2: SM8550, SM8650,
-  SM8750) keep frames the firmware decodes but does not show away from the client, and keep a loop or seek
-  from stalling the decoder; `1490` and `1495` (gen1) keep a client stopping mid-stream from crashing the
-  firmware and VP9 at sizes about 1280x720 from stalling after 12 frames. Without `1250` every video
+  `1210`-`1230` and `1480` (gen1 firmware: SM8250), `1250` and `1440` (gen2: SM8550, SM8650,
+  SM8750), and `1491` (gen2 AR50_LITE: SM6115 since 2026-11-29, SM4450) keep frames the firmware decodes
+  but does not show away from the client, and keep a loop or seek from stalling the decoder; `1492` keeps
+  the frames from before a resolution change on AR50_LITE gen2; `1490` and `1495` (gen1) keep a client
+  stopping mid-stream from crashing the firmware and VP9 at sizes about 1280x720 from stalling after 12
+  frames. Without `1250` every video
   stopped after its first pass and Chromium
   then decoded all of them in software, which was the 95 C Pocket FIT case of 2026-10-29. `1290`
   makes every decoder report the frame sizes it takes (AR50_LITE on the SM6115 and SM4450

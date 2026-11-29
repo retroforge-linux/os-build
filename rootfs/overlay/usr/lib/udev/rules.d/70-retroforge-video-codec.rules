@@ -7,10 +7,11 @@
 # The Steam UI's Chromium (libcef) decodes video through V4L2 only when /dev/video-dec0 exists when
 # its GPU process starts. Every SoC gets the link (user, 2026-11-28), with the kernel patches that
 # make Chromium's use of the decoder work:
-#   - 1210-1230 and 1480 (gen1 firmware: SM6115, SM8250), 1250 and 1440 (gen2: SM8550, SM8650, SM8750):
-#     frames the firmware decodes but does not show never reach the client as pictures, and a loop or seek no longer stalls
-#     the decoder. 1490 and 1495 (gen1): a client stopping mid-stream no longer crashes the firmware, and VP9 at sizes
-#     about 1280x720 no longer stalls after 12 frames. Without 1250 every video stopped after its first pass and Chromium then decoded
+#   - 1210-1230 and 1480 (gen1 firmware: SM8250), 1250 and 1440 (gen2: SM8550, SM8650, SM8750), 1491 (gen2
+#     AR50_LITE: SM6115 since 2026-11-29, SM4450): frames the firmware decodes but does not show never reach the
+#     client as pictures, and a loop or seek no longer stalls the decoder. 1492 (gen2 AR50_LITE): a resolution
+#     change keeps the frames from before it. 1490 and 1495 (gen1): a client stopping mid-stream no longer crashes
+#     the firmware, and VP9 at sizes about 1280x720 no longer stalls after 12 frames. Without 1250 every video stopped after its first pass and Chromium then decoded
 #     all of them in software; the 2026-10-29 Pocket FIT (SM8650) case, four cores at 95 C, was this
 #     path before the fixes.
 #   - 1290: every decoder reports the frame sizes it takes: AR50_LITE (SM6115, SM4450) 1920x1088, so
