@@ -1,7 +1,8 @@
 # Play Together (Sunshine host + Moonlight join) — plan
 
-Status: agreed in chat 2026-11-29 (branch feat/play-together). Phase 0 done; Phases 1-2 ported
-(not built, no HW); overlay build + relock next, then Phase 3.
+Status: agreed in chat 2026-11-29 (branch feat/play-together). Phase 0 done; Phases 1-4 written
+2026-11-29/30 (offline tests green, nothing on HW); overlay build running, then `make relock`, a dev
+card, and the Phase 5/6 HW pass.
 
 ## Why
 
@@ -71,19 +72,36 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
 - Dual-screen boards (Thor): primary CRTC only (HW check).
 - Tests: port `tests/test-sunshine.sh`, `tests/test-guard.sh` parts.
 
-### Phase 3 — CLI `/usr/lib/retroforge/playtogether` (Python, JSON, runs as player)
+### Phase 3 — CLI `/usr/lib/retroforge/playtogether` (Python, JSON, runs as player) — DONE 2026-11-29 (a2bde007, 20c7c02f)
 - Host: `status | start | stop | pin | guests | disconnect | remove` (127.0.0.1:47990, `cacert.pem` pinned).
 - Join: `discover | pair | forget | hosts` (`QT_QPA_PLATFORM=offscreen moonlight pair`, never bare).
-- Tests: port `tests/test-streaming.sh`.
+- Tests: port `tests/test-streaming.sh` -> `tests/test-playtogether.sh` (162 checks).
+- Modules = Nova-Deck's Decky backend minus its root-only layer (setpriv, PyInstaller env); `hosts.py`
+  rewritten (uuid -> name + address, not a Steam appid); `join stream <uuid>` = upstream's stream-host.
+- Security review 2026-11-29: no critical/high. Fixed: Moonlight orphaned when the CLI is killed
+  (PR_SET_PDEATHSIG, SIGINT/SIGHUP), a guest left blocked by a cancelled Disconnect or failed Remove,
+  a corrupt hosts file locking the list (moved to .bad), fsync. **Accepted (as Nova-Deck):** anything
+  running as player can read the web UI password and approve a pairing; the web UI answers localhost only.
 
-### Phase 4 — OGUI plugin
+### Phase 4 — OGUI plugin — DONE 2026-11-30 (55b0b779), not on HW
 - `playtogether_page.gd` (D5), PIN dialog, confirms (Stop while streaming, Remove, Forget), search on open.
-- `library_playtogether.gd` (mirrors `library_store.gd`), absent with no paired host; launch through
-  `retroforge-launch`.
+- `library_playtogether.gd` (mirrors `library_store.gd`) + a "Play Together" library tab, absent with no
+  joined host. The tile runs `playtogether join stream <uuid>` directly, not through retroforge-launch
+  (so the game-priority layer is not even loaded; b00472f2 ported anyway).
+- Built as: Main menu > Play Together under Apps/Steam, `apps_screen.gd` reused (titled) with two
+  entries, Host and Join (`playtogether_page.gd`); the PIN window `playtogether_pair.gd`.
+- test-plugin.sh: Nova-Deck's panel checks adapted (13); all plugin scripts parse against OGUI 0.47.0
+  with its core extension (844 passed).
 - Godot tests; one UI change at a time, exact placement.
 
 ### Phase 5 — guest as player 2 (RetroForge-specific)
-- HW: does InputPlumber leave Sunshine's virtual pad alone (OGUI manage-all)? Do OGUI menus react to it?
+- Offline audit 2026-11-30: OGUI sets InputPlumber `manage_all_devices = true` (OGUI 0024), so IP most
+  likely takes Sunshine's pad and gives the guest its own composite pad, named like the host's
+  ("Xbox One Elite 2 Controller", SDL index 1). RetroArch (sdl2, autoconfig by name, player 2 index 1)
+  should need nothing. Port 1 only in the seeds: Dolphin `[GCPad1]`, ARMSX2 `[Pad1]`, RPCS3 `Player 1
+  Input`, Cemu `controller0.xml`; Flycast assigns ports itself. Seeds for port 2 wait for the HW name.
+- HW: does InputPlumber take Sunshine's virtual pad (name, index)? Do OGUI menus react to it? A PC
+  guest's Guide: does it open the host's menu?
 - Per emulator, port 2 with a hot-plugged pad: RetroArch cores, Dolphin, ARMSX2, Flycast, RMG, RPCS3,
   Cemu, xemu; missing port-2 seeds added.
 - Rejoin keeps the slot; Disconnect unplugs the pad.
