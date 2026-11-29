@@ -83,6 +83,30 @@ sys.exit(0 if "box.add_child(_row)" in attach and not any(c in attach for c in (
 PY2
 grep -q 'load(plugin_base.path_join("time_zone_settings.gd"))' "$SRC/plugin.gd" && grep -q '_time_zone.detach()' "$SRC/plugin.gd" \
   && ok "plugin.gd attaches and detaches the Time zone row" || bad "plugin.gd does not load time_zone_settings.gd"
+# The Screensaver rows: the same crash rule, both dropdowns filled after both are in the tree.
+python3 - "$SRC/screensaver.gd" <<'PY2' && ok "screensaver.gd fills its dropdowns only once they are in the tree" || bad "screensaver.gd calls a dropdown before add_child: OGUI segfaults"
+import sys
+s = open(sys.argv[1]).read()
+attach = s[s.find("func attach("):s.find("func detach(")]
+adds = [attach.find("box.add_child(_minutes_row)"), attach.find("box.add_child(_style_row)")]
+first = min(attach.find(c) for c in ("_minutes_row.clear()", "_style_row.clear()", "_show_rows()"))
+sys.exit(0 if min(adds) >= 0 and max(adds) < first else 1)
+PY2
+grep -q 'load(plugin_base.path_join("screensaver.gd")).new().setup(get_tree(), plugin_base)' "$SRC/plugin.gd" && grep -q '_screensaver.detach()' "$SRC/plugin.gd" \
+  && ok "plugin.gd sets up and detaches the screensaver" || bad "plugin.gd does not load screensaver.gd"
+# Asking OGUI for art fetches what is missing (ScreenScraper quota): the screensaver asks only for a
+# game whose art local_art found on the device, for both layouts it shows.
+python3 - "$SRC/screensaver_screen.gd" <<'PY2' && ok "screensaver_screen.gd asks OGUI only for art already on the device" || bad "screensaver_screen.gd may ask OGUI for art that is not on the device (a fetch)"
+import sys
+s = open(sys.argv[1]).read()
+nxt = s[s.find("func _next_item("):s.find("func _advance(")]
+adv = s[s.find("func _advance("):s.find("func _drop_front(")]
+logo_check = adv.find('local_art(item, BoxArtProvider.LAYOUT.LOGO) != ""')
+ok = ('local_art(item, BoxArtProvider.LAYOUT.BANNER) != ""' in nxt
+      and s.count("get_boxart(") == 2 and adv.count("get_boxart(") == 2
+      and 0 <= logo_check < adv.find("get_boxart(item, BoxArtProvider.LAYOUT.LOGO)"))
+sys.exit(0 if ok else 1)
+PY2
 
 # retroforge-launch's missing-file status names every choice of a system_requires "any" (the Mega CD
 # BIOS of any region): the message must take them all, not only exactly one path.
@@ -2760,6 +2784,234 @@ GD
     if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
       bad "a script did not compile: $(printf '%s\n' "$out" | grep 'SCRIPT ERROR' | head -3)"
     fi
+    fi
+
+    # The screensaver (screensaver.gd, screensaver_screen.gd): its rows, the input that ends it, the
+    # art it shows (only what is on the device, the recently played first) and the bouncing logo.
+    CASE="screensaver"
+    SS="$T/screensaver"
+    mkdir -p "$SS/home" "$SS/data"
+    cat >"$OGUI_PROJECT/retroforge_screensaver_test.gd" <<'GD'
+extends SceneTree
+
+var failed := 0
+var H := OS.get_environment("HOME")
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   screensaver -- ", what)
+	else:
+		failed += 1
+		print("  FAIL screensaver -- ", what, ": got ", got, ", want ", want)
+
+class Probe extends Node:
+	var got: Array[String] = []
+	func _input(event: InputEvent) -> void:
+		got.append(("release " if event.is_released() else "") + (event as InputEventAction).action)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func wait(sec: float) -> void:
+	await create_timer(sec).timeout
+
+func action(pressed: bool) -> InputEventAction:
+	var ev := InputEventAction.new()
+	ev.action = "ui_accept"
+	ev.pressed = pressed
+	return ev
+
+func image(path: String) -> void:
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var img := Image.create(64, 36, false, Image.FORMAT_RGB8)
+	img.fill(Color.DARK_SLATE_BLUE)
+	if path.ends_with(".jpg"):
+		img.save_jpg(path)
+	else:
+		img.save_png(path)
+
+func rom(item_name: String, file: String, installed := true) -> LibraryItem:
+	var launch := LibraryLaunchItem.new()
+	launch._provider_id = "retroforge-roms"
+	launch.name = item_name
+	launch.installed = installed
+	launch.metadata = {"system": "snes", "rom": "/r/snes/" + file}
+	var item := LibraryItem.new()
+	item.name = item_name
+	item.launch_items = [launch]
+	return item
+
+func steam(item_name: String, appid: int) -> LibraryItem:
+	var launch := LibraryLaunchItem.new()
+	launch._provider_id = "retroforge-steam"
+	launch.installed = true
+	launch.args = PackedStringArray(["steam://rungameid/%d" % appid])
+	var item := LibraryItem.new()
+	item.name = item_name
+	item.launch_items = [launch]
+	return item
+
+func store(item_name: String, id: String, hero: String) -> LibraryItem:
+	var launch := LibraryLaunchItem.new()
+	launch._provider_id = "retroforge-gog"
+	launch.provider_app_id = id
+	launch.installed = true
+	launch.metadata = {"store": "gog", "art": {"hero": hero}}
+	var item := LibraryItem.new()
+	item.name = item_name
+	item.launch_items = [launch]
+	return item
+
+func screen(screen_style: String) -> Node:
+	var s: Node = load("res://plugins/retroforge/screensaver_screen.gd").new()
+	s.setup(screen_style, "res://plugins/retroforge/screensaver_logo.png")
+	root.add_child(s)
+	return s
+
+func run() -> void:
+	root.size = Vector2i(1280, 800)
+	var Screen: GDScript = load("res://plugins/retroforge/screensaver_screen.gd")
+	var media := H.path_join(".local/share/retroforge/media/snes")
+	image(media.path_join("Alpha.sfc-fanart.png"))
+	image(media.path_join("Alpha.sfc-wheel.png"))
+	image(media.path_join("Bravo.sfc-screen.png"))
+	image(media.path_join("Hidden.sfc-fanart.png"))
+	image(media.path_join("Away.sfc-fanart.png"))
+	var steam_root := OS.get_environment("XDG_DATA_HOME").path_join("Steam")
+	image(steam_root.path_join("appcache/librarycache/620/library_hero.jpg"))
+	image(H.path_join(".cache/retroforge/steam-art/400/library_hero.jpg"))
+	var hero_url := "https://example.invalid/hero.jpg"
+	image(H.path_join(".cache/retroforge/store-art/gog/123/hero-" + hero_url.sha1_text().left(12)))
+
+	var hero := BoxArtProvider.LAYOUT.BANNER
+	var logo := BoxArtProvider.LAYOUT.LOGO
+	check("a ROM's fan art, and its wheel as the logo", [Screen.local_art(rom("Alpha", "Alpha.sfc"), hero) != "", Screen.local_art(rom("Alpha", "Alpha.sfc"), logo) != ""], [true, true])
+	check("a ROM with only a screenshot: that, and no logo", [Screen.local_art(rom("Bravo", "Bravo.sfc"), hero).ends_with("Bravo.sfc-screen.png"), Screen.local_art(rom("Bravo", "Bravo.sfc"), logo)], [true, ""])
+	check("a ROM without art: none (never fetched)", Screen.local_art(rom("Charlie", "Charlie.sfc"), hero), "")
+	check("a Steam game: the client's cached hero", Screen.local_art(steam("Portal 2", 620), hero), steam_root.path_join("appcache/librarycache/620/library_hero.jpg"))
+	check("a Steam game: a hero we fetched before", Screen.local_art(steam("Dota", 400), hero), H.path_join(".cache/retroforge/steam-art/400/library_hero.jpg"))
+	check("a Steam game with neither: none", Screen.local_art(steam("Other", 500), hero), "")
+	check("a store game: its fetched hero", Screen.local_art(store("Gog", "123", hero_url), hero) != "", true)
+	check("a store game not fetched: none", Screen.local_art(store("Gog2", "124", hero_url), hero), "")
+
+	var art: Node = load("res://plugins/retroforge/boxart_retroforge.gd").new()
+	root.add_child(art)
+	var probe := Probe.new()
+	root.add_child(probe)
+	var library_manager := load("res://core/global/library_manager.tres") as LibraryManager
+	var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
+	var hidden := rom("Hidden", "Hidden.sfc")
+	hidden.is_hidden = true
+	for item in [rom("Alpha", "Alpha.sfc"), rom("Bravo", "Bravo.sfc"), rom("Charlie", "Charlie.sfc"), hidden, rom("Away", "Away.sfc", false)]:
+		library_manager._available_apps[item.name] = item
+	launch_manager._persist_data["recent"] = ["Bravo"]
+
+	var s := screen("art")
+	await wait(2.0)
+	var front: Control = s._slides[s._front]
+	check("art: the last played first, its name where it has no logo",
+		[front.get_node("Name").text, front.get_node("Art").texture != null, front.get_node("Logo").texture == null, front.modulate.a], ["Bravo", true, true, 1.0])
+	check("art: the slide changes in SLIDE_SECS", [s._slide_timer.is_stopped(), s._slide_timer.wait_time], [false, 10.0])
+	s._advance()
+	await wait(2.0)
+	front = s._slides[s._front]
+	check("art: the slide before is cleared once faded out",
+		[s._slides[1 - s._front].modulate.a, s._slides[1 - s._front].get_node("Art").texture == null], [0.0, true])
+	# Alpha's wheel stands in for its name; Away is not installed but has art.
+	var others := ["logo" if front.get_node("Logo").texture != null else front.get_node("Name").text]
+	s._advance()
+	await wait(2.0)
+	front = s._slides[s._front]
+	others.append("logo" if front.get_node("Logo").texture != null else front.get_node("Name").text)
+	others.sort()
+	check("art: then the others with art, installed or not, with their logo (hidden and art-less ones passed over)", others, ["Away", "logo"])
+	s._advance()
+	await wait(2.0)
+	check("art: and round again", s._slides[s._front].get_node("Name").text, "Bravo")
+
+	root.push_input(action(true))
+	check("the input while it shows reaches nothing else", probe.got, [])
+	s.dismiss()
+	check("dismiss hides it at once", [s.visible, s.showing], [false, false])
+	root.push_input(action(true))
+	root.push_input(action(false))
+	check("the rest of that press reaches nothing either", probe.got, [])
+	await wait(0.6)
+	root.push_input(action(false))
+	root.push_input(action(true))
+	check("later a release is still eaten, a new press goes through", probe.got, ["ui_accept"])
+	await wait(1.6)
+	check("and the screen is gone", is_instance_valid(s), false)
+
+	library_manager._available_apps.clear()
+	s = screen("art")
+	await wait(0.5)
+	check("art with no art on the device: the logo instead", [s._slides.size(), is_instance_valid(s._bouncer)], [0, true])
+	s.dismiss()
+	await wait(2.2)
+
+	s = screen("logo")
+	await wait(0.3)
+	var b: Control = s._bouncer
+	var room: Vector2 = Vector2(root.size) - b.size
+	check("logo: 30% of the screen's height, inside it", [is_equal_approx(b.size.y, 240.0), b.position.x >= 0 and b.position.y >= 0 and b.position.x <= room.x and b.position.y <= room.y ], [true, true])
+	var at := b.position
+	var inside := true
+	for i in 30:
+		await wait(0.1)
+		inside = inside and b.position.x >= 0 and b.position.y >= 0 and b.position.x <= room.x + 0.01 and b.position.y <= room.y + 0.01
+	check("logo: it moves, at the speed that crosses the shorter side in 10 s", [b.position != at, is_equal_approx(s._velocity.length(), minf(room.x, room.y) / 10.0 * sqrt(2.0))], [true, true])
+	check("logo: never leaves the screen", inside, true)
+	s._bouncer.position = Vector2(room.x - 1, 10)
+	s._velocity = Vector2(absf(s._velocity.x), absf(s._velocity.y))
+	await wait(0.3)
+	check("logo: bounces off an edge", [s._velocity.x < 0, b.position.x <= room.x], [true, true])
+	s.dismiss()
+	await wait(2.2)
+
+	var menu: Node = load("res://core/ui/card_ui/settings/general_settings_menu.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	var settings := load("res://core/global/settings_manager.tres") as SettingsManager
+	var saver = load("res://plugins/retroforge/screensaver.gd").new().setup(self, "res://plugins/retroforge")
+	check("rows: attach to OGUI's layout", saver.attach(), true)
+	await process_frame
+	var box: Node = menu.get_node("MarginContainer/VBoxContainer/UpdateSection")
+	var rows: Node = box.get_node("RetroForgeScreensaver")
+	var style_row: Node = box.get_node("RetroForgeScreensaverStyle")
+	var effects := box.get_node("AnimatedEffectsToggle").get_index()
+	check("rows: under Animated Effects", [rows.get_index(), style_row.get_index()], [effects + 1, effects + 2])
+	check("rows: 3 minutes and game art by default", [rows.option_button.get_item_text(rows.selected), style_row.option_button.get_item_text(style_row.selected), style_row.disabled, saver._timer.time_left > 170], ["After 3 minutes", "Game art", false, true])
+	rows.item_selected.emit(0)
+	check("rows: Off stops the countdown, greys the style, is stored", [saver._timer.is_stopped(), style_row.disabled, settings.get_value("retroforge", "screensaver_minutes", -1)], [true, true, 0])
+	rows.item_selected.emit(1)
+	style_row.item_selected.emit(1)
+	check("rows: 1 minute, bouncing logo", [saver._timer.time_left > 50 and saver._timer.time_left <= 60, settings.get_value("retroforge", "screensaver_style", ""), style_row.disabled], [true, "logo", false])
+	saver._on_idle()
+	var up: Node = saver._screen
+	check("idle: it comes up as the root's last child, in the chosen style", [is_instance_valid(up), up.get_index() == root.get_child_count() - 1, up.style], [true, true, "logo"])
+	var drift := InputEventJoypadMotion.new()
+	drift.axis_value = 0.1
+	saver._on_input(drift)
+	check("a resting stick does not end it", up.showing, true)
+	saver._on_input(action(true))
+	check("a button ends it, and the countdown starts over", [up.showing, saver._timer.time_left > 50], [false, true])
+	saver.detach()
+	await wait(2.2)
+	check("detach: rows, timer and screen go", [box.has_node("RetroForgeScreensaver"), box.has_node("RetroForgeScreensaverStyle"), is_instance_valid(saver._timer), is_instance_valid(up)], [false, false, false, false])
+	load("res://core/systems/threading/watchdog_thread.tres").stop()
+	quit(failed)
+GD
+    out="$(cd "$OGUI_PROJECT" && HOME="$SS/home" XDG_DATA_HOME="$SS/data" XDG_CONFIG_HOME="$SS/home/.config" timeout 120 "$GODOT" --headless --path . --script res://retroforge_screensaver_test.gd 2>&1)"; rc=$?
+    rm -f "$OGUI_PROJECT/retroforge_screensaver_test.gd"
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+    PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+    if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR' | head -3)"
+    fi
+    if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
+      bad "a script did not compile or failed: $(printf '%s\n' "$out" | grep -A2 'SCRIPT ERROR' | head -6)"
     fi
   fi
 fi

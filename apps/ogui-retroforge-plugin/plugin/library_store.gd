@@ -171,19 +171,27 @@ static func art_cache_dir() -> String:
 	return cache.path_join("retroforge/store-art")
 
 
+## Where fetch_art keeps a store game's art for a layout, or "" when the store gave no URL for it.
+static func art_dest(cache_dir: String, launch: LibraryLaunchItem, kind: int) -> String:
+	if kind < 0 or kind >= ART_KEYS.size():
+		return ""
+	var url := str((launch.metadata.get("art", {}) as Dictionary).get(ART_KEYS[kind], ""))
+	if not url.begins_with("https://"):
+		return ""
+	return cache_dir.path_join(str(launch.metadata.get("store", ""))).path_join(launch.provider_app_id.validate_filename()).path_join(
+		"%s-%s" % [ART_KEYS[kind], url.sha1_text().left(12)])
+
+
 ## A store game's art for a layout, from the URL `store games` gave (already sized for it), kept in
 ## cache_dir/<store>/<id>/<key>-<url hash>, so a new URL is fetched anew: its path, or "" when there is
 ## none or it could not be fetched. Only an HTTP error (curl exit 22: the store has no such file) is
 ## not tried again for ART_RETRY; a timeout or a dropped connection is tried at the card's next ask.
 ## curl runs at a low priority, behind OGUI. Blocks for the download: call it off the main thread.
 static func fetch_art(cache_dir: String, launch: LibraryLaunchItem, kind: int) -> String:
-	if kind < 0 or kind >= ART_KEYS.size():
+	var dest := art_dest(cache_dir, launch, kind)
+	if dest == "":
 		return ""
 	var url := str((launch.metadata.get("art", {}) as Dictionary).get(ART_KEYS[kind], ""))
-	if not url.begins_with("https://"):
-		return ""
-	var dest := cache_dir.path_join(str(launch.metadata.get("store", ""))).path_join(launch.provider_app_id.validate_filename()).path_join(
-		"%s-%s" % [ART_KEYS[kind], url.sha1_text().left(12)])
 	if FileAccess.file_exists(dest):
 		return dest
 	var missing := dest + ".missing"
