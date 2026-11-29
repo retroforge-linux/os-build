@@ -1,0 +1,134 @@
+# Gamepad stick and trigger calibration — plan
+
+Status: agreed in chat 2026-11-28 (branch feat/gamepad-calibration). Kernel phase (steps 1-4)
+DONE and HW-OK 2026-11-29 on seven boards (RG55G1, Air X, Thor Lite, Pocket Max, Air Y Pro,
+Odin 3, Odin 2); RP Classic not tested (no unit). Userspace (steps 5-9), plugin (10-11), docs (12)
+and the final HW pass (13) are next.
+
+## Why
+
+The MCU gamepad drivers (every board except Konkr and AYANEO) each had their own calibration
+knobs: ~30 global `module_param`s per driver written for GPcal (`axis_*_{min,center,max,deadzone,
+antideadzone}`, `trigger_*`, `update_params`), `button-adc-*` and DT `abs_*-tuning` percentages on
+the RG55G1, Odin 3 values on the kernel cmdline. They were global per module, changed the absinfo
+under open clients (InputPlumber and SDL cache it at open), did not rescale or clamp, and used
+different units per driver. The goal: one interface for all of them, then an OGUI page in Settings
+to calibrate.
+
+| driver (patch) | compatible | boards |
+|---|---|---|
+| rsinput (`0745`, later `0790` `0791` `0795` `0797` `0799`) | `gamepad,rsinput` | Odin 2 family, RP6, Nova, Odin 3, RP Classic (digital triggers) |
+| retroid (`0750`, `0775` `0776`) | `retroid,retroid-pocket-gamepad` | RP5 / Mini / Flip 2, Thor Lite |
+| mangmi-pocket-max (`0755`) | `mangmi,pocket-max-joypad`, `mangmi,air-y-pro-joypad` | Pocket Max, Air Y Pro (digital triggers) |
+| mangmi (`0760`) | `rocknix,mangmi-air-x-joypad`, `rocknix,mangmi-air-y-joypad` | Air X, Air Y |
+| singleadc-joypad (`0762`, `0763` `0764`) | `singleadc-joypad` (+ `mcu,spi_joystick`) | RG55G1 |
+
+## Decisions (agreed 2026-11-28)
+
+- **D1 Fixed output range for every driver:** sticks -32767..32767, triggers 0..32767, absinfo set
+  once at probe. Applying a calibration is invisible to clients (no re-open, no stale absinfo).
+- **D2 All triggers on `ABS_Z`/`ABS_RZ`.** Retroid and Pocket Max moved off `ABS_HAT2X/Y`
+  (InputPlumber's defaults translate Z/RZ to the triggers); retroid's phantom Z/RZ stick axes went.
+- **D3 Small inner deadzone in the kernel,** rescaled (no jump at its edge), output clamped.
+- **D4 Folded into the driver patches,** not a separate patch on top. The shared helper is its own
+  patch `0742` (it must land before the first driver); later patches on the same files regenerated.
+- **D5 No GPcal compatibility:** every calibration `module_param` removed.
+- **D6 (HW, 2026-11-28/29) No evdev fuzz on any calibrated axis.** The input core's smoothing left
+  a released axis up to fuzz/2 short of 0, and drivers skip identical frames, so nothing corrected
+  it (RG55G1 trigger at 473, Air X sticks at 28..47). `joypad_cal_set_abs_params()` has no fuzz
+  argument; the rest deadzone absorbs the noise.
+- **D7 (HW) Every driver samples its rest points at start-up** and uses them when within a bound of
+  the nominal value (else keeps the nominal one: an axis held at power-on). No driver's old
+  defaults gave 0 at rest; units scatter. For a trigger only the rest moves, its full-press point
+  stays (`joypad_cal_set_default_center()`); an axis the device does not calibrate is ignored.
+- **D8 (HW) Stick travel differs per unit within one MCU family** (Odin 3 ~1000, RP6 1024, Thor Lite
+  ~1150, Odin 2 ~1550..1790 counts): the compiled rsinput default stays 0x580 (lowering it to 1024
+  was rejected after the Odin 2 capture); short- and long-travel boards set `joypad,axis-*` in DT.
+  The calibration page owns per-unit precision.
+
+## Kernel interface (as built)
+
+- `drivers/input/joystick/joypad-cal.{c,h}`, `CONFIG_JOYSTICK_PAD_CAL` (hidden tristate, selected by
+  each driver). Per axis `struct joypad_cal_range { min, center, max, deadzone }`; for a trigger
+  `center` = rest, `max` = full press (either direction). Asymmetric scaling: travel <= deadzone -> 0,
+  beyond it rescaled to full output and clamped.
+- API: `devm_joypad_cal_create()`, `joypad_cal_set_abs_params()`, `joypad_cal_map()`,
+  `joypad_cal_report()`, `joypad_cal_set_default_center()`.
+- sysfs `/sys/class/input/inputN/device/calibration/`: `axes` (RO), `raw` (0444, orientation-fixed
+  raw values in `axes` order), `left_x left_y right_x right_y` (0644, `min center max deadzone`),
+  `left_trigger right_trigger` (0644, `rest full deadzone`), `reset` (WO). Absent axes are hidden.
+- DT defaults: `joypad,axis-<left-x|left-y|right-x|right-y> = <min center max deadzone>`,
+  `joypad,axis-<left|right>-trigger = <rest full deadzone>`.
+
+### Compiled defaults per driver (after the HW pass)
+
+| driver | sticks | triggers | rest sampling |
+|---|---|---|---|
+| rsinput | +-0x580, dz 64 | rest 0x610, full 0, dz 64 | 16th status frame; sticks +-300, triggers +-400 |
+| retroid | +-1100, dz 64 | rest 0x610, full 0, dz 64 | 16th frame; +-300 |
+| mangmi-pocket-max | +-1000 around rest, dz 64 | rest 1910/1758, full 0, dz 40 | power-on two-read sample; sticks +-500, triggers +-300 |
+| mangmi (Air X/Y) | +-1200 around rest, dz 40 | rest 2900, full 4000 | first frame after warm-up; +-300 |
+| singleadc (RG55G1) | per-axis span (175/170/155 %), dz 1500 | `abs(raw - boot rest)`, full 13653, dz 1500 | start-up zero sampling |
+
+DT overrides: Odin 3 sticks `<(-980) 0 980 70>` (was a boards.map cmdline), Odin 2 sticks
+`<(-1500) 0 1500 96>`, RP6 sticks `<(-1024) 0 1024 0>`, Nova triggers `<0x610 0 100>`. The CQ8725S
+gamepad node is labelled `gamepad:` like the QCS8550 one.
+
+### HW results (dev cards, 2026-11-28/29)
+
+Each board: directions, full range, rest 0, snap-backs (released stick lands inside the deadzone),
+trigger pulls; InputPlumber's virtual pad checked in PortMaster (OGUI's menu intercepts input, so
+IP's pad reads 0 while it has focus).
+
+| board (driver) | result | worst snap-back vs dz |
+|---|---|---|
+| RG55G1 (singleadc) | OK after D6 | — |
+| Air X (mangmi) | OK after D6 + rest sampling (rested ~1960, not 2100) | 10 / 40 |
+| Thor Lite (retroid) | OK after range 1100 + D7; triggers reach IP Z/RZ 0..255 | 56 / 64 |
+| Pocket Max (pocket-max) | OK after trigger rest sampling (L2 ~1760, not 1910); IP Z/RZ 253/255 | 17 / 50 |
+| Air Y Pro (pocket-max) | OK; L2/R2 keys; stick dz raised 50 -> 64 | 47 / 50 |
+| Odin 3 (rsinput) | OK after D7 (triggers rested 1813/1771: 10-14% dead pull, now 3%) and DT +-980 | 51 / 70 |
+| Odin 2 (rsinput) | OK with DT +-1500 dz 96 | 72 / 96 |
+
+Not tested: RP Classic (no unit; compiled 0x580 range unmeasured), Air Y non-Pro (mangmi
+single-stick rest sampling around 2000), RP6, Nova, Odin 2 Portal/Mini, RP5/Mini/Flip 2.
+
+HW capture method: python over ssh polling `calibration/raw` and `EVIOCGABS` values every 20 ms;
+time with `time.monotonic()` (a fresh card's clock jumps at NTP sync).
+
+## Remaining phases
+
+5. **`retroforge_gamepad.py` + `gamepad-calibration` CLI** (`status|apply|reset|set`) in
+   `/usr/lib/retroforge/`, mirroring panel calibration (`docs/panel-calibration.md`).
+6. **`retroforge-gamepadd`**, D-Bus activated, `org.retroforge.Gamepad1`: `Status()`, `Save(json)`,
+   `Preview(json)`, `Revert()`, `Reset()`; idle exit; `wheel` policy.
+7. **Re-apply at boot/hotplug:** udev rule on input devices whose parent has `calibration/axes`
+   starts `retroforge-gamepad-calibration@` (oneshot) which writes the saved values. A saved
+   calibration overrides the sampled defaults (sysfs writes mark the axis custom).
+8. **State** `/var/lib/retroforge/gamepad-calibration.json`, keyed by SoC serial + the device's
+   compatible (a card moved to another unit applies nothing).
+9. **`tests/test-gamepad-calibration.sh`:** fake sysfs tree + session bus via
+   `RETROFORGE_GAMEPAD_*` overrides, like `tests/test-panel-calibration.sh`.
+10. **Plugin Settings > Controller** (only when `Status()` lists a calibratable device), built like
+    Settings > Stores on `steam_settings.gd`'s page builder: state per stick, **Calibrate sticks**,
+    **Calibrate triggers** (analog only), deadzone stepper per stick (0-15 %), **Reset to
+    defaults**. Wizard: (1) let go, ~2 s averaged centre, rest noise suggests the deadzone;
+    (2) rotate both sticks around the edge, min/max per axis with a coverage ring; (3) press both
+    triggers fully, release; (4) live test through `Preview` (dots from Godot `Input`), then
+    Save / Retry / Cancel (`Revert`). Raw sampled by polling sysfs with `FileAccess` (no busctl per
+    sample); D-Bus calls on a worker thread as in `panel_client.gd`. A focus trap consumes `ui_*`
+    and L2/R2 while the wizard runs; only A/B advance or cancel.
+11. **`gamepad_client.gd`, `gamepad_settings.gd`, `gamepad_wizard.gd`** wired in `plugin.gd`; Godot
+    tests in `tests/test-plugin.sh` (needs `QEMU_LD_PREFIX` + the arm64 Godot).
+12. **`docs/gamepad-calibration.md`** (ABI, state file, rules) and README rows.
+13. **HW pass on a dev card:** wizard on one board per driver; calibration survives reboot and
+    suspend; the wizard does not navigate the UI; Steam and one emulator see the calibrated range.
+
+## Risks
+
+| risk | level | mitigation |
+|---|---|---|
+| A board whose stick travel is far from its default (RP Classic unmeasured) | MEDIUM | rest sampling + deadzone cover rest; range waits for the page or a DT value from an owner |
+| Rest sampled while an axis is held at power-on | LOW | bounded acceptance, nominal kept otherwise; the saved calibration wins |
+| Calibration writes from userspace race the report path | LOW | helper swaps ranges under its spinlock |
+| The wizard's stick input moves OGUI focus | MEDIUM | focus trap control (step 10) |
