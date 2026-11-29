@@ -138,7 +138,12 @@ time with `time.monotonic()` (a fresh card's clock jumps at NTP sync).
 
 ## Remaining phases
 
-Steps 5-9 written 2026-11-29 (offline tests green, not committed, no HW yet):
+Steps 5-9 done 2026-11-29 (7a1e651c, 44979c82), HW-OK on Pocket Max (dev card bebf1f28): a saved
+`left_x` moves evdev X exactly per the formula, survives reboot (the udev-wanted unit applies at
+~4 s; InputPlumber's evdev hiding re-triggers `add`, so it runs a second time, idempotent) and a
+driver unbind/bind (new inputN); as player `raw` is readable and `busctl` Status/Preview/Revert
+work, an invalid Save is refused, a direct sysfs write is denied; `reset` returns the sampled
+defaults.
 
 5. **`retroforge_gamepad.py` + `gamepad-calibration` CLI** in `/usr/lib/retroforge/`, mirroring
    panel calibration: `status`, `apply [inputN]`, `set AXIS V... [--device ID] [--preview]`,
