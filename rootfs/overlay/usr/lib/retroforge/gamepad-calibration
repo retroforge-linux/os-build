@@ -1,0 +1,75 @@
+#!/usr/bin/python3
+"""CLI over retroforge_gamepad — JSON on stdout, errors as {"error": ...} with exit 1.
+
+  gamepad-calibration status                  pads, their axes, current and saved values
+  gamepad-calibration apply [inputN]          re-apply this unit's saved values (all pads, or the
+                                              one behind inputN: the udev-started unit's instance)
+  gamepad-calibration set AXIS V... [--device ID] [--preview]
+                                              write one axis (sticks: min center max deadzone,
+                                              triggers: rest full deadzone) and save it, or only
+                                              write it with --preview
+  gamepad-calibration revert                  drop unsaved writes: defaults, then the saved values
+  gamepad-calibration reset                   every pad back to its driver defaults, saved entries
+                                              deleted
+
+Values are in the pad's raw units (see `status` and calibration/raw). Consumers:
+retroforge-gamepad-calibration@.service (apply); the rest by hand as root over SSH (the sysfs
+writes need root). The Settings page goes through retroforge-gamepadd, which imports the same
+module.
+"""
+
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import retroforge_gamepad  # noqa: E402
+
+
+def set_request(args):
+    device, preview, values = None, False, []
+    i = 0
+    while i < len(args):
+        if args[i] == "--device" and i + 1 < len(args):
+            device = args[i + 1]
+            i += 2
+            continue
+        if args[i] == "--preview":
+            preview = True
+        else:
+            values.append(args[i])
+        i += 1
+    if len(values) < 2:
+        raise RuntimeError("usage: set AXIS V... [--device ID] [--preview]")
+    try:
+        numbers = [int(v, 0) for v in values[1:]]
+    except ValueError as e:
+        raise RuntimeError("values must be integers: %s" % e) from e
+    request = {"axes": {values[0]: numbers}}
+    if device:
+        request["device"] = device
+    return request, preview
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else "status"
+    try:
+        if command == "status":
+            return retroforge_gamepad.status()
+        if command == "apply":
+            return {"applied": retroforge_gamepad.apply_saved(argv[2] if len(argv) > 2 else None)}
+        if command == "set":
+            request, preview = set_request(argv[2:])
+            return retroforge_gamepad.preview(request) if preview else retroforge_gamepad.save(request)
+        if command == "revert":
+            return retroforge_gamepad.revert()
+        if command == "reset":
+            return retroforge_gamepad.reset()
+        raise RuntimeError("unknown command: %s" % command)
+    except (RuntimeError, OSError) as e:
+        print(json.dumps({"error": str(e)}))
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    print(json.dumps(main(sys.argv)))
