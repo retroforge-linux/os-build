@@ -368,3 +368,16 @@
 		};
 	};
 };
+
+/*
+ * The sticks travel about +-1550..1790 MCU counts from rest, past the driver's default 0x580, and
+ * a released stick lands up to 72 counts off its rest point (HW 2026-11-29): +-1500 so the shortest
+ * direction still reaches full output, with 96 counts of deadzone. <min center max deadzone>,
+ * joypad-cal (kernel patch 0742).
+ */
+&gamepad {
+	joypad,axis-left-x = <(-1500) 0 1500 96>;
+	joypad,axis-left-y = <(-1500) 0 1500 96>;
+	joypad,axis-right-x = <(-1500) 0 1500 96>;
+	joypad,axis-right-y = <(-1500) 0 1500 96>;
+};

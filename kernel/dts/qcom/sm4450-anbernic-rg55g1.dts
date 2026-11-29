@@ -145,13 +145,10 @@
 	/*
 	 * Digital buttons are plain GPIOs; the analog axes come from the MCU on
 	 * spi3. GPIO numbers and the power rails are the stock values, and match
-	 * lualiliu's independently derived joypad DT. The tuning is not: at the
-	 * stock 100 the sticks reach only 61-77% of full scale, and the stock
-	 * trigger 200 saturates at 57% of the pull. Measured on one unit, then
-	 * rounded up and made symmetric per axis so the values carry only "this
-	 * model is short" and not one sample's mechanical lean. Under-scaling
-	 * leaves full deflection unreachable; over-scaling only clamps a little
-	 * travel at the stop.
+	 * lualiliu's independently derived joypad DT. The stick and trigger
+	 * ranges are not here: they are the singleadc-joypad driver's compiled
+	 * calibration defaults (kernel patch 0762), measured on one unit and
+	 * overridable with joypad,axis-* (patch 0742).
 	 */
 	singleadc_joypad: singleadc-joypad {
 		compatible = "singleadc-joypad";
@@ -166,24 +163,6 @@
 
 		amux-count = <6>;
 		poll-interval = <10>;
-
-		button-adc-scale = <1>;
-		button-adc-deadzone = <1500>;
-		button-adc-fuzz = <64>;
-		button-adc-flat = <64>;
-
-		abs_x-p-tuning = <175>;
-		abs_x-n-tuning = <175>;
-		abs_y-p-tuning = <170>;
-		abs_y-n-tuning = <170>;
-		abs_rx-p-tuning = <155>;
-		abs_rx-n-tuning = <155>;
-		abs_ry-p-tuning = <155>;
-		abs_ry-n-tuning = <155>;
-		abs_z-p-tuning = <120>;
-		abs_z-n-tuning = <120>;
-		abs_rz-p-tuning = <120>;
-		abs_rz-n-tuning = <120>;
 
 		pinctrl-0 = <&gpio_joypad>;
 		pinctrl-names = "default";

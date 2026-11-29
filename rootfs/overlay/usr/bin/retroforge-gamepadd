@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""org.retroforge.Gamepad1 -- gamepad stick/trigger calibration for the shell, over the system bus.
+
+Settings > Controller samples the raw axes itself (calibration/raw is world readable) but the
+calibration attributes and the per-unit state file are root's; the shell runs as player. This
+daemon is the root side: D-Bus activated by the first call (no [Install], nothing runs at boot),
+it exits after IDLE_EXIT_S without a call. The bus policy lets root and `wheel` call it, like
+org.retroforge.Panel.
+
+The work is retroforge_gamepad.py's, the same module the gamepad-calibration CLI drives. Every
+method answers its JSON as one string:
+
+  Status()                          -> s   status(): serial, pads, axes, current and saved values
+  Preview(s device, a{sai} axes)    -> s   preview(): write a candidate, persist nothing (the
+                                           wizard's live test)
+  Save(s device, a{sai} axes)       -> s   save(): write it and merge it into the saved entry
+  Revert()                          -> s   revert(): drop unsaved writes (defaults, then saved)
+  Reset()                           -> s   reset(): driver defaults, saved entries deleted
+
+device is a pad id from Status() ("" with one pad); axes maps an axis name to its values in the
+pad's raw units. Typed arguments, not a JSON string: the shell's busctl call then carries only
+words and integers (Godot's OS.execute with captured output runs through sh with naive quoting,
+which strips a JSON argument's quotes). Each call is a handful of sysfs writes, so they run on
+the main loop, one at a time. Failures (a value the kernel would refuse, no such pad) are
+Error.Failed with the module's message.
+"""
+import json
+import os
+import sys
+import warnings
+
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+
+BUS_NAME = "org.retroforge.Gamepad"
+OBJECT_PATH = "/org/retroforge/Gamepad"
+IFACE = "org.retroforge.Gamepad1"
+# Overridable so tests/test-gamepad-calibration.sh can run the daemon from the source tree on a session bus.
+LIB_DIR = os.environ.get("RETROFORGE_GAMEPAD_LIB", "/usr/lib/retroforge")
+BUS_TYPE = os.environ.get("RETROFORGE_GAMEPADD_BUS", "system")
+IDLE_EXIT_S = int(os.environ.get("RETROFORGE_GAMEPADD_IDLE_S", "60"))
+
+XML = f"""
+<node>
+  <interface name="{IFACE}">
+    <method name="Status"><arg type="s" name="json" direction="out"/></method>
+    <method name="Preview">
+      <arg type="s" name="device" direction="in"/>
+      <arg type="a{{sai}}" name="axes" direction="in"/>
+      <arg type="s" name="json" direction="out"/>
+    </method>
+    <method name="Save">
+      <arg type="s" name="device" direction="in"/>
+      <arg type="a{{sai}}" name="axes" direction="in"/>
+      <arg type="s" name="json" direction="out"/>
+    </method>
+    <method name="Revert"><arg type="s" name="json" direction="out"/></method>
+    <method name="Reset"><arg type="s" name="json" direction="out"/></method>
+  </interface>
+</node>
+"""
+
+sys.path.insert(0, LIB_DIR)
+import retroforge_gamepad  # noqa: E402
+
+
+def request(device, axes):
+    """The module's request from the typed arguments; "" names no pad (the only one)."""
+    req = {"axes": {axis: list(values) for axis, values in axes.items()}}
+    if device:
+        req["device"] = device
+    return req
+
+
+METHODS = {
+    "Status": lambda: retroforge_gamepad.status(),
+    "Preview": lambda device, axes: retroforge_gamepad.preview(request(device, axes)),
+    "Save": lambda device, axes: retroforge_gamepad.save(request(device, axes)),
+    "Revert": lambda: retroforge_gamepad.revert(),
+    "Reset": lambda: retroforge_gamepad.reset(),
+}
+
+
+class Gamepadd:
+    def __init__(self, loop):
+        self.loop = loop
+        self.idle_id = 0
+        self.owner_id = 0
+        self.node = None
+        self.arm_idle()
+
+    def arm_idle(self):
+        if self.idle_id:
+            GLib.source_remove(self.idle_id)
+        self.idle_id = GLib.timeout_add_seconds(IDLE_EXIT_S, self.idle_exit)
+
+    def idle_exit(self):
+        self.idle_id = 0
+        # Release the name BEFORE leaving: a call sent from here on re-activates a fresh daemon
+        # instead of reaching this one as it exits ("disconnected without replying").
+        self.release_name()
+        self.loop.quit()
+        return False
+
+    def handle_method_call(self, _conn, _sender, _path, iface, method, params, invocation):
+        self.arm_idle()
+        if iface != IFACE:
+            invocation.return_dbus_error(f"{BUS_NAME}.Error.UnknownInterface", iface)
+            return
+        work = METHODS.get(method)
+        if work is None:
+            invocation.return_dbus_error(f"{BUS_NAME}.Error.UnknownMethod", method)
+            return
+        try:
+            reply = json.dumps(work(*params.unpack()))
+        except (RuntimeError, OSError) as e:
+            self.fail(invocation, str(e))
+            return
+        except Exception as e:  # a bug must still answer the caller, not leave it hanging
+            self.fail(invocation, f"{type(e).__name__}: {e}")
+            return
+        invocation.return_value(GLib.Variant("(s)", (reply,)))
+
+    @staticmethod
+    def fail(invocation, message):
+        print(f"retroforge-gamepadd: {message}", file=sys.stderr)
+        invocation.return_dbus_error(f"{BUS_NAME}.Error.Failed", message)
+
+    def release_name(self):
+        if self.owner_id:
+            Gio.bus_unown_name(self.owner_id)
+            self.owner_id = 0
+
+    def register(self, connection):
+        # Keep a reference to the node: Gio does not own the DBusInterfaceInfo we hand it.
+        self.node = Gio.DBusNodeInfo.new_for_xml(XML)
+        connection.register_object(OBJECT_PATH, self.node.interfaces[0], self.handle_method_call, None, None)
+
+
+def main():
+    global GLib, Gio
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    from gi.repository import GLib, Gio
+
+    loop = GLib.MainLoop()
+    daemon = Gamepadd(loop)
+    bus = Gio.BusType.SESSION if BUS_TYPE == "session" else Gio.BusType.SYSTEM
+    daemon.owner_id = Gio.bus_own_name(
+        bus,
+        BUS_NAME,
+        Gio.BusNameOwnerFlags.NONE,
+        lambda connection, _name: daemon.register(connection),
+        None,
+        lambda _connection, _name: loop.quit(),
+    )
+    try:
+        loop.run()
+    finally:
+        daemon.release_name()
+
+
+if __name__ == "__main__":
+    main()

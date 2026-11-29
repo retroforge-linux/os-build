@@ -21,12 +21,23 @@ this stays a faithful port, and is worth deleting once the SPI path is
 confirmed on hardware.
 
 [retroforge: Makefile context re-placed for our joystick stack.]
+[retroforge: calibration through the shared joypad-cal helper (0742): a fixed output
+ range (sticks +-32767, triggers 0..32767 on ABS_Z/ABS_RZ) and a per-axis calibration in
+ sysfs (calibration/). The calibration module parameters, the button-adc-* parameters/properties and the abs_*-tuning DT properties;
+ the start-up zero sampling now moves the stick defaults and gives each trigger its
+ rest point are gone; the old defaults
+ are the compiled joypad-cal defaults.]
 ---
+ drivers/input/joystick/Kconfig            |   14 +
+ drivers/input/joystick/Makefile           |    1 +
+ drivers/input/joystick/singleadc-joypad.c | 1345 +++++++++++++++++++++++++++++
+ 3 files changed, 1360 insertions(+)
+
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
-index f08a69bcd..930cbd1fd 100644
+index 269bcd961..0653b54b6 100644
 --- a/drivers/input/joystick/Kconfig
 +++ b/drivers/input/joystick/Kconfig
-@@ -427,6 +427,19 @@ config JOYSTICK_N64
+@@ -438,6 +438,20 @@ config JOYSTICK_N64
  	  Say Y here if you want enable support for the four
  	  built-in controller ports on the Nintendo 64 console.
  
@@ -34,6 +45,7 @@ index f08a69bcd..930cbd1fd 100644
 +	tristate "Single-ADC / MCU SPI handheld gamepad"
 +	depends on OF
 +	depends on SPI
++	select JOYSTICK_PAD_CAL
 +	help
 +	  Say Y here to enable support for the handheld gamepad found on
 +	  Anbernic SM4450 devices such as the RG 55G1, where the digital
@@ -47,10 +59,10 @@ index f08a69bcd..930cbd1fd 100644
  	tristate "Raspberry Pi Sense HAT joystick"
  	depends on INPUT && I2C
 diff --git a/drivers/input/joystick/Makefile b/drivers/input/joystick/Makefile
-index baa4a39c4..3ddce344d 100644
+index a10dd050d..cf1a09ad1 100644
 --- a/drivers/input/joystick/Makefile
 +++ b/drivers/input/joystick/Makefile
-@@ -33,6 +33,7 @@ obj-$(CONFIG_JOYSTICK_PXRC)		+= pxrc.o
+@@ -34,6 +34,7 @@ obj-$(CONFIG_JOYSTICK_PXRC)		+= pxrc.o
  obj-$(CONFIG_JOYSTICK_QWIIC)		+= qwiic-joystick.o
  obj-$(CONFIG_JOYSTICK_RSINPUT)		+= rsinput.o
  obj-$(CONFIG_JOYSTICK_SEESAW)		+= adafruit-seesaw.o
@@ -60,10 +72,10 @@ index baa4a39c4..3ddce344d 100644
  obj-$(CONFIG_JOYSTICK_SPACEBALL)	+= spaceball.o
 diff --git a/drivers/input/joystick/singleadc-joypad.c b/drivers/input/joystick/singleadc-joypad.c
 new file mode 100644
-index 000000000..69e026110
+index 000000000..d3e9924e9
 --- /dev/null
 +++ b/drivers/input/joystick/singleadc-joypad.c
-@@ -0,0 +1,1458 @@
+@@ -0,0 +1,1345 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +/*
 + * Anbernic single-ADC / MCU-SPI dual-joystick gamepad driver
@@ -77,6 +89,7 @@ index 000000000..69e026110
 +#include <linux/device.h>
 +#include <linux/firmware/qcom/qcom_scm.h>
 +#include <linux/input.h>
++#include <linux/input/joypad-cal.h>
 +#include <linux/io.h>
 +#include <linux/module.h>
 +#include <linux/mutex.h>
@@ -131,8 +144,6 @@ index 000000000..69e026110
 +#else
 +#define ADC_MAX_VOLTAGE			1800
 +#endif
-+#define ADC_DATA_TUNING(x, p)		(((x) * (p)) / 100)
-+#define ADC_TUNING_DEFAULT		180
 +
 +enum {
 +	ADC_CHANNEL_RY = 0,
@@ -146,15 +157,8 @@ index 000000000..69e026110
 +
 +struct bt_adc {
 +	int value;
-+	int old_value;
 +	int report_type;
-+	int max;
-+	int min;
-+	int cal;
-+	int scale;
-+	bool invert;
-+	int tuning_p;
-+	int tuning_n;
++	int zero;	/* trigger rest, sampled at start-up */
 +};
 +
 +struct bt_gpio {
@@ -182,10 +186,7 @@ index 000000000..69e026110
 +	struct bt_gpio *gpios;
 +
 +	int auto_repeat;
-+	int bt_adc_fuzz;
-+	int bt_adc_flat;
-+	int bt_adc_scale;
-+	int bt_adc_deadzone;
++	struct joypad_cal *cal;
 +
 +	int pwr_gpio_pins[8];
 +	int pwr_gpio_count;
@@ -236,15 +237,43 @@ index 000000000..69e026110
 +static struct joypad *poll_dev_private;
 +static struct input_dev *poll_dev_input;
 +
-+static unsigned int g_button_adc_fuzz;
-+static unsigned int g_button_adc_flat;
-+static unsigned int g_button_adc_scale;
-+static unsigned int g_button_adc_deadzone;
++/*
++ * Calibration defaults. The MCU words are scaled by 8 (joypad_spi_data_parse()), so a stick
++ * rests near ADC_MAX_VOLTAGE / 2 (re-centred from the first frames, joypad_zero_calibrate())
++ * and the default half-span is what one RG 55G1 needed to reach full scale (175% of the
++ * nominal ADC_MAX_VOLTAGE / 2 on the left X axis, down to 155% on the right stick), with 1500
++ * counts of deadzone. A trigger is calibrated on its distance from the rest point sampled at
++ * start-up, which keeps it working whichever way its hall sensor runs: 0 at rest, full at
++ * ADC_MAX_VOLTAGE / 2 at 120%. A board overrides them with joypad,axis-* (joypad-cal.c);
++ * userspace calibrates in sysfs.
++ */
++#define ADC_HALF		(ADC_MAX_VOLTAGE / 2)
++#define ADC_SPAN(pct)		(ADC_HALF * 100 / (pct))
++#define ADC_DEADZONE		1500
++#define ADC_STICK_DEFAULT(pct) {					\
++	.min = ADC_HALF - ADC_SPAN(pct), .center = ADC_HALF,		\
++	.max = ADC_HALF + ADC_SPAN(pct), .deadzone = ADC_DEADZONE,	\
++}
 +
-+module_param_named(button_adc_fuzz, g_button_adc_fuzz, uint, 0644);
-+module_param_named(button_adc_flat, g_button_adc_flat, uint, 0644);
-+module_param_named(button_adc_scale, g_button_adc_scale, uint, 0644);
-+module_param_named(button_adc_deadzone, g_button_adc_deadzone, uint, 0644);
++static const struct joypad_cal_range joypad_cal_defaults[JOYPAD_CAL_NR_AXES] = {
++	[JOYPAD_CAL_LEFT_X]		= ADC_STICK_DEFAULT(175),
++	[JOYPAD_CAL_LEFT_Y]		= ADC_STICK_DEFAULT(170),
++	[JOYPAD_CAL_RIGHT_X]		= ADC_STICK_DEFAULT(155),
++	[JOYPAD_CAL_RIGHT_Y]		= ADC_STICK_DEFAULT(155),
++	[JOYPAD_CAL_LEFT_TRIGGER ... JOYPAD_CAL_RIGHT_TRIGGER] = {
++		.center = 0, .max = ADC_SPAN(120), .deadzone = ADC_DEADZONE,
++	},
++};
++
++/* ADC channel -> calibrated axis */
++static const enum joypad_cal_axis joypad_cal_axis_of[ADC_CHANNEL_COUNT] = {
++	[ADC_CHANNEL_RY]	= JOYPAD_CAL_RIGHT_Y,
++	[ADC_CHANNEL_RX]	= JOYPAD_CAL_RIGHT_X,
++	[ADC_CHANNEL_LY]	= JOYPAD_CAL_LEFT_Y,
++	[ADC_CHANNEL_LX]	= JOYPAD_CAL_LEFT_X,
++	[ADC_CHANNEL_Z]		= JOYPAD_CAL_LEFT_TRIGGER,
++	[ADC_CHANNEL_RZ]	= JOYPAD_CAL_RIGHT_TRIGGER,
++};
 +
 +#ifdef SUPPORT_MCU_SPI_ADC
 +static int spi_write_and_read_slt(struct spi_device *spi, const void *tx_buf,
@@ -853,11 +882,11 @@ index 000000000..69e026110
 +		int avg = joypad->zero_acc[nbtn] / ADC_ZERO_SAMPLES;
 +
 +		if (nbtn == ADC_CHANNEL_Z || nbtn == ADC_CHANNEL_RZ)
-+			adc->cal = avg;
-+		else if (abs(avg - (ADC_MAX_VOLTAGE / 2)) <= ADC_ZERO_MAX_OFFSET)
-+			adc->cal = avg;
++			adc->zero = avg;
++		else if (abs(avg - ADC_HALF) <= ADC_ZERO_MAX_OFFSET)
++			joypad_cal_set_default_center(joypad->cal, joypad_cal_axis_of[nbtn], avg);
 +
-+		dev_info(joypad->dev, "adc%d zero %d\n", nbtn, adc->cal);
++		dev_info(joypad->dev, "adc%d zero %d\n", nbtn, avg);
 +	}
 +}
 +
@@ -872,12 +901,7 @@ index 000000000..69e026110
 +
 +	ret = joypad_spi_data_parse(&lx, &ly, &rx, &ry, &lt, &rt);
 +	if (ret) {
-+		/*
-+		 * Keep the last good reading rather than running the loop
-+		 * below over it again: that loop subtracts adc->cal, so
-+		 * reprocessing a stale value walks every axis away from
-+		 * centre one poll at a time.
-+		 */
++		/* Keep the last good reading: a bad frame carries no samples. */
 +		dev_warn_ratelimited(joypad->dev,
 +				     "MCU SPI frame err %d\n", ret);
 +		return;
@@ -892,42 +916,15 @@ index 000000000..69e026110
 +
 +	joypad_zero_calibrate(joypad);
 +
-+	for (nbtn = 0; nbtn < joypad->amux_count; nbtn++) {
++	for (nbtn = 0; nbtn < min(joypad->amux_count, (int)ADC_CHANNEL_COUNT); nbtn++) {
 +		struct bt_adc *adc = &joypad->adcs[nbtn];
++		int raw = adc->value;
 +
-+		adc->value = adc->value - adc->cal;
-+
-+		if (nbtn == ADC_CHANNEL_LX || nbtn == ADC_CHANNEL_LY ||
-+		    nbtn == ADC_CHANNEL_RX || nbtn == ADC_CHANNEL_RY) {
-+			if (adc->value <= 0) {
-+				if ((-adc->value) <= joypad->bt_adc_deadzone)
-+					adc->value = 0;
-+			} else if (adc->value <= joypad->bt_adc_deadzone) {
-+				adc->value = 0;
-+			}
-+		} else {
-+			if (adc->value < 0)
-+				adc->value = -adc->value;
-+			if (adc->value <= joypad->bt_adc_deadzone)
-+				adc->value = 0;
-+		}
-+
-+		if (adc->tuning_n && adc->value < 0)
-+			adc->value = ADC_DATA_TUNING(adc->value, adc->tuning_n);
-+		if (adc->tuning_p && adc->value > 0)
-+			adc->value = ADC_DATA_TUNING(adc->value, adc->tuning_p);
-+
-+		if (adc->value >= 0) {
-+			if (adc->value >= adc->max)
-+				adc->value = adc->max;
-+		} else if (adc->value <= -adc->max) {
-+			adc->value = -adc->max;
-+		}
-+
-+		if (adc->value != adc->old_value)
-+			input_report_abs(poll_dev_input, adc->report_type,
-+					 adc->invert ? -adc->value : adc->value);
-+		adc->old_value = adc->value;
++		if (nbtn == ADC_CHANNEL_Z || nbtn == ADC_CHANNEL_RZ)
++			raw = abs(raw - adc->zero);
++		/* every poll: the input core drops repeats itself */
++		input_report_abs(poll_dev_input, adc->report_type,
++				 joypad_cal_map(joypad->cal, joypad_cal_axis_of[nbtn], raw));
 +	}
 +	input_sync(poll_dev_input);
 +}
@@ -987,7 +984,16 @@ index 000000000..69e026110
 +
 +static int joypad_adc_setup(struct device *dev, struct joypad *joypad)
 +{
++	static const int codes[ADC_CHANNEL_COUNT] = {
++		[ADC_CHANNEL_RY] = ABS_RY, [ADC_CHANNEL_RX] = ABS_RX,
++		[ADC_CHANNEL_LY] = ABS_Y,  [ADC_CHANNEL_LX] = ABS_X,
++		[ADC_CHANNEL_Z]  = ABS_Z,  [ADC_CHANNEL_RZ] = ABS_RZ,
++	};
++	unsigned long axes = 0;
 +	int nbtn;
++
++	if (joypad->amux_count > ADC_CHANNEL_COUNT)
++		return -EINVAL;
 +
 +	joypad->adcs = devm_kcalloc(dev, joypad->amux_count,
 +				    sizeof(*joypad->adcs), GFP_KERNEL);
@@ -997,83 +1003,14 @@ index 000000000..69e026110
 +	for (nbtn = 0; nbtn < joypad->amux_count; nbtn++) {
 +		struct bt_adc *adc = &joypad->adcs[nbtn];
 +
-+		adc->scale = joypad->bt_adc_scale;
-+		adc->max = ADC_MAX_VOLTAGE / 2;
-+		adc->min = (nbtn == ADC_CHANNEL_Z || nbtn == ADC_CHANNEL_RZ) ?
-+			   0 : -(ADC_MAX_VOLTAGE / 2);
-+		/*
-+		 * MCU sticks idle at ~0x0800, then *=8 → 16384 (= ADC_MAX/2).
-+		 * Subtract that mid-point so ABS_X/Y/RX/RY rest at 0 (center
-+		 * of [-16384, 16384]). The triggers rest wherever the hardware
-+		 * puts them, so their cal is measured from the first frame.
-+		 */
-+		adc->cal = (nbtn == ADC_CHANNEL_Z || nbtn == ADC_CHANNEL_RZ) ?
-+			   0 : (ADC_MAX_VOLTAGE / 2);
-+		if (adc->scale) {
-+			adc->max *= adc->scale;
-+			adc->min *= adc->scale;
-+		}
-+
-+		switch (nbtn) {
-+		case ADC_CHANNEL_RY:
-+			adc->report_type = ABS_RY;
-+			if (device_property_read_u32(dev, "abs_ry-p-tuning",
-+						     &adc->tuning_p))
-+				adc->tuning_p = ADC_TUNING_DEFAULT;
-+			if (device_property_read_u32(dev, "abs_ry-n-tuning",
-+						     &adc->tuning_n))
-+				adc->tuning_n = ADC_TUNING_DEFAULT;
-+			break;
-+		case ADC_CHANNEL_RX:
-+			adc->report_type = ABS_RX;
-+			if (device_property_read_u32(dev, "abs_rx-p-tuning",
-+						     &adc->tuning_p))
-+				adc->tuning_p = ADC_TUNING_DEFAULT;
-+			if (device_property_read_u32(dev, "abs_rx-n-tuning",
-+						     &adc->tuning_n))
-+				adc->tuning_n = ADC_TUNING_DEFAULT;
-+			break;
-+		case ADC_CHANNEL_LY:
-+			adc->report_type = ABS_Y;
-+			if (device_property_read_u32(dev, "abs_y-p-tuning",
-+						     &adc->tuning_p))
-+				adc->tuning_p = ADC_TUNING_DEFAULT;
-+			if (device_property_read_u32(dev, "abs_y-n-tuning",
-+						     &adc->tuning_n))
-+				adc->tuning_n = ADC_TUNING_DEFAULT;
-+			break;
-+		case ADC_CHANNEL_LX:
-+			adc->report_type = ABS_X;
-+			if (device_property_read_u32(dev, "abs_x-p-tuning",
-+						     &adc->tuning_p))
-+				adc->tuning_p = ADC_TUNING_DEFAULT;
-+			if (device_property_read_u32(dev, "abs_x-n-tuning",
-+						     &adc->tuning_n))
-+				adc->tuning_n = ADC_TUNING_DEFAULT;
-+			break;
-+		case ADC_CHANNEL_Z:
-+			adc->report_type = ABS_Z;
-+			if (device_property_read_u32(dev, "abs_z-p-tuning",
-+						     &adc->tuning_p))
-+				adc->tuning_p = ADC_TUNING_DEFAULT;
-+			if (device_property_read_u32(dev, "abs_z-n-tuning",
-+						     &adc->tuning_n))
-+				adc->tuning_n = ADC_TUNING_DEFAULT;
-+			break;
-+		case ADC_CHANNEL_RZ:
-+			adc->report_type = ABS_RZ;
-+			if (device_property_read_u32(dev, "abs_rz-p-tuning",
-+						     &adc->tuning_p))
-+				adc->tuning_p = ADC_TUNING_DEFAULT;
-+			if (device_property_read_u32(dev, "abs_rz-n-tuning",
-+						     &adc->tuning_n))
-+				adc->tuning_n = ADC_TUNING_DEFAULT;
-+			break;
-+		default:
-+			return -EINVAL;
-+		}
++		adc->report_type = codes[nbtn];
++		/* The idle trigger word until the first frames are averaged. */
++		adc->zero = ADC_HALF;
++		axes |= BIT(joypad_cal_axis_of[nbtn]);
 +	}
-+	return 0;
++
++	joypad->cal = devm_joypad_cal_create(dev, axes, joypad_cal_defaults);
++	return PTR_ERR_OR_ZERO(joypad->cal);
 +}
 +
 +static int joypad_power_setup(struct device *dev, struct joypad *joypad)
@@ -1210,16 +1147,7 @@ index 000000000..69e026110
 +	input->id.version = (u16)joypad_revision;
 +
 +	__set_bit(EV_ABS, input->evbit);
-+	for (nbtn = 0; nbtn < joypad->amux_count; nbtn++) {
-+		struct bt_adc *adc = &joypad->adcs[nbtn];
-+		int fuzz = joypad->bt_adc_fuzz;
-+
-+		if (nbtn == ADC_CHANNEL_Z || nbtn == ADC_CHANNEL_RZ)
-+			fuzz = 320;
-+		input_set_abs_params(input, adc->report_type,
-+				     adc->min, adc->max,
-+				     fuzz, joypad->bt_adc_flat);
-+	}
++	joypad_cal_set_abs_params(joypad->cal, input);
 +
 +	__set_bit(EV_KEY, input->evbit);
 +	/*
@@ -1254,38 +1182,9 @@ index 000000000..69e026110
 +	return 0;
 +}
 +
-+static void joypad_setup_value_check(struct device *dev, struct joypad *joypad)
-+{
-+	if (g_button_adc_fuzz)
-+		joypad->bt_adc_fuzz = g_button_adc_fuzz;
-+	else
-+		device_property_read_u32(dev, "button-adc-fuzz",
-+					 &joypad->bt_adc_fuzz);
-+
-+	if (g_button_adc_flat)
-+		joypad->bt_adc_flat = g_button_adc_flat;
-+	else
-+		device_property_read_u32(dev, "button-adc-flat",
-+					 &joypad->bt_adc_flat);
-+
-+	if (g_button_adc_scale)
-+		joypad->bt_adc_scale = g_button_adc_scale;
-+	else
-+		device_property_read_u32(dev, "button-adc-scale",
-+					 &joypad->bt_adc_scale);
-+
-+	if (g_button_adc_deadzone)
-+		joypad->bt_adc_deadzone = g_button_adc_deadzone;
-+	else
-+		device_property_read_u32(dev, "button-adc-deadzone",
-+					 &joypad->bt_adc_deadzone);
-+}
-+
 +static int joypad_dt_parse(struct device *dev, struct joypad *joypad)
 +{
 +	int error;
-+
-+	joypad_setup_value_check(dev, joypad);
 +
 +	if (device_property_read_u32(dev, "amux-count", &joypad->amux_count))
 +		joypad->amux_count = ADC_CHANNEL_COUNT;

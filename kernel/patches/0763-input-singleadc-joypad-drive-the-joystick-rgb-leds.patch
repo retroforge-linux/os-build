@@ -27,25 +27,30 @@ one mutex covers its contents and the transfer that sends it, and the
 SPI client publishes g_smd only once its frame is whole.
 
 As on stock, the rings stay off at boot until something lights them.
+[retroforge: regenerated on 0762's joypad-cal calibration.]
 ---
+ drivers/input/joystick/Kconfig            |   2 +
+ drivers/input/joystick/singleadc-joypad.c | 178 ++++++++++++++++++++++++++++--
+ 2 files changed, 171 insertions(+), 9 deletions(-)
+
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
-index 930cbd1fd..bb6e7422e 100644
+index 0653b54b6..9c4472abd 100644
 --- a/drivers/input/joystick/Kconfig
 +++ b/drivers/input/joystick/Kconfig
-@@ -431,6 +431,8 @@ config JOYSTICK_SINGLEADC_JOYPAD
+@@ -442,6 +442,8 @@ config JOYSTICK_SINGLEADC_JOYPAD
  	tristate "Single-ADC / MCU SPI handheld gamepad"
  	depends on OF
  	depends on SPI
 +	depends on LEDS_CLASS_MULTICOLOR
 +	select CRC_ITU_T
+ 	select JOYSTICK_PAD_CAL
  	help
  	  Say Y here to enable support for the handheld gamepad found on
- 	  Anbernic SM4450 devices such as the RG 55G1, where the digital
 diff --git a/drivers/input/joystick/singleadc-joypad.c b/drivers/input/joystick/singleadc-joypad.c
-index 69e026110..065c1c625 100644
+index bc99d7205..b6102517d 100644
 --- a/drivers/input/joystick/singleadc-joypad.c
 +++ b/drivers/input/joystick/singleadc-joypad.c
-@@ -7,11 +7,13 @@
+@@ -7,12 +7,14 @@
   */
  #define SUPPORT_MCU_SPI_ADC
  
@@ -54,12 +59,13 @@ index 69e026110..065c1c625 100644
  #include <linux/device.h>
  #include <linux/firmware/qcom/qcom_scm.h>
  #include <linux/input.h>
+ #include <linux/input/joypad-cal.h>
  #include <linux/io.h>
 +#include <linux/led-class-multicolor.h>
  #include <linux/module.h>
  #include <linux/mutex.h>
  #include <linux/of.h>
-@@ -145,15 +147,23 @@ struct spi_mcu_data {
+@@ -135,15 +137,23 @@ struct spi_mcu_data {
  	int buf_len;
  	u32 crc_ok;
  	u32 crc_err;
@@ -87,7 +93,7 @@ index 69e026110..065c1c625 100644
   */
  static const char joypad_mcu_tx_cmd[64] = {
  	0x5a, 0x3a, 0x66, 0x66, 0x00, 0x0d, 0x0a, 0x04,
-@@ -322,8 +332,8 @@ static int joypad_mcu_xfer(struct spi_mcu_data *smd)
+@@ -342,8 +352,8 @@ static int joypad_mcu_xfer(struct spi_mcu_data *smd)
  	return -ENODEV;
  }
  
@@ -98,7 +104,7 @@ index 69e026110..065c1c625 100644
  {
  	char *data;
  	u16 crc16 = 0;
-@@ -382,6 +392,17 @@ static int joypad_spi_data_parse(u16 *lx, u16 *ly, u16 *rx, u16 *ry,
+@@ -402,6 +412,17 @@ static int joypad_spi_data_parse(u16 *lx, u16 *ly, u16 *rx, u16 *ry,
  	return 0;
  }
  
@@ -116,7 +122,7 @@ index 69e026110..065c1c625 100644
  static ssize_t mcu_info_show(struct device *dev,
  			     struct device_attribute *attr, char *buf)
  {
-@@ -447,6 +468,7 @@ static ssize_t mcu_cmd_store(struct device *dev,
+@@ -467,6 +488,7 @@ static ssize_t mcu_cmd_store(struct device *dev,
  	const char *p = buf;
  	int i = 0;
  
@@ -124,7 +130,7 @@ index 69e026110..065c1c625 100644
  	if (!g_smd || !g_smd->tx_buf)
  		return -ENODEV;
  
-@@ -577,7 +599,10 @@ static int joypad_mmio_spi_init(struct device *dev)
+@@ -597,7 +619,10 @@ static int joypad_mmio_spi_init(struct device *dev)
  		return -ENOMEM;
  	}
  	memcpy(smd->tx_buf, joypad_mcu_tx_cmd, 64);
@@ -135,7 +141,7 @@ index 69e026110..065c1c625 100644
  
  	{
  		u16 lx, ly, rx, ry, lt, rt;
-@@ -597,6 +622,131 @@ static int joypad_mmio_spi_init(struct device *dev)
+@@ -617,6 +642,131 @@ static int joypad_mmio_spi_init(struct device *dev)
  	return 0;
  }
  
@@ -267,7 +273,7 @@ index 69e026110..065c1c625 100644
  static struct attribute *joypad_attrs[] = {
  	&dev_attr_mcu_info.attr,
  	&dev_attr_mcu_frame.attr,
-@@ -1306,6 +1456,12 @@ static int joypad_probe(struct platform_device *pdev)
+@@ -1199,6 +1349,12 @@ static int joypad_probe(struct platform_device *pdev)
  	if (error)
  		return error;
  
@@ -280,7 +286,7 @@ index 69e026110..065c1c625 100644
  	joypad_open_enable(joypad);
  
  	dev_info(dev, "singleadc-joypad probe success (%s)\n",
-@@ -1345,12 +1501,10 @@ static int sprd_spi_mcu_probe(struct spi_device *spi)
+@@ -1238,12 +1394,10 @@ static int sprd_spi_mcu_probe(struct spi_device *spi)
  
  	smd->spi = spi;
  	smd->dev = &spi->dev;
@@ -293,7 +299,7 @@ index 69e026110..065c1c625 100644
  		return ret;
  	}
  
-@@ -1363,10 +1517,14 @@ static int sprd_spi_mcu_probe(struct spi_device *spi)
+@@ -1256,10 +1410,14 @@ static int sprd_spi_mcu_probe(struct spi_device *spi)
  		kfree(smd->rx_buf);
  		kfree(smd->tx_buf);
  		kfree(smd);
@@ -309,7 +315,7 @@ index 69e026110..065c1c625 100644
  
  	spi_set_drvdata(spi, smd);
  
-@@ -1381,8 +1539,10 @@ static void sprd_spi_mcu_remove(struct spi_device *spi)
+@@ -1274,8 +1432,10 @@ static void sprd_spi_mcu_remove(struct spi_device *spi)
  {
  	struct spi_mcu_data *smd = spi_get_drvdata(spi);
  

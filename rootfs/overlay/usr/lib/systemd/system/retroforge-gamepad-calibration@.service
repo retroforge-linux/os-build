@@ -1,0 +1,18 @@
+# Re-applies this unit's saved stick/trigger calibration to one pad (%i = its input device, e.g.
+# input3). Started by SYSTEMD_WANTS from 70-retroforge-gamepad-calibration.rules whenever an input
+# device whose parent has a calibration/ group appears: at boot, and again after a driver rebind.
+# Suspend needs nothing: the kernel keeps the written values.
+#
+# The kernel's own defaults (compiled, DT, rest sampled at start-up) apply until this runs; a
+# write marks the axis custom, so the driver's rest sampling, if it lands later, no longer moves
+# it. The values are per UNIT and per pad (SoC serial + DT compatible in
+# /var/lib/retroforge/gamepad-calibration.json), so a card moved to another unit or board applies
+# nothing there. Default dependencies order it after local-fs for the state file; the Condition
+# keeps it a no-op (not a failure) on a unit that never calibrated.
+[Unit]
+Description=RetroForge apply saved gamepad calibration to %i
+ConditionPathExists=/var/lib/retroforge/gamepad-calibration.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/retroforge/gamepad-calibration apply %i
