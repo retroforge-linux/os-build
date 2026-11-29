@@ -164,6 +164,28 @@ defaults.
 9. **`tests/test-gamepad-calibration.sh`** (in `make test`): fake `/sys/class/input` tree,
    validation table, keying, revert/reset, CLI, daemon on `dbus-run-session`, wiring +
    `udevadm verify`.
+Steps 10-11 done 2026-11-29, HW-OK on Pocket Max (hot-deployed on dev card bebf1f28): sticks and
+triggers calibrated and saved (this unit's sticks travel ~+-1300, beyond the +-1000 default),
+Reset, B before and after Preview (reverted), Guide cancels (fixed on HW: the main menu opens over
+the page, so the wizard cancels on losing the focus), no focus wandering with sticks/L1/R1/L2/R2,
+deadzone sliders saved per stick, a reboot re-applies everything saved through the page. Retry is
+on OGUI's north action: on the Max that is physical X (pre-existing X/Y mapping, same on main; user:
+keep "Y", do not touch InputPlumber config). Not yet: a game seeing the range, other boards,
+docs/gamepad-calibration.md (step 12).
+Changes from the plan below, all decided on the way:
+- **Placement (user, 2026-11-29):** OGUI already has Settings > Controllers (a "Gamepad Settings"
+  button); the rows are a **Calibration** section on that page, not a new entry.
+- **Live test from raw, not Godot `Input`:** while OGUI has focus its `ogui_focus.json` profile
+  (OGUI patch 0024) turns the sticks into `ui_left`... DBus actions at 50 %, so Godot never sees
+  axes. The wizard draws `gamepad_math.gd`'s copy of the kernel mapping over `calibration/raw`
+  (= what the pad reports once Preview wrote the candidate).
+- **Typed D-Bus arguments:** `Preview`/`Save` are `(s device, a{sai} axes)`. Godot's `OS.execute`
+  with captured output runs through `sh` with naive quoting (inner `"` stripped, `$` expanded),
+  so a JSON argument cannot survive; busctl gets `--` so negative values are not options. The
+  client turns JSON's floats back into ints (`whole_numbers`).
+- Files: `gamepad_math.gd` (pure), `gamepad_client.gd`, `gamepad_wizard.gd` (a Control, no OGUI
+  types), `gamepad_settings.gd` (rows), wired in `plugin.gd`. Status() only when the page shows.
+
 10. **Plugin Settings > Controller** (only when `Status()` lists a calibratable device), built like
     Settings > Stores on `steam_settings.gd`'s page builder: state per stick, **Calibrate sticks**,
     **Calibrate triggers** (analog only), deadzone stepper per stick (0-15 %), **Reset to
