@@ -230,7 +230,8 @@ BOOTSTRAP_PKGS=(base)
 #                       retroforge-sunshine.service, which nothing enables. Its own user unit stays
 #                       unused (a user manager cannot grant the capability KMS capture needs). Its package
 #                       ships a udev rule (group `input` + uaccess on /dev/uinput and /dev/uhid) and
-#                       loads uhid.
+#                       loads uhid; 71-retroforge-uhid.rules takes uhid back, and the service opens it to
+#                       player while it hosts.
 #   ffmpeg              moonlight-qt (Play Together's join side) links it for decoding (VA-API to
 #                       qcom-va-driver). Our overlay build (packages/ffmpeg: the snapshot's recipe plus
 #                       FFmpeg master's V4L2 M2M encoder fix); was in DEV_PKGS only since the 2026-10-03

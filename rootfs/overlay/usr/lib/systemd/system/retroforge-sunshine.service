@@ -25,6 +25,12 @@ AmbientCapabilities=CAP_SYS_ADMIN
 CapabilityBoundingSet=CAP_SYS_ADMIN
 NoNewPrivileges=yes
 ProtectSystem=full
+# What CAP_SYS_ADMIN would otherwise open to code that gets to run in here. It listens on the LAN, and the
+# capture thread keeps the capability. Refused calls fail; capture, encoding and the pads use none of them.
+# unshare and setns are in the list as well: RestrictNamespaces is documented to do nothing on arm64.
+RestrictNamespaces=yes
+SystemCallFilter=~bpf perf_event_open fanotify_init unshare setns @mount @keyring @swap
+SystemCallErrorNumber=EPERM
 
 # The VA-API driver over iris is only loaded by a client that names it (packages/qcom-va-driver).
 Environment=LIBVA_DRIVER_NAME=qcom
@@ -39,10 +45,15 @@ RuntimeDirectory=retroforge-sunshine
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=restart
 
+# The guests' gamepads are made through /dev/uhid, closed to player otherwise (71-retroforge-uhid.rules).
+# Fails the start: a guest without a pad cannot play. '+': only these two /dev/uhid lines run as root.
+ExecStartPre=+/usr/bin/setfacl -m u:player:rw /dev/uhid
 # Fails the start when it cannot set a password, so the port never opens without one.
 ExecStartPre=/usr/lib/retroforge/sunshine-creds
 # Sunshine on /etc/retroforge/sunshine.conf, under the device's name.
 ExecStart=/usr/lib/retroforge/sunshine-start
+# '-': closing it again must never turn a stop into a failure. ExecStopPost runs however Sunshine ends.
+ExecStopPost=-+/usr/bin/setfacl -x u:player /dev/uhid
 
 # A crash while the user has hosting on should not end it. A clean stop is not a failure.
 Restart=on-failure
