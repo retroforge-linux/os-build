@@ -1,0 +1,20 @@
+# ffmpeg — built FROM SOURCE via a retroforge-owned PKGBUILD (packages/ffmpeg/PKGBUILD): the
+# snapshot's own 2:8.1.2-7 recipe plus upstream's V4L2 M2M encoder fix (patches 0002-0003). See the
+# PKGBUILD header for why and for its two deviations.
+#
+# Dev images only (DEV_PKGS in rootfs/customize-base.sh). The [retroforge] repo sits ahead of the
+# holo repos, so a dev image's `pacman -S ffmpeg` takes this build; a release image installs
+# neither.
+#
+# To bump: follow the snapshot's ffmpeg, re-read its recipe from the snapshot's sources/packages/,
+# and drop 0002-0003 once its version has upstream b8f159858e and c0c7f3366a.
+#
+# Fields (see packages/README.md):
+#   name           pkgname (must match the PKGBUILD); also the work/ build-dir + repo entry
+#   pkgbuild_local path (relative to this dir) to the checked-in PKGBUILD to build
+#   pkgrel_suffix  numeric suffix appended to the PKGBUILD's pkgrel so pacman prefers our build
+#   patches        applied -p1 in order after prepare()'s `cd ffmpeg`
+name: ffmpeg
+pkgbuild_local: PKGBUILD
+pkgrel_suffix: 1
+patches: 0001-Add-av_stream_get_first_dts-for-Chromium.patch 0002-libavcodec-v4l2_buffers-fixing-buffer-alignment-issu.patch 0003-avcodec-v4l2_buffers-copy-the-frame-planes-into-mult.patch

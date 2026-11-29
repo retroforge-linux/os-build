@@ -264,6 +264,12 @@ Current overlay:
   `html-docs=disabled`. LLVM/clang stay on, as upstream. Replaces holo's stale, all-driver
   `mesa`/`vulkan-freedreno`. Carries SM8750 / Adreno a830 enablement patches under
   `packages/mesa/patches/`.
+- `ffmpeg/` — **local PKGBUILD**: the snapshot's own ffmpeg `2:8.1.2-7` recipe (read from its
+  `sources/packages/`), plus FFmpeg master's V4L2 M2M encoder fix (`b8f159858e`, `c0c7f3366a`):
+  8.1.2 copies the driver's padded height from a shorter frame, and `h264_v4l2m2m` segfaults on
+  iris at 1280x720 (padded to 736). Dev images only: ffmpeg is in `DEV_PKGS`, no release package
+  needs it, and `rootfs/manifest.lock` has no row for it. Drop it once the snapshot's ffmpeg has
+  both commits.
 - `rauc/` — **local PKGBUILD** building rauc `1.15.2` from the upstream release tarball. This is
   holo's own `extra-aarch64/r/rauc/1.14-1` recipe with the version bumped and nothing else
   redesigned — the *only* reason we build it is that 1.14 cannot install a dm-verity bundle on a
