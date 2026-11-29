@@ -1,0 +1,11 @@
+# Root side of Settings > Controller's stick/trigger calibration (org.retroforge.Gamepad1, see
+# retroforge-gamepadd). D-Bus activated only, so no [Install]: it starts on the shell's first call
+# and exits by itself when idle. The boot/hotplug re-apply is retroforge-gamepad-calibration@,
+# not this.
+[Unit]
+Description=RetroForge gamepad calibration service
+
+[Service]
+Type=dbus
+BusName=org.retroforge.Gamepad
+ExecStart=/usr/bin/retroforge-gamepadd

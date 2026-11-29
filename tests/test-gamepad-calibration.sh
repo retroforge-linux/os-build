@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline check for the gamepad stick/trigger calibration userspace
-# (rootfs/overlay/usr/lib/retroforge/retroforge_gamepad.py, the gamepad-calibration CLI, and the
-# udev/systemd re-apply wiring).
+# (rootfs/overlay/usr/lib/retroforge/retroforge_gamepad.py, the gamepad-calibration CLI,
+# retroforge-gamepadd, and the udev/systemd re-apply wiring).
 #
 #   tests/test-gamepad-calibration.sh
 #
@@ -306,11 +306,90 @@ out=$("$CLI" apply input3) && [[ $out == *'"right_trigger": [1792, 0, 64]'* ]] &
 out=$("$CLI" set left_x 1 2 3 4 2>/dev/null); [[ $? -eq 1 && $out == *'"error"'* ]] && ok || fail "CLI set refuses an invalid range"
 out=$("$CLI" bogus 2>/dev/null); [[ $? -eq 1 && $out == *'"error"'* ]] && ok || fail "CLI unknown command errors"
 
-# ---------- the systemd and udev wiring agree ----------
+# ---------- retroforge-gamepadd: the shell's root side, over a private D-Bus ----------
+DAEMON="$ROOT/rootfs/overlay/usr/bin/retroforge-gamepadd"
+if ! command -v dbus-run-session >/dev/null || ! python3 -c 'import gi' 2>/dev/null; then
+  echo "skip: retroforge-gamepadd (no dbus-run-session or python gi)" >&2
+else
+  rm -f "$RETROFORGE_GAMEPAD_STATE"
+  cat > "$TMP/gamepadd_test.py" <<PYEOF
+import json, os, threading, time
+os.environ.update(RETROFORGE_GAMEPAD_LIB="$LIB_DIR", RETROFORGE_GAMEPADD_BUS="session", RETROFORGE_GAMEPADD_IDLE_S="2")
+import importlib.util
+from importlib.machinery import SourceFileLoader
+loader = SourceFileLoader("gamepadd", "$DAEMON")
+gamepadd = importlib.util.module_from_spec(importlib.util.spec_from_loader("gamepadd", loader))
+loader.exec_module(gamepadd)
+# Before the daemon thread starts: two threads loading GLib's overrides at once can leave one
+# with a half-initialised module (same trap as the paneld harness).
+from gi.repository import Gio, GLib
+daemon = threading.Thread(target=gamepadd.main)
+daemon.start()
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+def call(method, arg=None):
+    args = GLib.Variant("(s)", (json.dumps(arg) if not isinstance(arg, str) else arg,)) if arg is not None else None
+    try:
+        reply = bus.call_sync("org.retroforge.Gamepad", "/org/retroforge/Gamepad", "org.retroforge.Gamepad1", method,
+                              args, GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 10000, None)
+        return json.loads(reply.unpack()[0])
+    except GLib.Error as e:
+        return {"dbus_error": Gio.DBusError.get_remote_error(e), "message": e.message}
+for _ in range(100):
+    if bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+                     GLib.Variant("(s)", ("org.retroforge.Gamepad",)), None, 0, 1000, None).unpack()[0]:
+        break
+    time.sleep(0.05)
+def check(name, cond):
+    print(("ok " if cond else "FAIL ") + name)
+cal = "$PAD/calibration/"
+rd = lambda a: open(cal + a).read().strip()
+
+s = call("Status")
+check("Status is the module's JSON", s.get("serial") == "SERIAL-A" and s["devices"][0]["id"] == "gamepad,rsinput")
+p = call("Preview", {"axes": {"left_x": [-1250, 0, 1250, 64]}})
+check("Preview writes", p.get("applied") == {"left_x": [-1250, 0, 1250, 64]} and rd("left_x") == "-1250 0 1250 64")
+check("Preview persists nothing", not os.path.exists(os.environ["RETROFORGE_GAMEPAD_STATE"]))
+sv = call("Save", {"axes": {"left_y": [-1240, 3, 1260, 64]}})
+check("Save persists", sv.get("saved") == {"left_y": [-1240, 3, 1260, 64]})
+bad = call("Save", {"axes": {"left_y": [0, 0, 1, 0]}})
+check("an invalid range is Error.Failed with the reason",
+      bad.get("dbus_error") == "org.retroforge.Gamepad.Error.Failed" and "min < center" in bad.get("message", ""))
+junk = call("Preview", "{not json")
+check("a malformed request is Error.Failed", junk.get("dbus_error") == "org.retroforge.Gamepad.Error.Failed" and "not JSON" in junk.get("message", ""))
+open(cal + "reset", "w").write("")
+rv = call("Revert")
+check("Revert resets and re-applies the saved values", rv == {"applied": {"gamepad,rsinput": {"left_y": [-1240, 3, 1260, 64]}}} and rd("reset") == "1")
+check("Reset drops the saved entry", call("Reset") == {"reset": ["gamepad,rsinput"]} and call("Status")["devices"][0]["saved"] == {})
+daemon.join(timeout=6)
+check("idle exit after RETROFORGE_GAMEPADD_IDLE_S", not daemon.is_alive())
+PYEOF
+  out=$(PYTHONDONTWRITEBYTECODE=1 timeout 60 dbus-run-session -- python3 "$TMP/gamepadd_test.py" 2>&1)
+  while IFS= read -r line; do
+    case $line in
+      "ok "*) ok ;;
+      "FAIL "*) fail "gamepadd: ${line#FAIL }" ;;
+    esac
+  done <<< "$out"
+  [[ $out == *"ok idle exit"* ]] || fail "gamepadd harness did not finish: $(tail -3 <<< "$out")"
+fi
+
+# ---------- the bus, systemd and udev wiring agree ----------
 OV="$ROOT/rootfs/overlay"
+ACT="$OV/usr/share/dbus-1/system-services/org.retroforge.Gamepad.service"
+POL="$OV/usr/share/dbus-1/system.d/org.retroforge.Gamepad.conf"
+UNIT="$OV/usr/lib/systemd/system/retroforge-gamepadd.service"
 APPLY="$OV/usr/lib/systemd/system/retroforge-gamepad-calibration@.service"
 RULE="$OV/usr/lib/udev/rules.d/70-retroforge-gamepad-calibration.rules"
-[[ -x $CLI ]] && ok || fail "gamepad-calibration is not executable"
+grep -qx 'SystemdService=retroforge-gamepadd.service' "$ACT" && grep -qx 'BusName=org.retroforge.Gamepad' "$UNIT" \
+  && ok || fail "the activation file and retroforge-gamepadd.service do not name each other"
+python3 - "$POL" <<'PYEOF' && ok || fail "the bus policy must let root own and wheel (player) call org.retroforge.Gamepad"
+import sys, xml.etree.ElementTree as ET
+pol = {p.get("user") or p.get("group"): [(a.attrib) for a in p] for p in ET.parse(sys.argv[1]).getroot()}
+assert {"own": "org.retroforge.Gamepad"} in pol["root"]
+assert {"send_destination": "org.retroforge.Gamepad"} in pol["wheel"]
+PYEOF
+! grep -q '^\[Install\]' "$UNIT" && ok || fail "retroforge-gamepadd.service has an [Install] section: it is activated by its first call, never at boot"
+[[ -x $DAEMON && -x $CLI ]] && ok || fail "retroforge-gamepadd or gamepad-calibration is not executable"
 grep -q 'ENV{SYSTEMD_WANTS}+="retroforge-gamepad-calibration@%k.service"' "$RULE" && grep -q 'TAG+="systemd"' "$RULE" \
   && grep -q 'TEST=="device/calibration/axes"' "$RULE" \
   && ok || fail "the udev rule must tag calibratable input devices for systemd and want the apply unit per inputN"
