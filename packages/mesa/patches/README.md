@@ -349,3 +349,20 @@ four with 0026-0030 on hardware (the patches apply on them, and on 0031-0032, wi
   `gpu.renderstages.msm` / `gpu.memory.msm` registered; `MESA_PERFETTO=0` with traced, 2. A
   socket left behind brings the retrying thread back, so retroforge-traced.service deletes its
   sockets on stop.
+
+## One shared Perfetto SDK (0038), added 2026-11-30
+
+- **0038-perfetto-sdk-build-the-sdk-once-as-a-shared-library.patch** — ours. Mesa's perfetto-sdk
+  subproject is a static library, so libgallium, libEGL_mesa, libdril_dri, libvulkan_freedreno and
+  the screenshot layer each carried a copy (16.9 MB more in the release image than without
+  Perfetto). Now it is `libmesa_perfetto.so` (3.8 MB), packaged as `mesa-perfetto`: 4.2 MB more
+  than without Perfetto. As in Perfetto's component build, the SDK is compiled with hidden
+  visibility and exports only what it marks `PERFETTO_EXPORT_COMPONENT`; the drivers see the macro
+  empty, and their categories and data sources (`PERFETTO_COMPONENT_EXPORT`, empty) stay their
+  own. A process with GL and Vulkan now has one Perfetto producer instead of one per driver; a
+  second `Tracing::Initialize` with the same arguments does nothing. mesa-x86 builds with
+  perfetto off, so the patch changes nothing there.
+  Air X, 2026-11-30, the drivers from /tmp with tracebox traced: no service, 4 threads as without
+  Perfetto; with traced, one producer with both `gpu.renderstages.msm`, `gpu.memory.msm` and
+  `track_event` from three libraries; 200 GL frames gave 847 render-stage events; deqp-vk
+  `api.smoke.*` 6/6 with 20; pps-producer registers `gpu.counters.msm`.

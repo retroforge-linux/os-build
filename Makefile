@@ -259,8 +259,9 @@ FW_QCOM      := firmware/qcom-fw/sha256sums.txt
 # to the image build, not to this run), so it can't be the make target — a content change
 # wouldn't bump any in-tree mtime and downstream stages would skip. A stamp outside that tree,
 # touched after a successful customize, carries the real recency instead. It also lets a prebuilt-pin
-# bump propagate: the pins are listed as prerequisites so editing one re-runs customize-base.
-PREBUILT_PINS := $(wildcard packages/*/prebuilt.pin)
+# bump propagate: the pins (and the dev pack's pack.pin) are prerequisites so editing one re-runs
+# customize-base.
+PREBUILT_PINS := $(wildcard packages/*/prebuilt.pin packages/*/pack.pin)
 # From-source overlay packages (packages/*/source.pin + patches) — rebuilt holo packages with
 # retroforge patches, landed in the local pacman repo work/repo/<arch>/ that customize-base.sh
 # prepends ahead of the holo repos. The repo db is the make target; the union of pins+patches+

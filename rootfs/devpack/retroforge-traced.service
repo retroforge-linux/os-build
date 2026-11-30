@@ -1,6 +1,8 @@
 [Unit]
 Description=Perfetto tracing service (developer tools)
 PartOf=retroforge-devtools.target
+# tracebox is in the pack.
+After=retroforge-devtools-pack.service
 
 [Service]
 # Default sockets, /tmp/perfetto-producer and /tmp/perfetto-consumer, so Mesa in games and the

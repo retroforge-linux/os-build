@@ -193,7 +193,17 @@ JS
 fi
 
 # Developer tools: off until the switch starts retroforge-devtools.target, the same shape as Tailscale.
-DT_UNITS="$ROOT/rootfs/overlay/usr/lib/systemd/system"
+# Dev images only: the units live in rootfs/devpack (rootfs/lib-assemble-devpack.sh), not the overlay.
+DT_UNITS="$ROOT/rootfs/devpack"
+[ -z "$(find "$ROOT/rootfs/overlay" \( -name 'retroforge-devtools*' -o -name 'retroforge-traced*' \
+         -o -name 'retroforge-pps-producer*' -o -name '50-retroforge-devtools.rules' -o -name 'retroforge-trace' \
+         -o -path '*/retroforge/perfetto' \) 2>/dev/null)" ] \
+  && ok "the release overlay carries no developer-tools unit, rule or script" \
+  || bad "a developer-tools file is in rootfs/overlay: release images would carry it"
+grep -q 'if not available():' "$SRC/devtools_setting.gd" && grep -q 'if available() and enabled():' "$SRC/devtools_setting.gd" \
+  && grep -q 'unit_path := "/usr/lib/systemd/system/" + UNIT' "$SRC/devtools_setting.gd" \
+  && ok "no switch, and nothing started, where the target is not installed (release images)" \
+  || bad "devtools_setting.gd shows the switch or starts the target on an image without the target"
 dt_enabled=0
 grep -qs '^\[Install\]' "$DT_UNITS/retroforge-devtools.target" && dt_enabled=1
 grep -rqsE '^enable[[:space:]]+retroforge-(devtools|traced|pps-producer)' "$ROOT/rootfs/overlay/usr/lib/systemd/system-preset" && dt_enabled=1
@@ -201,7 +211,7 @@ grep -rqsE '^enable[[:space:]]+retroforge-(devtools|traced|pps-producer)' "$ROOT
 [ "$dt_enabled" = 0 ] && ok "nothing starts retroforge-devtools.target at boot" \
   || bad "something enables the developer tools at boot: they must stay off until the player turns them on"
 dt_partof=1
-for u in retroforge-devtools-access retroforge-traced retroforge-traced-probes retroforge-pps-producer; do
+for u in retroforge-devtools-pack retroforge-devtools-access retroforge-traced retroforge-traced-probes retroforge-pps-producer; do
   grep -q "Wants=.*$u.service" "$DT_UNITS/retroforge-devtools.target" || dt_partof=0
   grep -qx 'PartOf=retroforge-devtools.target' "$DT_UNITS/$u.service" || dt_partof=0
 done
@@ -211,7 +221,7 @@ grep -q 'settings.get_value(SECTION, KEY, false)' "$SRC/devtools_setting.gd" \
   && grep -q 'devtools_setting.gd' "$SRC/plugin.gd" \
   && ok "plugin.gd adds the Developer tools switch, off by default" \
   || bad "devtools_setting.gd: not wired in plugin.gd, or the stored choice does not default to off"
-DT_RULE="$ROOT/rootfs/overlay/usr/share/polkit-1/rules.d/50-retroforge-devtools.rules"
+DT_RULE="$ROOT/rootfs/devpack/50-retroforge-devtools.rules"
 if [ ! -f "$DT_RULE" ]; then
   bad "missing: ${DT_RULE#"$ROOT"/}"
 elif ! command -v node >/dev/null; then

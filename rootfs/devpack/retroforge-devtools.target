@@ -1,0 +1,6 @@
+[Unit]
+Description=RetroForge developer tools (Settings > General > Developer tools)
+# Dev images only (rootfs/lib-assemble-devpack.sh). Off until the player turns the switch on: no
+# [Install], no preset. The plugin starts and stops this target (polkit
+# 50-retroforge-devtools.rules); every unit here is PartOf it. The tools come from the pack.
+Wants=retroforge-devtools-pack.service retroforge-devtools-access.service retroforge-traced.service retroforge-traced-probes.service retroforge-pps-producer.service

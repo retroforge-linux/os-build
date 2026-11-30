@@ -1,25 +1,27 @@
 #!/usr/bin/env bash
-# retroforge read-only root assembler — stages `devtools-pack`, DEV-ONLY.
+# retroforge read-only root assembler — stages Settings > General > Developer tools, DEV-ONLY.
 #
-# SOURCED by rootfs/assemble-rootfs.sh inside its RETROFORGE_DEV gate: it puts the merge script and
-# its unit (rootfs/devpack/) in the stage there, and defines devpack_image, which the assembler runs
-# once rootfs.img is written. Reads the assembler's globals: $BASE, $stage, $IMGDIR, $ROOT.
+# SOURCED by rootfs/assemble-rootfs.sh inside its RETROFORGE_DEV gate: it puts the switch's units,
+# polkit rule, retroforge-trace and the pack's merge script (rootfs/devpack/) in the stage there,
+# and defines devpack_image, which the assembler runs once rootfs.img is written. Reads the
+# assembler's globals: $BASE, $stage, $IMGDIR, $ROOT. A release image carries none of it.
 #
-# customize-base.sh installs PACK_PKGS (gdb, valgrind, renderdoc, perf, the extra freedreno tools)
-# and whatever of their dependencies the base lacks into work/devpack/root. devpack_image turns that
-# tree into out/images/retroforge-devtools.raw, a system extension: make-sdcard.sh puts it in
+# customize-base.sh installs PACK_PKGS (gdb, valgrind, renderdoc, perf, trace-cmd, the freedreno
+# tools...), packages/*/pack.pin (tracebox) and whatever of their dependencies the base lacks into
+# work/devpack/root. devpack_image turns that tree into out/images/retroforge-devtools.raw, a
+# system extension: make-sdcard.sh puts it in
 # /home/.retroforge/devtools/<level>/ and /usr/lib/retroforge/devtools-pack merges it over /usr
 # while Settings > General > Developer tools is on. <level> is the image's SYSEXT_LEVEL, a hash of
 # the base's package marker, so the pack also serves later images assembled from the same base.
 # docs/developer-tools.md has the whole path and what it does not cover.
 
-install -Dm0755 "$ROOT/rootfs/devpack/devtools-pack" "$stage/usr/lib/retroforge/devtools-pack"
-install -Dm0644 "$ROOT/rootfs/devpack/retroforge-devtools-pack.service" \
-  "$stage/usr/lib/systemd/system/retroforge-devtools-pack.service"
-install -d -m0755 "$stage/usr/lib/systemd/system/retroforge-devtools.target.wants"
-ln -sf ../retroforge-devtools-pack.service \
-  "$stage/usr/lib/systemd/system/retroforge-devtools.target.wants/retroforge-devtools-pack.service"
-echo "  [DEV] developer tools pack: merged while retroforge-devtools.target runs"
+dp="$ROOT/rootfs/devpack"
+install -Dm0755 "$dp/devtools-pack" "$stage/usr/lib/retroforge/devtools-pack"
+install -Dm0755 "$dp/retroforge-trace" "$stage/usr/bin/retroforge-trace"
+install -Dm0644 "$dp/perfetto-system.pbtxt" "$stage/usr/share/retroforge/perfetto/system.pbtxt"
+install -Dm0644 "$dp/50-retroforge-devtools.rules" "$stage/usr/share/polkit-1/rules.d/50-retroforge-devtools.rules"
+install -Dm0644 -t "$stage/usr/lib/systemd/system" "$dp/retroforge-devtools.target" "$dp"/retroforge-*.service
+echo "  [DEV] developer tools: retroforge-devtools.target, the pack merged while it runs"
 
 devpack_image() {
   local src="$(dirname "$BASE")/devpack"

@@ -13,7 +13,7 @@ mirror keeps it (`<release>/<asset>`).
 | release | holds | from |
 |---|---|---|
 | `sources` | `linux-7.3.5.tar.xz`, `mesa-26.3.1.tar.xz`, every PKGBUILD source tarball under the name makepkg gives it (`qrtr-1.2.tar.gz`), holo PKGBUILDs as `holo-<pkg>-<ref>.PKGBUILD` | `kernel/SOURCE.pin`, `packages/*/source.pin` |
-| `prebuilt` | `pygame_ce-2.5.8-...whl` | `packages/*/prebuilt.pin` |
+| `prebuilt` | `pygame_ce-2.5.8-...whl` | `packages/*/prebuilt.pin`, `pack.pin` |
 | `fex-rootfs` | `ArchLinux-2026-08-11.sqsh` | `packages/mesa-x86/guest.pin` |
 | `git` | `gamescope-3.17.0-e6674a98118c.bundle`, `wlroots-d783533489e1.bundle`: a bundle that holds the commit (and tag) | makepkg `git+` sources, `#tag=`/`#commit=` resolved; gamescope's unpinned submodules take the commits gamescope records |
 | `archlinux-2026.08.11-core`, `-extra`, `-multilib` | the snapshot's database and package files under pacman's names (an epoch's `:` is `_`) | what the x86 Mesa builder's pacman really downloads, recorded by `record-arch.sh` |

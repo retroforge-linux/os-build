@@ -8,9 +8,9 @@
 #                             per-release rust-crate table that would need regenerating each bump.
 #   * html-docs=disabled    — no Sphinx HTML docs in the image.
 #   * perfetto=true, tools=freedreno — Perfetto tracks in the drivers (started only while traced
-#                             runs, patch 0037) and two tool packages for Settings > General >
-#                             Developer tools: mesa-freedreno-tools in every image,
-#                             mesa-freedreno-extra-tools in the dev tools pack.
+#                             runs, patch 0037), with the SDK as one shared library in
+#                             mesa-perfetto (patch 0038), and two tool packages for Settings >
+#                             General > Developer tools, both in the dev images' tools pack.
 #   * vram-report-limit is an IMPLICIT layer (upstream installs it explicit), gated on
 #                             ENABLE_MESA_VRAM_REPORT_LIMIT=1 / DISABLE_MESA_VRAM_REPORT_LIMIT=1,
 #                             the shape Valve ships it in on the Steam Frame. retroforge-session
@@ -37,6 +37,7 @@ pkgname=(
   vulkan-mesa-layers
   mesa-freedreno-tools
   mesa-freedreno-extra-tools
+  mesa-perfetto
 )
 pkgver=26.3.1
 _pkgver=${pkgver/[a-z]/-&}
@@ -79,7 +80,7 @@ makedepends=(
   vulkan-icd-loader
   wayland
   xcb-util-keysyms
-  zlib
+  zlib-ng-compat
   zstd
 
   cmake
@@ -266,9 +267,10 @@ package_mesa() {
     # dropped HERE too, not just from the meson options: a stale depends line would keep pacman
     # installing the 151MB package for a libgallium that no longer NEEDs it.
     lm_sensors
+    mesa-perfetto
     spirv-tools
     wayland
-    zlib
+    zlib-ng-compat
     zstd
   )
   optdepends=("opengl-man-pages: for the OpenGL API man pages")
@@ -291,10 +293,10 @@ package_mesa() {
     'mesa-vdpau<1:24.2.7-1'
   )
 
-  # --skip-subprojects: the wayland-protocols fallback (see build()) and the perfetto SDK are build
-  # inputs only (the SDK links in statically); their files must not ship in the mesa package.
+  # --skip-subprojects: the wayland-protocols fallback (see build()) is a build input only; its
+  # files must not ship. The perfetto SDK installs only libmesa_perfetto.so (0038).
   meson install -C build --destdir "$pkgdir" --no-rebuild \
-    --skip-subprojects wayland-protocols,perfetto-sdk
+    --skip-subprojects wayland-protocols
 
   (
     local libdir=usr/lib icddir=usr/share/vulkan/icd.d
@@ -313,8 +315,10 @@ package_mesa() {
     _pick vklayer usr/bin/mesa-*-control.py
     _pick vklayer usr/share/vulkan/explicit_layer.d
 
-    # retroforge: tools=freedreno and pps-producer. The profiling and hang-decoding ones ship in
-    # every image; the rest (computerator alone is 14 MB) only in dev images.
+    # retroforge: tools=freedreno and pps-producer, both packages in the dev images' developer
+    # tools pack only (rootfs/customize-base.sh PACK_PKGS).
+    _pick perfetto $libdir/libmesa_perfetto.so
+
     _pick fdtools usr/bin/{cffdump,crashdec,fdperf,pps-producer,replay}
     _pick fdtools usr/share/freedreno
     _pick fdextra usr/bin/*
@@ -338,13 +342,14 @@ package_vulkan-freedreno() {
     libx11
     libxcb
     libxshmfence
+    mesa-perfetto
     spirv-tools
     systemd-libs
     vulkan-icd-loader
     vulkan-mesa-device-select
     wayland
     xcb-util-keysyms
-    zlib
+    zlib-ng-compat
     zstd
   )
   optdepends=("vulkan-mesa-layers: additional vulkan layers")
@@ -367,8 +372,9 @@ package_mesa-freedreno-tools() {
     libelf
     libxml2
     lua54
+    mesa-perfetto
     ncurses
-    zlib
+    zlib-ng-compat
     zstd
   )
 
@@ -385,14 +391,27 @@ package_mesa-freedreno-extra-tools() {
     libarchive
     libdrm
     libelf
+    mesa-perfetto
     mesa-freedreno-tools
-    zlib
+    zlib-ng-compat
     zstd
   )
 
   mv fdextra/* "$pkgdir"
 
   install -Dm644 mesa-$_pkgver/docs/license.rst -t "$pkgdir/usr/share/licenses/$pkgname"
+}
+
+package_mesa-perfetto() {
+  pkgdesc="Perfetto's tracing SDK, shared by Mesa's drivers and tools"
+  url="https://perfetto.dev/"
+  license=(Apache-2.0)
+  depends=(
+    gcc-libs
+    glibc
+  )
+
+  mv perfetto/* "$pkgdir"
 }
 
 package_vulkan-mesa-device-select() {
@@ -415,6 +434,7 @@ package_vulkan-mesa-layers() {
     gcc-libs
     glibc
     libpng
+    mesa-perfetto
 
     python
   )

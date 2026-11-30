@@ -3,6 +3,7 @@ extends RefCounted
 ## traced + traced_probes), Mesa's GPU counters (pps-producer) and lets the player profile with perf;
 ## off, none of it runs. The choice is kept in OGUI's settings and the target is started again at
 ## each session start while it is on. polkit 50-retroforge-devtools.rules allows exactly start/stop.
+## Dev images only: a release image has no target (rootfs/lib-assemble-devpack.sh), so no switch.
 
 const GeneralBox := preload("general_box.gd")
 const UNIT := "retroforge-devtools.target"
@@ -14,8 +15,9 @@ var notification_manager := load("res://core/global/notification_manager.tres")
 var toggle_scene := load("res://core/ui/components/toggle.tscn") as PackedScene
 var logger := Log.get_logger("RetroForgeDevTools", Log.LEVEL.INFO)
 
-## Test seam.
+## Test seams.
 var systemctl := "systemctl"
+var unit_path := "/usr/lib/systemd/system/" + UNIT
 var tree: SceneTree
 var _toggle: Control  # OGUI Toggle
 
@@ -23,9 +25,13 @@ var _toggle: Control  # OGUI Toggle
 ## Starts the target when the player left it on. Not awaited: the session does not wait for it.
 func setup(scene_tree: SceneTree) -> RefCounted:
 	tree = scene_tree
-	if enabled():
+	if available() and enabled():
 		_start_at_session_start()
 	return self
+
+
+func available() -> bool:
+	return FileAccess.file_exists(unit_path)
 
 
 func enabled() -> bool:
@@ -48,8 +54,11 @@ func _systemctl(verb: String) -> bool:
 	return code == 0
 
 
-## Add the toggle under Settings > General, after Game crash dumps. False when the layout differs.
+## Add the toggle under Settings > General, after Game crash dumps. False when the layout differs;
+## true with no toggle on a release image.
 func attach() -> bool:
+	if not available():
+		return true
 	var menu: Node = tree.root.find_child("GeneralSettings", true, false)
 	var box: Node = GeneralBox.find(menu)
 	if not box:

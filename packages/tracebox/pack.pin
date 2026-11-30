@@ -1,5 +1,7 @@
 # tracebox — Perfetto's one-binary tracing service and client (traced, traced_probes, perfetto),
 # for Settings > General > Developer tools (retroforge-devtools.target). Not in the holo snapshot.
+# A pack.pin, not a prebuilt.pin: dev builds put it in the developer tools pack, release images
+# never carry it (rootfs/customize-base.sh, docs/developer-tools.md).
 #
 # The single file Perfetto's own tools/tracebox launcher downloads, from Perfetto's release bucket.
 # v56.1 matches the perfetto-sdk.wrap that mesa 26.3.1 builds its Perfetto producers against.

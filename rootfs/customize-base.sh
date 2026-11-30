@@ -220,14 +220,7 @@ BOOTSTRAP_PKGS=(base)
 #                       default): someone remote attaches to a shell on the device through an
 #                       outbound connection, no port forward. Overlay (packages/upterm): not in the
 #                       snapshot. One static Go binary, client only; nothing starts it.
-#   trace-cmd nvtop htop strace mesa-freedreno-tools
-#                       developer tools, ~13 MB installed with their libraries: ftrace capture,
-#                       per-process GPU use (msm fdinfo), process view, syscall trace, and
-#                       fdperf/pps-producer/cffdump/crashdec from our mesa. Nothing starts them;
-#                       Settings > General > Developer tools starts retroforge-devtools.target
-#                       (tracebox from packages/tracebox, pps-producer). perf is not here: the
-#                       snapshot's pulls in llvm-libs and perl, ~250 MB.
-PKGS=(wpa_supplicant wireless-regdb openssh vulkan-icd-loader vulkan-freedreno vulkan-mesa-layers vulkan-tools retroforge-gpu-priority mesa gamescope seatd mangohud bluez bluez-utils networkmanager alsa-ucm-conf pipewire wireplumber pipewire-pulse pipewire-alsa rtkit e2fsprogs xorg-xwayland noto-fonts noto-fonts-emoji python python-gobject scx-scheds rauc btrfs-progs rsync gptfdisk dosfstools exfatprogs mtools parted earlyoom zram-generator udisks2 f3 upower libinput-tools brightnessctl opengamepadui powerstation inputplumber which fuse3 ksmbd-tools avahi sdl2_ttf sdl2_image sdl2_mixer squashfuse mesa-utils unzip openal libtheora rmtfs msm-firmware-loader hexagonrpcd xxhash fuse-overlayfs gtk2 libibus lsof tailscale zlib-ng-compat upterm trace-cmd nvtop htop strace mesa-freedreno-tools)
+PKGS=(wpa_supplicant wireless-regdb openssh vulkan-icd-loader vulkan-freedreno vulkan-mesa-layers vulkan-tools retroforge-gpu-priority mesa gamescope seatd mangohud bluez bluez-utils networkmanager alsa-ucm-conf pipewire wireplumber pipewire-pulse pipewire-alsa rtkit e2fsprogs xorg-xwayland noto-fonts noto-fonts-emoji python python-gobject scx-scheds rauc btrfs-progs rsync gptfdisk dosfstools exfatprogs mtools parted earlyoom zram-generator udisks2 f3 upower libinput-tools brightnessctl opengamepadui powerstation inputplumber which fuse3 ksmbd-tools avahi sdl2_ttf sdl2_image sdl2_mixer squashfuse mesa-utils unzip openal libtheora rmtfs msm-firmware-loader hexagonrpcd xxhash fuse-overlayfs gtk2 libibus lsof tailscale zlib-ng-compat upterm)
 
 # Dev-only packages — installed ONLY under RETROFORGE_DEV=1, NEVER in a release base.
 # On-device bring-up tools: evtest reads raw /dev/input events; usbutils provides lsusb.
@@ -255,10 +248,12 @@ DEV_PKGS=(evtest usbutils xorg-xprop xorg-xwininfo alsa-utils ffmpeg nano)
 # had 316 MB free on 2026-11-29; gdb is 154 MB with guile and boost, valgrind 132 MB with perl,
 # renderdoc 130 MB with Qt 5). These go into their own tree, work/devpack, holding only what the
 # base lacks; the assembler makes it a system extension and make-sdcard puts it in /home
-# (rootfs/lib-assemble-devpack.sh). mesa-freedreno-extra-tools: computerator, rddecompiler,
+# (rootfs/lib-assemble-devpack.sh). trace-cmd, nvtop (per-process GPU use from msm fdinfo), htop
+# and strace: ~7 MB with their libraries, kept out of release too. mesa-freedreno-tools: fdperf,
+# pps-producer, cffdump, crashdec, replay; mesa-freedreno-extra-tools: computerator, rddecompiler,
 # generate_rd, qrisc. glibc-debug (core-debug repo): ld.so's symbols, without which valgrind
-# will not start on aarch64.
-PACK_PKGS=(gdb valgrind renderdoc perf mesa-freedreno-extra-tools glibc-debug)
+# will not start on aarch64. tracebox, which is no package, comes from packages/tracebox/pack.pin.
+PACK_PKGS=(gdb valgrind renderdoc perf trace-cmd nvtop htop strace mesa-freedreno-tools mesa-freedreno-extra-tools glibc-debug)
 
 # Precompiled external packages: every packages/<name>/prebuilt.pin (url + sha256 + strip)
 # is fetched on the host and extracted into the base. PREBUILT_DIR stages the verified
@@ -274,7 +269,23 @@ PREBUILT_DIR="$ROOT/work/prebuilt"
 PACMAN_CACHE="$ROOT/work/pacman-cache"
 mkdir -p "$PACMAN_CACHE"
 PREBUILT_PINS=("$ROOT"/packages/*/prebuilt.pin)
+# packages/*/pack.pin: a prebuilt file for the developer tools pack, never the base. Dev builds
+# fetch and verify it like a prebuilt.pin; the container places it in the pack tree.
+PACK_PINS=()
+if [ "${RETROFORGE_DEV:-}" = "1" ]; then PACK_PINS=("$ROOT"/packages/*/pack.pin); fi
 pin_field() { sed -n "s/^$2:[[:space:]]*//p" "$1" | head -1; }
+# One row per pack pin: `name sha256 dest mode`, the container`s placement list.
+pack_manifest() {
+  local pin
+  for pin in ${PACK_PINS[@]+"${PACK_PINS[@]}"}; do
+    [ -e "$pin" ] || continue
+    [ "$(pin_field "$pin" kind)" = file ] && [ -n "$(pin_field "$pin" dest)" ] \
+      || { echo "$pin: a pack pin is kind: file with a dest" >&2; exit 1; }
+    printf '%s %s %s %s\n' "$(pin_field "$pin" name)" "$(pin_field "$pin" sha256)" \
+      "$(pin_field "$pin" dest)" "$(pin_field "$pin" mode | grep . || echo 0644)"
+  done | sort
+}
+PACK_MANIFEST="$(pack_manifest)"
 # One row per pin, sorted: `name sha256 strip kind dest mode deps...`. It identifies exactly which
 # prebuilts a base carries AND the holo-repo runtime deps they declare, so a deps change also
 # busts the reuse cache. The container re-reads this file as its placement list.
@@ -335,6 +346,8 @@ EXPECTED_PKGS="$(printf '%s\n' "${INSTALL_PKGS[@]}" | sort -u)"
 if [ "${RETROFORGE_DEV:-}" = "1" ]; then
   EXPECTED_PKGS="$EXPECTED_PKGS
 pack:${PACK_PKGS[*]}"
+  [ -z "$PACK_MANIFEST" ] || EXPECTED_PKGS="$EXPECTED_PKGS
+$(sed 's/^/pack-file:/' <<<"$PACK_MANIFEST")"
 fi
 
 # From-source overlay packages (packages/*/source.pin -> work/repo/<arch>/, built by
@@ -453,7 +466,7 @@ cp "$OSRELEASE"  "$PREBUILT_DIR/os-release"
 # The UID/GID pin, staged so the container can place it before the transaction (see its header).
 cp "$IDPIN"      "$PREBUILT_DIR/sysusers-ids.conf"
 
-for pin in "${PREBUILT_PINS[@]}"; do
+for pin in "${PREBUILT_PINS[@]}" ${PACK_PINS[@]+"${PACK_PINS[@]}"}; do
   [ -e "$pin" ] || continue
   name="$(pin_field "$pin" name)"; ver="$(pin_field "$pin" version)"
   url="$(pin_field "$pin" url)";  sha="$(pin_field "$pin" sha256)"
@@ -496,10 +509,11 @@ fi
 
 # Dev-only tooling crosses as a file for the same reason the mirrorlist does: it keeps the
 # container script free of another layer of nested quoting. Absent file => release build.
-rm -f "$PREBUILT_DIR/dev.pkgs" "$PREBUILT_DIR/pack.pkgs"
+rm -f "$PREBUILT_DIR/dev.pkgs" "$PREBUILT_DIR/pack.pkgs" "$PREBUILT_DIR/pack.files"
 if [ "${RETROFORGE_DEV:-}" = "1" ]; then
   printf '%s\n' "${DEV_PKGS[@]}" >"$PREBUILT_DIR/dev.pkgs"
   printf '%s\n' "${PACK_PKGS[@]}" >"$PREBUILT_DIR/pack.pkgs"
+  [ -z "$PACK_MANIFEST" ] || printf '%s\n' "$PACK_MANIFEST" >"$PREBUILT_DIR/pack.files"
 fi
 
 # The from-source overlay repo is REQUIRED, not optional. PKGS names packages that exist in no
@@ -623,6 +637,12 @@ ctr run --rm --platform linux/arm64 -v "$PREBUILT_DIR":/prebuilt:ro \
     pacman -r /devpack/root --dbpath /devpack/db --config /devpack/pacman.conf \
       --cachedir /var/cache/pacman/pkg --noscriptlet \
       -Sy --noconfirm --needed --disable-download-timeout "${packpkgs[@]}"
+    # packages/*/pack.pin files (tracebox), staged and verified by the host.
+    if [ -s /prebuilt/pack.files ]; then
+      while read -r p_name p_sha p_dest p_mode; do
+        install -D -m "$p_mode" "/prebuilt/$p_name.blob" "/devpack/root$p_dest"
+      done < /prebuilt/pack.files
+    fi
   fi
 
   # Assert the tree against the DECLARATION (base + PKGS + prebuilt deps + dev), not only

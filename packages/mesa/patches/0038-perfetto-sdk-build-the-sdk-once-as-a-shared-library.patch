@@ -1,0 +1,43 @@
+From 02aaa4a480f041b1f57db8f8b0156664237480c2 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 30 Nov 2026 00:00:00 -0800
+Subject: [PATCH] perfetto-sdk: build the SDK once, as a shared library
+
+The SDK is a static library, so each library that uses Perfetto links its
+own copy: libgallium, libEGL_mesa, libdril_dri and libvulkan_freedreno grow
+by about 3.2 MB each.
+
+Build it as libmesa_perfetto.so and install it. As in Perfetto's component
+build, it is compiled with hidden visibility and exports only what the SDK
+marks PERFETTO_EXPORT_COMPONENT. Each library's categories and data sources
+stay its own.
+---
+ subprojects/packagefiles/perfetto-sdk/meson.build | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/subprojects/packagefiles/perfetto-sdk/meson.build b/subprojects/packagefiles/perfetto-sdk/meson.build
+index b465240..961dfc5 100644
+--- a/subprojects/packagefiles/perfetto-sdk/meson.build
++++ b/subprojects/packagefiles/perfetto-sdk/meson.build
+@@ -11,11 +11,15 @@ if host_machine.system() == 'android'
+   deps_perfetto += cpp.find_library('log')
+ endif
+ 
+-lib_perfetto = static_library(
+-    'perfetto',
++# One shared copy for every driver and tool. As in Perfetto's component build, only the classes
++# the SDK marks PERFETTO_EXPORT_COMPONENT are exported; users see the macro empty.
++lib_perfetto = shared_library(
++    'mesa_perfetto',
+     sources: 'perfetto.cc',
++    cpp_args: ['-DPERFETTO_EXPORT_COMPONENT=__attribute__((visibility("default")))'],
++    gnu_symbol_visibility: 'hidden',
+     dependencies: deps_perfetto,
+-    install: false,
++    install: true,
+     override_options : ['cpp_std=c++17']
+ )
+ 
+-- 
+2.56.1
+

@@ -38,7 +38,7 @@ notes() {  # notes RELEASE
   local what
   case "$1" in
     sources)      what="Source tarballs: the kernel, mesa and every PKGBUILD source, under the names makepkg gives them." ;;
-    prebuilt)     what="Prebuilt downloads named by packages/*/prebuilt.pin." ;;
+    prebuilt)     what="Prebuilt downloads named by packages/*/prebuilt.pin and pack.pin." ;;
     fex-rootfs)   what="The FEX guest RootFS packages/mesa-x86/guest.pin names, as <name>-<version>." ;;
     git)          what="Git sources as bundles, <dir>[-<tag>]-<commit>.bundle: each holds that commit (and tag)." ;;
     archlinux-*)  what="Arch Linux Archive files the x86 Mesa builder's pacman installs from snapshot ${1#archlinux-} (an epoch's ':' is '_' in the asset name)." ;;

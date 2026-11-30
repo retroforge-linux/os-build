@@ -482,6 +482,12 @@ for name in "${BUILD_NAMES[@]}"; do
                | sed -n -e "/^pkgname = /,\$d" -e "s/^[[:space:]]*\(make\)\{0,1\}depends\(_aarch64\)\{0,1\} = //p" \
                | sort -u)
       if [ -n "$deps" ]; then
+        # zlib-ng-compat is the image`s zlib (rootfs/customize-base.sh). The builder has core/zlib,
+        # which conflicts, and --noconfirm says no to removing it. --ask=4 says yes to that one
+        # question, in a transaction of its own, so any other conflict still fails.
+        if grep -qx zlib-ng-compat <<<"$deps"; then
+          pacman_S --needed --noconfirm --ask=4 zlib-ng-compat
+        fi
         # shellcheck disable=SC2086  # one dependency per word, as makepkg passes them
         pacman_S --needed --noconfirm --asdeps $deps
       fi

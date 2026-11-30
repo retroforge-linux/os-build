@@ -17,7 +17,7 @@ Rows, one per line, whitespace-separated (rf-fetch, rf-seed and sync.sh read the
     sources/<file>                       the kernel, mesa and PKGBUILD source tarballs, under the
                                          name makepkg gives them; holo PKGBUILDs as
                                          holo-<pkg>-<ref>.PKGBUILD
-    prebuilt/<file>                      packages/*/prebuilt.pin downloads
+    prebuilt/<file>                      packages/*/prebuilt.pin and pack.pin downloads
     fex-rootfs/<name>-<version>.<ext>    the FEX guest image
     git/<dir>[-<tag>]-<commit12>.bundle
     archlinux-<YYYY.MM.DD>-<repo>/<file> the snapshot's database and package files
@@ -26,7 +26,7 @@ Asset names keep [A-Za-z0-9._-] and turn anything else (an epoch's ':') into '_'
 rename them otherwise. Two rows wanting one asset name for different content stop the run.
 
 Where the hashes come from:
-  - kernel/SOURCE.pin, packages/mesa-x86/guest.pin, packages/*/prebuilt.pin: their sha256.
+  - kernel/SOURCE.pin, packages/mesa-x86/guest.pin, packages/*/{prebuilt,pack}.pin: their sha256.
   - packages/*/source.pin: the PKGBUILD (local, or the holo one at pkgbuild_ref, which is itself a
     file row) and its source[]/source_aarch64[] with sha256sums. A source with only b2sums or SKIP
     is downloaded once here and hashed, so the mirror still pins it.
@@ -260,10 +260,10 @@ def main():
     base, _, ext = g["url"].rsplit("/", 1)[1].rpartition(".")
     rows.append((g["sha256"], "file", g["url"], "fex-rootfs/" + asset(f"{base}-{g['version']}.{ext}"),
                  "packages/mesa-x86/guest.pin"))
-    for pp in sorted((ROOT / "packages").glob("*/prebuilt.pin")):
+    for pp in sorted([*(ROOT / "packages").glob("*/prebuilt.pin"), *(ROOT / "packages").glob("*/pack.pin")]):
         p = pin(pp)
         rows.append((p["sha256"], "file", p["url"], f"prebuilt/{asset(p['url'].rsplit('/', 1)[1])}",
-                     f"packages/{pp.parent.name}/prebuilt.pin"))
+                     f"packages/{pp.parent.name}/{pp.name}"))
     for sp in sorted((ROOT / "packages").glob("*/source.pin")):
         rows += package_rows(sp)
 

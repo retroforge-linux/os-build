@@ -1,6 +1,6 @@
 #!/bin/sh
-# devtools-pack merge|unmerge — the developer tools pack (gdb, valgrind, renderdoc, perf and the
-# extra freedreno tools) over /usr while Settings > General > Developer tools is on.
+# devtools-pack merge|unmerge — the developer tools pack (tracebox, gdb, valgrind, renderdoc, perf,
+# trace-cmd, the freedreno tools) over /usr while Settings > General > Developer tools is on.
 #
 # Dev cards carry it in /home/.retroforge/devtools/<level>/retroforge-devtools.raw, a system
 # extension built with the image's base (rootfs/lib-assemble-devpack.sh). <level> is the

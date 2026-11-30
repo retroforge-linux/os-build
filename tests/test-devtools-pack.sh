@@ -129,15 +129,23 @@ grep -qx 'ExecStart=/usr/lib/retroforge/devtools-pack merge' "$UNIT" \
   && ok "merges on start, unmerges on stop, after /home is mounted" \
   || bad "$(basename "$UNIT") does not run merge/unmerge as a remaining oneshot after /home"
 
-# Dev images only: the assembler's dev gate installs the script and the unit, wanted by the target.
+# Dev images only: the assembler's dev gate installs the script, the switch's units, rule and
+# retroforge-trace; the target wants the pack, and tracebox starts once it is merged.
 CASE="dev images only"
+TARGET="$ROOT/rootfs/devpack/retroforge-devtools.target"
 grep -qF '"$stage/usr/lib/retroforge/devtools-pack"' "$LIB" \
-  && grep -qF 'retroforge-devtools.target.wants/retroforge-devtools-pack.service' "$LIB" \
-  && ok "lib-assemble-devpack.sh installs the script and wants the unit from the target" \
-  || bad "lib-assemble-devpack.sh does not install the script, or the target does not want the unit"
-[ -z "$(find "$OVERLAY" -name 'devtools-pack' -o -name 'retroforge-devtools-pack.service' 2>/dev/null)" ] \
-  && ! grep -q 'retroforge-devtools-pack' "$OVERLAY/usr/lib/systemd/system/retroforge-devtools.target" \
-  && ok "the release overlay carries none of it" || bad "the pack's script or unit is in rootfs/overlay"
+  && grep -qF '"$dp/retroforge-devtools.target" "$dp"/retroforge-*.service' "$LIB" \
+  && grep -qF '"$stage/usr/share/polkit-1/rules.d/50-retroforge-devtools.rules"' "$LIB" \
+  && grep -qF '"$stage/usr/bin/retroforge-trace"' "$LIB" \
+  && ok "lib-assemble-devpack.sh installs the script, the units, the polkit rule and retroforge-trace" \
+  || bad "lib-assemble-devpack.sh misses the script, a unit, the polkit rule or retroforge-trace"
+grep -q '^Wants=.*retroforge-devtools-pack.service' "$TARGET" \
+  && grep -qx 'After=retroforge-devtools-pack.service' "$ROOT/rootfs/devpack/retroforge-traced.service" \
+  && ok "the target wants the pack, and traced starts after it is merged" \
+  || bad "the target does not want the pack, or traced is not ordered after it"
+[ -z "$(find "$OVERLAY" \( -name 'devtools-pack' -o -name 'retroforge-devtools*' -o -name 'retroforge-traced*' \
+         -o -name 'retroforge-pps-producer*' -o -name 'retroforge-trace' \) 2>/dev/null)" ] \
+  && ok "the release overlay carries none of it" || bad "a developer-tools file is in rootfs/overlay"
 awk '/^if \[ "\$\{RETROFORGE_DEV:-\}" = "1" \]; then$/ {d=1} d && /lib-assemble-devpack.sh/ {print "gated"} /^fi$/ {d=0}' \
   "$ROOT/rootfs/assemble-rootfs.sh" | grep -q gated \
   && ok "assemble-rootfs.sh sources it inside the RETROFORGE_DEV gate" \
