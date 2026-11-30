@@ -243,7 +243,7 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
 Sunshine 0001 streams the CRTC's bottom plane, and gamescope's planes broke that twice:
 - **After a game exits, the guest kept its last frame:** gamescope painted the last focused window's
   held frame as the base layer under OGUI (a Steam overlay that never takes focus). Fixed in gamescope
-  0061 (9215aa7d): the held frame is dropped while nothing is focused, and a frame holding only a
+  0062 (a3c45a4a; 0061 before the rebase onto main e35c3cc7, whose 0061 is pixel shift): the held frame is dropped while nothing is focused, and a frame holding only a
   shown overlay is presented. HW: FIT panel back to OGUI at once, the Max shows OGUI live.
 - **In a game, the guest saw a small picture top left:** gamescope scans the game's own buffer
   out (SNES in RetroArch: 597x448 XR24) and the DPU scales it to `1080x1439+0+240`; Sunshine took
