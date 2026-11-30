@@ -13,7 +13,7 @@ below is the floor-division failure itself), per rate, per unit.
 
 | piece | where | role |
 |---|---|---|
-| kernel knobs | `frame_len_<rate>` sysfs on the mipi-dsi device (patch `0533` for the Odin 3's ICNA3520, `0557` for the VTDR6130 on the Pocket 6 and the Pocket 5 / Flip2 Visionox) | live trim of the DDIC frame length, replayed by the driver on every panel init incl. resume |
+| kernel knobs | `frame_len_<rate>` sysfs on the mipi-dsi device (patch `0533` for the Odin 3's ICNA3520, `0557` for the VTDR6130 on the Pocket 6 and the Pocket 5 / Flip2 Visionox, `0558` for the Odin 3 Portal's VTDR6130; the knobs are per panel descriptor, so a VTDR6130 layout without a writer has none) | live trim of the DDIC frame length, replayed by the driver on every panel init incl. resume |
 | `retroforge_panel.py` + `panel-calibration` CLI | `/usr/lib/retroforge/` | measure the real rate (DRM vblank timestamps, no DRM master needed), run the trim loop, persist |
 | `retroforge-panel-calibration.service` | preset-enabled oneshot | boot-time re-apply of persisted values; Condition-gated, a no-op on boards without knobs |
 | `retroforge-paneld` | `org.retroforge.Panel1` on the system bus, D-Bus activated | the root side of the quick bar: `Status(b measure)` and `Calibrate()`, each the module's JSON; exits when idle |
@@ -38,7 +38,7 @@ below is the floor-division failure itself), per rate, per unit.
 
 Ship the kernel-side knob in that board's panel driver (hoist the frame-length words out of the
 init sequence into per-mode fields with `frame_len_*` sysfs, defaults = the old constants — see
-patches 0533 and 0557, or ROCKNIX's Thor equivalent). Everything above keys on the attributes
+patches 0533, 0557 and 0558, or ROCKNIX's Thor equivalent). Everything above keys on the attributes
 existing, so no userspace change is needed.
 
 Offline coverage: `tests/test-panel-calibration.sh` (convergence policy, serial stamping,

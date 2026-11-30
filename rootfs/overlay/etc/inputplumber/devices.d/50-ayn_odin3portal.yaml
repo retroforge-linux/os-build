@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+#
+# AYN Odin 3 Portal (cq8725s-ayn-odin3portal.dts): InputPlumber v0.82.0's 50-ayn_odin3.yaml with
+# the Portal's gamepad name (armada-os/armada 50-ayn_odin3portal.yaml, without its fastrpc IMU
+# source, which our InputPlumber does not have: the Odin 3 has no gyro here either). Matched on
+# devicetree `model`, as our other boards are (50-mangmi_pocket_max.yaml has the argument); the
+# Odin 3's upstream file matches `compatible = ayn,odin3` exactly (a glob without wildcards on the
+# first string), so it does not catch this board. Upstream's file name, so an upstream config for
+# this board would tie on name and this one wins on directory priority.
+version: 1
+kind: CompositeDevice
+name: AYN Odin 3 Portal
+
+options:
+  auto_manage: true
+
+matches:
+  - udev:
+      sys_path: /sys/firmware/devicetree/base
+      attributes:
+        - name: model
+          value: AYN Odin 3 Portal
+
+source_devices:
+  - group: gamepad
+    capability_map_id: rsinput1
+    evdev:
+      name: AYN Odin3 Portal Gamepad
+      phys_path: rsinput-gamepad/input0
+      vendor_id: "2020"
+      product_id: "3001"
+      handler: event*
+
+  - group: gamepad
+    capability_map_id: rsinput1
+    evdev:
+      name: gpio-keys-paddles
+      phys_path: gpio-keys/input0
+      handler: event*
+
+target_devices:
+  - xbox-elite

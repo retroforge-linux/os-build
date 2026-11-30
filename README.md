@@ -35,6 +35,7 @@ install.
 | Board | SoC | Profile |
 |---|---|---|
 | AYN Odin 3 | SM8750 | `ayn-odin-3` |
+| AYN Odin 3 Portal | SM8750 | `ayn-odin-3-portal` |
 | KONKR Pocket FIT Elite | SM8750 | `konkr-pocket-fit-elite` |
 | AYANEO Pocket S2 | SM8650 | `ayaneo-pocket-s2` |
 | KONKR Pocket FIT | SM8650 | `konkr-pocket-fit` |
