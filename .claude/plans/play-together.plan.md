@@ -6,6 +6,8 @@ Status: agreed in chat 2026-11-29 (branch feat/play-together). Phase 0 done; Pha
 test` green after c7d8571b (a tile's Moonlight at oom_score_adj 900, caught by test-oom.sh). Dev card
 built + verify-card OK at d2ae1c53 (out/images/sdcard.img, dev mode; root slot 909 MiB allocated of 2
 GiB, was 847). Next session: flash two devices, the Phase 5/6 HW pass. Nothing pushed.
+2026-11-30: rebased on main 36a5b8f4 (gamescope 0058-0060 pointer plane, ffmpeg 0004; ffmpeg lock row
+re-hashed in the relock commit); the d2ae1c53 card is stale, a new dev card is built from the rebased tree.
 
 ## Why
 
@@ -115,6 +117,22 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
 - SM8250 hosting: h264_vaapi 1080p encode on our kernel 1270 (not Nova-Deck's 1106).
 - AR50 Lite join (Air X): VA-API decode 720p/1080p60.
 - Thor dual screen as host. Phone/PC guest (Guide). Two guests on one gen2 host.
+- Pointer on a rotated host (open gap, below): Air X or Retroid Pocket 5 hosting, a mouse on the host,
+  the pointer moved to each corner; where the guest's stream shows it, and which way it points.
+
+#### Open gap: the pointer on a rotated panel (Nova-Deck left it open too)
+Sunshine 0001 captures the CRTC's bottom plane and skips the cursor plane; upstream kmsgrab then
+blends the cursor plane in itself, at its CRTC_X/CRTC_Y. On a quarter-turned panel those are panel
+coordinates while the captured framebuffer is upright (0002 only swaps the stream's sides), so the
+pointer lands in the wrong place; 180 is unhandled entirely. Nova-Deck's plan says the same ("Not done:
+the cursor plane's position on a rotated panel ... the 270 path has the same gap, and 180"), and its
+later step (blend the upper planes in Sunshine's EGL RGB->NV12 pass, replaying the DPU's position, alpha
+and rotation) was never written. Main's gamescope 0059 (drm_cursor_plane on, 2026-11-29) makes it
+reachable: before, a visible pointer forced a composite, so it was already in the bottom plane; now it
+always rides the cursor plane. 0060 also stores the cursor image pre-turned, so Sunshine would draw it
+turned as well. If liftoff ever puts the pointer on an overlay plane instead, 0001 drops it from the
+stream. Pad-only guests may never see a pointer: fix (a Sunshine 0006 mapping the cursor's position
+and image back onto the upright frame) only if the HW check shows it in a real session.
 
 ### Phase 7 — security review + docs
 - Ports 47984-48010, injected input, the capability, the localhost API.
@@ -130,4 +148,5 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
 | Guest drives host menus (Settings, power) | Medium, accepted on Nova-Deck | Plain-words text; Disconnect/Remove always reachable |
 | SM6115 encoder no rate control | Known | Join only on AR50 Lite (D6) |
 | Sunshine GPU work on gamescope's ring | Low | fps with/without hosting |
+| Host pointer misplaced/turned in the stream on rotated panels | Low (pad-only guests) | Phase 6 pointer check; Sunshine 0006 if seen |
 | One guest's Quit ends another's stream | Fixed by 0004 | Two-guest test |
