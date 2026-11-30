@@ -1207,12 +1207,12 @@ paths (VR streaming, pairing over the Frame's own hotspot, echo cancellation) sw
   needs no package in the image. `70-retroforge-video-codec.rules` links `/dev/video-enc0` and
   `/dev/video-dec0` on every SoC (since 2026-11-28): the UI's Chromium decodes on the codec only
   when `/dev/video-dec0` exists when its GPU process starts. That needs these patches:
-  `1210`-`1230` and `1480` (gen1 firmware: SM8250), `1250` and `1440` (gen2: SM8550, SM8650,
-  SM8750), and `1491` (gen2 AR50_LITE: SM6115 since 2026-11-29, SM4450) keep frames the firmware decodes
-  but does not show away from the client, and keep a loop or seek from stalling the decoder; `1492` keeps
-  the frames from before a resolution change on AR50_LITE gen2; `1498` gives the client decode order
+  `1200` and `1460` (gen1 firmware: SM8250), `1250` and `1440` (gen2: SM8550, SM8650,
+  SM8750), and `1470` (gen2 AR50_LITE: SM6115 since 2026-11-29, SM4450) keep frames the firmware decodes
+  but does not show away from the client, and keep a loop or seek from stalling the decoder; `1470` also keeps
+  the frames from before a resolution change on AR50_LITE gen2; `1480` gives the client decode order
   on AR50_LITE gen2, whose firmware otherwise holds a Mac host's keyframe until later pictures arrive
-  (the client waits for each picture, so it restarted every ~90 ms until it crashed); `1490` and `1495` (gen1) keep a client
+  (the client waits for each picture, so it restarted every ~90 ms until it crashed); `1460` (gen1) keeps a client
   stopping mid-stream from crashing the firmware and VP9 at sizes about 1280x720 from stalling after 12
   frames. Without `1250` every video
   stopped after its first pass and Chromium
@@ -1220,7 +1220,7 @@ paths (VR streaming, pairing over the Frame's own hotspot, echo cancellation) sw
   makes every decoder report the frame sizes it takes (AR50_LITE on the SM6115 and SM4450
   1920x1088, so Steam's 1920x1200 startup movies stay in software there; SM8250 8192x4320;
   SM8550-SM8750 8192x4352, and 4096x2304 for VP9, as msm_vidc has them). Chromium reads every decoded frame on the CPU,
-  so `1300` maps the frames cached where the video core is not cache-coherent (SM6115, SM8250;
+  so `1290` also maps the frames cached where the video core is not cache-coherent (SM6115, SM8250;
   SM8550 and later are coherent): uncached, a 1080p30 VP9 clip in Steam's UI showed 180-188 of 300
   frames at 167-175% CPU, worse than software; cached, 297-298 at 106-112%, against software's 300
   at 161-170% (venus on the MANGMI Air X, 2026-11-22). On the KONKR Pocket FIT Elite (SM8750,

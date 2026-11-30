@@ -1,8 +1,19 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sunshineinabox <aqemail@gmail.com>
-Date: Sat, 28 Nov 2026 13:10:00 -0800
-Subject: [PATCH] media: iris: add the loop filter controls to the gen1
- encoder
+Date: Sun, 29 Nov 2026 23:35:24 -0800
+Subject: [PATCH] media: iris: loop filter controls for the AR50_LITE and gen1
+ encoders, no VUI timing on gen2 AR50_LITE
+
+Give the gen2 AR50_LITE encoder the loop filter controls.
+
+The HFI gen2 loop filter controls before this one go into the SM8550 and
+Milos encoder tables only, but SM4450 runs gen2 firmware from v7.4's
+AR50_LITE gen2 table. Its vendor driver (msm_vidc, ravelin) sends the
+same HFI_PROP_DEBLOCKING_MODE for H.264 and HEVC encoders.
+
+Add the six capabilities to that table too, in the same place.
+
+Add the loop filter controls to the gen1 encoder.
 
 The gen2 encoder now takes V4L2_CID_MPEG_VIDEO_H264_LOOP_FILTER_* and
 V4L2_CID_MPEG_VIDEO_HEVC_LOOP_FILTER_MODE / LF_TC / LF_BETA. Gen1 firmware
@@ -15,6 +26,13 @@ HEVC from the same controls.
 Add the six capabilities to both gen1 encoder tables, a setter that
 builds the property from the codec's controls, and its packet.
 
+Encode without VUI timing info on gen2 AR50_LITE.
+
+Unless HFI_PROP_DISABLE_VUI_TIMING_INFO is set, the AR50_LITE gen2
+firmware writes H.264 VUI timing info with num_units_in_tick and
+time_scale zero, which the spec does not allow, and strict parsers reject
+the SPS. msm_vidc disables the timing info by default; do the same.
+
 Signed-off-by: sunshineinabox <aqemail@gmail.com>
 ---
  drivers/media/platform/qcom/iris/iris_ctrls.c |  62 ++++++++++
@@ -22,10 +40,13 @@ Signed-off-by: sunshineinabox <aqemail@gmail.com>
  .../media/platform/qcom/iris/iris_hfi_gen1.c  | 116 ++++++++++++++++++
  .../qcom/iris/iris_hfi_gen1_command.c         |   8 ++
  .../qcom/iris/iris_hfi_gen1_defines.h         |  10 ++
- 5 files changed, 197 insertions(+)
+ .../media/platform/qcom/iris/iris_hfi_gen2.c  |  69 +++++++++++
+ .../qcom/iris/iris_hfi_gen2_defines.h         |   1 +
+ .../platform/qcom/iris/iris_platform_common.h |   1 +
+ 8 files changed, 268 insertions(+)
 
 diff --git a/drivers/media/platform/qcom/iris/iris_ctrls.c b/drivers/media/platform/qcom/iris/iris_ctrls.c
-index ab3055a98..758a05b84 100644
+index ab3055a..758a05b 100644
 --- a/drivers/media/platform/qcom/iris/iris_ctrls.c
 +++ b/drivers/media/platform/qcom/iris/iris_ctrls.c
 @@ -957,6 +957,68 @@ int iris_set_entropy_mode_gen2(struct iris_inst *inst, enum platform_inst_fw_cap
@@ -98,7 +119,7 @@ index ab3055a98..758a05b84 100644
  {
  	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
 diff --git a/drivers/media/platform/qcom/iris/iris_ctrls.h b/drivers/media/platform/qcom/iris/iris_ctrls.h
-index 9b58242b7..377f92b9e 100644
+index 9b58242..377f92b 100644
 --- a/drivers/media/platform/qcom/iris/iris_ctrls.h
 +++ b/drivers/media/platform/qcom/iris/iris_ctrls.h
 @@ -31,6 +31,7 @@ int iris_set_bitrate_mode_gen1(struct iris_inst *inst, enum platform_inst_fw_cap
@@ -110,7 +131,7 @@ index 9b58242b7..377f92b9e 100644
  int iris_set_min_qp(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id);
  int iris_set_max_qp(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id);
 diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
-index 9ea938e77..95f0ae796 100644
+index 9ea938e..95f0ae7 100644
 --- a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
 +++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
 @@ -221,6 +221,64 @@ static const struct platform_inst_fw_cap inst_fw_cap_sm8250_enc[] = {
@@ -244,7 +265,7 @@ index 9ea938e77..95f0ae796 100644
  		.cap_id = MIN_FRAME_QP_H264,
  		.min = MIN_QP_8BIT_AR50LT,
 diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
-index 9a0df7b8d..f43fcd9e5 100644
+index 9a0df7b..f43fcd9 100644
 --- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
 +++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
 @@ -645,6 +645,14 @@ iris_hfi_gen1_packet_session_set_property(struct hfi_session_set_property_pkt *p
@@ -263,7 +284,7 @@ index 9a0df7b8d..f43fcd9e5 100644
  		struct hfi_quantization_range_v2 *range = prop_data;
  		struct hfi_quantization_range_v2 *in = pdata;
 diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_defines.h b/drivers/media/platform/qcom/iris/iris_hfi_gen1_defines.h
-index b10f235c1..a5557d32a 100644
+index b10f235..a5557d3 100644
 --- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_defines.h
 +++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_defines.h
 @@ -462,6 +462,16 @@ struct hfi_h264_entropy_control {
@@ -283,6 +304,114 @@ index b10f235c1..a5557d32a 100644
  struct hfi_quantization_v2 {
  	u32 qp_packed;
  	u32 layer_id;
--- 
-2.56.1
-
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen2.c b/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
+index 2d52ac3..ee9892c 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
+@@ -2480,6 +2480,17 @@ static const struct platform_inst_fw_cap inst_fw_cap_gen2_ar50lt_enc[] = {
+ 		.flags = CAP_FLAG_OUTPUT_PORT,
+ 		.set = iris_set_time_delta_based_rc,
+ 	},
++	{
++		/* no VUI timing info in the SPS, as msm_vidc encodes by default */
++		.cap_id = VUI_TIMING_INFO_DISABLE,
++		.min = 0,
++		.max = 1,
++		.step_or_mask = 1,
++		.value = 1,
++		.hfi_id = HFI_PROP_DISABLE_VUI_TIMING_INFO,
++		.flags = CAP_FLAG_OUTPUT_PORT,
++		.set = iris_set_u32,
++	},
+ 	{
+ 		.cap_id = FRAME_SKIP_MODE,
+ 		.min = V4L2_MPEG_VIDEO_FRAME_SKIP_MODE_DISABLED,
+@@ -2519,6 +2530,64 @@ static const struct platform_inst_fw_cap inst_fw_cap_gen2_ar50lt_enc[] = {
+ 		.flags = CAP_FLAG_OUTPUT_PORT | CAP_FLAG_MENU,
+ 		.set = iris_set_entropy_mode_gen2,
+ 	},
++	{
++		.cap_id = DEBLOCK_MODE_H264,
++		.min = V4L2_MPEG_VIDEO_H264_LOOP_FILTER_MODE_ENABLED,
++		.max = V4L2_MPEG_VIDEO_H264_LOOP_FILTER_MODE_DISABLED_AT_SLICE_BOUNDARY,
++		.step_or_mask =
++			BIT(V4L2_MPEG_VIDEO_H264_LOOP_FILTER_MODE_ENABLED) |
++			BIT(V4L2_MPEG_VIDEO_H264_LOOP_FILTER_MODE_DISABLED) |
++			BIT(V4L2_MPEG_VIDEO_H264_LOOP_FILTER_MODE_DISABLED_AT_SLICE_BOUNDARY),
++		.value = V4L2_MPEG_VIDEO_H264_LOOP_FILTER_MODE_ENABLED,
++		.hfi_id = HFI_PROP_DEBLOCKING_MODE,
++		.flags = CAP_FLAG_OUTPUT_PORT | CAP_FLAG_MENU,
++		.set = iris_set_deblock_gen2,
++	},
++	{
++		.cap_id = DEBLOCK_ALPHA_H264,
++		.min = -6,
++		.max = 6,
++		.step_or_mask = 1,
++		.value = 0,
++		.flags = CAP_FLAG_OUTPUT_PORT,
++	},
++	{
++		.cap_id = DEBLOCK_BETA_H264,
++		.min = -6,
++		.max = 6,
++		.step_or_mask = 1,
++		.value = 0,
++		.flags = CAP_FLAG_OUTPUT_PORT,
++	},
++	{
++		.cap_id = DEBLOCK_MODE_HEVC,
++		.min = V4L2_MPEG_VIDEO_HEVC_LOOP_FILTER_MODE_DISABLED,
++		.max = V4L2_MPEG_VIDEO_HEVC_LOOP_FILTER_MODE_DISABLED_AT_SLICE_BOUNDARY,
++		.step_or_mask =
++			BIT(V4L2_MPEG_VIDEO_HEVC_LOOP_FILTER_MODE_ENABLED) |
++			BIT(V4L2_MPEG_VIDEO_HEVC_LOOP_FILTER_MODE_DISABLED) |
++			BIT(V4L2_MPEG_VIDEO_HEVC_LOOP_FILTER_MODE_DISABLED_AT_SLICE_BOUNDARY),
++		.value = V4L2_MPEG_VIDEO_HEVC_LOOP_FILTER_MODE_ENABLED,
++		.hfi_id = HFI_PROP_DEBLOCKING_MODE,
++		.flags = CAP_FLAG_OUTPUT_PORT | CAP_FLAG_MENU,
++		.set = iris_set_deblock_gen2,
++	},
++	{
++		.cap_id = DEBLOCK_TC_HEVC,
++		.min = -6,
++		.max = 6,
++		.step_or_mask = 1,
++		.value = 0,
++		.flags = CAP_FLAG_OUTPUT_PORT,
++	},
++	{
++		.cap_id = DEBLOCK_BETA_HEVC,
++		.min = -6,
++		.max = 6,
++		.step_or_mask = 1,
++		.value = 0,
++		.flags = CAP_FLAG_OUTPUT_PORT,
++	},
+ 	{
+ 		.cap_id = MIN_FRAME_QP_H264,
+ 		.min = MIN_QP_8BIT_AR50LT,
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen2_defines.h b/drivers/media/platform/qcom/iris/iris_hfi_gen2_defines.h
+index 04e5429..f4127eb 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen2_defines.h
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen2_defines.h
+@@ -137,6 +137,7 @@ enum hfi_flip {
+ };
+ 
+ #define HFI_PROP_FLIP				0x0300014c
++#define HFI_PROP_DISABLE_VUI_TIMING_INFO	0x03000194
+ #define HFI_PROP_SIGNAL_COLOR_INFO		0x03000155
+ #define HFI_PROP_DECODE_ORDER_OUTPUT		0x0300015b
+ #define HFI_PROP_PICTURE_TYPE			0x03000162
+diff --git a/drivers/media/platform/qcom/iris/iris_platform_common.h b/drivers/media/platform/qcom/iris/iris_platform_common.h
+index 4a74a96..5876592 100644
+--- a/drivers/media/platform/qcom/iris/iris_platform_common.h
++++ b/drivers/media/platform/qcom/iris/iris_platform_common.h
+@@ -222,6 +222,7 @@ enum platform_inst_fw_cap_type {
+ 	SLICE_MODE,
+ 	SLICE_MAX_BYTES,
+ 	SLICE_MAX_MB,
++	VUI_TIMING_INFO_DISABLE,
+ 	INST_FW_CAP_MAX,
+ };
+ 

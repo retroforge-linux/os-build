@@ -1515,7 +1515,12 @@
 		interconnect-names = "video-mem",
 				     "cpu-cfg";
 
-		firmware-name = "qcom/vpu/ar50lt_p1_gen2_s6.mbn";
+		/*
+		 * The board's own gen2 image, served by msm-firmware-loader:
+		 * TrustZone refuses linux-firmware's ar50lt_p1_gen2_s6.mbn. iris
+		 * offers no encoder with it (kernel patch 1470).
+		 */
+		firmware-name = "qcom/sm4450/venus_v7.mbn";
 
 		venus_opp_table: opp-table {
 			compatible = "operating-points-v2";

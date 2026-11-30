@@ -716,8 +716,8 @@
 	/*
 	 * Gen2 (vfw-2.6.2) rather than Gen1 (qcom/venus-6.0/venus.mbn): the Gen1
 	 * firmware ignores every encoder rate control, entropy, profile and loop
-	 * filter setting, the Gen2 one takes them (kernel/patches 1491-1493,
-	 * 1496). iris picks the generation from the image. The Air Y includes
+	 * filter setting, the Gen2 one takes them (kernel/patches 1450,
+	 * 1470). iris picks the generation from the image. The Air Y includes
 	 * this file and runs Gen2 too.
 	 */
 	firmware-name = "qcom/vpu/ar50lt_p1_gen2_s6.mbn";

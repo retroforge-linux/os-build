@@ -180,10 +180,11 @@ qcom/venus-6.0/venus.mbn   qcom/venus-6.0/venus.mbn   602d18992dbc11c7141472d4c6
 # ---------------------------------------------------------------------------------------
 ath10k/WCN3990/hw1.0/board-2.bin     ath10k/WCN3990/hw1.0/board-2.bin     c49d2f1894de6edc0ab0c8c9a17ca0328703747c49b6e9428f1de501c2c02c1d
 ath10k/WCN3990/hw1.0/firmware-5.bin  ath10k/WCN3990/hw1.0/firmware-5.bin  fef6539e0127579536bc977be57a90d018b83f2931fedc3a8870fbe38d6c4127
-# AR50_LITE Gen2 video firmware (VIDEO.VPU.2.6.2-0005), named by the video node of both SM4450
-# boards and, since 2026-11-29, of the SM6115 Air X and Air Y (kernel/patches 1280, 1491-1493,
-# 1496). A real file in WHENCE, not a link. Added 2026-11-23; its signature is Qualcomm's for
-# QCM2290. The Air X accepts it (2026-11-29); whether SM4450's loader does is not yet seen. If
-# refused, the device's own gen2 image (venus_v7) is the fallback. The Air X's own gen2 images
-# (video-firmware.2.6) are no fallback there: a plain 720p decode hits a fatal error under iris.
+# AR50_LITE Gen2 video firmware (VIDEO.VPU.2.6.2-0005), named by the video node of the SM6115
+# Air X and Air Y since 2026-11-29 (kernel/patches 1280, 1450, 1470). A real file in WHENCE,
+# not a link. Added 2026-11-23; its signature is Qualcomm's for QCM2290. The Air X accepts it
+# (2026-11-29). SM4450's TrustZone refuses it (RG 55G1, 2026-11-29: MBN v6 with an RSA test
+# signature, where the board's own images are v7 with ECDSA), so both SM4450 boards name their
+# own venus_v7 instead (1470). The Air X's own gen2 images (video-firmware.2.6) are no fallback
+# there: a plain 720p decode hit a fatal error under iris, before 1470 (untested since).
 qcom/vpu/ar50lt_p1_gen2_s6.mbn       qcom/vpu/ar50lt_p1_gen2_s6.mbn       a6dca0e79d1b072a223fb9b968f0f5f9b891de4f88d4f1bc24d17e5c3bc73d4b

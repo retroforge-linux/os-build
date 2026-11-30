@@ -1,8 +1,49 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sunshineinabox <aqemail@gmail.com>
-Date: Sat, 28 Nov 2026 19:50:00 -0800
-Subject: [PATCH] media: iris: continue a gen1 session on a sequence change
- that changes nothing
+Date: Sun, 29 Nov 2026 23:35:24 -0800
+Subject: [PATCH] media: iris: gen1 decoder fixes for decode order, hidden
+ frames, stopping capture and repeated sequences
+
+Decode order output on the gen1 AR50_LITE decoder.
+
+The gen1 decode order controls (V4L2_CID_MPEG_VIDEO_DEC_DISPLAY_DELAY and
+_ENABLE, sent as HFI_PROPERTY_PARAM_VDEC_OUTPUT_ORDER) were added to the
+SM8250 decoder table only. AR50_LITE (SM6115, SM4450 with gen1 firmware)
+runs the same HFI from its own table, and its vendor driver (msm_vidc,
+bengal) sends the same property (msm_vdec_set_output_order).
+
+Add both capabilities to that table. Nothing is sent unless a client sets
+them.
+
+Recycle gen1 decoder buffers for non-display pictures.
+
+The gen1 firmware returns a frame it decodes but does not show (a VP9
+hidden frame) with HFI_BUFFERFLAG_DROP_FRAME, and iris passes the capture
+buffer to userspace empty and flagged ERROR. A client reads that as a
+failed decode: ffmpeg's v4l2m2m decoder stops on it ("capture: driver
+decode error"), at frame 96 of Steam's 1080p VP9 startup_machine.webm.
+
+Gen2 now recycles its non-display pictures in the driver. Do the same on
+gen1 where it is safe: in split mode the capture buffer (stream 1) holds
+only the display copy and the reference stays in the DPB, so the buffer
+goes straight back to the firmware. While a flush is returning the
+buffers, with LAST or an error, or if the requeue fails, it is returned
+as before.
+
+Flush every port when a decoding gen1 session stops capture.
+
+Stopping the capture queue of a gen1 decoder sends HFI_FLUSH_OUTPUT. In
+split mode the output port is the DPB, and flushing it while input is
+still being decoded takes the firmware down with a system error
+(0xdeadbead). Closing a decoder mid-stream does exactly that, since the
+capture queue is stopped first.
+
+venus flushes every port when capture stops during decoding, and the
+output alone only during a resolution change. Do the same: flush the
+output alone while a source change holds the decoder, every port
+otherwise.
+
+Continue a gen1 session on a sequence change that changes nothing.
 
 After the host reconfigures for an insufficient-resources sequence
 change, the AR50_LITE firmware can report a second one, now with
@@ -20,11 +61,67 @@ applied.
 
 Signed-off-by: sunshineinabox <aqemail@gmail.com>
 ---
- .../qcom/iris/iris_hfi_gen1_response.c        | 96 ++++++++++++++-----
- 1 file changed, 72 insertions(+), 24 deletions(-)
+ .../media/platform/qcom/iris/iris_hfi_gen1.c  |  17 +++
+ .../qcom/iris/iris_hfi_gen1_command.c         |  14 +-
+ .../qcom/iris/iris_hfi_gen1_response.c        | 127 ++++++++++++++----
+ 3 files changed, 131 insertions(+), 27 deletions(-)
 
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
+index 95f0ae7..0d95873 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
+@@ -551,6 +551,23 @@ static const struct platform_inst_fw_cap iris_inst_fw_cap_gen1_ar50lt_dec[] = {
+ 		.hfi_id = HFI_PROPERTY_PARAM_WORK_MODE,
+ 		.set = iris_set_stage,
+ 	},
++	{
++		.cap_id = DISPLAY_DELAY_ENABLE,
++		.min = 0,
++		.max = 1,
++		.step_or_mask = 1,
++		.value = 0,
++		.hfi_id = HFI_PROPERTY_PARAM_VDEC_OUTPUT_ORDER,
++		.flags = CAP_FLAG_INPUT_PORT,
++		.set = iris_set_decode_order,
++	},
++	{
++		.cap_id = DISPLAY_DELAY,
++		.min = 0,
++		.max = 16383,
++		.step_or_mask = 1,
++		.value = 0,
++	},
+ };
+ 
+ static const struct platform_inst_fw_cap inst_fw_cap_gen1_ar50lt_enc[] = {
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+index f43fcd9..2a28910 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+@@ -219,9 +219,19 @@ static int iris_hfi_gen1_session_stop(struct iris_inst *inst, u32 plane)
+ 		 */
+ 		if (inst->state == IRIS_INST_STREAMING ||
+ 		    inst->sub_state & IRIS_INST_SUB_LOAD_RESOURCES) {
+-			if (V4L2_TYPE_IS_OUTPUT(plane))
++			/*
++			 * A capture stop while the input is still being decoded
++			 * flushes every port, as venus does: flushing the output
++			 * (in split mode the DPB) under a running decode takes the
++			 * firmware down with a system error. The output alone is
++			 * flushed only while a source change holds the decoder.
++			 */
++			if (V4L2_TYPE_IS_OUTPUT(plane) ||
++			    (inst->state == IRIS_INST_STREAMING &&
++			     !(inst->sub_state & (IRIS_INST_SUB_DRC | IRIS_INST_SUB_DRC_LAST |
++						  IRIS_INST_SUB_INPUT_PAUSE))))
+ 				flush_type = HFI_FLUSH_ALL;
+-			else if (V4L2_TYPE_IS_CAPTURE(plane))
++			else
+ 				flush_type = HFI_FLUSH_OUTPUT;
+ 
+ 			reinit_completion(&inst->flush_completion);
 diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
-index a2d6d6fbe..136c1890a 100644
+index 209ad93..136c189 100644
 --- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
 +++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
 @@ -12,27 +12,20 @@
@@ -208,6 +305,50 @@ index a2d6d6fbe..136c1890a 100644
  	ret = iris_inst_sub_state_change_drc(inst);
  	if (ret)
  		return;
--- 
-2.56.1
-
+@@ -378,6 +426,23 @@ error:
+ 	dev_err(inst->core->dev, "error in etb done\n");
+ }
+ 
++static int iris_hfi_gen1_requeue_output_buffer(struct iris_inst *inst, struct iris_buffer *buf)
++{
++	int ret;
++
++	buf->flags = 0;
++	buf->attr &= ~(BUF_ATTR_DEQUEUED | BUF_ATTR_BUFFER_DONE);
++	buf->attr |= BUF_ATTR_DEFERRED;
++
++	ret = iris_queue_buffer(inst, buf);
++	if (ret) {
++		buf->attr &= ~BUF_ATTR_DEFERRED;
++		buf->attr |= BUF_ATTR_DEQUEUED | BUF_ATTR_BUFFER_DONE;
++	}
++
++	return ret;
++}
++
+ static void iris_hfi_gen1_session_ftb_done(struct iris_inst *inst, void *packet)
+ {
+ 	struct hfi_msg_session_fbd_uncompressed_plane0_pkt *uncom_pkt = packet;
+@@ -514,9 +579,21 @@ static void iris_hfi_gen1_session_ftb_done(struct iris_inst *inst, void *packet)
+ 
+ 	/* A frame not to be shown (VP9 hidden frame): no picture, as on venus */
+ 	if (hfi_flags & HFI_BUFFERFLAG_DROP_FRAME) {
+-		flags |= V4L2_BUF_FLAG_ERROR;
+ 		buf->data_size = 0;
+ 		buf->timestamp = 0;
++		/*
++		 * In split mode the capture buffer holds only the display copy, the
++		 * reference stays in the DPB: hand it straight back to the firmware,
++		 * as gen2 does with its non-display pictures, instead of returning an
++		 * empty error buffer a client takes for a failed decode. Not while a
++		 * flush is returning the buffers, or when it carries LAST or an error.
++		 */
++		if (inst->domain == DECODER && uncom_pkt->stream_id == 1 &&
++		    inst->state == IRIS_INST_STREAMING && !inst->flush_responses_pending &&
++		    !(flags & (V4L2_BUF_FLAG_LAST | V4L2_BUF_FLAG_ERROR)) &&
++		    !iris_hfi_gen1_requeue_output_buffer(inst, buf))
++			return;
++		flags |= V4L2_BUF_FLAG_ERROR;
+ 	}
+ 
+ 	buf->flags |= flags;
