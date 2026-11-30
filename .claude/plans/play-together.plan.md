@@ -139,6 +139,10 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
   Max is player 2 (user). Dolphin's CI log: `Added device: SDL/0/Xbox Series X Controller` next to
   `SDL/0/Xbox One Elite 2 Controller`; only PAD 0 and PAD 1 answer "Get Origin" (ports 3-4 seeded
   but give no response, so the game saw two pads).
+  Wii, same session: New Super Mario Bros. Wii, the Max is player 2 (user). Remote 2 on
+  `SDL/0/Xbox Series X Controller`; as the source said, all four emulated remotes come up at boot
+  (Motion Plus attached on Wiimote 0-3), and the game later re-attached remotes 2 and 3 (nothing failed).
+  "Bluetooth not found" is Dolphin's real-remote scan only.
 
 ### Phase 6 — HW gates (dev card)
 - HW 2026-11-30, FIT -> Max: joined and streaming. Host: HEVC (hevc_vaapi, Iris) at 14.99 Mbps,
