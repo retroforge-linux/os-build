@@ -266,6 +266,32 @@ work in a frame. The patch is ours, not posted upstream.
   byte; Megabonk's largest preamble is 8 vec4 (230 shaders, none compiled twice). The geometry test:
   7.6 -> 3.8 s on drm-shim, 102 -> 41 s on the Air X, and the 8/16-bit storage group passes with 2 jobs.
 
+## Geometry shader input hang on 16 KB parts (0031), added 2026-11-29
+
+- **0031-freedreno-cap-the-gs-primitive-size-at-half-of-local-memory.patch** — ours, not posted upstream
+  yet. Turnip and freedreno write the previous stage's per-vertex output size in dwords to `SP_GS_CNTL_1`,
+  capped at 64. On the A610 any value above 32 hangs the GPU, which a geometry shader reading more than
+  32 dwords per vertex reaches (fault status `00E5D005`). The cap is now half of local memory: 32 on the
+  16 KB parts (A605, A608, A610, A612, A613), 64 as before on the rest. Tested on the Air X (A610) with
+  adreno-blob-captures' `vktess gs`: 1 to 32 vec4s, after tessellation and from the VS, geometry shaders
+  emitting 3 and 1 vertices, 256 of 256 correct (stock hangs from 9 vec4s); CTS geometry and tessellation
+  groups 698 pass, none failing. The blob's own rule (measured on Android) depends on its wave layout and
+  broke 55 CTS cases when copied, so it isn't used. The GL half compiles; not run on hardware.
+
+## Tessellation invariance flakes on the A610 (0032), added 2026-11-29
+
+- **0032-ir3-freedreno-keep-vs-hs-data-out-of-the-first-64-bytes-on-gen1-low.patch** — ours, not posted
+  upstream yet. `dEQP-VK.tessellation.invariance.*` failed now and then on the A610 (upstream sees the same
+  family as CI flakes on other a6xx): for the first patch of an HS wave, the TCS read stale values for its
+  first control points because the VS's stores to the first 64 bytes of the wave's local memory hadn't
+  arrived. A new gen1_low property, `vs_hs_lm_offset = 64`, starts the VS->HS data 64 bytes in (ir3), and
+  Turnip and freedreno count those bytes in the HS wave size. On the Air X, alternating on one boot: 0
+  non-passes in 4 invariance runs against 12 for 0030's driver; earlier test builds, 0 in 10 runs (256 B)
+  and 4 (64 B) against 13-21 per 4-6 without. A 16-byte offset doesn't help. Cost, `vktess tperf` at a
+  pinned 820 MHz: +0.2 to +3% GPU time on tessellation draws with up to 4 vec4s per control point, under
+  1% at level 8, up to +10 to +19% with 8 vec4s per control point at level 1. Why the stores go missing
+  is not known yet (adreno-blob-captures a610-air-x README).
+
 ## Fragment shader wave size on the Adreno 610 (0033, 0034), added 2026-11-29
 
 - **0033-freedreno-allow-double-threadsize-for-fragment-shaders-on-a610.patch** — ours, the pending

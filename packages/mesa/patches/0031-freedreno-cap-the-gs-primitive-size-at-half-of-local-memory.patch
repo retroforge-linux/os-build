@@ -1,0 +1,59 @@
+From 03a8dae8a586009f139daea812f4a450de24e3b4 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 29 Nov 2026 12:30:09 -0800
+Subject: [PATCH] freedreno: cap the GS primitive size at half of local memory
+
+The A610 hangs once SP_GS_CNTL_1 goes over 32, which a geometry shader
+reading more than 32 dwords per vertex reaches with the cap of 64.
+32 is half of its 16 KB of local memory, as 64 is half the A630's
+32 KB, so use half of local memory as the cap.
+---
+ src/freedreno/vulkan/tu_pipeline.cc               | 9 +++++++--
+ src/gallium/drivers/freedreno/a6xx/fd6_program.cc | 9 +++++++--
+ 2 files changed, 14 insertions(+), 4 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 5b5dbab8edc..9aa874b3672 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -1411,9 +1411,14 @@ tu6_emit_program_config(struct tu_cs *cs,
+          ));
+       }
+ 
++      /* SP_GS_CNTL_1 can't go past half of local memory: 64 with 32 KB, 32
++       * on the 16 KB parts, where a larger value hangs the GPU.
++       */
++      const uint32_t max_prim_size =
++         MIN2(64, cs->device->physical_device->info->cs_shared_mem_size / 512);
+       uint32_t prim_size = prev_stage_output_size;
+-      if (prim_size > 64)
+-         prim_size = 64;
++      if (prim_size > max_prim_size)
++         prim_size = max_prim_size;
+       else if (prim_size == 64)
+          prim_size = 63;
+       tu_cs_emit_pkt4(cs, REG_A6XX_SP_GS_CNTL_1, 1);
+diff --git a/src/gallium/drivers/freedreno/a6xx/fd6_program.cc b/src/gallium/drivers/freedreno/a6xx/fd6_program.cc
+index 874a676512e..9ac812e9e1b 100644
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_program.cc
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_program.cc
+@@ -1034,9 +1034,14 @@ emit_vpc(fd_crb &crb, const struct program_builder *b)
+          crb.add(PC_PRIMITIVE_CNTL_6(CHIP, vec4_size));
+       }
+ 
++      /* SP_GS_CNTL_1 can't go past half of local memory: 64 with 32 KB, 32
++       * on the 16 KB parts, where a larger value hangs the GPU.
++       */
++      const uint32_t max_prim_size =
++         MIN2(64, b->ctx->screen->info->cs_shared_mem_size / 512);
+       uint32_t prim_size = prev_stage_output_size;
+-      if (prim_size > 64)
+-         prim_size = 64;
++      if (prim_size > max_prim_size)
++         prim_size = max_prim_size;
+       else if (prim_size == 64)
+          prim_size = 63;
+ 
+-- 
+2.56.1
+

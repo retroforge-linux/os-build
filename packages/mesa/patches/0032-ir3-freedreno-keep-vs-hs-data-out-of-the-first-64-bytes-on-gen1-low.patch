@@ -1,0 +1,151 @@
+From 68e4d580b36794d5c0e6259c48f34d9529191999 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 29 Nov 2026 12:31:02 -0800
+Subject: [PATCH] ir3, freedreno: keep the VS->HS data out of the first 64
+ bytes of local memory on a6xx gen1 low
+
+On the A610 the VS's stores to the first 64 bytes of an HS wave's local
+memory sometimes don't arrive, and the TCS reads stale data for the first
+control points of the wave's first patch, which shows up as the
+tessellation invariance flakes. Starting the VS->HS data 64 bytes in
+avoids that; the wave's local memory size counts the extra bytes.
+---
+ src/freedreno/common/freedreno_dev_info.h     |  6 ++++++
+ src/freedreno/common/freedreno_devices.py     |  1 +
+ src/freedreno/ir3/ir3_nir_lower_tess.c        | 19 ++++++++++++++-----
+ src/freedreno/vulkan/tu_pipeline.cc           |  7 +++++--
+ .../drivers/freedreno/a6xx/fd6_program.cc     |  7 +++++--
+ 5 files changed, 31 insertions(+), 9 deletions(-)
+
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index ed121c6eb69..e60677d8a87 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -112,6 +112,12 @@ struct fd_dev_info {
+       /* on a650, vertex shader <-> tess control io uses LDL/STL */
+       bool tess_use_shared;
+ 
++      /* Bytes of local memory to skip before the VS->HS data. On the A610
++       * the VS's stores to the first 64 bytes of an HS wave sometimes don't
++       * arrive, and the HS reads stale data there.
++       */
++      uint32_t vs_hs_lm_offset;
++
+       /* Does the hw support GL_QCOM_shading_rate? */
+       bool has_legacy_pipeline_shading_rate;
+ 
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 5747e8b6116..35fe0ec582e 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -204,6 +204,7 @@ a6xx_base = GPUProps(
+ 
+ a6xx_gen1_low = GPUProps(
+         reg_size_vec4 = 48,
++        vs_hs_lm_offset = 64,
+         instr_cache_size = 64,
+         indirect_draw_wfm_quirk = True,
+         draw_auto_stale_stride_quirk = True,
+diff --git a/src/freedreno/ir3/ir3_nir_lower_tess.c b/src/freedreno/ir3/ir3_nir_lower_tess.c
+index 31353657c93..de8af4ec2d3 100644
+--- a/src/freedreno/ir3/ir3_nir_lower_tess.c
++++ b/src/freedreno/ir3/ir3_nir_lower_tess.c
+@@ -32,6 +32,9 @@ struct state {
+ 
+    /* tess ctrl shader on a650 gets the local primitive id at different bits: */
+    unsigned local_primitive_id_start;
++
++   /* where the VS->HS data starts in local memory */
++   unsigned lm_offset;
+ };
+ 
+ static nir_def *
+@@ -157,9 +160,12 @@ build_local_offset(nir_builder *b, struct state *state, nir_def *vertex,
+ 
+    nir_def *vertex_offset = nir_imul24(b, vertex, vertex_stride);
+ 
+-   return nir_iadd(
++   nir_def *ret = nir_iadd(
+       b, nir_iadd(b, primitive_offset, vertex_offset),
+       nir_iadd(b, attr_offset, nir_ishl_imm(b, offset, 4)));
++   if (state->lm_offset)
++      ret = nir_iadd_imm(b, ret, state->lm_offset);
++   return ret;
+ }
+ 
+ static nir_intrinsic_instr *
+@@ -351,9 +357,10 @@ ir3_nir_lower_to_explicit_output(nir_shader *shader,
+ 
+    nir_builder b = nir_builder_at(nir_before_impl(impl));
+ 
+-   if (v->type == MESA_SHADER_VERTEX && topology != IR3_TESS_NONE)
++   if (v->type == MESA_SHADER_VERTEX && topology != IR3_TESS_NONE) {
+       state.header = nir_load_tcs_header_ir3(&b);
+-   else
++      state.lm_offset = v->compiler->info->props.vs_hs_lm_offset;
++   } else
+       state.header = nir_load_gs_header_ir3(&b);
+ 
+    bool progress = false;
+@@ -454,10 +461,12 @@ ir3_nir_lower_to_explicit_input(nir_shader *shader,
+ 
+    nir_builder b = nir_builder_at(nir_before_impl(impl));
+ 
+-   if (shader->info.stage == MESA_SHADER_GEOMETRY)
++   if (shader->info.stage == MESA_SHADER_GEOMETRY) {
+       state.header = nir_load_gs_header_ir3(&b);
+-   else
++   } else {
+       state.header = nir_load_tcs_header_ir3(&b);
++      state.lm_offset = v->compiler->info->props.vs_hs_lm_offset;
++   }
+ 
+    bool progress = false;
+ 
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 9aa874b3672..c21f23094e6 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -1283,12 +1283,15 @@ tu6_emit_patch_control_points(struct tu_cs *cs,
+                          tcs->variant->tess.tcs_vertices_out);
+    }
+ 
++   const uint32_t lm_offset =
++      patch_local_mem_size_16b ? dev->physical_device->info->props.vs_hs_lm_offset : 0;
++
+    uint32_t patches_per_wave = patch_local_mem_size_16b == 0
+                                   ? 0
+-                                  : MIN2(vs_hs_local_mem_size / (patch_local_mem_size_16b * 16), max_patches_per_wave);
++                                  : MIN2((vs_hs_local_mem_size - lm_offset) / (patch_local_mem_size_16b * 16), max_patches_per_wave);
+ 
+    uint32_t wave_input_size = DIV_ROUND_UP(
+-      patches_per_wave * patch_local_mem_size_16b * 16, 256);
++      patches_per_wave * patch_local_mem_size_16b * 16 + lm_offset, 256);
+ 
+    tu_cs_emit_pkt4(cs, REG_A6XX_SP_HS_CNTL_1, 1);
+    tu_cs_emit(cs, wave_input_size);
+diff --git a/src/gallium/drivers/freedreno/a6xx/fd6_program.cc b/src/gallium/drivers/freedreno/a6xx/fd6_program.cc
+index 9ac812e9e1b..acf4a3d8074 100644
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_program.cc
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_program.cc
+@@ -1366,12 +1366,15 @@ setup_stateobj(fd_cs &cs, const struct program_builder *b)
+       }
+ 
+ 
++      const uint32_t lm_offset =
++         patch_local_mem_size_16b ? b->ctx->screen->info->props.vs_hs_lm_offset : 0;
++
+       uint32_t patches_per_wave =
+-         MIN2(vs_hs_local_mem_size / (patch_local_mem_size_16b * 16),
++         MIN2((vs_hs_local_mem_size - lm_offset) / (patch_local_mem_size_16b * 16),
+               max_patches_per_wave);
+ 
+       uint32_t wave_input_size = DIV_ROUND_UP(
+-         patches_per_wave * patch_local_mem_size_16b * 16, 256);
++         patches_per_wave * patch_local_mem_size_16b * 16 + lm_offset, 256);
+ 
+       crb.add(A6XX_SP_HS_CNTL_1(wave_input_size));
+ 
+-- 
+2.56.1
+
