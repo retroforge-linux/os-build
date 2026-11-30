@@ -133,6 +133,7 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
   (harmless so far; decide after a load test). Guest: VA-API HEVC decode, EGL/GLES renderer on x11,
   frame pacing off (144 Hz panel, 60 fps stream). This card needs `touch /tmp/perfetto-producer` +
   a session restart per boot (main's Mesa 0037/0038 OGUI segfault, not ours, left to its author).
+  Sound plays on the Max (user, 2026-11-30); the host's own speaker during a stream not reported yet.
 - Gen2 host <-> SM8250 guest both ways: picture, sound both sides, player 2 in RetroArch + one
   standalone, Disconnect, Remove, rejoin without PIN; a guest's quit ends only its own stream (0005).
 - SM8250 hosting: h264_vaapi 1080p encode on our kernel 1270 (not Nova-Deck's 1106).
