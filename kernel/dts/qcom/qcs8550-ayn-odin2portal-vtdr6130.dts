@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * AYN Odin 2 Portal units with a Visionox VTDR6130 AMOLED instead of the
+ * ICNA3512 (AYN's Android selects qcom,mdss_dsi_vtdr6130_dsc_cmd on them),
+ * as its own DTB so ICNA3512 units are not affected: OpenABL's Device model
+ * picks it by its model string, like the RP5 / Flip2 Visionox. Supplies as in
+ * that Android node: vddio 1.8 V, vdd 2.8 V (GPIO 142), vci 3.0 V, blvdd
+ * 5.0 V (GPIO 52, the panel's backlight enable).
+ *
+ * From ROCKNIX/distribution PR #3664 (TheWeaklessOne) and armada-os/armada
+ * PR #931 (Eterst, jsmith13's DTS), both open; the panel is kernel 0559.
+ */
+
+/dts-v1/;
+
+#include "qcs8550-ayn-odin2portal.dts"
+
+/ {
+	model = "AYN Odin 2 Portal Visionox";
+};
+
+&display_panel {
+	compatible = "vtdr6130,odin2portal";
+
+	vdd-supply = <&vdd_disp_2v8>;
+	/delete-property/ disp-supply;
+};

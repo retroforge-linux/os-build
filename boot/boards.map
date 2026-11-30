@@ -55,6 +55,7 @@ ayaneo-pocket-s2k	AYANEO Pocket S 2K	qcs8550-ayaneo-pockets2k	allow_mismatched_3
 ayn-odin-2	AYN Odin 2	qcs8550-ayn-odin2	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
 ayn-odin-2-mini	AYN Odin 2 Mini	qcs8550-ayn-odin2mini	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
 ayn-odin-2-portal	AYN Odin 2 Portal	qcs8550-ayn-odin2portal	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
+ayn-odin-2-portal-visionox	AYN Odin 2 Portal Visionox	qcs8550-ayn-odin2portal-vtdr6130	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
 ayn-odin-3	AYN Odin 3	cq8725s-ayn-odin3	irqaffinity=0-1
 ayn-odin-3-portal	AYN Odin 3 Portal	cq8725s-ayn-odin3portal	irqaffinity=0-1
 ayn-thor	AYN Thor	qcs8550-ayn-thor	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
