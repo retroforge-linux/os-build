@@ -117,6 +117,13 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
   makes js2 "libvirtualhid Mouse (Absolute)" although mouse = disabled: check it never takes a
   player slot. Port-2 seeds key on the Sunshine name. The guest pad does not drive OGUI (it only reads
   InputPlumber's composite): user, 2026-11-30: "not really an issue".
+- Later the same day: InputPlumber DID try to claim the pad. With OGUI's manage_all_devices, upstream's
+  65-generic_gamepad.yaml matches any joystick. It added the pad twice, the second grab failed (EBUSY),
+  and the pad was left hidden (event/js mode 000). RetroArch still read it through hidraw. Fixed in
+  aa502785: `/etc/inputplumber/devices.d/10-retroforge-sunshine-ignore.yaml` ignores
+  "Sunshine (libvirtualhid)*" by name (not 045e:0b13, which a real Bluetooth Xbox Series pad also has),
+  sorted before 65-. HW: a fresh pad is `crw-rw---- root:input`, IP logs nothing, and the Max is
+  player 2 in RetroArch (SNES).
 
 ### Phase 6 — HW gates (dev card)
 - HW 2026-11-30, FIT -> Max: joined and streaming. Host: HEVC (hevc_vaapi, Iris) at 14.99 Mbps,
