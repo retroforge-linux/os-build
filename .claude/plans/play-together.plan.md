@@ -152,6 +152,10 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
   evdev, in js order after InputPlumber's pad (which has no hidraw). Empty ports: always on (user).
   - RPCS3 (1b90d1c1, system SDL 3.4.14 in the AppImage): Players 2-4 on `Xbox Series X Controller 1-3`,
     by name; an absent pad stays DISCONNECTED ("Keep pads connected" off), attaches mid-game.
+    HW 2026-11-30 (FIT host, Max joined first): the Max is player 2 (user). RPCS3.log: SDL found the
+    guest FIRST through HIDAPI (guid ...000000006800, /dev/hidraw2) and the host second (evdev), yet
+    `Pad 0: device='Xbox One Elite 2 Controller 1'`, `Pad 1: device='Xbox Series X Controller 1'`:
+    binding by name ignores the order, so no hint is needed; Pads 2-3 are empty placeholders.
   - ARMSX2 2.9 (bundled SDL 3.4.16): `[SDLHints]` + `[Pad2]` DualShock2 on SDL-1 (Pad1's bindings);
     port 2 always connected (HasConnectedPad checks the type). No multitap.
     HW 2026-11-30 (FIT host, Max joined before ARMSX2's first run, Soulcalibur II): the Max is
