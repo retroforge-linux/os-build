@@ -2,9 +2,9 @@
 <!-- RetroForge first-run player 2 for Cemu: a Play Together guest as a Wii U Pro Controller (the
      GamePad stays player 1, controller0.xml). Sunshine plugs a guest in as an Xbox Series pad on
      Bluetooth (045e:0b13, version 0513, "Sunshine (libvirtualhid) X-Box Series Controller"). Cemu
-     finds it ONLY by <uuid> = "<index>_<SDL GUID>". The GUID is COMPUTED, not yet read on hardware:
-     SDL's evdev GUID, bus 0005, CRC16 0x884d of that name, vendor 045e, product 0b13, version 0513
-     (SDL_CreateJoystickGUID). The same method gives controller0's GUID. emulator.json's
+     finds it ONLY by <uuid> = "<index>_<SDL GUID>": SDL's evdev GUID, bus 0005, CRC16 0x884d of
+     that name, vendor 045e, product 0b13, version 0513 (SDL_CreateJoystickGUID), read from SDL3 on
+     hardware 2026-11-30 (Pocket FIT), where the guest is player 2 in Cemu. emulator.json's
      SDL_HIDAPI_IGNORE_DEVICES keeps SDL's HIDAPI driver off the pad, since its GUID differs (version 0,
      signature 'h'). A guest whose client sends another pad type (a DualSense) has another GUID.
      A second guest is index 1 of the same GUID, a third index 2 (not seeded).

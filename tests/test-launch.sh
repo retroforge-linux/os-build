@@ -572,13 +572,13 @@ has cemu/controller0.xml '            <entry><mapping>1</mapping><button>1</butt
 has cemu/controller0.xml '            <entry><mapping>2</mapping><button>0</button></entry>' "Wii U B on south"
 has cemu/controller0.xml '            <entry><mapping>3</mapping><button>3</button></entry>' "Wii U X on north"
 has cemu/controller0.xml '            <entry><mapping>4</mapping><button>2</button></entry>' "Wii U Y on west"
-has cemu/controller0.xml '        <uuid>0_030010f85e040000000b000001000000</uuid>' "the pad's SDL GUID (computed: recheck on hardware)"
+has cemu/controller0.xml '        <uuid>0_030010f85e040000000b000001000000</uuid>' "the pad's SDL GUID (read on hardware 2026-11-30)"
 # Player 2: the Play Together guest as a Wii U Pro Controller, found by the GUID SDL gives Sunshine's pad
 # on evdev (bus 0005, CRC16 0x884d of "Sunshine (libvirtualhid) X-Box Series Controller", 045e:0b13,
 # version 0513); SDL_HIDAPI_IGNORE_DEVICES keeps HIDAPI (another GUID) off it. Pro ids are the
 # GamePad's up to Minus (10), then Home (11) moves the rest up by one.
 has cemu/controller1.xml '    <type>Wii U Pro Controller</type>' "player 2 is a Pro Controller"
-has cemu/controller1.xml '        <uuid>0_05004d885e040000130b000013050000</uuid>' "the guest's evdev SDL GUID (computed: recheck on hardware)"
+has cemu/controller1.xml '        <uuid>0_05004d885e040000130b000013050000</uuid>' "the guest's evdev SDL GUID (read on hardware 2026-11-30)"
 diff <(sed -n 's|.*<mapping>\([0-9]*\)</mapping><button>\([0-9]*\)</button>.*|\1 \2|p' "$SEED_DIR/cemu/controller0.xml" \
         | awk '$1 <= 10 {print} $1 >= 11 && $1 <= 24 {print $1 + 1, $2}') \
      <(sed -n 's|.*<mapping>\([0-9]*\)</mapping><button>\([0-9]*\)</button>.*|\1 \2|p' "$SEED_DIR/cemu/controller1.xml") >/dev/null \

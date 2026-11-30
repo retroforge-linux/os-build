@@ -167,6 +167,10 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
     Controller, uuid `0_05004d885e040000130b000013050000` = SDL's evdev GUID (bus 0005, CRC16 0x884d
     of the Sunshine name, version 0513 read on HW; the method reproduces controller0's GUID), env
     hint keeps HIDAPI's other GUID away. Player 2 always connected (padscore checks the type only).
+    HW 2026-11-30 (FIT host, Max joined first, Super Mario 3D World): Cemu works (user). The FIT's
+    SDL3 reads `030010f85e040000000b000001000000` (controller0) and, with the hint,
+    `05004d885e040000130b000013050000` (controller1), both gamepads; without it the guest is listed
+    FIRST with the HIDAPI GUID `...000000006800`, the ordering the hint prevents.
   - Flycast 2.7: port = SDL device index; `[input] device2 = 0` (port B, built at game start), env hint.
     Guest mapping pad-guest.cfg on the guest's raw numbers (measured, below), no menu combo.
     HW 2026-11-30 (FIT host, Max joined before the first Flycast run, Dead or Alive 2): the Max is

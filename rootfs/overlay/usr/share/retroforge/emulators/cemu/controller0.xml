@@ -2,9 +2,9 @@
 <!-- RetroForge first-run Wii U GamePad (player 1) for Cemu: the InputPlumber pad through SDL's
      gamepad API (SDL3 directly since Cemu f3fecba3, 2026-05-08). Cemu finds the pad ONLY by
      <uuid> = "<index among pads with this GUID>_<SDL joystick GUID>"; a wrong GUID leaves every
-     binding dead, with no fallback to the first pad. The GUID is COMPUTED, not yet read on hardware:
-     bus 0003, CRC16 0xf810 of the evdev name "Microsoft X-Box One Elite 2 pad", vendor 045e,
-     product 0b00, version 0001. Recheck it on hardware and whenever InputPlumber changes the pad.
+     binding dead, with no fallback to the first pad. The GUID: bus 0003, CRC16 0xf810 of the evdev
+     name "Microsoft X-Box One Elite 2 pad", vendor 045e, product 0b00, version 0001; read from SDL3 on
+     hardware 2026-11-30 (Pocket FIT). Recheck it whenever InputPlumber changes the pad.
      <mapping> = Cemu's VPAD button id; <button> = SDL gamepad button 0-20 (A0 B1 X2 Y3 Back4 Guide5
      Start6 L3 7 R3 8 LB9 RB10 D-pad 11-14 paddle1 16), or 38+ for axis directions (38/39 left X+/Y+,
      40/41 right X+/Y+, 42/43 LT/RT, 44/45 left X-/Y-, 46/47 right X-/Y-; SDL Y is down-positive, so
