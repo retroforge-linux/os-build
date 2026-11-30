@@ -82,7 +82,7 @@ journal line above is how a wrong name will show.
 |---|---|---|
 | AYN Odin 2 | `backlight` (pwm) | `power`, `ring-left`/`ring-right` = `left-joystick,left-side` / `right-…` |
 | AYN Odin 2 Mini | `odin2miniled-backlight` | `power` |
-| AYN Odin 2 Portal | `ae96000.dsi.0` | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
+| AYN Odin 2 Portal, Portal Visionox | `ae96000.dsi.0` (icna35xx or vtdr6130-cog, both named after the DSI device) | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
 | AYN Thor | `ae96000.dsi.0` (top) | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
 | Retroid Pocket 6, Nova | `ae94000.dsi.0` | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
 | AYN Odin 3 Portal (SM8750) | `ae94000.dsi.0` (vtdr6130-cog; the Odin 3's icna35xx one is left to detection) | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |

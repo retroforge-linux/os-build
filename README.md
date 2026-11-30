@@ -56,6 +56,7 @@ install.
 | AYANEO Pocket S 2K | SM8550 | `ayaneo-pocket-s2k` |
 | AYN Odin 2 Mini | SM8550 | `ayn-odin-2-mini` |
 | AYN Odin 2 Portal | SM8550 | `ayn-odin-2-portal` |
+| AYN Odin 2 Portal Visionox | SM8550 | `ayn-odin-2-portal-visionox` |
 | Retroid Pocket 6 | SM8550 | `retroid-pocket-6` |
 | Retroid Pocket Mini | SM8250 | `retroid-pocket-mini` |
 | Retroid Pocket Mini V2 | SM8250 | `retroid-pocket-mini-v2` |
