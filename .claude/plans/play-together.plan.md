@@ -135,6 +135,10 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
   connects all four at boot (WiimoteDevice.cpp SetSource -> Activate); user 2026-11-30: accepted.
   The seeds are first-run only, so existing installs need Apps > Dolphin > Reset settings. A guest
   whose client sends another pad type (DualSense) gets another name and no binding.
+  HW 2026-11-30, FIT host / Max guest (card e97bc72a, fresh Dolphin home): Super Mario Strikers, the
+  Max is player 2 (user). Dolphin's CI log: `Added device: SDL/0/Xbox Series X Controller` next to
+  `SDL/0/Xbox One Elite 2 Controller`; only PAD 0 and PAD 1 answer "Get Origin" (ports 3-4 seeded
+  but give no response, so the game saw two pads).
 
 ### Phase 6 — HW gates (dev card)
 - HW 2026-11-30, FIT -> Max: joined and streaming. Host: HEVC (hevc_vaapi, Iris) at 14.99 Mbps,
