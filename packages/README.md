@@ -271,7 +271,12 @@ Current overlay:
   8.1.2 copies the driver's padded height from a shorter frame, and `h264_v4l2m2m` segfaults on
   iris at 1280x720 (padded to 736). Dev images only: ffmpeg is in `DEV_PKGS`, no release package
   needs it, and `rootfs/manifest.lock` has no row for it. Drop it once the snapshot's ffmpeg has
-  both commits.
+  both commits. Ours, `0004`: with the OUTPUT queue full at the end of a stream,
+  `v4l2_receive_frame()` returned EAGAIN while still holding a packet, so ffmpeg asserted
+  (`Assertion pkt failed at fftools/ffmpeg_dec.c`) before ever sending V4L2_DEC_CMD_STOP, on most
+  short H.264 clips at 640x360 on the Air X (gen1 and gen2); it now queues that packet and starts
+  over once. Air X, 2026-11-30: 20 of 20 runs whole at 640x360 and 640x368 (2-7 before), plain
+  decodes frame-exact, a resolution change no worse (30 alternating runs: 21 whole against 18).
 - `rauc/` — **local PKGBUILD** building rauc `1.15.2` from the upstream release tarball. This is
   holo's own `extra-aarch64/r/rauc/1.14-1` recipe with the version bumped and nothing else
   redesigned — the *only* reason we build it is that 1.14 cannot install a dm-verity bundle on a

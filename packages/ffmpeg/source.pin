@@ -17,4 +17,4 @@
 name: ffmpeg
 pkgbuild_local: PKGBUILD
 pkgrel_suffix: 1
-patches: 0001-Add-av_stream_get_first_dts-for-Chromium.patch 0002-libavcodec-v4l2_buffers-fixing-buffer-alignment-issu.patch 0003-avcodec-v4l2_buffers-copy-the-frame-planes-into-mult.patch
+patches: 0001-Add-av_stream_get_first_dts-for-Chromium.patch 0002-libavcodec-v4l2_buffers-fixing-buffer-alignment-issu.patch 0003-avcodec-v4l2_buffers-copy-the-frame-planes-into-mult.patch 0004-avcodec-v4l2_m2m_dec-queue-a-held-packet-before-retu.patch
