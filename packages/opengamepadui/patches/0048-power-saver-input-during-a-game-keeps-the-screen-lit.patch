@@ -18,12 +18,18 @@ emitted for every event before any node can handle it. A stick resting
 near its centre (below 0.2) does not count as activity, so a drifting
 stick does not keep the screen lit.
 
+
+A game-stream guest's gamepad (Sunshine's 045e:0b13 Xbox Series pad) is
+read by Godot's joypad driver too; its input is the guest's play, not
+this device's user, so it no longer keeps the screen lit.
 ---
+ core/systems/power/power_saver.gd | 35 +++++++++++++++++++++++++++++++++--
+ 1 file changed, 33 insertions(+), 2 deletions(-)
+
 diff --git a/core/systems/power/power_saver.gd b/core/systems/power/power_saver.gd
-index 0557a12..3b5635a 100644
 --- a/core/systems/power/power_saver.gd
 +++ b/core/systems/power/power_saver.gd
-@@ -36,6 +36,13 @@ var logger := Log.get_logger("PowerSaver")
+@@ -36,6 +36,13 @@
  
  func _ready() -> void:
  	gamescope_timer.timeout.connect(_on_gamescope_check_timeout)
@@ -37,7 +43,7 @@ index 0557a12..3b5635a 100644
  	if display_device:
  		has_battery = display_device.is_present
  	
-@@ -88,7 +95,19 @@ func _on_suspend_timer_timeout() -> void:
+@@ -88,7 +95,31 @@
  		logger.warn("Failed to suspend: '" + output[0] + "'")
  
  
@@ -51,14 +57,26 @@ index 0557a12..3b5635a 100644
 +	var motion := event as InputEventJoypadMotion
 +	if motion and absf(motion.axis_value) < STICK_ACTIVITY_THRESHOLD:
 +		return
++	if is_stream_guest_event(event):
++		return
 +	_on_activity()
++
++
++## A game-stream guest's gamepad on this device: Sunshine plugs each guest in as an Xbox
++## Series pad (045e:0b13) that Godot's joypad driver reads too. Its input is someone
++## else's play, not this device's user, so it does not keep this screen lit.
++static func is_stream_guest_event(event: InputEvent) -> bool:
++	if not (event is InputEventJoypadButton or event is InputEventJoypadMotion):
++		return false
++	var info := Input.get_joy_info(event.device)
++	return info.get("vendor_id", "") == "1118" and info.get("product_id", "") == "2835"
 +
 +
 +func _on_activity() -> void:
  	if dim_screen_enabled and supports_brightness:
  		if dimmed:
  			dimmed = false
-@@ -125,7 +144,7 @@ func _on_gamescope_check_timeout() -> void:
+@@ -125,7 +156,7 @@
  	if not detected_input:
  		return
  
@@ -67,3 +85,6 @@ index 0557a12..3b5635a 100644
  
  
  ## Returns true if input counter for the given gamescope type is different
+-- 
+2.53.0
+

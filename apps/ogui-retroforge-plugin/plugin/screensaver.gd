@@ -170,6 +170,8 @@ func _on_input(event: InputEvent) -> void:
 	var motion := event as InputEventJoypadMotion
 	if motion and absf(motion.axis_value) < STICK_ACTIVITY:
 		return
+	if _is_stream_guest_event(event):
+		return
 	_on_activity()
 
 
@@ -179,6 +181,17 @@ func _on_activity() -> void:
 		_screen.dismiss()
 		logger.info("screensaver closed by input")
 	_restart()
+
+
+## A Play Together guest's gamepad: Sunshine plugs each guest in as an Xbox Series pad (045e:0b13),
+## which Godot's joypad driver reads too. Its input is the guest's play, not this device's user, so it
+## neither closes the screensaver, turns the panel back on, nor restarts the countdowns (as OGUI
+## 0048's PowerSaver).
+static func _is_stream_guest_event(event: InputEvent) -> bool:
+	if not (event is InputEventJoypadButton or event is InputEventJoypadMotion):
+		return false
+	var info := Input.get_joy_info(event.device)
+	return info.get("vendor_id", "") == "1118" and info.get("product_id", "") == "2835"
 
 
 ## The idle countdowns start over (or stop, when the screensaver is off).

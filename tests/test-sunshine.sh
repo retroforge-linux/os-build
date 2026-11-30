@@ -112,6 +112,13 @@ devices_patch="$(grep -lE '^\+.*if \(!config::input\.mouse\)' "$ROOT"/packages/s
 check "a disabled mouse leaves no virtual mouse, touchscreen or pen tablet" "$(grep -cE '^\+.*if \(!config::input\.mouse\)' "$devices_patch")" 2
 check "a disabled keyboard leaves no virtual keyboard" "$(grep -cE '^\+.*if \(!config::input\.keyboard\)' "$devices_patch")" 1
 check "the pin applies that patch" "$(grep -c "^patches:.*$(basename "${devices_patch:-none}")" "$ROOT/packages/sunshine/source.pin")" 1
+# Godot's joypad driver reads a guest's pad too, so its buttons woke the host's screensaver and kept the
+# host lit. Both activity watchers skip Sunshine's 045e:0b13 pad (Godot's get_joy_info: decimal strings).
+guest_ids='"vendor_id", "") == "1118" and info.get("product_id", "") == "2835"'
+check "the host's PowerSaver ignores a guest's gamepad (OGUI 0048)" \
+    "$(grep -cF -- "+	return info.get($guest_ids" "$ROOT"/packages/opengamepadui/patches/0048-*.patch)" 1
+check "the host's screensaver ignores a guest's gamepad" \
+    "$(grep -cF -- "return info.get($guest_ids" "$ROOT/apps/ogui-retroforge-plugin/plugin/screensaver.gd")" 1
 check "every patch in the folder is in the pin" \
     "$(for p in "$ROOT"/packages/sunshine/patches/*.patch; do grep -qE "^patches:.*$(basename "$p")( |$)" "$ROOT/packages/sunshine/source.pin" || basename "$p"; done)" ""
 check "log level leaves request headers out" "$(confkey min_log_level)" info
