@@ -138,6 +138,11 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
   the FIT, and Sunshine logged nothing (as on Nova-Deck). The Max rejoined without a PIN 15 s later:
   `Executing [Desktop]` again (the only guest's Disconnect ends the app), a new pad (event16/js3
   `crw-rw----+ root:input`), and InputPlumber's only composite device is still the FIT's own pad.
+  Remove (asks first): the FIT's guest list emptied, the pad went, and the Max's requests were refused
+  ("Client certificate identity is not paired"). The Max's tile then refused with "has not been paired.
+  Please join it in Play Together first." (Moonlight 0001). Joining again was blocked: the Join row was
+  disabled for a host the guest still lists. Fixed in f4173fc0 (as on Nova-Deck). HW: Join, PIN on the
+  FIT, the Max streams again.
 - Gen2 host <-> SM8250 guest both ways: picture, sound both sides, player 2 in RetroArch + one
   standalone, Disconnect, Remove, rejoin without PIN; a guest's quit ends only its own stream (0005).
 - SM8250 hosting: h264_vaapi 1080p encode on our kernel 1270 (not Nova-Deck's 1106).
