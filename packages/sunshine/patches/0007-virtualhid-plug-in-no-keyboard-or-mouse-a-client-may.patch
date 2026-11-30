@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Philippe Simons <simons.philippe@gmail.com>
+Date: Mon, 30 Nov 2026 17:00:00 +0100
+Subject: [PATCH] virtualhid: plug in no keyboard or mouse a client may not use
+
+keyboard = disabled and mouse = disabled drop a client's events, but
+the virtual keyboard and absolute mouse are still created when Sunshine
+starts, and every client still gets a touchscreen and a pen tablet.
+They sit idle on the host, and the mouse's joystick node is not
+harmless: emulators that number their controllers in the order they
+appear count it as one, so a guest's gamepad can land in the wrong
+player slot.
+
+Create the keyboard only when keyboard input is allowed, and the mouse,
+touchscreen and pen tablet only when mouse input is, since touch and
+pen events are dropped with the mouse's.
+---
+ src/platform/virtualhid_input.cpp | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/src/platform/virtualhid_input.cpp b/src/platform/virtualhid_input.cpp
+--- a/src/platform/virtualhid_input.cpp
++++ b/src/platform/virtualhid_input.cpp
+@@ -459,6 +459,10 @@
+ 
+   void input_context_t::refresh_keyboard() {
+     keyboard.reset();
++    if (!config::input.keyboard) {
++      // No client may type on the host, so plug no keyboard in.
++      return;
++    }
+     if (!runtime || !runtime->capabilities().supports_keyboard) {
+       return;
+     }
+@@ -476,6 +480,11 @@
+ 
+   void input_context_t::refresh_mouse() {
+     mouse.reset();
++    if (!config::input.mouse) {
++      // No client may point on the host, so plug no mouse in: applications that number their
++      // controllers count its joystick node as one.
++      return;
++    }
+     if (!runtime || !runtime->capabilities().supports_mouse) {
+       return;
+     }
+@@ -496,6 +505,11 @@
+     if (!global->runtime) {
+       return;
+     }
++    if (!config::input.mouse) {
++      // Touch and pen input are dropped with the mouse's (prepare_absolute_pointer_data), so
++      // their devices would only sit there.
++      return;
++    }
+ 
+     const auto &capabilities = global->runtime->capabilities();
+     if (capabilities.supports_touchscreen) {
+-- 
+2.53.0
+

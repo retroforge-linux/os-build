@@ -18,7 +18,10 @@
 #   0006  Capture takes the plane's source rectangle when it is not the output's size: gamescope scans
 #         a game sized to its picture out small and the display scales it up, and the stream showed
 #         it unscaled in its top-left corner. The conversion now scales it in, aspect kept.
+#   0007  keyboard/mouse = disabled also plug in no virtual keyboard, mouse, touchscreen or pen tablet:
+#         upstream only drops their events, and the idle mouse's joystick node took a player slot in
+#         emulators that number pads in order. To offer upstream.
 name: sunshine
 pkgbuild_local: PKGBUILD
 pkgrel_suffix: 1
-patches: 0001-kmsgrab-capture-each-output-s-bottom-plane.patch 0002-kmsgrab-swap-the-output-s-sides-for-a-90-degree-pane.patch 0003-audio-let-the-host-refuse-to-be-muted-by-a-client.patch 0004-nvhttp-take-the-client-from-the-request-s-own-connec.patch 0005-nvhttp-a-client-s-quit-ends-its-own-stream-not-every.patch 0006-kmsgrab-capture-the-plane-s-source-rectangle.patch
+patches: 0001-kmsgrab-capture-each-output-s-bottom-plane.patch 0002-kmsgrab-swap-the-output-s-sides-for-a-90-degree-pane.patch 0003-audio-let-the-host-refuse-to-be-muted-by-a-client.patch 0004-nvhttp-take-the-client-from-the-request-s-own-connec.patch 0005-nvhttp-a-client-s-quit-ends-its-own-stream-not-every.patch 0006-kmsgrab-capture-the-plane-s-source-rectangle.patch 0007-virtualhid-plug-in-no-keyboard-or-mouse-a-client-may.patch

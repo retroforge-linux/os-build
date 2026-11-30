@@ -105,6 +105,13 @@ quit_patch="$(grep -lE '^\+.*terminate_sessions_by_cert\(client_of\(request\)\.c
 check "a guest's quit ends that guest's stream first" "$(grep -c . <<<"$quit_patch")" 1
 check "and everything only when no stream is left" "$(grep -cE '^\+.*session_count\(\) > 0' "$quit_patch")" 1
 check "the pin applies that patch too" "$(grep -c "^patches:.*$(basename "$quit_patch")" "$ROOT/packages/sunshine/source.pin")" 1
+# keyboard/mouse = disabled only drop a client's events upstream: the virtual keyboard, the absolute
+# mouse (a js node that index-numbering emulators count as a pad), the touchscreen and the pen tablet
+# are still plugged in. Ours are not created when the option that feeds them is off.
+devices_patch="$(grep -lE '^\+.*if \(!config::input\.mouse\)' "$ROOT"/packages/sunshine/patches/*virtualhid*.patch 2>/dev/null)"
+check "a disabled mouse leaves no virtual mouse, touchscreen or pen tablet" "$(grep -cE '^\+.*if \(!config::input\.mouse\)' "$devices_patch")" 2
+check "a disabled keyboard leaves no virtual keyboard" "$(grep -cE '^\+.*if \(!config::input\.keyboard\)' "$devices_patch")" 1
+check "the pin applies that patch" "$(grep -c "^patches:.*$(basename "${devices_patch:-none}")" "$ROOT/packages/sunshine/source.pin")" 1
 check "every patch in the folder is in the pin" \
     "$(for p in "$ROOT"/packages/sunshine/patches/*.patch; do grep -qE "^patches:.*$(basename "$p")( |$)" "$ROOT/packages/sunshine/source.pin" || basename "$p"; done)" ""
 check "log level leaves request headers out" "$(confkey min_log_level)" info
