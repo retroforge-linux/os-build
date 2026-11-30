@@ -2,9 +2,12 @@
 #
 # The AYANEO Pocket EVO's four SoC-GPIO buttons -- AYA SPACE, =, LC and RC. They arrive on the
 # `aya-keys` gpio-keys device declared in kernel/dts/qcom/qcs8550-ayaneo-pocketevo.dts, which is
-# where the reason they are not on the controller MCU is written down. The EVO is the only board
-# in the family that needs this: on its five siblings the same four buttons come over
+# where the reason they are not on the controller MCU is written down. The EVO was the only board
+# in the family that needed this: on its five siblings the same four buttons come over
 # `AYANEO DEVICE` 1c4f:0002 as BTN3..BTN7, and upstream's aya9 map claims them there.
+# The Pocket S Mini uses this map too: its AYA SPACE and = sit on the same two GPIOs, in the same
+# `aya-keys` node shape (qcs8550-ayaneo-pocketsmini.dts); its DTS declares no LC/RC GPIOs, so the
+# F15/F16 rows never fire there.
 #
 # THE FILE NAME KEEPS OUR `<soc>-` CONVENTION, which for capability maps is the SAFE choice and is
 # the opposite of the rule for device configs. src/config/path.rs orders the capability-map search

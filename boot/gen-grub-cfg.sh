@@ -154,6 +154,9 @@ soc_grub_rotation() {  # <dtb basename> -> GRUB rotation for a non-default board
     # The Air Y row must come before the sm6115-* one.
     sm6115-mangmi-air-y)     echo 0 ;;
     sm8250-mangmi-air-y-pro) echo 0 ;;
+    # The Pocket S Mini's 1280x960 panel is landscape-native too, but mounted upside down (its DTS
+    # carries rotation = <180>, from the stock Android tree): a half turn. Not seen on hardware.
+    qcs8550-ayaneo-pocketsmini) echo 180 ;;
     sm6115-*)                echo 90 ;;
     sm4450-*)                echo 90 ;;
     *)                       echo "" ;;
