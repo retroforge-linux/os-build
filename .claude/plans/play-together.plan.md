@@ -150,6 +150,21 @@ Sunshine 0001 streams the CRTC's bottom plane, and gamescope's planes broke that
   aspect kept. HW: FIT logs `Capturing the plane's 597x448+0+0 for a 1920x1080 output`, the Max
   shows the game full screen.
 
+#### Leaving keeps the guest's pad (deliberate, as on Nova-Deck)
+The tile runs `moonlight stream <uuid> Desktop` without `--quit-after`, so a guest leaving the stream
+only disconnects; Moonlight sends no Quit. Sunshine keeps that guest's pads per paired client while
+its app runs, and our "Desktop" runs no command, so it never ends by itself. On rejoin Moonlight sends
+`resume`, Sunshine hands back the same pad (`ControllerNumber already allocated [0]` is that reuse,
+harmless), and the game keeps the guest as the same player. HW 2026-11-30, FIT -> Max: leave and
+rejoin gave the same `event17`/`js3` pad. Nova-Deck chose this with its user ("the tile never uses
+`--quit-after`"). Their reason then, a Quit ending every guest's stream, is gone with 0005. Two
+reasons still hold:
+- A game never sees player 2 vanish and come back when a guest steps away.
+- When the last streaming guest quits, Sunshine ends its app and unplugs the pads of every guest who
+  had only stepped away.
+The cost, accepted: a guest who leaves for good leaves an idle player 2 behind. The host's Disconnect
+(or stopping hosting) unplugs it. User 2026-11-30: keep it; a `--quit-after` change was reverted.
+
 #### Open gap: the pointer on a rotated panel (Nova-Deck left it open too)
 Sunshine 0001 captures the CRTC's bottom plane and skips the cursor plane; upstream kmsgrab then
 blends the cursor plane in itself, at its CRTC_X/CRTC_Y. On a quarter-turned panel those are panel
