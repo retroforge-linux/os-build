@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sunshineinabox <aqemail@gmail.com>
-Date: Sun, 29 Nov 2026 15:46:18 -0800
+Date: Sun, 29 Nov 2026 16:27:14 -0800
 Subject: [PATCH] media: iris: hold a gen2 decoder's capture until the first
  sequence
 
@@ -17,39 +17,114 @@ does: the first source change is then handled as the first one, and the
 deferred work sets the output port up from it. The SM8550-class and the
 AR50_LITE gen2 firmware are flagged.
 
+Gen2 firmware takes its input settings once a session and does not
+report a sequence it already knows again, so a client that stops and
+restarts both queues, as Steam does after a missed keyframe, would wait
+for a report that never comes. On gen2 the sequence stays known for the
+session, until the client changes codec, and a capture held before
+input started is set up as soon as input starts.
+
 Signed-off-by: sunshineinabox <aqemail@gmail.com>
 ---
- drivers/media/platform/qcom/iris/iris_hfi_gen2.c | 4 ++++
- drivers/media/platform/qcom/iris/iris_vdec.c     | 5 +++--
- 2 files changed, 7 insertions(+), 2 deletions(-)
+ .../media/platform/qcom/iris/iris_hfi_gen2.c  |  8 ++++++++
+ .../media/platform/qcom/iris/iris_instance.h  |  3 ++-
+ .../platform/qcom/iris/iris_platform_common.h |  2 ++
+ drivers/media/platform/qcom/iris/iris_vdec.c  | 19 +++++++++++++++----
+ 4 files changed, 27 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen2.c b/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
-index 04224a9..5910cb8 100644
+index 04224a9..bcc07df 100644
 --- a/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
 +++ b/drivers/media/platform/qcom/iris/iris_hfi_gen2.c
-@@ -2064,6 +2064,8 @@ static const u32 sm8550_enc_op_int_buf_tbl[] = {
+@@ -2064,6 +2064,10 @@ static const u32 sm8550_enc_op_int_buf_tbl[] = {
  
  const struct iris_firmware_data iris_hfi_gen2_data = {
  	.init_hfi_ops = iris_hfi_gen2_sys_ops_init,
 +	/* ends the session if a sequence finds the output port set up early */
 +	.defer_capture_until_seq = true,
++	/* and reports a sequence once a session, not again after a stop */
++	.seq_kept_across_stop = true,
  	/* holds a picture of a stream without VUI until later ones arrive */
  	.dec_order_for_early_capture = true,
  
-@@ -3107,6 +3109,8 @@ static const u32 iris_hfi_gen2_ar50lt_dec_ip_int_buf_tbl[] = {
+@@ -3107,6 +3111,10 @@ static const u32 iris_hfi_gen2_ar50lt_dec_ip_int_buf_tbl[] = {
  
  const struct iris_firmware_data iris_hfi_gen2_ar50lt_data = {
  	.init_hfi_ops = iris_hfi_gen2_sys_ops_init,
 +	/* ends the session if a sequence finds the output port set up early */
 +	.defer_capture_until_seq = true,
++	/* and reports a sequence once a session, not again after a stop */
++	.seq_kept_across_stop = true,
  	/* holds a picture of a stream without VUI until later ones arrive */
  	.dec_order_for_early_capture = true,
  	/* and keeps returning the old frames after reporting a resolution change */
+diff --git a/drivers/media/platform/qcom/iris/iris_instance.h b/drivers/media/platform/qcom/iris/iris_instance.h
+index 86e4e63..1918111 100644
+--- a/drivers/media/platform/qcom/iris/iris_instance.h
++++ b/drivers/media/platform/qcom/iris/iris_instance.h
+@@ -59,7 +59,8 @@ struct iris_hfi_session_ops;
+  * @codec: codec type
+  * @last_buffer_dequeued: a flag to indicate that last buffer is sent by driver
+  * @drc_wq: woken when IRIS_INST_SUB_DRC_LAST is set
+- * @seq_seen: firmware has reported the sequence since input streaming started
++ * @seq_seen: firmware has reported the sequence since input streaming started, or
++ *	      in this session where the firmware keeps it across a stop
+  * @capture_deferred: capture is streaming but not yet set up in firmware
+  * @early_capture: client started capture before the first sequence
+  * @src_change_subscribed: client subscribed to V4L2_EVENT_SOURCE_CHANGE
+diff --git a/drivers/media/platform/qcom/iris/iris_platform_common.h b/drivers/media/platform/qcom/iris/iris_platform_common.h
+index 00f3bbb..8a562b0 100644
+--- a/drivers/media/platform/qcom/iris/iris_platform_common.h
++++ b/drivers/media/platform/qcom/iris/iris_platform_common.h
+@@ -280,6 +280,8 @@ struct iris_firmware_data {
+ 	void (*init_hfi_ops)(struct iris_core *core);
+ 	/* firmware cannot take output port setup before it has parsed a sequence header */
+ 	bool defer_capture_until_seq;
++	/* firmware keeps a parsed sequence across a stop and does not report it again */
++	bool seq_kept_across_stop;
+ 	/* firmware cannot resume after a client restart without a new keyframe */
+ 	bool nonzero_capture_ts;
+ 	/* firmware holds a picture for reordering a streaming client never gives it */
 diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platform/qcom/iris/iris_vdec.c
-index 3672a9b..1438d81 100644
+index 3672a9b..12627b4 100644
 --- a/drivers/media/platform/qcom/iris/iris_vdec.c
 +++ b/drivers/media/platform/qcom/iris/iris_vdec.c
-@@ -498,8 +498,9 @@ int iris_vdec_streamon_output(struct iris_inst *inst)
+@@ -325,6 +325,10 @@ int iris_vdec_s_fmt(struct iris_inst *inst, struct v4l2_format *f)
+ 		if (!check_format(inst, f->fmt.pix_mp.pixelformat, f->type))
+ 			return -EINVAL;
+ 
++		/* another codec is another stream, which the firmware reports again */
++		if (inst->codec != f->fmt.pix_mp.pixelformat)
++			inst->seq_seen = false;
++
+ 		fmt = inst->fmt_src;
+ 		fmt->type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
+ 		fmt->fmt.pix_mp.pixelformat = f->fmt.pix_mp.pixelformat;
+@@ -449,7 +453,8 @@ int iris_vdec_streamon_input(struct iris_inst *inst)
+ 		return iris_process_streamon_input(inst);
+ 	}
+ 
+-	if (inst->state == IRIS_INST_INIT)
++	if (inst->state == IRIS_INST_INIT &&
++	    !inst->core->iris_firmware_data->seq_kept_across_stop)
+ 		inst->seq_seen = false;
+ 
+ 	ret = iris_set_properties(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
+@@ -476,7 +481,12 @@ int iris_vdec_streamon_input(struct iris_inst *inst)
+ 
+ 	inst->frame_counter = 0;
+ 
+-	return iris_process_streamon_input(inst);
++	ret = iris_process_streamon_input(inst);
++	/* a capture held before input started, for a sequence the firmware kept */
++	if (!ret && inst->capture_deferred && inst->seq_seen)
++		schedule_work(&inst->deferred_capture_work);
++
++	return ret;
+ }
+ 
+ int iris_vdec_streamon_output(struct iris_inst *inst)
+@@ -498,8 +508,9 @@ int iris_vdec_streamon_output(struct iris_inst *inst)
  
  	/*
  	 * Clients may start capture before the first source change. Gen1 firmware
