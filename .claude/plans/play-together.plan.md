@@ -110,8 +110,22 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
 - Per emulator, port 2 with a hot-plugged pad: RetroArch cores, Dolphin, ARMSX2, Flycast, RMG, RPCS3,
   Cemu, xemu; missing port-2 seeds added.
 - Rejoin keeps the slot; Disconnect unplugs the pad.
+- HW 2026-11-30, FIT host / Max guest (card 9e2ac2b4): InputPlumber does NOT take Sunshine's pad (the
+  offline guess was wrong). CompositeDevice0 "KONKR Pocket FIT" keeps only the built-in pad (event4/5);
+  the guest arrives raw as js3/event17 "Sunshine (libvirtualhid) X-Box Series Controller" (Xbox Series,
+  picked from the client's type), next to js1 = IP's "Microsoft X-Box One Elite 2 pad". Sunshine also
+  makes js2 "libvirtualhid Mouse (Absolute)" although mouse = disabled: check it never takes a
+  player slot. Port-2 seeds key on the Sunshine name. The guest pad does not drive OGUI (it only reads
+  InputPlumber's composite): user, 2026-11-30: "not really an issue".
 
 ### Phase 6 — HW gates (dev card)
+- HW 2026-11-30, FIT -> Max: joined and streaming. Host: HEVC (hevc_vaapi, Iris) at 14.99 Mbps,
+  KMS capture followed the rotated bottom plane (one reinit, 0001/0002), sunshine ~18% CPU, OGUI up;
+  mDNS service name is the hostname "retroforge" (serverinfo carries "KONKR Pocket FIT", which the
+  join side reads). No CAP_SYS_NICE: setpriority -10/-15 and the HIGH EGL priority are refused
+  (harmless so far; decide after a load test). Guest: VA-API HEVC decode, EGL/GLES renderer on x11,
+  frame pacing off (144 Hz panel, 60 fps stream). This card needs `touch /tmp/perfetto-producer` +
+  a session restart per boot (main's Mesa 0037/0038 OGUI segfault, not ours, left to its author).
 - Gen2 host <-> SM8250 guest both ways: picture, sound both sides, player 2 in RetroArch + one
   standalone, Disconnect, Remove, rejoin without PIN; a guest's quit ends only its own stream (0005).
 - SM8250 hosting: h264_vaapi 1080p encode on our kernel 1270 (not Nova-Deck's 1106).
