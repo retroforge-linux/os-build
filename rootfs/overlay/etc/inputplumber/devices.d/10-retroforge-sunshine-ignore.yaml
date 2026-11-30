@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+#
+# Play Together: InputPlumber leaves the pads Sunshine makes for its guests alone.
+#
+# OGUI's card UI turns on manage_all_devices (stock OGUI, core/ui/card_ui/card_ui.gd), and with it
+# on, configs without `auto_manage` apply too: upstream's 65-generic_gamepad.yaml then claims any
+# joystick, a guest's pad included. Nova-Deck never saw this: Steam's UI leaves manage_all_devices
+# off, 65-generic has no auto_manage, so InputPlumber skipped the guest's pad there.
+# On the Pocket FIT (2026-11-30, 0.82.0) claiming it went wrong: the pad was added twice to the new composite device, the second grab failed (EBUSY), the composite device
+# stopped, and the pad stayed hidden (event and js nodes mode 000). Nothing could read it, neither
+# OGUI nor a game. Left alone, a guest's pad is what Nova-Deck tested: a raw "Sunshine
+# (libvirtualhid) ..." pad games see as the next player, and one that cannot drive the host's
+# menus (OGUI reads only InputPlumber's composite pads; user, 2026-11-30: fine).
+#
+# Matched by name: Sunshine names every virtual pad it makes "Sunshine (libvirtualhid) <type>"
+# (Xbox Series, DualSense and its motion/touchpad nodes, Switch Pro). Not by ids: an Xbox Series
+# pad on Bluetooth reports the same 045e:0b13 as Sunshine's, and InputPlumber should keep that one.
+#
+# Configs are read from both directories sorted by FILE NAME, and a matching source with
+# `ignore: true` ends the search (src/input/manager.rs), so this file must sort before 65-.
+version: 1
+
+kind: CompositeDevice
+
+name: RetroForge Sunshine guest pads (ignored)
+
+maximum_sources: 1
+
+matches: []
+
+source_devices:
+  - group: gamepad
+    ignore: true
+    evdev:
+      name: "Sunshine (libvirtualhid)*"
+      handler: event*
+
+target_devices: []

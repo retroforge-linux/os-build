@@ -194,5 +194,20 @@ JS
       "$verdicts" "yes yes pass pass pass pass pass pass"
 fi
 
+# A guest's pad stays raw: InputPlumber ignores Sunshine's pads (FIT 2026-11-30: claimed, grab EBUSY,
+# left hidden). By name only, and sorted before upstream's 65-generic_gamepad.yaml (first match wins).
+IGN="$ROOT/rootfs/overlay/etc/inputplumber/devices.d/10-retroforge-sunshine-ignore.yaml"
+if [[ ! -f $IGN ]]; then
+  bad "missing: ${IGN#"$ROOT"/}"
+else
+  ign_ok=1
+  grep -qx '    ignore: true' "$IGN" || ign_ok=0
+  grep -qx '      name: "Sunshine (libvirtualhid)\*"' "$IGN" || ign_ok=0
+  grep -qE '^\s*(vendor_id|product_id):' "$IGN" && ign_ok=0
+  [[ $(basename "$IGN") < 65-generic_gamepad.yaml ]] || ign_ok=0
+  [[ $ign_ok == 1 ]] && ok "InputPlumber ignores Sunshine's pads by name, before the generic gamepad config" \
+    || bad "10-retroforge-sunshine-ignore.yaml: not an ignore by Sunshine's name sorted before 65-"
+fi
+
 printf '\n%s: %d passed, %d failed\n' "$(basename "$0")" "$PASS" "$FAIL"
 [[ $FAIL -eq 0 ]]
