@@ -1,8 +1,10 @@
 # Play Together (Sunshine host + Moonlight join) — plan
 
 Status: agreed in chat 2026-11-29 (branch feat/play-together). Phase 0 done; Phases 1-4 written
-2026-11-29/30 (offline tests green, nothing on HW); overlay build running, then `make relock`, a dev
-card, and the Phase 5/6 HW pass.
+2026-11-29/30 (offline tests green, nothing on HW). 2026-11-30: overlay built (10 packages), relocked
+(574cd99b: 4 retroforge rows + 59 snapshot deps, 375 MiB installed before trim, Qt6 ~220 of it), `make
+test` green after c7d8571b (a tile's Moonlight at oom_score_adj 900, caught by test-oom.sh). Next: a dev
+card (measures the slot), then the Phase 5/6 HW pass.
 
 ## Why
 
