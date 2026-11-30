@@ -697,6 +697,27 @@ MANGMI Air X, same test: 59-60 commits/s with the pointer moving (was about 25),
 stream's pre-rotated frame both on planes at `rotation=1`, no GPU work in gamescope. Not tested on a
 right-side-up panel yet.
 
+`0061` — **pixel shift for OLED panels** (ours, 2026-11-30). `--pixel-shift` (and
+`--secondary-pixel-shift` for a dual-screen board's second panel) move all of an output's planes
+together, 2 px a minute, around the 3x3 points within 2 px of their place (a snake there and back),
+and force a repaint when they move, since a still picture is never committed again otherwise. The
+offset is added in panel space after rotation and scaling, so composite and direct scanout move alike;
+the kernel clips what leaves the panel (`drm_atomic_helper_check_plane_state`, and kernel `0389` for
+the SM8250 offline rotator). Steps are 2 px because a clipped YUV plane needs an even source offset. A
+layout the display refuses moved is tried in place before any costlier one (a GPU copy or a composite),
+so the shift never costs GPU work; it is logged once. Switches
+`pixel_shift`, `pixel_shift_secondary` and `pixel_shift_interval` (seconds) for gamescopectl; the
+plugin's Settings > Display > Pixel shift uses the first two. The secondary panel also sleeps with
+`drm_sleep_internal_screen`, so the screensaver's Power off darkens both screens. retroforge-session
+passes the flags from the board profile (`RETROFORGE_PANEL_OLED`, `RETROFORGE_SECONDARY_PANEL_OLED`).
+The patch also keeps a plane's CRTC position signed in the liftoff state: stored unsigned, -2 reached
+libliftoff as 4294967294 and failed its range check before any commit (so did any upstream layer
+starting left of or above the panel). HW 2026-11-30, KONKR Pocket FIT (SM8650, plane rotated inline,
+profile forced OLED): the plane walks all nine points on a still screen, no refused commit; the
+plugin's Power off and a stored Pixel shift off both worked there. Counted per frame over ~10 min of
+the shell (91-93 presents per 5 s, every position): all direct scanout, none composited, no GPU copy,
+no layout refused moved. A game's frames were not measured.
+
 Drop the patch files here with those exact names (or rename and update `source.pin`'s
 `patches:` line). **Until a declared patch is present, `make overlay` / `make base` fail fast**
 with a clear "missing patch" message from `build-overlay.sh`.

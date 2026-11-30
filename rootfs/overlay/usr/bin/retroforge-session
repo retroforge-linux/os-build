@@ -150,6 +150,16 @@ if [ -n "${RETROFORGE_SECONDARY_CONNECTOR:-}" ]; then
     GS_ARGS="$GS_ARGS --secondary-touch-device $RETROFORGE_SECONDARY_TOUCHSCREEN"
   fi
 fi
+# OLED panels (device-env RETROFORGE_PANEL_OLED, RETROFORGE_SECONDARY_PANEL_OLED): gamescope moves the
+# picture 2 px a minute (patches/0061). The plugin reads both flags too: its Pixel shift switch, the
+# screensaver's default.
+export RETROFORGE_PANEL_OLED="${RETROFORGE_PANEL_OLED:-0}" RETROFORGE_SECONDARY_PANEL_OLED="${RETROFORGE_SECONDARY_PANEL_OLED:-0}"
+if [ "$RETROFORGE_PANEL_OLED" = 1 ]; then
+  GS_ARGS="$GS_ARGS --pixel-shift"
+fi
+if [ -n "${RETROFORGE_SECONDARY_CONNECTOR:-}" ] && [ "$RETROFORGE_SECONDARY_PANEL_OLED" = 1 ]; then
+  GS_ARGS="$GS_ARGS --secondary-pixel-shift"
+fi
 
 # Seat access: let libseat AUTO-PICK its backend — inside our logind session it selects the
 # LOGIND backend, exactly like SteamOS (which enables seatd but never forces it). This is
@@ -187,6 +197,11 @@ GS_ARGS="$GS_ARGS $RETROFORGE_GAMESCOPE_SHELL_ARGS -R $GS_STARTUP -T $GS_STATS"
 #                            layer inside the GAME process reads it.
 export MANGOHUD_CONFIGFILE="${GS_RUNDIR}/mangoapp.conf"
 echo "no_display" >"$MANGOHUD_CONFIGFILE"
+# Options OpenGamepadUI adds to every overlay preset it writes there (its patch 0068): on an OLED the
+# overlay sits in one corner for hours, so grey text and no background box.
+if [ "$RETROFORGE_PANEL_OLED" = 1 ]; then
+  export RETROFORGE_OVERLAY_OPTIONS="${RETROFORGE_OVERLAY_OPTIONS-text_color=A0A0A0,background_alpha=0}"
+fi
 export GAMESCOPE_LIMITER_FILE="${GS_RUNDIR}/limiter"
 : >"$GAMESCOPE_LIMITER_FILE"
 

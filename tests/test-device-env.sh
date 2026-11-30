@@ -148,6 +148,36 @@ else
     || bad "the drop-in is still there for a board that does not ask for it"
 fi
 
+# =================================================================================================
+# OLED panels: retroforge-session turns gamescope's pixel shift on for them (gamescope 0061) and the
+# screensaver defaults to Power off. From each board's published specs: an LCD missed here only
+# loses pixel shift, an OLED missed keeps its static pictures where they burn.
+CASE="OLED panels"
+for m in "Retroid Pocket 5" "Retroid Pocket 5 Visionox" "Retroid Pocket 6" "Retroid Pocket 6 TOP-DPAD" \
+         "Retroid Pocket Classic" "Retroid Pocket Classic Rev Q" "Retroid Pocket Classic 6" \
+         "Retroid Pocket Classic 6 Rev Q" "Retroid Pocket Flip2" "Retroid Pocket Flip2 Visionox" \
+         "Retroid Pocket Mini" "Retroid Pocket Mini V2" "Retroid Pocket Nova" "AYN Thor" "AYN Thor Lite" \
+         "AYN Odin 2 Portal" "AYN Odin 3" "AYANEO Pocket DS" "AYANEO Pocket DMG" "AYANEO Pocket EVO" \
+         "MANGMI Pocket Max"; do
+  [ "$(value "$m" RETROFORGE_PANEL_OLED)" = 1 ] && ok "$m: OLED" || bad "$m: RETROFORGE_PANEL_OLED is '$(value "$m" RETROFORGE_PANEL_OLED)'"
+done
+for m in "Anbernic RG 55G1" "AYANEO Pocket ACE" "AYANEO Pocket S 1K" "AYANEO Pocket S 2K" "AYANEO Pocket S2" \
+         "AYN Odin 2" "AYN Odin 2 Mini" "KONKR Pocket FIT" "KONKR Pocket FIT Elite" "MANGMI Air X MQ65" \
+         "MANGMI Air X MQ66" "MANGMI Air X MQ66B" "MANGMI Air Y" "MANGMI Air Y Pro" "some board nobody knows"; do
+  [ "$(value "$m" RETROFORGE_PANEL_OLED)" = 0 ] && ok "$m: not OLED" || bad "$m: RETROFORGE_PANEL_OLED is '$(value "$m" RETROFORGE_PANEL_OLED)'"
+done
+for m in "AYN Thor" "AYN Thor Lite"; do
+  [ "$(value "$m" RETROFORGE_SECONDARY_PANEL_OLED)" = 1 ] && ok "$m: the second panel is OLED too" \
+    || bad "$m: RETROFORGE_SECONDARY_PANEL_OLED is '$(value "$m" RETROFORGE_SECONDARY_PANEL_OLED)'"
+done
+[ "$(value "AYANEO Pocket DS" RETROFORGE_SECONDARY_PANEL_OLED)" = 0 ] && ok "AYANEO Pocket DS: the bottom IPS panel is not" \
+  || bad "AYANEO Pocket DS: RETROFORGE_SECONDARY_PANEL_OLED is not 0"
+for conf in "$DEVICES"/*.conf; do
+  grep -qx 'RETROFORGE_SECONDARY_PANEL_OLED=1' "$conf" || continue
+  grep -q '^RETROFORGE_SECONDARY_CONNECTOR=.' "$conf" && ok "$(basename "$conf" .conf): an OLED second panel it drives" \
+    || bad "$(basename "$conf" .conf): RETROFORGE_SECONDARY_PANEL_OLED=1 with no RETROFORGE_SECONDARY_CONNECTOR"
+done
+
 echo
 echo "test-device-env.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

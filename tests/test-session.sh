@@ -172,6 +172,31 @@ grep -qE '^[[:space:]]*(: "\$\{)?RETROFORGE_GAMESCOPE_REFRESH[:=]' "$SESSION" \
 rm -f "$GSARGS"
 
 # =================================================================================================
+CASE="OLED panels"
+# gamescope moves an OLED panel's picture 2 px a minute (patches/0061); the shell greys its overlay
+# there (OGUI 0068). The block is extracted from the shipped script and run.
+OLEDB="$(mktemp)"
+sed -n '/^export RETROFORGE_PANEL_OLED=/,/--secondary-pixel-shift"$/p' "$SESSION" > "$OLEDB"; echo fi >> "$OLEDB"
+oled() { env -i "$@" /bin/sh -c 'GS_ARGS=; . "$1"; printf "%s" "$GS_ARGS"' sh "$OLEDB"; }
+[ "$(oled RETROFORGE_PANEL_OLED=1)" = " --pixel-shift" ] && ok "an OLED panel: --pixel-shift" \
+  || bad "an OLED panel gets '$(oled RETROFORGE_PANEL_OLED=1)'"
+[ -z "$(oled RETROFORGE_PANEL_OLED=0)" ] && [ -z "$(oled)" ] && ok "an LCD or an unknown board: no flag" \
+  || bad "an LCD gets '$(oled RETROFORGE_PANEL_OLED=0)'"
+[ "$(oled RETROFORGE_PANEL_OLED=1 RETROFORGE_SECONDARY_PANEL_OLED=1 RETROFORGE_SECONDARY_CONNECTOR=DSI-2)" = " --pixel-shift --secondary-pixel-shift" ] \
+  && ok "an OLED second panel: --secondary-pixel-shift" || bad "the Thor gets '$(oled RETROFORGE_PANEL_OLED=1 RETROFORGE_SECONDARY_PANEL_OLED=1 RETROFORGE_SECONDARY_CONNECTOR=DSI-2)'"
+[ "$(oled RETROFORGE_PANEL_OLED=1 RETROFORGE_SECONDARY_PANEL_OLED=1)" = " --pixel-shift" ] \
+  && ok "no second output driven: no --secondary-pixel-shift" || bad "--secondary-pixel-shift without a second output"
+rm -f "$OLEDB"
+grep -q '0061-drmbackend-pixel-shift-for-oled-panels.patch' "$ROOT/packages/gamescope/source.pin" \
+  && grep -q '"pixel-shift", no_argument' "$ROOT/packages/gamescope/patches/0061-drmbackend-pixel-shift-for-oled-panels.patch" \
+  && ok "--pixel-shift comes from gamescope 0061, which source.pin applies" || bad "--pixel-shift is passed but gamescope 0061 is not applied"
+grep -Fq 'export RETROFORGE_OVERLAY_OPTIONS="${RETROFORGE_OVERLAY_OPTIONS-text_color=A0A0A0,background_alpha=0}"' "$SESSION" \
+  && grep -q '0068-mangoapp-options-the-system-adds-after-every-preset.patch' "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q 'RETROFORGE_OVERLAY_OPTIONS' "$ROOT/packages/opengamepadui/patches/0068-mangoapp-options-the-system-adds-after-every-preset.patch" \
+  && ok "OLED: grey overlay text and no box, which OGUI 0068 writes after every preset" \
+  || bad "RETROFORGE_OVERLAY_OPTIONS is not set for OLED panels, or OGUI 0068 does not read it"
+
+# =================================================================================================
 CASE="environment for what gamescope hosts"
 for kv in QT_QPA_PLATFORM=xcb SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS=0 vk_xwayland_wait_ready=false \
           SDL_AUDIO_DRIVER=pipewire,pulseaudio SDL_AUDIODRIVER=pipewire,pulseaudio; do

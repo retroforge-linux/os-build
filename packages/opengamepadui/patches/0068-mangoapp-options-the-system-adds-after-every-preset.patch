@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 30 Nov 2026 02:50:00 -0800
+Subject: [PATCH] feat(MangoApp): options the system adds after every overlay
+ preset
+
+On an OLED panel the performance overlay sits in one corner for hours,
+white text on a dark box. The options in RETROFORGE_OVERLAY_OPTIONS
+(comma separated) are written after the chosen preset's, so they win:
+the system can make the overlay dimmer there whatever the preset.
+---
+ core/systems/mangoapp/mangoapp.gd | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/core/systems/mangoapp/mangoapp.gd b/core/systems/mangoapp/mangoapp.gd
+index 6659b9a..c495654 100644
+--- a/core/systems/mangoapp/mangoapp.gd
++++ b/core/systems/mangoapp/mangoapp.gd
+@@ -4,6 +4,8 @@ class_name MangoApp
+ const LOGGER_NAME := "MangoApp"
+ const LOG_LEVEL := Log.LEVEL.INFO
+ const MANGO_ENV := "MANGOHUD_CONFIGFILE"
++## Options the system adds after every preset, comma separated (e.g. a dimmer look on an OLED panel).
++const EXTRA_ENV := "RETROFORGE_OVERLAY_OPTIONS"
+ const CONFIG_NONE := ["no_display"]
+ const CONFIG_FPS := ["fps_only"]
+ const CONFIG_MIN := [
+@@ -93,6 +95,10 @@ static func set_config(options: PackedStringArray) -> void:
+ 	var file := FileAccess.open(config_path, FileAccess.WRITE_READ)
+ 	for option in options:
+ 		file.store_line(option)
++	# Last, so they win over the preset's own
++	if not "no_display" in options:
++		for option in OS.get_environment(EXTRA_ENV).split(",", false):
++			file.store_line(option.strip_edges())
+ 
+ 
+ # Loads the current mangoapp config and returns the currently set options

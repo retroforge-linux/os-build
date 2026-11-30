@@ -1,0 +1,378 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 30 Nov 2026 02:30:00 -0800
+Subject: [PATCH] DRMBackend: pixel shift for OLED panels
+
+A still picture on an OLED keeps its edges on the same subpixels for
+hours. --pixel-shift (and --secondary-pixel-shift) move all of an
+output's planes together by 2 px once a minute, around the points within
+2 px of their place, and repaint when they move. The kernel clips what
+leaves the panel. Steps are 2 px so a clipped YUV plane keeps an even
+source offset. A layout the display refuses moved is tried in place
+before any costlier one, so the shift never adds a GPU copy or a
+composite. The secondary panel also sleeps with the internal one.
+
+A plane's CRTC position is now kept signed: as unsigned, -2 reached
+libliftoff as 4294967294 and failed its range check before any commit.
+---
+ src/Backends/DRMBackend.cpp | 198 +++++++++++++++++++++++++++++-------
+ src/backend.h               |   3 +
+ src/main.cpp                |  10 ++
+ src/main.hpp                |   2 +
+ src/steamcompmgr.cpp        |   4 +
+ 5 files changed, 180 insertions(+), 37 deletions(-)
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index a1919d5a..44861670 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -237,6 +237,51 @@ struct drm_secondary_t
+ };
+ static drm_secondary_t g_DRMSecondary;
+ 
++// Pixel shift (--pixel-shift, --secondary-pixel-shift; OLED panels): all of an output's planes move
++// together, one 2 px step a minute through the points within 2 px of their place, so a still
++// picture does not keep its edges on the same subpixels. 2 px, because the kernel clips a plane
++// that crosses the panel's edge and a clipped YUV plane needs an even source offset.
++static void OnPixelShiftChanged( gamescope::ConVar<bool> & );
++gamescope::ConVar<bool> cv_pixel_shift( "pixel_shift", false, "Move the internal panel's picture by 2 px once a minute (OLED burn-in).", OnPixelShiftChanged );
++gamescope::ConVar<bool> cv_pixel_shift_secondary( "pixel_shift_secondary", false, "Move the secondary output's picture by 2 px once a minute (OLED burn-in).", OnPixelShiftChanged );
++gamescope::ConVar<int> cv_pixel_shift_interval( "pixel_shift_interval", 60, "Seconds between pixel shift steps." );
++
++// A 3x3 grid walked as a snake, there and back (16 steps), so every step is one grid point.
++static constexpr int8_t k_PixelShiftPath[9][2] =
++{
++	{ -1, -1 }, {  0, -1 }, {  1, -1 },
++	{  1,  0 }, {  0,  0 }, { -1,  0 },
++	{ -1,  1 }, {  0,  1 }, {  1,  1 },
++};
++static constexpr int32_t k_nPixelShiftStep = 2;
++static std::atomic<uint32_t> g_uPixelShiftStep{ 4 };  // the centre
++// Set while the main output retries a refused layout with its planes in place: pixel shift never
++// costs a layout (a GPU copy or a composite) that the display would take unmoved. A secondary panel
++// that takes a frame only unmoved stays in place for the rest of the session.
++static bool g_bPixelShiftHold = false;
++static std::atomic<bool> g_bSecondaryPixelShiftRefused{ false };
++
++static void pixel_shift_offset( bool bOn, int32_t *pnX, int32_t *pnY )
++{
++	*pnX = 0;
++	*pnY = 0;
++	if ( !bOn )
++		return;
++	const uint32_t uStep = g_uPixelShiftStep % 16;
++	const uint32_t uPoint = uStep <= 8 ? uStep : 16 - uStep;
++	*pnX = k_PixelShiftPath[ uPoint ][ 0 ] * k_nPixelShiftStep;
++	*pnY = k_PixelShiftPath[ uPoint ][ 1 ] * k_nPixelShiftStep;
++}
++
++static void OnPixelShiftChanged( gamescope::ConVar<bool> & )
++{
++	{
++		std::scoped_lock lock{ g_DRMSecondary.mutCommit };
++		g_DRMSecondary.bNeedsFrame = true;
++	}
++	force_repaint();
++}
++
+ // Flip handler thread control. Keep the thread object global so we
+ // can join it during shutdown instead of detaching and risking the
+ // thread still using the DRM fd while we clean up.
+@@ -865,48 +910,69 @@ static bool drm_secondary_commit_locked( struct drm_t *drm, uint32_t uFbId, uint
+ 	if ( !sec.pConnector || !sec.bActive || ( sec.bFlipPending && !bTestOnly ) || drm->paused )
+ 		return false;
+ 
+-	drmModeAtomicReq *req = drmModeAtomicAlloc();
+-	defer( drmModeAtomicFree( req ) );
++	uint32_t uFlags = bTestOnly ? DRM_MODE_ATOMIC_TEST_ONLY : DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT;
++	if ( !sec.bModeSet )
++		uFlags |= DRM_MODE_ATOMIC_ALLOW_MODESET;
++	const uint32_t uCRTCId = sec.pCRTC->GetObjectId();
++	const uint32_t uPlaneId = sec.pPlane->GetObjectId();
+ 
+-	auto add = [ req ]( uint32_t uObjectId, const std::optional<gamescope::CDRMAtomicProperty> &oProperty, uint64_t ulValue )
++	// The plane at (nX, nY): pixel shift moves it, the kernel clips what leaves the panel.
++	auto commit = [ & ]( int32_t nX, int32_t nY, uint32_t uCommitFlags ) -> int
+ 	{
+-		if ( oProperty )
+-			drmModeAtomicAddProperty( req, uObjectId, oProperty->GetPropertyId(), ulValue );
++		drmModeAtomicReq *req = drmModeAtomicAlloc();
++		defer( drmModeAtomicFree( req ) );
++
++		auto add = [ req ]( uint32_t uObjectId, const std::optional<gamescope::CDRMAtomicProperty> &oProperty, uint64_t ulValue )
++		{
++			if ( oProperty )
++				drmModeAtomicAddProperty( req, uObjectId, oProperty->GetPropertyId(), ulValue );
++		};
++
++		const auto &crtcProps = sec.pCRTC->GetProperties();
++		if ( !sec.bModeSet )
++		{
++			add( sec.pConnector->GetObjectId(), sec.pConnector->GetProperties().CRTC_ID, uCRTCId );
++			add( uCRTCId, crtcProps.ACTIVE, 1 );
++			add( uCRTCId, crtcProps.MODE_ID, sec.uModeBlobId );
++			// No colour management on this output yet: drop whatever a previous DRM master left.
++			add( uCRTCId, crtcProps.GAMMA_LUT, 0 );
++			add( uCRTCId, crtcProps.DEGAMMA_LUT, 0 );
++			add( uCRTCId, crtcProps.DPU_3D_LUT, 0 );
++			add( uCRTCId, crtcProps.CTM, 0 );
++			add( uCRTCId, crtcProps.VRR_ENABLED, 0 );
++		}
++
++		const auto &planeProps = sec.pPlane->GetProperties();
++		add( uPlaneId, planeProps.FB_ID, uFbId );
++		add( uPlaneId, planeProps.CRTC_ID, uCRTCId );
++		add( uPlaneId, planeProps.SRC_X, 0 );
++		add( uPlaneId, planeProps.SRC_Y, 0 );
++		add( uPlaneId, planeProps.SRC_W, uint64_t( uSrcWidth ) << 16 );
++		add( uPlaneId, planeProps.SRC_H, uint64_t( uSrcHeight ) << 16 );
++		add( uPlaneId, planeProps.CRTC_X, uint64_t( int64_t( nX ) ) );
++		add( uPlaneId, planeProps.CRTC_Y, uint64_t( int64_t( nY ) ) );
++		add( uPlaneId, planeProps.CRTC_W, sec.mode.hdisplay );
++		add( uPlaneId, planeProps.CRTC_H, sec.mode.vdisplay );
++		add( uPlaneId, planeProps.rotation, ulRotation );
++		add( uPlaneId, planeProps.alpha, 0xFFFF );
++
++		return drmModeAtomicCommit( drm->fd, req, uCommitFlags, ( uCommitFlags & DRM_MODE_ATOMIC_TEST_ONLY ) ? nullptr : &g_DRMSecondary );
+ 	};
+ 
+-	uint32_t uFlags = bTestOnly ? DRM_MODE_ATOMIC_TEST_ONLY : DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT;
+-	const uint32_t uCRTCId = sec.pCRTC->GetObjectId();
+-	const auto &crtcProps = sec.pCRTC->GetProperties();
+-	if ( !sec.bModeSet )
++	int32_t nShiftX, nShiftY;
++	pixel_shift_offset( cv_pixel_shift_secondary && !g_bSecondaryPixelShiftRefused, &nShiftX, &nShiftY );
++
++	// Refused only shifted (tested both ways: a real commit can also fail busy): the plane stays
++	// in place from now on.
++	int ret = commit( nShiftX, nShiftY, uFlags );
++	if ( ret != 0 && ret != -EACCES && ( nShiftX || nShiftY ) &&
++	     commit( nShiftX, nShiftY, uFlags | DRM_MODE_ATOMIC_TEST_ONLY ) != 0 &&
++	     commit( 0, 0, uFlags | DRM_MODE_ATOMIC_TEST_ONLY ) == 0 )
+ 	{
+-		uFlags |= DRM_MODE_ATOMIC_ALLOW_MODESET;
+-		add( sec.pConnector->GetObjectId(), sec.pConnector->GetProperties().CRTC_ID, uCRTCId );
+-		add( uCRTCId, crtcProps.ACTIVE, 1 );
+-		add( uCRTCId, crtcProps.MODE_ID, sec.uModeBlobId );
+-		// No colour management on this output yet: drop whatever a previous DRM master left.
+-		add( uCRTCId, crtcProps.GAMMA_LUT, 0 );
+-		add( uCRTCId, crtcProps.DEGAMMA_LUT, 0 );
+-		add( uCRTCId, crtcProps.DPU_3D_LUT, 0 );
+-		add( uCRTCId, crtcProps.CTM, 0 );
+-		add( uCRTCId, crtcProps.VRR_ENABLED, 0 );
++		drm_log.errorf( "secondary output %s: the plane is refused moved (%s), pixel shift off", sec.pConnector->GetName(), strerror( -ret ) );
++		g_bSecondaryPixelShiftRefused = true;
++		ret = commit( 0, 0, uFlags );
+ 	}
+-
+-	const uint32_t uPlaneId = sec.pPlane->GetObjectId();
+-	const auto &planeProps = sec.pPlane->GetProperties();
+-	add( uPlaneId, planeProps.FB_ID, uFbId );
+-	add( uPlaneId, planeProps.CRTC_ID, uCRTCId );
+-	add( uPlaneId, planeProps.SRC_X, 0 );
+-	add( uPlaneId, planeProps.SRC_Y, 0 );
+-	add( uPlaneId, planeProps.SRC_W, uint64_t( uSrcWidth ) << 16 );
+-	add( uPlaneId, planeProps.SRC_H, uint64_t( uSrcHeight ) << 16 );
+-	add( uPlaneId, planeProps.CRTC_X, 0 );
+-	add( uPlaneId, planeProps.CRTC_Y, 0 );
+-	add( uPlaneId, planeProps.CRTC_W, sec.mode.hdisplay );
+-	add( uPlaneId, planeProps.CRTC_H, sec.mode.vdisplay );
+-	add( uPlaneId, planeProps.rotation, ulRotation );
+-	add( uPlaneId, planeProps.alpha, 0xFFFF );
+-
+-	int ret = drmModeAtomicCommit( drm->fd, req, uFlags, &g_DRMSecondary );
+ 	if ( bTestOnly )
+ 		return ret == 0;
+ 	if ( ret != 0 )
+@@ -2076,6 +2142,12 @@ bool init_drm(struct drm_t *drm, int width, int height, int refresh)
+ 
+ 	setup_secondary_output( drm );
+ 
++	// The command line sets where pixel shift starts; gamescopectl turns it on and off later.
++	cv_pixel_shift = g_bPixelShift;
++	cv_pixel_shift_secondary = g_bSecondaryPixelShift && g_DRMSecondary.pConnector;
++	if ( cv_pixel_shift || cv_pixel_shift_secondary )
++		drm_log.infof( "pixel shift on:%s%s", cv_pixel_shift ? " internal panel" : "", cv_pixel_shift_secondary ? " secondary panel" : "" );
++
+ 	drm->lo_device = liftoff_device_create( drm->fd );
+ 	if ( drm->lo_device == nullptr )
+ 		return false;
+@@ -2559,7 +2631,8 @@ struct LiftoffStateCacheEntry
+ 		bool bPreRotated;
+ 		uint32_t zpos;
+ 		uint32_t srcW, srcH;
+-		uint32_t crtcX, crtcY, crtcW, crtcH;
++		int32_t crtcX, crtcY;  // signed: a moved plane may start off the panel
++		uint32_t crtcW, crtcH;
+ 		uint16_t opacity;
+ 		drm_color_encoding colorEncoding;
+ 		drm_color_range    colorRange;
+@@ -2738,6 +2811,10 @@ LiftoffStateCacheEntry FrameInfoToLiftoffStateCacheEntry( struct drm_t *drm, con
+ {
+ 	LiftoffStateCacheEntry entry{};
+ 
++	int32_t nShiftX, nShiftY;
++	pixel_shift_offset( cv_pixel_shift && !g_bPixelShiftHold && drm->pConnector &&
++		drm->pConnector->GetScreenType() == gamescope::GAMESCOPE_SCREEN_TYPE_INTERNAL, &nShiftX, &nShiftY );
++
+ 	entry.nLayerCount = frameInfo->layers.count();
+ 	for ( int i = 0; i < entry.nLayerCount; i++ )
+ 	{
+@@ -2789,6 +2866,10 @@ LiftoffStateCacheEntry FrameInfoToLiftoffStateCacheEntry( struct drm_t *drm, con
+ 			crtcH = (uint64_t) ( ( (uint64_t) crtcH * g_nOutputScaleNum ) / g_nOutputScaleDen );
+ 		}
+ 
++		// In panel space, after rotation and scaling.
++		crtcX += nShiftX;
++		crtcY += nShiftY;
++
+ 		const gamescope::Rc<CVulkanTexture> &pScanoutTex = layer.pBlitRotatedTex ? layer.pBlitRotatedTex : layer.tex;
+ 
+ 		entry.layerState[i].zpos  = frameInfo->layers.get( i ).zpos;
+@@ -5177,6 +5258,25 @@ namespace gamescope
+ 				// a refused attempt rolls the pending mode back
+ 				g_DRM.pending.mode_id = pPendingModeId;
+ 				ret = drm_prepare( &g_DRM, bAsync, pFrameInfo );
++
++				// Refused moved: the same layout in place before any costlier one. A refused
++				// layout is cached, so a moved try after the first costs a lookup.
++				int32_t nShiftX, nShiftY;
++				pixel_shift_offset( cv_pixel_shift && g_DRM.pConnector &&
++					g_DRM.pConnector->GetScreenType() == gamescope::GAMESCOPE_SCREEN_TYPE_INTERNAL, &nShiftX, &nShiftY );
++				if ( ret != 0 && ret != -EACCES && ( nShiftX || nShiftY ) )
++				{
++					g_DRM.pending.mode_id = pPendingModeId;
++					g_bPixelShiftHold = true;
++					ret = drm_prepare( &g_DRM, bAsync, pFrameInfo );
++					g_bPixelShiftHold = false;
++					static bool s_bLogged = false;
++					if ( ret == 0 && !s_bLogged )
++					{
++						s_bLogged = true;
++						drm_log.infof( "pixel shift: a %d-layer layout the display takes only in place stays in place", nLayers );
++					}
++				}
+ 				if ( ret == 0 )
+ 				{
+ 					for ( int i = 0; i < nLayers; i++ )
+@@ -5294,6 +5394,8 @@ namespace gamescope
+ 		virtual void SetSecondaryOutputActive( bool bActive ) override
+ 		{
+ 			drm_secondary_t &sec = g_DRMSecondary;
++			// Asleep with the internal screen (drm_sleep_internal_screen): the whole device is off.
++			bActive = bActive && !cv_drm_sleep_screens[ gamescope::GAMESCOPE_SCREEN_TYPE_INTERNAL ];
+ 			std::scoped_lock lock{ sec.mutCommit };
+ 			if ( !sec.pConnector || cv_drm_debug_secondary_pattern )
+ 				return;
+@@ -5322,6 +5424,28 @@ namespace gamescope
+ 			return cv_drm_secondary_plane_rotation;
+ 		}
+ 
++		virtual bool UpdatePixelShift( uint64_t ulNow ) override
++		{
++			static uint64_t s_ulNextStep = 0;
++			const bool bMain = cv_pixel_shift;
++			const bool bSecondary = cv_pixel_shift_secondary && !g_bSecondaryPixelShiftRefused && g_DRMSecondary.pConnector;
++			if ( ( !bMain && !bSecondary ) || ulNow < s_ulNextStep )
++				return false;
++
++			const bool bFirst = s_ulNextStep == 0;
++			s_ulNextStep = ulNow + uint64_t( std::max( 1, int( cv_pixel_shift_interval ) ) ) * 1'000'000'000ul;
++			if ( bFirst )
++				return false;
++
++			g_uPixelShiftStep = ( g_uPixelShiftStep + 1 ) % 16;
++			if ( bSecondary )
++			{
++				std::scoped_lock lock{ g_DRMSecondary.mutCommit };
++				g_DRMSecondary.bNeedsFrame = true;
++			}
++			return bMain;
++		}
++
+ 		virtual SecondaryPresentResult PresentSecondary( IBackendFb *pFb, uint32_t uWidth, uint32_t uHeight, bool bClientBuffer, bool bRotate ) override
+ 		{
+ 			drm_secondary_t &sec = g_DRMSecondary;
+diff --git a/src/backend.h b/src/backend.h
+index 26328696..5e765279 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -389,6 +389,9 @@ namespace gamescope
+         // app's buffer (direct scanout), which the plane may refuse. bRotate: pFb is in logical
+         // orientation and the plane rotates it to the panel; otherwise it is panel-oriented.
+         virtual SecondaryPresentResult PresentSecondary( IBackendFb *pFb, uint32_t uWidth, uint32_t uHeight, bool bClientBuffer, bool bRotate = false ) { return SecondaryPresentResult::Refused; }
++        // Advances pixel shift when its next step is due; true when the main output has to be
++        // repainted for it (a still picture is otherwise never committed again).
++        virtual bool UpdatePixelShift( uint64_t ulNowNanos ) { return false; }
+ 
+         virtual bool SupportsPlaneHardwareCursor() const = 0;
+         virtual bool SupportsTearing() const = 0;
+diff --git a/src/main.cpp b/src/main.cpp
+index cd309e19..767659b5 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -93,6 +93,8 @@ const struct option *gamescope_options = (struct option[]){
+ 	{ "prefer-output", required_argument, nullptr, 'O' },
+ 	{ "secondary-output", required_argument, nullptr, 0 },
+ 	{ "secondary-touch-device", required_argument, nullptr, 0 },
++	{ "pixel-shift", no_argument, nullptr, 0 },
++	{ "secondary-pixel-shift", no_argument, nullptr, 0 },
+ 	{ "default-touch-mode", required_argument, nullptr, 0 },
+ 	{ "generate-drm-mode", required_argument, nullptr, 0 },
+ 	{ "immediate-flips", no_argument, nullptr, 0 },
+@@ -244,6 +246,8 @@ const char usage[] =
+ 	"  -O, --prefer-output            list of connectors in order of preference (ex: DP-1,DP-2,DP-3,HDMI-A-1)\n"
+ 	"  --secondary-output             drive this connector as a second output next to the main one (ex: DSI-2)\n"
+ 	"  --secondary-touch-device       the touchscreen of the secondary output, by input device name (ex: bottom_touchscreen)\n"
++	"  --pixel-shift                  move the internal panel's picture by 2 px once a minute (OLED burn-in)\n"
++	"  --secondary-pixel-shift        the same on the secondary output's panel\n"
+ 	"  --default-touch-mode           0: hover, 1: left, 2: right, 3: middle, 4: passthrough\n"
+ 	"  --generate-drm-mode            DRM mode generation algorithm (cvt, fixed)\n"
+ 	"  --immediate-flips              Enable immediate flips, may result in tearing\n"
+@@ -721,6 +725,8 @@ bool g_bExposeWayland = false;
+ const char *g_sOutputName = nullptr;
+ const char *g_sSecondaryOutputName = nullptr;
+ const char *g_sSecondaryTouchDevice = nullptr;
++bool g_bPixelShift = false;
++bool g_bSecondaryPixelShift = false;
+ bool g_bDebugLayers = false;
+ bool g_bForceDisableColorMgmt = false;
+ bool g_bRt = false;
+@@ -841,6 +847,10 @@ int main(int argc, char **argv)
+ 					g_sSecondaryOutputName = optarg;
+ 				} else if (strcmp(opt_name, "secondary-touch-device") == 0) {
+ 					g_sSecondaryTouchDevice = optarg;
++				} else if (strcmp(opt_name, "pixel-shift") == 0) {
++					g_bPixelShift = true;
++				} else if (strcmp(opt_name, "secondary-pixel-shift") == 0) {
++					g_bSecondaryPixelShift = true;
+ 				} else if (strcmp(opt_name, "composite-blit") == 0) {
+ 					g_bCompositeBlit = true;
+ 				} else if (strcmp(opt_name, "force-orientation") == 0) {
+diff --git a/src/main.hpp b/src/main.hpp
+index dd186f7d..8bc4ff9c 100644
+--- a/src/main.hpp
++++ b/src/main.hpp
+@@ -42,6 +42,8 @@ extern float g_mouseSensitivity;
+ extern const char *g_sOutputName;
+ extern const char *g_sSecondaryOutputName;
+ extern const char *g_sSecondaryTouchDevice;
++extern bool g_bPixelShift;
++extern bool g_bSecondaryPixelShift;
+ 
+ enum class GamescopeUpscaleFilter : uint32_t
+ {
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index ee4212fb..f37eb80e 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -11173,6 +11173,10 @@ steamcompmgr_main(int argc, char **argv)
+ 		if ( bVRR )
+ 			vblank = vblank || bVRRCanFlip;
+ 
++		// A pixel shift step moves the planes of a picture that may not change again.
++		if ( vblank && GetBackend()->UpdatePixelShift( get_time_in_nanos() ) )
++			g_bForceRepaint = true;
++
+ 		bool flush_root = false;
+ 
+ 		if ( inputCounter != lastPublishedInputCounter )
