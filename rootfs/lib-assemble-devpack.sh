@@ -56,6 +56,10 @@ devpack_image() {
   rm -rf "$tree"/usr/{include,lib/cmake,lib/pkgconfig,share/pkgconfig,share/aclocal,share/doc,share/man,share/info,share/gtk-doc}
   find "$tree/usr/lib" -maxdepth 1 -name '*.a' -delete
 
+  # Mesa installs the freedreno register database gzipped, and cffdump/crashdec read it with
+  # libxml2, which here (2.15) opens no gzip: they could decode nothing. The pack carries it plain.
+  [ ! -d "$tree/usr/share/freedreno" ] || find "$tree/usr/share/freedreno" -name '*.gz' -exec gzip -d {} +
+
   # Where the root has the same path, the root's copy stays.
   while IFS= read -r -d '' f; do
     if [ -e "$stage/$f" ] || [ -L "$stage/$f" ]; then

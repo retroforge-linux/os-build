@@ -151,5 +151,18 @@ awk '/^if \[ "\$\{RETROFORGE_DEV:-\}" = "1" \]; then$/ {d=1} d && /lib-assemble-
   && ok "assemble-rootfs.sh sources it inside the RETROFORGE_DEV gate" \
   || bad "assemble-rootfs.sh sources lib-assemble-devpack.sh outside the RETROFORGE_DEV gate"
 
+# The freedreno register database goes in plain: cffdump/crashdec's libxml2 opens no gzip.
+CASE="register database"
+REG="$(mktemp -d)"
+mkdir -p "$REG/usr/share/freedreno/registers/adreno"
+printf '<x/>\n' | gzip >"$REG/usr/share/freedreno/registers/adreno/a6xx.xml.gz"
+LINE="$(grep -F 'usr/share/freedreno' "$LIB" | grep -F 'gzip -d')"
+[ -n "$LINE" ] && (tree="$REG"; eval "$LINE")
+[ -f "$REG/usr/share/freedreno/registers/adreno/a6xx.xml" ] \
+  && [ ! -e "$REG/usr/share/freedreno/registers/adreno/a6xx.xml.gz" ] \
+  && ok "the pack unpacks the freedreno register database" \
+  || bad "the freedreno register database stays gzipped in the pack"
+rm -rf "$REG"
+
 echo "devtools-pack: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
