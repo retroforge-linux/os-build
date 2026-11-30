@@ -718,6 +718,23 @@ plugin's Power off and a stored Pixel shift off both worked there. Counted per f
 the shell (91-93 presents per 5 s, every position): all direct scanout, none composited, no GPU copy,
 no layout refused moved. A game's frames were not measured.
 
+`0062` — **the held frame dropped when nothing is focused** (ours, 2026-11-30). With no focused
+window, `paint_all` paints the last frame of the window that had focus (`HeldCommits[HELD_COMMIT_BASE]`)
+as the base layer, and only a newly focused window replaces it. OGUI runs as gamescope's overlay and
+never takes focus, so after a game exits its last frame stayed on a plane under OGUI until the next
+game: hidden on the panel, but fetched every frame, and the bottom plane Sunshine's KMS capture takes
+(Play Together guests saw the game's last image over the OGUI menu). Pocket FIT 2026-11-30, after
+RetroArch exited: plane 53 (zpos 0) still held RetroArch's 597x448 XR24 frame under OGUI's 1920x1080
+AR24 plane, `GAMESCOPE_FOCUSED_WINDOW` empty. The frame is now dropped while nothing is focused; the
+test is on the focus itself, since `destroy_win` clears `focusWindow` before the focus pass. Dropping
+it alone froze the FIT's panel on the game's last frame (HW 2026-11-30, first build): `paint_all`
+presents only when a layer other than an overlay or the cursor was painted, so a frame holding only
+OGUI was never presented. With nothing focused, a shown overlay now counts (checked after it is
+painted): OGUI's window is a Steam overlay (`STEAM_OVERLAY = 1`, `STEAM_GAME = 769`), not gamescope's
+external overlay, which the second build looked at alone and so still froze.
+HW 2026-11-30, Pocket FIT (third build): RetroArch quit, OGUI back on the panel at once, one plane
+left (OGUI's 1920x1080 AR24); the stale 597x448 frame is gone.
+
 Drop the patch files here with those exact names (or rename and update `source.pin`'s
 `patches:` line). **Until a declared patch is present, `make overlay` / `make base` fail fast**
 with a clear "missing patch" message from `build-overlay.sh`.

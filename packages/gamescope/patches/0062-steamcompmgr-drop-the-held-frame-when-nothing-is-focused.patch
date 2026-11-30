@@ -1,0 +1,58 @@
+From: Philippe Simons <simons.philippe@gmail.com>
+Date: Mon, 30 Nov 2026 12:10:00 +0100
+Subject: [PATCH] steamcompmgr: drop the held frame when nothing is focused
+
+With no focused window, paint_all paints the last frame of the window
+that had focus (HeldCommits[HELD_COMMIT_BASE]) as the base layer. The
+held frame is only replaced when another window takes focus, so under
+a shell that runs as an overlay and never takes focus (OpenGamepadUI),
+an exited game's last frame stays on a plane under the shell until the
+next game starts: a hidden plane fetched every frame, and the bottom
+plane a KMS capture (Sunshine) takes for the picture.
+
+Drop the held frame once nothing is focused. Test the focus itself, not
+a change of it: destroy_win clears focusWindow before the focus pass.
+
+paint_all presents only when a layer other than an overlay or the
+cursor was painted, so with the held frame gone a frame holding only
+the shell was never presented and the panel kept the game's last
+frame. With nothing focused, a shown overlay is now enough: a Steam
+overlay (OpenGamepadUI sets STEAM_OVERLAY) or an external one.
+
+---
+  src/steamcompmgr.cpp | 16 +++++++++++++++-
+  1 file changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -3521,7 +3521,14 @@
+ 			&frameInfo);
+ 	}
+ 
+-	if ( !bValidContents || GetBackend()->IsPaused() )
++	// With nothing focused there is no base layer (its held frame is dropped in the focus pass), and
++	// a shown overlay is then the whole picture: a shell that is a Steam overlay (OpenGamepadUI sets
++	// STEAM_OVERLAY) or an external one. Present it, or the panel keeps the last frame it was given.
++	// Checked after the overlays are painted, so a layer exists.
++	const bool bOverlayOnly = !w && frameInfo.layers.count() > 0 &&
++		( ( externalOverlay && externalOverlay->opacity && cv_paint_external_overlay_plane ) ||
++		  ( overlay && overlay->opacity && cv_paint_steam_overlay_plane ) );
++	if ( ( !bValidContents && !bOverlayOnly ) || GetBackend()->IsPaused() )
+ 	{
+ 		return;
+ 	}
+@@ -5861,6 +5868,13 @@
+ 		{
+ 			get_window_last_done_commit( pFocus->focusWindow, pFocus->HeldCommits[ HELD_COMMIT_BASE ] );
+ 		}
++		// Nothing is focused (the app exited and no other window takes focus): drop its last frame
++		// rather than paint it as the base layer until something is focused again. Tested on the
++		// focus itself, not on a change: destroy_win clears focusWindow before this pass.
++		else if ( !pFocus->focusWindow && pFocus->HeldCommits[ HELD_COMMIT_BASE ] != nullptr )
++		{
++			pFocus->HeldCommits[ HELD_COMMIT_BASE ] = nullptr;
++		}
+ 	}
+ 
+ 	// Set SDL window title
