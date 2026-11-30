@@ -143,6 +143,47 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
   `SDL/0/Xbox Series X Controller`; as the source said, all four emulated remotes come up at boot
   (Motion Plus attached on Wiimote 0-3), and the game later re-attached remotes 2 and 3 (nothing failed).
   "Bluetooth not found" is Dolphin's real-remote scan only.
+  Two guests, same day (Max + Air X on the FIT, NSMBW): both rejoined mid-game as
+  `SDL/0/Xbox Series X Controller` and `SDL/1/...` (Wii Remotes 2 and 3) and played (user).
+- Other standalones, from source 2026-11-30 (not on HW). Key fact: Sunshine's udev rule lets the player
+  read the guest's hidraw node, so SDL's HIDAPI driver opens it, and HIDAPI devices are added before
+  evdev ones: in emulators that number pads by SDL index, a guest already streaming at start became
+  SDL-0 (player 1). Fix per emulator (user): `SDL_HIDAPI_IGNORE_DEVICES=0x045e/0x0b13` keeps it on
+  evdev, in js order after InputPlumber's pad (which has no hidraw). Empty ports: always on (user).
+  - RPCS3 (1b90d1c1, system SDL 3.4.14 in the AppImage): Players 2-4 on `Xbox Series X Controller 1-3`,
+    by name; an absent pad stays DISCONNECTED ("Keep pads connected" off), attaches mid-game.
+  - ARMSX2 2.9 (bundled SDL 3.4.16): `[SDLHints]` + `[Pad2]` DualShock2 on SDL-1 (Pad1's bindings);
+    port 2 always connected (HasConnectedPad checks the type). No multitap.
+  - DuckStation latest (2c79bd36, SDL 3.4.20): `[SDLHints]` + `[Pad2]` AnalogController on SDL-1.
+    HW 2026-11-30 (FIT host, Max joined BEFORE the game started; the player's settings.ini merged
+    by hand): the Max is player 2 (user); log `Device 'SDL-0' connected: 'Microsoft Xbox One Elite 2'`,
+    `Device 'SDL-1' connected: 'Xbox Series Controller'` (names from DuckStation's own
+    gamecontrollerdb.txt; SDL's controller_list is unchanged in 3.4.20).
+  - Cemu nightly (2f49c079, SDL3 3.4.20 directly since f3fecba3): controller1.xml, Wii U Pro
+    Controller, uuid `0_05004d885e040000130b000013050000` = SDL's evdev GUID (bus 0005, CRC16 0x884d
+    of the Sunshine name, version 0513 read on HW; the method reproduces controller0's GUID), env
+    hint keeps HIDAPI's other GUID away. Player 2 always connected (padscore checks the type only).
+  - Flycast 2.7: port = SDL device index; `[input] device2 = 0` (port B, built at game start), env hint.
+    Guest mapping pad-guest.cfg on the guest's raw numbers (measured, below), no menu combo.
+  - hakuX: the front end ORs every pad into player 1 (linux_main.c:503-509) and reads no config, so a
+    seed cannot do it; the core supports 4 players and live plug (nc_pad_plug). Needs a change in
+    sunshineinabox/hakux: 045e:0b13 pads take players 2-4, fed per player (not ours to make).
+- Sunshine 0007 (2026-11-30): `keyboard`/`mouse = disabled` also create no virtual keyboard, mouse,
+  touchscreen or pen tablet (upstream only drops the events; the mouse's js node took a pad slot).
+  HW 2026-11-30, FIT (hot-deployed): with a guest streaming, Sunshine's only input device is
+  "Sunshine (libvirtualhid) X-Box Series Controller" (js2). Its evdev node: the whole BTN_A..BTN_THUMBR
+  block (SDL raw A0 B1 X3 Y4 Select10 Start11 Guide12) and the host's axes (abs 3003f): Flycast's
+  pad-guest.cfg uses those numbers.
+- OPEN, Sunshine crash with two guests (HW 2026-11-30 16:24:20, FIT): NSMBW started while both
+  streamed; the plane changed (939x528), both sessions rebuilt capture + encoder at once, and Sunshine
+  died with SIGBUS (BUS_ADRALN, pc 0x2) in libgallium `st_init_limits` (st_extensions.c:498,
+  `screen->get_disk_shader_cache` read as 0x2) while creating a GL context: the freedreno
+  pipe_screen was already freed or overwritten. systemd restarted it (both streams ended, both pads
+  unplugged); the guests rejoined without a PIN. A lone guest went through the same rebuild cleanly
+  several times. Likely one session's EGL display teardown racing the other's context creation on
+  the shared screen (unconfirmed: the core holds only the crashing thread, no gdb on the card). Next:
+  Developer tools on (gdb), reproduce, all-thread backtrace; then serialize Sunshine's per-session
+  EGL setup/teardown or keep one EGL display.
 
 ### Phase 6 — HW gates (dev card)
 - HW 2026-11-30, FIT -> Max: joined and streaming. Host: HEVC (hevc_vaapi, Iris) at 14.99 Mbps,
