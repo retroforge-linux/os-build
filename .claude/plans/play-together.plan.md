@@ -140,11 +140,15 @@ Sunshine 0001 streams the CRTC's bottom plane, and gamescope's planes broke that
   held frame as the base layer under OGUI (a Steam overlay that never takes focus). Fixed in gamescope
   0061 (9215aa7d): the held frame is dropped while nothing is focused, and a frame holding only a
   shown overlay is presented. HW: FIT panel back to OGUI at once, the Max shows OGUI live.
-- **In a game, the guest sees a small picture top left (OPEN):** gamescope scans the game's own buffer
-  out (SNES in RetroArch: 597x448 XR24) and the DPU scales it to `1080x1439+0+240`; Sunshine takes
-  the stream size from the CRTC, so the small frame lands unscaled in the 1920x1080 stream. User
+- **In a game, the guest saw a small picture top left:** gamescope scans the game's own buffer
+  out (SNES in RetroArch: 597x448 XR24) and the DPU scales it to `1080x1439+0+240`; Sunshine took
+  the stream size from the CRTC, so the small frame landed unscaled in the 1920x1080 stream. User
   decisions 2026-11-30: no forced composite on the host, no composition in Sunshine; Moonlight cannot
-  scale (fixed stream size per session, no region info).
+  scale (fixed stream size per session, no region info); launchers sizing games to the panel is out
+  (hosting can start with a game already running). Fixed in Sunshine 0006: it captures the plane's
+  SRC rectangle, and the per-client conversion already scales it to that client's stream with the
+  aspect kept. HW: FIT logs `Capturing the plane's 597x448+0+0 for a 1920x1080 output`, the Max
+  shows the game full screen.
 
 #### Open gap: the pointer on a rotated panel (Nova-Deck left it open too)
 Sunshine 0001 captures the CRTC's bottom plane and skips the cursor plane; upstream kmsgrab then
@@ -157,7 +161,7 @@ and rotation) was never written. Main's gamescope 0059 (drm_cursor_plane on, 202
 reachable: before, a visible pointer forced a composite, so it was already in the bottom plane; now it
 always rides the cursor plane. 0060 also stores the cursor image pre-turned, so Sunshine would draw it
 turned as well. If liftoff ever puts the pointer on an overlay plane instead, 0001 drops it from the
-stream. Pad-only guests may never see a pointer: fix (a Sunshine 0006 mapping the cursor's position
+stream. Since 0006 a game's plane frame is scaled too, so a blended pointer is even further off in games. Pad-only guests may never see a pointer: fix (a Sunshine patch mapping the cursor's position
 and image back onto the upright frame) only if the HW check shows it in a real session.
 
 ### Phase 7 — security review + docs
@@ -174,5 +178,5 @@ and image back onto the upright frame) only if the HW check shows it in a real s
 | Guest drives host menus (Settings, power) | Medium, accepted on Nova-Deck | Plain-words text; Disconnect/Remove always reachable |
 | SM6115 encoder no rate control | Known | Join only on AR50 Lite (D6) |
 | Sunshine GPU work on gamescope's ring | Low | fps with/without hosting |
-| Host pointer misplaced/turned in the stream on rotated panels | Low (pad-only guests) | Phase 6 pointer check; Sunshine 0006 if seen |
+| Host pointer misplaced/turned in the stream on rotated panels | Low (pad-only guests) | Phase 6 pointer check; a Sunshine patch if seen |
 | One guest's Quit ends another's stream | Fixed by 0004 | Two-guest test |
