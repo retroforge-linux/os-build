@@ -262,6 +262,16 @@ ini() { awk -v sec="[$1]" -v key="$2" '$0 == sec {in_s=1; next} /^\[/ {in_s=0}
   && ok "duckstation seed: Select+Start opens the pause menu (default is keyboard Escape only)" \
   || bad "duckstation seed: no controller binding for OpenPauseMenu, so Exit is unreachable with a pad"
 grep -q 'SDL-0/Guide' "$DS_SEED" && bad "duckstation seed binds Guide, which OpenGamepadUI owns" || ok "duckstation seed leaves Guide to OGUI"
+# Play Together: the guest (Sunshine's 045e:0b13 pad) is player 2 on SDL-1. [SDLHints] keeps SDL's
+# HIDAPI off it, or a guest already streaming at start is opened first and becomes SDL-0 (player 1).
+# pad2_mirrors <ini>: [Pad2] is [Pad1] with every SDL-0 binding on SDL-1.
+pad2_mirrors() {
+  diff <(awk '$0 == "[Pad1]" {f=1; next} /^\[/ {f=0} f && NF' "$1" | sed 's/SDL-0/SDL-1/g') \
+       <(awk '$0 == "[Pad2]" {f=1; next} /^\[/ {f=0} f && NF' "$1") >/dev/null
+}
+[ "$(ini SDLHints SDL_HIDAPI_IGNORE_DEVICES)" = 0x045e/0x0b13 ] && pad2_mirrors "$DS_SEED" && [ "$(ini Pad2 Type)" = AnalogController ] \
+  && ok "duckstation seed: Port 2 is the Play Together guest (SDL-1, Pad1's bindings, no HIDAPI for 045e:0b13)" \
+  || bad "duckstation seed: Port 2 is not the Play Together guest on SDL-1"
 
 # The player folder layout (user tmpfiles): every system an emulator serves has its folders, and
 # the seed points DuckStation at them (the player home is /home/player).
@@ -306,6 +316,9 @@ axini() { awk -v sec="[$1]" -v key="$2" '$0 == sec {in_s=1; next} /^\[/ {in_s=0}
 [ "$(axini Hotkeys OpenPauseMenu)" = "SDL-0/Back & SDL-0/Start" ] && ok "armsx2 seed: Select+Start opens the pause menu" \
   || bad "armsx2 seed: no controller binding for OpenPauseMenu"
 grep -q 'SDL-0/Guide' "$AX_SEED" && bad "armsx2 seed binds Guide, which OpenGamepadUI owns" || ok "armsx2 seed leaves Guide to OGUI"
+[ "$(axini SDLHints SDL_HIDAPI_IGNORE_DEVICES)" = 0x045e/0x0b13 ] && pad2_mirrors "$AX_SEED" && [ "$(axini Pad2 Type)" = DualShock2 ] \
+  && ok "armsx2 seed: Port 2 is the Play Together guest (SDL-1, Pad1's bindings, no HIDAPI for 045e:0b13)" \
+  || bad "armsx2 seed: Port 2 is not the Play Together guest on SDL-1"
 [ "$(axini Folders Bios)" = /home/player/bios ] && [ "$(axini GameList RecursivePaths)" = /home/player/roms/ps2 ] \
   && [ "$(axini Folders MemoryCards)" = /home/player/saves/ps2 ] && [ "$(axini Folders Savestates)" = /home/player/states/ps2 ] \
   && ok "armsx2 seed: BIOS, ROMs, memory cards and states in the shared layout" || bad "armsx2 seed folders do not match the layout"
@@ -516,6 +529,23 @@ has flycast/pad.cfg 'triggers = 2,5' "LT/RT rest at the axis minimum"
 lacks flycast/pad.cfg '^bind[0-9]+ = 8:' "binding on Guide (b8)"
 grep -q '"to": ".config/flycast/mappings/SDL_Xbox One Elite 2 Controller.cfg"' "$SEED_DIR/flycast/emulator.json" \
   && ok "flycast: the mapping file is named after the pad's SDL name" || bad "flycast: mapping file name does not match the pad"
+# Play Together: Flycast gives a pad the Dreamcast port of its SDL device index, so with HIDAPI kept off
+# Sunshine's pad (it would be opened first) the guest follows the InputPlumber pad: port B. Port B is
+# built at game start from device2 (default none): a Sega controller, always there (user decision).
+awk '$0 == "[input]" {f=1; next} /^\[/ {f=0} f && $0 == "device2 = 0" {ok=1} END {exit !ok}' "$SEED_DIR/flycast/emu.cfg" \
+  && ok "flycast seed: port B is a Sega controller (the Play Together guest)" || bad "flycast seed: no controller in port B"
+[ "$(jget "$SEED_DIR/flycast/emulator.json" env)" = '{"SDL_HIDAPI_IGNORE_DEVICES": "0x045e/0x0b13"}' ] \
+  && ok "flycast: HIDAPI kept off the guest pad (it would take port A)" || bad "flycast: HIDAPI env for the guest pad missing"
+# The guest's own mapping (Flycast picks it by SDL name): its evdev buttons are the whole BTN_A..BTN_THUMBR
+# block (HW 2026-11-30), so SDL's raw numbers are A0 B1 X3 Y4 Select10 Start11 Guide12; axes and hat as
+# the host's. No menu combo: a guest does not open the host's menu.
+G=flycast/pad-guest.cfg
+has $G 'bind0 = 0:btn_a' "guest DC A on south"; has $G 'bind1 = 1:btn_b' "guest DC B on east"
+has $G 'bind2 = 3:btn_x' "guest DC X on west (raw 3)"; has $G 'bind3 = 4:btn_y' "guest DC Y on north (raw 4)"
+has $G 'bind4 = 11:btn_start' "guest Start (raw 11)"; has $G 'triggers = 2,5' "guest LT/RT rest at the axis minimum"
+lacks $G 'btn_menu' "guest menu binding"; lacks $G '^bind[0-9]+ = 12:' "guest binding on Guide (raw 12)"
+grep -q '"file": "pad-guest.cfg", "to": ".config/flycast/mappings/SDL_Xbox Series X Controller.cfg"' <(python3 -c 'import json,sys;[print(json.dumps(x)) for x in json.load(open(sys.argv[1]))["seed"]]' "$SEED_DIR/flycast/emulator.json") \
+  && ok "flycast: the guest mapping is named after the guest's SDL name" || bad "flycast: guest mapping not seeded as SDL_Xbox Series X Controller.cfg"
 # DSperate: SDL GameController buttons by position (its [pad] defaults: DS A east, B south, X north,
 # Y west); nothing to seed. Its pad hotkeys hang off Guide, which never reaches it: all off, and its
 # mic default (L3 alone) with them.
@@ -543,6 +573,19 @@ has cemu/controller0.xml '            <entry><mapping>2</mapping><button>0</butt
 has cemu/controller0.xml '            <entry><mapping>3</mapping><button>3</button></entry>' "Wii U X on north"
 has cemu/controller0.xml '            <entry><mapping>4</mapping><button>2</button></entry>' "Wii U Y on west"
 has cemu/controller0.xml '        <uuid>0_030010f85e040000000b000001000000</uuid>' "the pad's SDL GUID (computed: recheck on hardware)"
+# Player 2: the Play Together guest as a Wii U Pro Controller, found by the GUID SDL gives Sunshine's pad
+# on evdev (bus 0005, CRC16 0x884d of "Sunshine (libvirtualhid) X-Box Series Controller", 045e:0b13,
+# version 0513); SDL_HIDAPI_IGNORE_DEVICES keeps HIDAPI (another GUID) off it. Pro ids are the
+# GamePad's up to Minus (10), then Home (11) moves the rest up by one.
+has cemu/controller1.xml '    <type>Wii U Pro Controller</type>' "player 2 is a Pro Controller"
+has cemu/controller1.xml '        <uuid>0_05004d885e040000130b000013050000</uuid>' "the guest's evdev SDL GUID (computed: recheck on hardware)"
+diff <(sed -n 's|.*<mapping>\([0-9]*\)</mapping><button>\([0-9]*\)</button>.*|\1 \2|p' "$SEED_DIR/cemu/controller0.xml" \
+        | awk '$1 <= 10 {print} $1 >= 11 && $1 <= 24 {print $1 + 1, $2}') \
+     <(sed -n 's|.*<mapping>\([0-9]*\)</mapping><button>\([0-9]*\)</button>.*|\1 \2|p' "$SEED_DIR/cemu/controller1.xml") >/dev/null \
+  && ok "cemu controller1.xml: the GamePad's bindings on Pro ids, Home and Screen unbound" || bad "cemu controller1.xml bindings do not mirror controller0's"
+[ "$(jget "$SEED_DIR/cemu/emulator.json" env)" = '{"SDL_HIDAPI_IGNORE_DEVICES": "0x045e/0x0b13"}' ] \
+  && grep -q '"to": ".config/Cemu/controllerProfiles/controller1.xml"' "$SEED_DIR/cemu/emulator.json" \
+  && ok "cemu: controller1.xml seeded and HIDAPI kept off the guest pad" || bad "cemu: controller1.xml not seeded or HIDAPI env missing"
 lacks cemu/controller0.xml '<button>5</button>' "binding on Guide (gamepad button 5)"
 has cemu/settings.xml '        <api>3</api>' "audio on Cubeb (a missing key means DirectSound: no game starts)"
 has cemu/settings.xml '        <TVVolume>100</TVVolume>' "full TV volume (a missing key means 20%)"
@@ -562,6 +605,14 @@ grep -qxF 'L %h/.local/share/hakux/hdd/Partition1 - - - - %h/saves/xbox' "$HOMEC
 # RPCS3: SDL handler defaults by position; the pad by its SDL name; PS button = Select + Start.
 has rpcs3/Default.yml '  Device: Xbox One Elite 2 Controller 1' "the pad by RPCS3's '<SDL name> <n>'"
 has rpcs3/Default.yml '    PS Button: Back&Start' "PS button (home menu) on Select + Start, not Guide"
+# Play Together guests: RPCS3's SDL handler names Sunshine's pad "Xbox Series X Controller <n>"; a player
+# whose device is absent stays CELL_PAD_STATUS_DISCONNECTED and attaches when the pad arrives.
+for n in 2 3 4; do
+  awk -v p="Player $n Input:" -v d="  Device: Xbox Series X Controller $((n - 1))" '$0 == p {f=1; next} /^[^ #]/ {f=0}
+    f && $0 == "  Handler: SDL" {h=1} f && $0 == d {dv=1} f && $0 == "    PS Button: Back&Start" {b=1} END {exit !(h && dv && b)}' \
+    "$SEED_DIR/rpcs3/Default.yml" && ok "rpcs3 seed: player $n is Play Together guest $((n - 1)) (Xbox Series X Controller $((n - 1)))" \
+    || bad "rpcs3 seed: player $n is not the Play Together guest"
+done
 has rpcs3/CurrentSettings.ini 'infoBoxEnabledWelcome=false' "no welcome dialog (it shows even with --no-gui)"
 has rpcs3/CurrentSettings.ini 'confirmationBoxExitGame=false' "no exit confirmation"
 [ "$(jget "$SEED_DIR/rpcs3/emulator.json" env)" = '{"SDL_NO_SIGNAL_HANDLERS": "1"}' ] \

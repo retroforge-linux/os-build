@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- RetroForge first-run player 2 for Cemu: a Play Together guest as a Wii U Pro Controller (the
+     GamePad stays player 1, controller0.xml). Sunshine plugs a guest in as an Xbox Series pad on
+     Bluetooth (045e:0b13, version 0513, "Sunshine (libvirtualhid) X-Box Series Controller"). Cemu
+     finds it ONLY by <uuid> = "<index>_<SDL GUID>". The GUID is COMPUTED, not yet read on hardware:
+     SDL's evdev GUID, bus 0005, CRC16 0x884d of that name, vendor 045e, product 0b13, version 0513
+     (SDL_CreateJoystickGUID). The same method gives controller0's GUID. emulator.json's
+     SDL_HIDAPI_IGNORE_DEVICES keeps SDL's HIDAPI driver off the pad, since its GUID differs (version 0,
+     signature 'h'). A guest whose client sends another pad type (a DualSense) has another GUID.
+     A second guest is index 1 of the same GUID, a third index 2 (not seeded).
+     Bindings: controller0's by position, on Pro ids (as the GamePad's up to Minus, 10; Home is 11, so
+     the D-pad and sticks move up by one). Home stays unbound: a Home press makes the game drop and
+     find the controller again. The game always sees player 2 connected, guest or not, and a guest
+     joining mid-game drives it at once (user decision 2026-11-30). -->
+<emulated_controller>
+    <type>Wii U Pro Controller</type>
+    <controller>
+        <api>SDLController</api>
+        <uuid>0_05004d885e040000130b000013050000</uuid>
+        <display_name>Xbox Series X Controller</display_name>
+        <mappings>
+            <entry><mapping>1</mapping><button>1</button></entry>
+            <entry><mapping>2</mapping><button>0</button></entry>
+            <entry><mapping>3</mapping><button>3</button></entry>
+            <entry><mapping>4</mapping><button>2</button></entry>
+            <entry><mapping>5</mapping><button>9</button></entry>
+            <entry><mapping>6</mapping><button>10</button></entry>
+            <entry><mapping>7</mapping><button>42</button></entry>
+            <entry><mapping>8</mapping><button>43</button></entry>
+            <entry><mapping>9</mapping><button>6</button></entry>
+            <entry><mapping>10</mapping><button>4</button></entry>
+            <entry><mapping>12</mapping><button>11</button></entry>
+            <entry><mapping>13</mapping><button>12</button></entry>
+            <entry><mapping>14</mapping><button>13</button></entry>
+            <entry><mapping>15</mapping><button>14</button></entry>
+            <entry><mapping>16</mapping><button>7</button></entry>
+            <entry><mapping>17</mapping><button>8</button></entry>
+            <entry><mapping>18</mapping><button>45</button></entry>
+            <entry><mapping>19</mapping><button>39</button></entry>
+            <entry><mapping>20</mapping><button>44</button></entry>
+            <entry><mapping>21</mapping><button>38</button></entry>
+            <entry><mapping>22</mapping><button>47</button></entry>
+            <entry><mapping>23</mapping><button>41</button></entry>
+            <entry><mapping>24</mapping><button>46</button></entry>
+            <entry><mapping>25</mapping><button>40</button></entry>
+        </mappings>
+    </controller>
+</emulated_controller>

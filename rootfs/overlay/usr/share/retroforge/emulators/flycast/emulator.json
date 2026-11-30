@@ -20,7 +20,9 @@
     "-config",
     "window:fullscreen=yes"
   ],
-  "env": {},
+  "env": {
+    "SDL_HIDAPI_IGNORE_DEVICES": "0x045e/0x0b13"
+  },
   "gamepad_profile": "guide-hotkeys.yaml",
   "window_size": {
     "lines": {
@@ -42,6 +44,10 @@
     {
       "file": "pad.cfg",
       "to": ".config/flycast/mappings/SDL_Xbox One Elite 2 Controller.cfg"
+    },
+    {
+      "file": "pad-guest.cfg",
+      "to": ".config/flycast/mappings/SDL_Xbox Series X Controller.cfg"
     },
     {
       "file": "kbd.cfg",

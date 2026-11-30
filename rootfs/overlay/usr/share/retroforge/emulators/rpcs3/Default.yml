@@ -6,8 +6,27 @@
 # RPCS3 merges this over the SDL handler's defaults, which already map by position (Cross = bottom,
 # Circle = right, Square = left, Triangle = top; L2/R2 analog; sticks; D-pad). The one change: the
 # PS button (home menu) is Select + Start instead of "Guide,Back&Start" -- Guide is OpenGamepadUI's.
+# Players 2-4: Play Together guests. Sunshine plugs each in as an Xbox Series pad (045e:0b13), which
+# SDL names "Xbox Series X Controller", so they are "... 1" to "... 3". A player whose pad is absent
+# stays disconnected ("Keep pads connected" is off) and attaches when it arrives, mid-game too
+# (sdl_pad_handler.cpp update_connection).
 Player 1 Input:
   Handler: SDL
   Device: Xbox One Elite 2 Controller 1
+  Config:
+    PS Button: Back&Start
+Player 2 Input:
+  Handler: SDL
+  Device: Xbox Series X Controller 1
+  Config:
+    PS Button: Back&Start
+Player 3 Input:
+  Handler: SDL
+  Device: Xbox Series X Controller 2
+  Config:
+    PS Button: Back&Start
+Player 4 Input:
+  Handler: SDL
+  Device: Xbox Series X Controller 3
   Config:
     PS Button: Back&Start

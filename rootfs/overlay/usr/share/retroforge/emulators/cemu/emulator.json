@@ -16,7 +16,9 @@
     "{rom}"
   ],
   "gui_args": [],
-  "env": {},
+  "env": {
+    "SDL_HIDAPI_IGNORE_DEVICES": "0x045e/0x0b13"
+  },
   "gamepad_profile": "guide-hotkeys.yaml",
   "seed": [
     {
@@ -26,6 +28,10 @@
     {
       "file": "controller0.xml",
       "to": ".config/Cemu/controllerProfiles/controller0.xml"
+    },
+    {
+      "file": "controller1.xml",
+      "to": ".config/Cemu/controllerProfiles/controller1.xml"
     }
   ],
   "reset": [
