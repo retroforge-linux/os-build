@@ -10,8 +10,9 @@
 # those, the session restarted, and the game lived (2026-10-24). Two halves keep that from coming back:
 #   every command the plugin starts a game with is a launcher whose own suite asserts the game starts
 #     at 900: retroforge-launch (test-launch.sh), /usr/bin/steam (Steam's own wrapper, or
-#     retroforge-steam-direct: test-steam-direct.sh) and the store tool (test-store.sh). A new launch
-#     command fails here until it is one of them or does the same;
+#     retroforge-steam-direct: test-steam-direct.sh), the store tool (test-store.sh) and Play Together's
+#     tool, which streams through Moonlight (test-playtogether.sh). A new launch command fails here
+#     until it is one of them or does the same;
 #   the session spine runs at the session's 0. user@.service.d puts the user manager there (an
 #     unprivileged manager cannot set a service below itself, and systemd ignores that silently), each
 #     spine unit's drop-in sets 0, below the 100 every other user service then gets, and each is a name
@@ -52,6 +53,8 @@ while IFS= read -r line; do
     *:'"steam"') launcher=/usr/bin/steam; suite=test-steam-direct.sh ;;
     library_store.gd:tool_path) launcher=/usr/lib/retroforge/store; suite=test-store.sh
                 grep -q "^const TOOL := \"$launcher\"" "$file" || launcher="" ;;
+    library_playtogether.gd:tool_path) launcher=/usr/lib/retroforge/playtogether; suite=test-playtogether.sh
+                grep -q "^const TOOL := \"$launcher\"" "$PLUGIN/playtogether_cli.gd" || launcher="" ;;
     *) launcher="" ;;
   esac
   if [ -n "$launcher" ] && grep -q "oom_score_adj 900" "$ROOT/tests/$suite"; then

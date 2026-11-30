@@ -370,10 +370,15 @@ done <<<"$out"
 [[ $(grep -c '^ok ' <<<"$out") -ge 140 ]] || bad "fewer checks ran than expected"
 
 echo "the tile's command"
-printf '#!/usr/bin/env bash\necho "$LIBVA_DRIVER_NAME $HAS_DESKTOP_ENVIRONMENT $*"\n' >"$TMP/mlaunch"; chmod +x "$TMP/mlaunch"
+printf '#!/usr/bin/env bash\necho "$LIBVA_DRIVER_NAME $HAS_DESKTOP_ENVIRONMENT $*"\ncat /proc/self/oom_score_adj\n' >"$TMP/mlaunch"; chmod +x "$TMP/mlaunch"
 U=92B19CB9-E03F-2E0B-0D97-0F1E37570B6B
-[[ $(RETROFORGE_MOONLIGHT="$TMP/mlaunch" "$CLI" join stream "$U" 2>&1) == "qcom 0 stream $U Desktop" ]] \
-    && ok "streams the host by id, decoding on qcom, fullscreen" || bad "join stream does not start the stream as expected"
+streamed=$(RETROFORGE_MOONLIGHT="$TMP/mlaunch" "$CLI" join stream "$U" 2>&1)
+[[ $(head -n1 <<<"$streamed") == "qcom 0 stream $U Desktop" ]] \
+    && ok "streams the host by id, decoding on qcom, fullscreen" || bad "join stream does not start the stream as expected: $streamed"
+# tests/test-oom.sh: every tile's launch starts its game where the OOM killer looks first.
+[[ $(tail -n1 <<<"$streamed") == 900 ]] \
+    && ok "Moonlight starts at oom_score_adj 900, the OOM killer's first choice, not the session's" \
+    || bad "Moonlight's oom_score_adj is $(tail -n1 <<<"$streamed"), not 900"
 for args in "join stream" "join stream --help" "join stream ../$U" "join stream $U extra" "host" "host status x" "nope x"; do
     # shellcheck disable=SC2086  # each case is meant to be split into words
     RETROFORGE_MOONLIGHT="$TMP/mlaunch" "$CLI" $args >/dev/null 2>&1; rc=$?

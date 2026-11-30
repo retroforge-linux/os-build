@@ -39,6 +39,7 @@ from playtogether import api, hosts, join, sessions, unit  # noqa: E402
 
 PASSWORD_FILE = "/run/retroforge-sunshine/webui-password"
 MOONLIGHT = os.environ.get("RETROFORGE_MOONLIGHT", join.MOONLIGHT)
+OOM_SCORE_ADJ = 900  # `steam-launch-wrapper --oom-score-adjust 900`, as Steam starts its games
 
 
 def _client():
@@ -140,6 +141,14 @@ async def join_pair(address):
 def join_stream(uuid):
     if not api.UUID.fullmatch(uuid):
         return 2
+    # The stream is the tile's game: the OOM killer's first choice, as retroforge-launch, Steam and
+    # the store start theirs (tests/test-oom.sh), never the session around it. Raising one's own score
+    # needs no privilege; failing to is never a reason not to stream.
+    try:
+        with open("/proc/self/oom_score_adj", "w") as f:
+            f.write(str(OOM_SCORE_ADJ))
+    except OSError:
+        pass
     env = {**os.environ, "LIBVA_DRIVER_NAME": "qcom", "HAS_DESKTOP_ENVIRONMENT": "0"}
     os.execve(MOONLIGHT, [MOONLIGHT, "stream", uuid, "Desktop"], env)
     return 1  # not reached
