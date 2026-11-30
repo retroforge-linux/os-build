@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Philippe Simons <simons.philippe@gmail.com>
+Date: Mon, 30 Nov 2026 14:30:00 +0100
+Subject: [PATCH] kmsgrab: capture the plane's source rectangle
+
+A compositor may scan a buffer out smaller than the output and let the
+display scale it up: gamescope with a game window sized to its picture
+(SNES in RetroArch, a 597x448 buffer shown at 1439x1080). Capture took
+the picture's size from the output, so the conversion copied an
+output-sized region out of the small buffer and the stream showed the
+game unscaled in its top-left corner.
+
+Take the region to convert from the plane's SRC_* rectangle when it
+differs from the output's size. The conversion then scales it into the
+stream with its aspect ratio kept, as the panel shows it, and a plane
+that is its whole buffer is not copied first. The output's width and
+height, which input is mapped onto, stay as they were.
+---
+ src/platform/linux/kmsgrab.cpp | 43 ++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 40 insertions(+), 3 deletions(-)
+
+diff --git a/src/platform/linux/kmsgrab.cpp b/src/platform/linux/kmsgrab.cpp
+--- a/src/platform/linux/kmsgrab.cpp
++++ b/src/platform/linux/kmsgrab.cpp
+@@ -1294,6 +1294,40 @@
+               offset_y = crtc->y;
+             }
+ 
++            // The picture is the plane's source rectangle, which is the whole output only when the
++            // plane covers it at its own size. A compositor may scan a buffer out smaller than the
++            // output and let the display scale it up (gamescope with a game sized to its picture:
++            // SNES in RetroArch, 597x448 shown at 1439x1080). Convert from that rectangle; the
++            // conversion scales it into the stream with its aspect ratio kept, as the panel shows
++            // it. width and height stay the output's: input is mapped onto those.
++            capture_width = width;
++            capture_height = height;
++            capture_offset_x = img_offset_x;
++            capture_offset_y = img_offset_y;
++            {
++              auto props = card.plane_props(plane->plane_id);
++              auto src_x = card.prop_value_by_name(props, "SRC_X"sv);
++              auto src_y = card.prop_value_by_name(props, "SRC_Y"sv);
++              auto src_w = card.prop_value_by_name(props, "SRC_W"sv);
++              auto src_h = card.prop_value_by_name(props, "SRC_H"sv);
++              if (src_x && src_y && src_w && src_h) {
++                // Q16.16 fixed point
++                const int x = (int) (*src_x >> 16);
++                const int y = (int) (*src_y >> 16);
++                const int w = (int) (*src_w >> 16);
++                const int h = (int) (*src_h >> 16);
++                const bool fits = w > 0 && h > 0 && x + w <= (int) fb->width && y + h <= (int) fb->height;
++                if (fits && (w != width || h != height)) {
++                  BOOST_LOG(info) << "Capturing the plane's "sv << w << 'x' << h << '+' << x << '+' << y
++                                  << " for a "sv << width << 'x' << height << " output"sv;
++                  capture_width = w;
++                  capture_height = h;
++                  capture_offset_x = x;
++                  capture_offset_y = y;
++                }
++              }
++            }
++
+             plane_id = plane->plane_id;
+             crtc_id = plane->crtc_id;
+             crtc_index = card.get_crtc_index_by_id(plane->crtc_id);
+@@ -1719,6 +1753,11 @@
+       int img_offset_x;  ///< Img offset x.
+       int img_offset_y;  ///< Img offset y.
+ 
++      int capture_width = 0;  ///< Width of the framebuffer region that is the picture.
++      int capture_height = 0;  ///< Height of the framebuffer region that is the picture.
++      int capture_offset_x = 0;  ///< X of the framebuffer region that is the picture.
++      int capture_offset_y = 0;  ///< Y of the framebuffer region that is the picture.
++
+       int plane_id;  ///< Plane ID.
+       int crtc_id;  ///< Crtc ID.
+       int crtc_index;  ///< Crtc index.
+@@ -1999,19 +2038,19 @@
+       std::unique_ptr<avcodec_encode_device_t> make_avcodec_encode_device(pix_fmt_e pix_fmt) override {
+ #ifdef SUNSHINE_BUILD_VAAPI
+         if (mem_type == mem_type_e::vaapi) {
+-          return va::make_avcodec_encode_device(width, height, dup(card.render_fd.el), img_offset_x, img_offset_y, true);
++          return va::make_avcodec_encode_device(capture_width, capture_height, dup(card.render_fd.el), capture_offset_x, capture_offset_y, true);
+         }
+ #endif
+ 
+ #ifdef SUNSHINE_BUILD_VULKAN
+         if (mem_type == mem_type_e::vulkan) {
+-          return vk::make_avcodec_encode_device_vram(width, height, img_offset_x, img_offset_y);
++          return vk::make_avcodec_encode_device_vram(capture_width, capture_height, capture_offset_x, capture_offset_y);
+         }
+ #endif
+ 
+ #ifdef SUNSHINE_BUILD_CUDA
+         if (mem_type == mem_type_e::cuda) {
+-          return cuda::make_avcodec_gl_encode_device(width, height, img_offset_x, img_offset_y);
++          return cuda::make_avcodec_gl_encode_device(capture_width, capture_height, capture_offset_x, capture_offset_y);
+         }
+ #endif
+ 
