@@ -331,6 +331,30 @@ dlini() { awk -v sec="[$2]" -v key="$3" '$0 == sec {in_s=1; next} /^\[/ {in_s=0}
 dev="$(dlini GCPadNew.ini GCPad1 Device)"
 [ "$dev" = "SDL/0/Xbox One Elite 2 Controller" ] && [ "$(dlini WiimoteNew.ini Wiimote1 Device)" = "$dev" ] && [ "$(dlini Hotkeys.ini Hotkeys Device)" = "$dev" ] \
   && ok "dolphin seed: pad, Wii Remote and hotkeys on the InputPlumber pad (SDL)" || bad "dolphin seed devices differ or are not the SDL pad: '$dev'"
+# Play Together guests (Sunshine's 045e:0b13 pad, which Dolphin 2609's SDL 3.4.12 names "Xbox Series X
+# Controller") are ports 2-4, numbered per name from 0. A port is plugged in only while its device is,
+# because "Always Connected" stays off.
+gc_guests_ok=1
+for p in 2 3 4; do
+  [ "$(dlini Dolphin.ini Core "SIDevice$((p - 1))")" = 6 ] || gc_guests_ok=0
+  [ "$(dlini GCPadNew.ini "GCPad$p" Device)" = "SDL/$((p - 2))/Xbox Series X Controller" ] || gc_guests_ok=0
+  grep -q '^Options/Always Connected' "$DL_DIR/GCPadNew.ini" && gc_guests_ok=0
+  diff <(awk -v s="[GCPad1]" '$0 == s {f=1; next} /^\[/ {f=0} f && !/^Device = /' "$DL_DIR/GCPadNew.ini") \
+       <(awk -v s="[GCPad$p]" '$0 == s {f=1; next} /^\[/ {f=0} f && !/^Device = /' "$DL_DIR/GCPadNew.ini") >/dev/null || gc_guests_ok=0
+done
+[ "$gc_guests_ok" = 1 ] && ok "dolphin seed: ports 2-4 are guest pads (SDL/0-2/Xbox Series X Controller, port 1's bindings, plugged in only while present)" \
+  || bad "dolphin seed: ports 2-4 are not the Play Together guest pads"
+# Wii Remotes 2-4: emulated (Source = 1; Dolphin's default for 2-4 is none) on the same guest pads with
+# remote 1's layout. Dolphin connects every emulated remote at boot, guest or not (user: accepted).
+wii_guests_ok=1
+for p in 2 3 4; do
+  [ "$(dlini WiimoteNew.ini "Wiimote$p" Source)" = 1 ] || wii_guests_ok=0
+  [ "$(dlini WiimoteNew.ini "Wiimote$p" Device)" = "SDL/$((p - 2))/Xbox Series X Controller" ] || wii_guests_ok=0
+  diff <(awk -v s="[Wiimote1]" '$0 == s {f=1; next} /^\[/ {f=0} f && !/^(Device|Source) = /' "$DL_DIR/WiimoteNew.ini") \
+       <(awk -v s="[Wiimote$p]" '$0 == s {f=1; next} /^\[/ {f=0} f && !/^(Device|Source) = /' "$DL_DIR/WiimoteNew.ini") >/dev/null || wii_guests_ok=0
+done
+[ "$wii_guests_ok" = 1 ] && ok "dolphin seed: Wii Remotes 2-4 are emulated on the guest pads (SDL/0-2/Xbox Series X Controller, remote 1's layout)" \
+  || bad "dolphin seed: Wii Remotes 2-4 are not the Play Together guest pads"
 [ "$(dlini Hotkeys.ini Hotkeys General/Stop)" = '@(Back+Start) | `XInput2/0/Virtual core pointer:F4`' ] \
   && ok "dolphin seed: Select+Start and Guide+Start (F4) stop the game" || bad "dolphin seed has no pad Stop hotkey"
 grep -qE '^[^;].*= .*Guide' "$DL_DIR"/*.ini && bad "dolphin seed binds Guide, which OpenGamepadUI owns" || ok "dolphin seed leaves Guide to OGUI"

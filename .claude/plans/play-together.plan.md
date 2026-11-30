@@ -124,6 +124,17 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
   "Sunshine (libvirtualhid)*" by name (not 045e:0b13, which a real Bluetooth Xbox Series pad also has),
   sorted before 65-. HW: a fresh pad is `crw-rw---- root:input`, IP logs nothing, and the Max is
   player 2 in RetroArch (SNES).
+- Dolphin, from source 2026-11-30 (not on HW): Sunshine's Xbox Series pad is Bluetooth 045e:0b13, which
+  Dolphin 2609's SDL (3.4.12, submodule f87239e7) names "Xbox Series X Controller" (controller_list.h,
+  the same table that gives our 0b00 its HW-verified "Xbox One Elite 2 Controller"); Dolphin numbers
+  devices per name from 0. Seeds: GameCube ports 2-4 (`SIDevice1-3 = 6`, `[GCPad2-4]` on
+  `SDL/0-2/Xbox Series X Controller`, port 1's bindings) and Wii Remotes 2-4 (`Source = 1`, same pads,
+  remote 1's layout). GameCube ports follow their device ("Always Connected" off: GCPadEmu.cpp
+  GetInput, SI_DeviceGCController.cpp give no response without it, and every hot-plug refreshes it),
+  so solo games see one pad and a guest plugs in mid-game. Emulated Wii Remotes do not: Dolphin
+  connects all four at boot (WiimoteDevice.cpp SetSource -> Activate); user 2026-11-30: accepted.
+  The seeds are first-run only, so existing installs need Apps > Dolphin > Reset settings. A guest
+  whose client sends another pad type (DualSense) gets another name and no binding.
 
 ### Phase 6 — HW gates (dev card)
 - HW 2026-11-30, FIT -> Max: joined and streaming. Host: HEVC (hevc_vaapi, Iris) at 14.99 Mbps,
