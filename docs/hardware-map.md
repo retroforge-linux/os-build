@@ -86,7 +86,7 @@ journal line above is how a wrong name will show.
 | AYN Thor | `ae96000.dsi.0` (top) | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
 | Retroid Pocket 6, Nova | `ae94000.dsi.0` | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
 | AYN Odin 3 Portal (SM8750) | `ae94000.dsi.0` (vtdr6130-cog; the Odin 3's icna35xx one is left to detection) | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
-| AYANEO Pocket ACE, S 1K, S 2K | `sy7758-backlight` | `power` |
+| AYANEO Pocket ACE, S 1K, S 2K, S Mini | `sy7758-backlight` | `power` |
 | AYANEO Pocket DMG, EVO | `ae94000.dsi.0` | `power` |
 | AYANEO Pocket DS | `ae94000.dsi.0` (top) | `power` |
 | AYANEO Pocket S2, KONKR Pocket FIT (SM8650) | `sy7758-backlight` | `power` |

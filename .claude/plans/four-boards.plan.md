@@ -3,8 +3,8 @@
 Status: agreed in chat 2026-11-30 (branch feat/four-boards). No unit of any of the four boards is
 available: every commit ships build-checked only and says so (user, 2026-11-30). Steps 1-3 DONE
 2026-11-30 (0557 per-panel knobs, Odin 3 Portal, Odin 2 Portal Visionox), build- and test-checked,
-not on hardware. Step 4 DONE 2026-12-01 (Pocket MICRO 2), build- and test-checked, not on
-hardware; steps 5-6 next.
+not on hardware. Step 4 DONE 2026-12-01 (Pocket MICRO 2), step 5 DONE 2026-12-01 (Pocket S
+Mini), both build- and test-checked, not on hardware; step 6 next.
 
 ## Sources
 
@@ -65,8 +65,17 @@ armada is read from a blobless clone at `work/armada-src` (never named refs in t
    check-hw-paths. DECIDED: LC/RC go to LeftPaddle2/RightPaddle2, not #840's LeftTop/RightTop —
    no Xbox target carries those (only InputPlumber's unified gamepad), and the pad's BTN_Z/BTN_C
    already take the first paddle pair.
-5. Pocket S Mini: AR16 panel, ath12k `0507`, DTS on `qcs8550-ayaneo-pocket-common.dtsi`, IP gpio map,
-   quirks, device conf, boards.map, tests.
+5. DONE — Pocket S Mini: ROCKNIX `0064` as `0594` (AR16 panel, body unchanged) and `0507` as `1033`
+   (ath12k 11d skip, opt-in DT property; include hunk regenerated). `qcs8550-ayaneo-pocketsmini.dts`
+   = ROCKNIX's on our common dtsi with the Pocket S 2K's adaptation (SY7758 enable through
+   `enable-gpios`; mainline's driver needs it) and the two SoC-GPIO buttons as the EVO's `aya-keys`
+   (same pins 85/169, F13/F14) instead of KEY_A / KEY_EQUAL. **Decided:** the buttons follow the
+   family (AYA SPACE -> QuickAccess, = -> Keyboard via the EVO map), not ROCKNIX's Guide /
+   QuickAccess; device conf `PANEL_ORIENTATION=landscape` (1280x960 native; the DT's rotation 180 is
+   the connector's orientation, no swap), 120x90 fake mm like the Nova; GRUB rotation 180 (new
+   `soc_grub_rotation` row, unverified); UCM long-name link to APS like every SM8550 Pocket.
+   ROCKNIX's quirks are a link to the Pocket S 2K's, so the hardware map is the S 2K's. Firmware: the
+   shared `qcom/sm8550/ayaneo/` loader paths of the common dtsi, nothing shipped.
 6. make kernel + make test + dev card build (with dev.env), then merge (ff) to main and push.
 
 ## Not taken

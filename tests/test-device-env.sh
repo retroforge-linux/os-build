@@ -161,7 +161,7 @@ for m in "Retroid Pocket 5" "Retroid Pocket 5 Visionox" "Retroid Pocket 6" "Retr
          "MANGMI Pocket Max"; do
   [ "$(value "$m" RETROFORGE_PANEL_OLED)" = 1 ] && ok "$m: OLED" || bad "$m: RETROFORGE_PANEL_OLED is '$(value "$m" RETROFORGE_PANEL_OLED)'"
 done
-for m in "Anbernic RG 55G1" "AYANEO Pocket ACE" "AYANEO Pocket S 1K" "AYANEO Pocket S 2K" "AYANEO Pocket S2" \
+for m in "Anbernic RG 55G1" "AYANEO Pocket ACE" "AYANEO Pocket S 1K" "AYANEO Pocket S 2K" "AYANEO Pocket S Mini" "AYANEO Pocket S2" \
          "AYN Odin 2" "AYN Odin 2 Mini" "KONKR Pocket FIT" "KONKR Pocket FIT Elite" "MANGMI Air X MQ65" \
          "MANGMI Air X MQ66" "MANGMI Air X MQ66B" "MANGMI Air Y" "MANGMI Air Y Pro" "AYANEO Pocket MICRO 2" \
          "some board nobody knows"; do

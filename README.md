@@ -54,6 +54,7 @@ install.
 | AYANEO Pocket EVO | SM8550 | `ayaneo-pocket-evo` |
 | AYANEO Pocket S 1K | SM8550 | `ayaneo-pocket-s1k` |
 | AYANEO Pocket S 2K | SM8550 | `ayaneo-pocket-s2k` |
+| AYANEO Pocket S Mini | SM8550 | `ayaneo-pocket-s-mini` |
 | AYN Odin 2 Mini | SM8550 | `ayn-odin-2-mini` |
 | AYN Odin 2 Portal | SM8550 | `ayn-odin-2-portal` |
 | AYN Odin 2 Portal Visionox | SM8550 | `ayn-odin-2-portal-visionox` |
