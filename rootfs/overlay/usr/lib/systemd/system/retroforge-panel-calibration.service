@@ -6,7 +6,7 @@
 # The values are per-UNIT, keyed by SoC serial in /var/lib/retroforge/panel-calibration.json, so a
 # card moved between two boards of the same model applies nothing on the one that never
 # calibrated (see retroforge_panel.py). One write per boot suffices: the panel driver keeps the
-# trim in panel_info and replays it on every later init, including resume (kernel patch 0533).
+# trim in panel_info and replays it on every later init, including resume (kernel patches 0533, 0557).
 #
 # Ordering: the panel driver is built in, so the mipi-dsi device exists long before services
 # run; the only real dependency is /var for the state file, hence local-fs.target. The Condition

@@ -1,12 +1,12 @@
 """Panel frame-length calibration — measure the REAL scanout rate and trim the DDIC to it.
 
-WHY. Several of our panels (ICNA35xx on the Odin 3 today; the same family drives other boards)
-self-time their refresh from a DDIC frame-length word whose stock constants land measurably off
-the nominal rate — an Odin 3 measured 118.35 Hz on its "120 Hz" mode. gamescope's fps limiter
+WHY. Several of our panels (ICNA3520 on the Odin 3, VTDR6130 on the Pocket 6 and the Pocket 5 /
+Flip2 Visionox) self-time their refresh from a DDIC frame-length word whose stock constants land
+measurably off the nominal rate — an Odin 3 measured 118.35 Hz on its "120 Hz" mode. gamescope's fps limiter
 computes its vblank divisor by integer division against the refresh, so a panel running UNDER
 nominal makes every cap land one divisor high: ask 30, get real/3 ≈ 40; ask 20, get real/5 ≈ 24
 (HW-measured 2026-10-20 on an Odin 3, Darksiders 2). The kernel exposes per-rate trim knobs
-(frame_len_<rate> on the mipi-dsi device, carried as kernel patch 0533 for the Odin 3, from
+(frame_len_<rate> on the mipi-dsi device, carried as kernel patches 0533 and 0557, from
 ROCKNIX); this module is the userspace that measures, trims, persists and re-applies.
 
 THE SETTLE CRITERION IS ASYMMETRIC ON PURPOSE: a value is accepted only when the measured rate
