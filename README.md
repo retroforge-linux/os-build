@@ -61,6 +61,7 @@ install.
 | Retroid Pocket Mini | SM8250 | `retroid-pocket-mini` |
 | Retroid Pocket Mini V2 | SM8250 | `retroid-pocket-mini-v2` |
 | MANGMI Air Y Pro | SM8250 | `mangmi-air-y-pro` |
+| AYANEO Pocket MICRO 2 | SM8250 | `ayaneo-pocket-micro2` |
 | MANGMI Air X MQ65 | SM6115 | `mangmi-air-x-mq65` |
 | MANGMI Air X MQ66 | SM6115 | `mangmi-air-x-mq66` |
 | MANGMI Air X MQ66B | SM6115 | `mangmi-air-x-mq66b` |

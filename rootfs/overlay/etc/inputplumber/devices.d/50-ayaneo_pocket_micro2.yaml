@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+#
+# AYANEO Pocket MICRO 2 (sm8250-ayaneo-pocket-micro2.dts). From armada-os/armada
+# 04-ayaneo-pocket-micro2.yaml (seilent, #613; LC/RC from #840), reshaped to our conventions
+# (50-mangmi_pocket_max.yaml has the argument): upstream-style file name, match on devicetree
+# `model`, xbox-elite instead of xb360 + keyboard. Nothing in either capability map produces a
+# keyboard capability, so the keyboard target goes; the volume keys (`gpio-keys`) are left to the
+# system as on every other board.
+#
+# The pad is the built-in USB "AYANEO Controller" 4001:0428 (rumble through hid-ayaneo, kernel
+# 0777); Home, AYA SPACE, LC and RC are SoC GPIOs on the `aya-keys` gpio-keys node, matched by
+# name (every gpio-keys instance shares the phys `gpio-keys/input0`).
+#
+# Not on hardware: no unit.
+version: 1
+kind: CompositeDevice
+name: AYANEO Pocket MICRO 2
+
+maximum_sources: 0
+options:
+  auto_manage: true
+
+matches:
+  - udev:
+      sys_path: /sys/firmware/devicetree/base
+      attributes:
+        - name: model
+          value: AYANEO Pocket MICRO 2
+
+source_devices:
+  - group: gamepad
+    capability_map_id: sm8250_ayaneo_pocket_micro2
+    evdev:
+      name: AYANEO Controller
+      vendor_id: "4001"
+      product_id: "0428"
+      handler: event*
+  - group: keyboard
+    capability_map_id: sm8250_ayaneo_pocket_micro2_keys
+    evdev:
+      name: aya-keys
+      handler: event*
+
+target_devices:
+  - xbox-elite
