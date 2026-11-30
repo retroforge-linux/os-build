@@ -287,6 +287,28 @@ and image back onto the upright frame) only if the HW check shows it in a real s
 ### Phase 7 — security review + docs
 - Ports 47984-48010, injected input, the capability, the localhost API.
 - Docs: what a guest can reach; Tailscale.
+- Review 2026-11-30 (security-reviewer, read-only; H1/M1/M2 checked against the files). No CRITICAL.
+  User 2026-11-30: no fixes needed; recorded as accepted.
+  - HIGH H1: no bind_address/address_family in sunshine.conf and no firewall in the image, so while
+    hosting is on every Sunshine port listens on every interface (Wi-Fi, USB-net, tailscale0) for a
+    process holding CAP_SYS_ADMIN. Off at boot (no [Install]). Possible fix if revisited: the unit's
+    IPAddressDeny=any + IPAddressAllow= private ranges, 100.64/10, Tailscale's fd7a:115c:a1e0::/48.
+  - MEDIUM M1: any peer can start a pairing (32 pending max, nvhttp.h:57; 10 s); no brute force (the
+    guest picks the PIN, the host types it, a wrong PIN spends the id), but the pending row shows only
+    an address, so a stranger could be paired by a host expecting a friend.
+  - MEDIUM M2: CAP_SYS_ADMIN ambient with NoNewPrivileges, ProtectSystem=full, RestrictNamespaces and
+    a syscall denylist; no ProtectKernel*/ProtectControlGroups/ProtectClock/LockPersonality/
+    RestrictAddressFamilies/PrivateTmp.
+  - MEDIUM M3: tailscale --operator=player lets player-level code use serve/funnel (by design).
+  - LOW: web UI password random per start in a 0700 runtime dir (player-readable, no boundary); the
+    CLI pins Sunshine's own cert; no argument injection (argv arrays, validated ids/PIN/addresses); the
+    /dev/uhid ACL only while running.
+  - What a guest can reach: the host's picture and sound, and one gamepad as the next player in the
+    open game or emulator. No keyboard, mouse or touch (sunshine.conf + 0007), no OGUI menus/Settings/
+    power (InputManager drops raw joypad events; the screensaver/PowerSaver ignore the pad), no app
+    launch (sunshine-apps.json: one "Desktop" with no command; the web UI needs the password and a
+    local origin), only its own stream ends (0004/0005). Docs should add: hosting off on public Wi-Fi,
+    tailnet peers can try to pair, tailnet ACLs are the user's.
 
 ## Risks
 
