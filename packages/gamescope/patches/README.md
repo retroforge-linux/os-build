@@ -677,6 +677,24 @@ size of the XWayland Steam's windows are on and the capture starts from it (from
 they map); the client's requested size still scales it down. HW 2026-11-29, MANGMI Air X, Mac
 client at Native and 1080p: the capture logs 1280x720 and the whole screen shows.
 
+`0058`-`0060` — **the cursor on its own plane** (ours, 2026-11-29). Upstream composites every frame
+while a cursor shows unless `drm_cursor_plane` is on, which it is not by default ("known driver issues
+on AMDGPU"). On the MANGMI Air X (Adreno 610) a 1080x1920 composite takes about 17.5 ms, so the
+Mac's pointer over a Remote Play stream held it near 25 fps.
+- `0058` places a layer's rect in panel space for the panel's own turn. Upstream has one placement,
+  right for a panel turned right side up (gamescope 270: DT `rotation = <90>`, the RG 55G1, Odin 2,
+  Thor, Pocket FIT) and backwards on both axes for left side up (gamescope 90: DT `rotation = <270>`,
+  the Air X, Retroid Pocket 5 and 6, Nova, Pocket Max, Pocket DS/DMG/EVO, Odin 2 Portal). Full-screen
+  layers hide it; the cursor moved against the pointer. The rect is also placed by the texture's full
+  size, since the plane maps all of it and a cursor fills one corner of its 512x512 surface.
+- `0059` turns `drm_cursor_plane` on.
+- `0060` draws the cursor image turned once per image, like a client that pre-rotates its buffers,
+  and scans it out unturned. Turned by the plane, it cost an offline rotator job per commit on SM8250,
+  run behind the stream's own job (30 fps), and a rotator cannot clip it at the screen's edge.
+HW 2026-11-29, Retroid Pocket 5, Remote Play from a Mac: the pointer follows in the right direction,
+changes shape and shows at every edge, at 60 commits/s while it moves (cursor plane `rotation=1`).
+Not tested on a right-side-up panel or on the Air X yet.
+
 Drop the patch files here with those exact names (or rename and update `source.pin`'s
 `patches:` line). **Until a declared patch is present, `make overlay` / `make base` fail fast**
 with a clear "missing patch" message from `build-overlay.sh`.

@@ -77,7 +77,7 @@ fuse-common 3.18.2-1 aarch64 snapshot 59efc9dfd248a56bbfe1f34d1bdff4ba4ff3d12f15
 fuse-overlayfs 1.17-1 aarch64 snapshot f017c7fa92f41d930fbd5f05c5a63d06d480d80de379bdd67b7d49ca7415b605
 fuse2 2.9.9-5 aarch64 snapshot 381287b1fef7b96bc9c90064419f0edd32138c7cc8c3a977008ebc596ced46e5
 fuse3 3.18.2-1 aarch64 snapshot 56123ea7d0127aa4f0632a3f6697a0b848a5e0b470dadb86df9a7e0a74d8cee2
-gamescope 3.17.0-1.1 aarch64 retroforge b31c28c33e99fd6c1d3aed6f72a0137800b31fbefaa46ec3976328ca3e9cf3b0
+gamescope 3.17.0-1.1 aarch64 retroforge 9fb05e192d1f830cb5d9ecafe0cea85ac721ce719014b2a5d0a6f05a73ae2cd0
 gawk 5.4.0-1 aarch64 snapshot 379dcf5aeb42ea4b59e457692c6c91a2d974484539f122467e75a683f98b6821
 gcc-libs 16.1.1+r346+g4e03491b401d-1 aarch64 snapshot a75446496da41841ed6b41c402761fc05db6071bfb618e8b0fd71d02290e12ce
 gdbm 1.26-2 aarch64 snapshot 942d709434f29db679927ac2dcddc3f3ebb9009764bdd4fc307b2b1ac1131d81

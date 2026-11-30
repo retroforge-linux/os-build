@@ -1,0 +1,27 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 29 Nov 2026 20:12:00 -0800
+Subject: [PATCH] DRMBackend: scan the cursor out on a plane
+
+With drm_cursor_plane off, any visible cursor makes every frame a full
+composite. An Adreno 610 can't composite a 1080x1920 frame at 60 Hz, so
+a pointer over a Remote Play stream halved its frame rate. Turn it on by
+default; it can still be switched off at runtime.
+
+---
+  src/Backends/DRMBackend.cpp | 3 ++-
+  1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index 1ea57296..a1919d5a 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -64,7 +64,8 @@ extern int g_nPreferredOutputWidth;
+ extern int g_nPreferredOutputHeight;
+ 
+ gamescope::ConVar<bool> cv_drm_single_plane_optimizations( "drm_single_plane_optimizations", true, "Whether or not to enable optimizations for single plane usage." );
+-gamescope::ConVar<bool> cv_drm_cursor_plane( "drm_cursor_plane", false, "Scan out the cursor with the DRM cursor plane instead of forcing composition while a cursor is visible. Known driver issues on AMDGPU." );
++// On: a visible cursor would otherwise composite every frame, which an Adreno 610 cannot do at 60 Hz.
++gamescope::ConVar<bool> cv_drm_cursor_plane( "drm_cursor_plane", true, "Scan out the cursor with the DRM cursor plane instead of forcing composition while a cursor is visible. Known driver issues on AMDGPU." );
+ 
+ gamescope::ConVar<bool> cv_drm_debug_disable_shaper_and_3dlut( "drm_debug_disable_shaper_and_3dlut", false, "Shaper + 3DLUT chicken bit. (Force disable/DEFAULT, no logic change)" );
+ gamescope::ConVar<bool> cv_drm_debug_disable_degamma_tf( "drm_debug_disable_degamma_tf", false, "Degamma chicken bit. (Forces DEGAMMA_TF to DEFAULT, does not affect other logic)" );

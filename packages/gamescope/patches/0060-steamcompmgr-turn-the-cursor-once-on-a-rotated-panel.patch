@@ -1,0 +1,113 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 29 Nov 2026 21:05:00 -0800
+Subject: [PATCH] steamcompmgr: turn the cursor once on a rotated panel
+
+On a panel turned 90 or 270 the cursor plane turned the cursor image on
+every frame, though it changes only with the pointer's shape: a job on
+an offline rotator, a blit, or a pipe that can rotate. On SM8250 the
+rotator runs that job behind the game's own, and the flip missed the
+vblank, halving the frame rate while a pointer showed. A rotator also
+can't clip a plane at the screen's edge, so near the top and right the
+cursor fell back to a composite.
+
+With the cursor plane on, draw the image turned once, as a client that
+pre-rotates its buffers does, and scan it out unturned. Give the layer
+the image's serial so a composite's unturned copy is kept per image.
+
+---
+  src/steamcompmgr.cpp | 37 +++++++++++++++++++++++++++++++++++--
+  src/steamcompmgr.hpp |  2 ++
+  2 files changed, 37 insertions(+), 2 deletions(-)
+
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 1c61b30e..ee4212fb 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -174,6 +174,7 @@ static lut1d_t g_tmpLut1d;
+ static lut3d_t g_tmpLut3d;
+ 
+ extern int g_nDynamicRefreshHz;
++extern gamescope::ConVar<bool> cv_drm_cursor_plane;
+ 
+ bool g_bForceHDRSupportDebug = false;
+ extern float g_flInternalDisplayBrightnessNits;
+@@ -2290,9 +2291,17 @@ bool MouseCursor::getTexture()
+ 	if ( pNestedFocus && pNestedFocus->ulNestedCursorSerial != m_ulImageSerial )
+ 		m_dirty = true;
+ 
++	// On a panel turned 90 or 270 the cursor plane would turn the image on every frame (an
++	// offline rotator job or a blit per commit, or a rotating pipe), and a rotator can't clip a
++	// plane at the screen's edge. Draw it turned once instead, like a pre-rotated client buffer.
++	const uint32_t uPreRotation = ( cv_drm_cursor_plane && ( g_uPreRotation & 1u ) ) ? g_uPreRotation : 0;
++	if ( uPreRotation != m_uPreRotation )
++		m_dirty = true;
++
+ 	if (!m_dirty) {
+ 		return !m_imageEmpty;
+ 	}
++	m_uPreRotation = uPreRotation;
+ 
+ 	auto *image = XFixesGetCursorImage(m_ctx->dpy);
+ 
+@@ -2412,7 +2421,28 @@ bool MouseCursor::getTexture()
+ 		// TODO: choose format & modifiers from cursor plane
+ 	}
+ 
+-	m_texture = vulkan_create_texture_from_bits(surfaceWidth, surfaceHeight, nContentWidth, nContentHeight, DRM_FORMAT_ARGB8888, texCreateFlags, cursorBuffer.data());
++	// Turned as the plane would turn it: 1 is ROTATE_90 (counter-clockwise), 3 ROTATE_270.
++	std::vector<uint32_t> turnedBuffer;
++	if ( m_uPreRotation )
++	{
++		turnedBuffer.resize( cursorBuffer.size() );
++		for ( uint32_t y = 0; y < surfaceWidth; y++ )
++		{
++			for ( uint32_t x = 0; x < surfaceHeight; x++ )
++			{
++				turnedBuffer[ y * surfaceHeight + x ] = m_uPreRotation == 1u
++					? cursorBuffer[ x * surfaceWidth + ( surfaceWidth - 1 - y ) ]
++					: cursorBuffer[ ( surfaceHeight - 1 - x ) * surfaceWidth + y ];
++			}
++		}
++		texCreateFlags.bTransferSrc = true; // a composite copies it back unturned
++	}
++	m_nContentHeight = nContentHeight;
++
++	if ( m_uPreRotation )
++		m_texture = vulkan_create_texture_from_bits(surfaceHeight, surfaceWidth, nContentHeight, nContentWidth, DRM_FORMAT_ARGB8888, texCreateFlags, turnedBuffer.data());
++	else
++		m_texture = vulkan_create_texture_from_bits(surfaceWidth, surfaceHeight, nContentWidth, nContentHeight, DRM_FORMAT_ARGB8888, texCreateFlags, cursorBuffer.data());
+ 
+ 	if ( pNestedFocus )
+ 	{
+@@ -2477,7 +2507,7 @@ void MouseCursor::paint(steamcompmgr_win_t *window, steamcompmgr_win_t *fit, str
+ 	{
+ 		int nDesiredWidth, nDesiredHeight;
+ 		GetDesiredSize( nDesiredWidth, nDesiredHeight );
+-		cursor_scale = nDesiredHeight / (float)m_texture->contentHeight();
++		cursor_scale = nDesiredHeight / (float)m_nContentHeight;
+ 	}
+ 	cursor_scale = std::max(cursor_scale, 1.0f);
+ 
+@@ -2530,6 +2560,9 @@ void MouseCursor::paint(steamcompmgr_win_t *window, steamcompmgr_win_t *fit, str
+ 	layer->applyColorMgmt = false;
+ 
+ 	layer->tex = m_texture;
++	layer->bPreRotated = m_uPreRotation != 0;
++	// One texture per image: a copy turned or unturned from it is kept until the image changes.
++	layer->ulContentID = m_ulImageSerial;
+ 
+ 	layer->filter = cursor_scale != 1.0f ? GamescopeUpscaleFilter::LINEAR : GamescopeUpscaleFilter::NEAREST;
+ 	layer->blackBorder = false;
+diff --git a/src/steamcompmgr.hpp b/src/steamcompmgr.hpp
+index c1d1ab05..396eac97 100644
+--- a/src/steamcompmgr.hpp
++++ b/src/steamcompmgr.hpp
+@@ -116,6 +116,8 @@ private:
+ 	uint64_t m_ulLastConnectorId = 0;
+ 	uint64_t m_ulImageSerial = 0;
+ 	bool m_imageEmpty;
++	uint32_t m_uPreRotation = 0; // the turn m_texture is drawn in, so a plane scans it out as is
++	int m_nContentHeight = 0; // of the image, unturned
+ 
+ 	xwayland_ctx_t *m_ctx;
+ 
