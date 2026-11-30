@@ -56,6 +56,7 @@ ayn-odin-2	AYN Odin 2	qcs8550-ayn-odin2	allow_mismatched_32bit_el0 fw_devlink.st
 ayn-odin-2-mini	AYN Odin 2 Mini	qcs8550-ayn-odin2mini	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
 ayn-odin-2-portal	AYN Odin 2 Portal	qcs8550-ayn-odin2portal	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
 ayn-odin-3	AYN Odin 3	cq8725s-ayn-odin3	irqaffinity=0-1
+ayn-odin-3-portal	AYN Odin 3 Portal	cq8725s-ayn-odin3portal	irqaffinity=0-1
 ayn-thor	AYN Thor	qcs8550-ayn-thor	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
 ayn-thor-lite	AYN Thor Lite	sm8250-ayn-thorlite
 konkr-pocket-fit	KONKR Pocket FIT	sm8650-konkr-pf	irqaffinity=0-1 usbcore.interrupt_interval_override=045e:028e:2
