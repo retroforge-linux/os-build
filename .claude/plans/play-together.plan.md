@@ -3,8 +3,9 @@
 Status: agreed in chat 2026-11-29 (branch feat/play-together). Phase 0 done; Phases 1-4 written
 2026-11-29/30 (offline tests green, nothing on HW). 2026-11-30: overlay built (10 packages), relocked
 (574cd99b: 4 retroforge rows + 59 snapshot deps, 375 MiB installed before trim, Qt6 ~220 of it), `make
-test` green after c7d8571b (a tile's Moonlight at oom_score_adj 900, caught by test-oom.sh). Next: a dev
-card (measures the slot), then the Phase 5/6 HW pass.
+test` green after c7d8571b (a tile's Moonlight at oom_score_adj 900, caught by test-oom.sh). Dev card
+built + verify-card OK at d2ae1c53 (out/images/sdcard.img, dev mode; root slot 909 MiB allocated of 2
+GiB, was 847). Next session: flash two devices, the Phase 5/6 HW pass. Nothing pushed.
 
 ## Why
 
@@ -110,7 +111,8 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
 
 ### Phase 6 — HW gates (dev card)
 - Gen2 host <-> SM8250 guest both ways: picture, sound both sides, player 2 in RetroArch + one
-  standalone, Disconnect, rejoin without PIN.
+  standalone, Disconnect, Remove, rejoin without PIN; a guest's quit ends only its own stream (0005).
+- SM8250 hosting: h264_vaapi 1080p encode on our kernel 1270 (not Nova-Deck's 1106).
 - AR50 Lite join (Air X): VA-API decode 720p/1080p60.
 - Thor dual screen as host. Phone/PC guest (Guide). Two guests on one gen2 host.
 
