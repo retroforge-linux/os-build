@@ -134,6 +134,18 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
 - Pointer on a rotated host (open gap, below): Air X or Retroid Pocket 5 hosting, a mouse on the host,
   the pointer moved to each corner; where the guest's stream shows it, and which way it points.
 
+#### Stream picture vs gamescope's planes (HW 2026-11-30, FIT host, Max guest)
+Sunshine 0001 streams the CRTC's bottom plane, and gamescope's planes broke that twice:
+- **After a game exits, the guest kept its last frame:** gamescope painted the last focused window's
+  held frame as the base layer under OGUI (a Steam overlay that never takes focus). Fixed in gamescope
+  0061 (9215aa7d): the held frame is dropped while nothing is focused, and a frame holding only a
+  shown overlay is presented. HW: FIT panel back to OGUI at once, the Max shows OGUI live.
+- **In a game, the guest sees a small picture top left (OPEN):** gamescope scans the game's own buffer
+  out (SNES in RetroArch: 597x448 XR24) and the DPU scales it to `1080x1439+0+240`; Sunshine takes
+  the stream size from the CRTC, so the small frame lands unscaled in the 1920x1080 stream. User
+  decisions 2026-11-30: no forced composite on the host, no composition in Sunshine; Moonlight cannot
+  scale (fixed stream size per session, no region info).
+
 #### Open gap: the pointer on a rotated panel (Nova-Deck left it open too)
 Sunshine 0001 captures the CRTC's bottom plane and skips the cursor plane; upstream kmsgrab then
 blends the cursor plane in itself, at its CRTC_X/CRTC_Y. On a quarter-turned panel those are panel
