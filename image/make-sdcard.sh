@@ -135,6 +135,20 @@ homestage="$(mktemp -d)"
 trap 'rm -f "${esp:-}" "${efi_a:-}" "${efi_b:-}" "${home:-}" "${ROOTFS_B:-}" "${conf_a:-}" "${conf_b:-}" "${partsenv:-}" "${flag:-}"; rm -rf "${homestage:-}"' EXIT
 stage_player_home "$homestage"
 
+# Dev cards carry the developer tools pack (rootfs/lib-assemble-devpack.sh) under the level it was
+# built for, root-owned as /usr/lib/retroforge/devtools-pack requires.
+DEVPACK="$IMGDIR/retroforge-devtools.raw"
+if [ "${RETROFORGE_DEV:-}" = 1 ]; then
+  [ -f "$DEVPACK" ] || { echo "no developer tools pack: ${DEVPACK#"$ROOT"/} (run rootfs/build-image.sh)" >&2; exit 1; }
+  level="$(unsquashfs -cat "$DEVPACK" usr/lib/extension-release.d/extension-release.retroforge-devtools \
+           | sed -n 's/^SYSEXT_LEVEL=//p')"
+  [ -n "$level" ] || { echo "${DEVPACK#"$ROOT"/} names no SYSEXT_LEVEL" >&2; exit 1; }
+  install -d -m0755 -o 0 -g 0 "$homestage/.retroforge" "$homestage/.retroforge/devtools" \
+    "$homestage/.retroforge/devtools/$level"
+  install -m0644 -o 0 -g 0 "$DEVPACK" "$homestage/.retroforge/devtools/$level/retroforge-devtools.raw"
+  echo "  developer tools pack -> /home/.retroforge/devtools/$level ($(du -h "$DEVPACK" | cut -f1))"
+fi
+
 # Size /home to its content + headroom (ext4 metadata + a little slack so mkfs.ext4 -d has room),
 # unless forced. retroforge-grow-home grows it to fill the card on first boot, so this is only the flash-time
 # floor. du -sm rounds each file up to a whole MiB, so this already over-counts slightly.

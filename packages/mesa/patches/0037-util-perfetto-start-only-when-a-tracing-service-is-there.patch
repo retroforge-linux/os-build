@@ -1,0 +1,138 @@
+From 2b69e9f525d3dc14acbc084ca90fa49058dc988a Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 29 Nov 2026 16:07:44 -0800
+Subject: [PATCH] util/perfetto: start only when a tracing service is there
+
+With perfetto=true every process that creates a Vulkan instance or an EGL
+display starts Perfetto's system backend, a thread that keeps retrying the
+producer socket for as long as the process lives, traced or not.
+
+Start it only when MESA_PERFETTO=1, or, without MESA_PERFETTO, when the
+producer socket (PERFETTO_PRODUCER_SOCK_NAME or /tmp/perfetto-producer)
+exists at that moment. MESA_PERFETTO=0 keeps it off. Turnip and freedreno
+register their data sources only once Perfetto has started.
+---
+ src/freedreno/vulkan/tu_perfetto.cc           |  3 ++
+ .../drivers/freedreno/freedreno_perfetto.cc   |  3 ++
+ src/util/perf/u_perfetto.cc                   | 30 +++++++++++++++++++
+ src/util/perf/u_perfetto.h                    |  7 +++++
+ 4 files changed, 43 insertions(+)
+
+diff --git a/src/freedreno/vulkan/tu_perfetto.cc b/src/freedreno/vulkan/tu_perfetto.cc
+index 59dc965..5fb094a 100644
+--- a/src/freedreno/vulkan/tu_perfetto.cc
++++ b/src/freedreno/vulkan/tu_perfetto.cc
+@@ -468,6 +468,9 @@ static once_flag tu_perfetto_init_once_flag = ONCE_FLAG_INIT;
+ static void
+ tu_perfetto_init_once()
+ {
++   if (!util_perfetto_is_initialized())
++      return;
++
+    {
+       perfetto::DataSourceDescriptor dsd;
+ #if DETECT_OS_ANDROID
+diff --git a/src/gallium/drivers/freedreno/freedreno_perfetto.cc b/src/gallium/drivers/freedreno/freedreno_perfetto.cc
+index 00991f7..ceba873 100644
+--- a/src/gallium/drivers/freedreno/freedreno_perfetto.cc
++++ b/src/gallium/drivers/freedreno/freedreno_perfetto.cc
+@@ -312,6 +312,9 @@ extern "C" {
+ void
+ fd_perfetto_init(void)
+ {
++   if (!util_perfetto_is_initialized())
++      return;
++
+    perfetto::DataSourceDescriptor dsd;
+ #if DETECT_OS_ANDROID
+    // Android tooling expects this data source name
+diff --git a/src/util/perf/u_perfetto.cc b/src/util/perf/u_perfetto.cc
+index d82e204..c06d6c6 100644
+--- a/src/util/perf/u_perfetto.cc
++++ b/src/util/perf/u_perfetto.cc
+@@ -23,6 +23,10 @@
+ 
+ #include "u_perfetto.h"
+ 
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
+ #include "c11/threads.h"
+ #include "util/u_call_once.h"
+ #include "util/macros.h"
+@@ -199,9 +203,27 @@ util_perfetto_fini(void)
+    perfetto::Tracing::Shutdown();
+ }
+ 
++static bool util_perfetto_initialized;
++
++/* Start Perfetto only when something could trace this process: MESA_PERFETTO=1 forces it on and
++ * MESA_PERFETTO=0 off; otherwise the tracing service's producer socket has to exist now. With no
++ * service there is no background thread retrying a connection for the life of the process. */
++static bool
++util_perfetto_wanted(void)
++{
++   const char *force = getenv("MESA_PERFETTO");
++   if (force && *force)
++      return strcmp(force, "0") != 0;
++   const char *sock = getenv("PERFETTO_PRODUCER_SOCK_NAME");
++   return access(sock && *sock ? sock : "/tmp/perfetto-producer", F_OK) == 0;
++}
++
+ static void
+ util_perfetto_init_once(void)
+ {
++   if (!util_perfetto_wanted())
++      return;
++
+    // Connects to the system tracing service
+    perfetto::TracingInitArgs args;
+    args.backends = perfetto::kSystemBackend;
+@@ -212,6 +234,7 @@ util_perfetto_init_once(void)
+    perfetto::TrackEvent::Register();
+ 
+    atexit(&util_perfetto_fini);
++   util_perfetto_initialized = true;
+ }
+ 
+ static once_flag perfetto_once_flag = ONCE_FLAG_INIT;
+@@ -221,3 +244,10 @@ util_perfetto_init(void)
+ {
+    call_once(&perfetto_once_flag, util_perfetto_init_once);
+ }
++
++bool
++util_perfetto_is_initialized(void)
++{
++   util_perfetto_init();
++   return util_perfetto_initialized;
++}
+diff --git a/src/util/perf/u_perfetto.h b/src/util/perf/u_perfetto.h
+index 31285a5..abd6e92 100644
+--- a/src/util/perf/u_perfetto.h
++++ b/src/util/perf/u_perfetto.h
+@@ -75,6 +75,7 @@ extern int util_perfetto_tracing_state;
+ 
+ void util_perfetto_thread_flush(void);
+ void util_perfetto_init(void);
++bool util_perfetto_is_initialized(void);
+ 
+ static inline bool
+ util_perfetto_is_tracing_enabled(void)
+@@ -112,6 +113,12 @@ util_perfetto_init(void)
+ {
+ }
+ 
++static inline bool
++util_perfetto_is_initialized(void)
++{
++   return false;
++}
++
+ static inline bool
+ util_perfetto_is_tracing_enabled(void)
+ {
+-- 
+2.56.1
+

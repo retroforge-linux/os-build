@@ -7,10 +7,10 @@
 #   * gallium-rusticl=false — no OpenCL on a handheld; avoids dragging the Rust toolchain + a
 #                             per-release rust-crate table that would need regenerating each bump.
 #   * html-docs=disabled    — no Sphinx HTML docs in the image.
-#   * perfetto=true, tools=freedreno — Perfetto tracks in the drivers (one idle thread per process
-#                             until traced runs) and two tool packages for Settings > General >
+#   * perfetto=true, tools=freedreno — Perfetto tracks in the drivers (started only while traced
+#                             runs, patch 0037) and two tool packages for Settings > General >
 #                             Developer tools: mesa-freedreno-tools in every image,
-#                             mesa-freedreno-extra-tools in dev images only.
+#                             mesa-freedreno-extra-tools in the dev tools pack.
 #   * vram-report-limit is an IMPLICIT layer (upstream installs it explicit), gated on
 #                             ENABLE_MESA_VRAM_REPORT_LIMIT=1 / DISABLE_MESA_VRAM_REPORT_LIMIT=1,
 #                             the shape Valve ships it in on the Steam Frame. retroforge-session

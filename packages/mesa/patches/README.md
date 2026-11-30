@@ -335,3 +335,17 @@ All four together, on the Air X with the image's Mesa of 2026-11-26 underneath (
 Megabonk's title screen 56.6 -> 51.8 ms per frame in GL (-8.4%) and 56.9 -> 54.8 ms in Vulkan (-3.7%);
 Hollow Knight on Proton r3 47.3 -> 45.9 ms (-3.0%). Not run: the Vulkan CTS, and the
 four with 0026-0030 on hardware (the patches apply on them, and on 0031-0032, without fuzz).
+
+## Perfetto only with Developer tools on (0037), added 2026-11-29
+
+- **0037-util-perfetto-start-only-when-a-tracing-service-is-there.patch** — ours. perfetto=true
+  (packages/mesa/PKGBUILD) started Perfetto's system backend in every process that creates a Vulkan
+  instance or an EGL display: a thread that retried the producer socket for the life of the process
+  (Air X: 1 extra thread, about 6 context switches per 20 s). Now it starts only when
+  `/tmp/perfetto-producer` exists, which is while Settings > General > Developer tools runs traced,
+  or with `MESA_PERFETTO=1`; `MESA_PERFETTO=0` keeps it off. Programs started before the switch is
+  turned on are not traced.
+  Pocket FIT, 2026-11-30: no service, 2 threads as stock; traced running, 3 threads and
+  `gpu.renderstages.msm` / `gpu.memory.msm` registered; `MESA_PERFETTO=0` with traced, 2. A
+  socket left behind brings the retrying thread back, so retroforge-traced.service deletes its
+  sockets on stop.

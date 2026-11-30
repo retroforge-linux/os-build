@@ -249,10 +249,16 @@ PKGS=(wpa_supplicant wireless-regdb openssh vulkan-icd-loader vulkan-freedreno v
 # hardware video decode bring-up is validated with `ffmpeg -c:v h264_v4l2m2m` (kernel/SOURCE.pin).
 # nano: a terminal editor for SSH / console sessions, so a config file can be edited on the
 # device. 2.9 MB installed; ncurses, file and glibc are already in the release closure.
-# mesa-freedreno-extra-tools: computerator, rddecompiler, generate_rd, qrisc (19 MB installed).
-# gdb (154 MB with guile and boost), valgrind (132 MB with perl) and renderdoc (130 MB with Qt 5)
-# do not fit: the Air X's dev root had 316 MB free on 2026-11-29.
-DEV_PKGS=(evtest usbutils xorg-xprop xorg-xwininfo alsa-utils ffmpeg nano mesa-freedreno-extra-tools)
+DEV_PKGS=(evtest usbutils xorg-xprop xorg-xwininfo alsa-utils ffmpeg nano)
+
+# The developer tools pack, dev builds only. It doesn't fit in the root slot (the Air X's dev root
+# had 316 MB free on 2026-11-29; gdb is 154 MB with guile and boost, valgrind 132 MB with perl,
+# renderdoc 130 MB with Qt 5). These go into their own tree, work/devpack, holding only what the
+# base lacks; the assembler makes it a system extension and make-sdcard puts it in /home
+# (rootfs/lib-assemble-devpack.sh). mesa-freedreno-extra-tools: computerator, rddecompiler,
+# generate_rd, qrisc. glibc-debug (core-debug repo): ld.so's symbols, without which valgrind
+# will not start on aarch64.
+PACK_PKGS=(gdb valgrind renderdoc perf mesa-freedreno-extra-tools glibc-debug)
 
 # Precompiled external packages: every packages/<name>/prebuilt.pin (url + sha256 + strip)
 # is fetched on the host and extracted into the base. PREBUILT_DIR stages the verified
@@ -325,6 +331,11 @@ if [ "${RETROFORGE_DEV:-}" = "1" ]; then
 fi
 # Canonical (sorted, de-duped) install set — the reuse-cache key recorded in the base below.
 EXPECTED_PKGS="$(printf '%s\n' "${INSTALL_PKGS[@]}" | sort -u)"
+# The pack is built in the same run, so its list is part of the key too.
+if [ "${RETROFORGE_DEV:-}" = "1" ]; then
+  EXPECTED_PKGS="$EXPECTED_PKGS
+pack:${PACK_PKGS[*]}"
+fi
 
 # From-source overlay packages (packages/*/source.pin -> work/repo/<arch>/, built by
 # packages/build-overlay.sh) override holo binaries via a higher pkgrel. They don't change the
@@ -398,10 +409,16 @@ ctr_require "the root bootstrap"
 # Already bootstrapped? Reuse unless FORCE=1 (the emulated install is slow). Both markers must
 # match the current inputs, else a package add/removal or a prebuilt pin bump would be silently
 # missed. The pkgs marker is written last in-container, so its presence also proves the
-# bootstrap completed (no need for per-package existence sentinels).
+# bootstrap completed (no need for per-package existence sentinels). A dev base also needs its
+# pack tree, which carries the same marker.
+DEVPACK="$ROOT/work/devpack"
+devpack_current() {
+  [ "${RETROFORGE_DEV:-}" != "1" ] || [ "$(cat "$DEVPACK/pkgs" 2>/dev/null)" = "$EXPECTED_PKGS" ]
+}
 if [ -z "${FORCE:-}" ] \
    && [ "$(cat "$DEST/usr/lib/retroforge/pkgs" 2>/dev/null)" = "$EXPECTED_PKGS" ] \
-   && [ "$(cat "$DEST/usr/lib/retroforge/prebuilt.manifest" 2>/dev/null)" = "$EXPECTED_MANIFEST" ]; then
+   && [ "$(cat "$DEST/usr/lib/retroforge/prebuilt.manifest" 2>/dev/null)" = "$EXPECTED_MANIFEST" ] \
+   && devpack_current; then
   echo "[retroforge] bootstrapped root present: ${DEST#"$ROOT"/} (FORCE=1 to rebuild)" >&2
   echo "$DEST"; exit 0
 fi
@@ -479,9 +496,10 @@ fi
 
 # Dev-only tooling crosses as a file for the same reason the mirrorlist does: it keeps the
 # container script free of another layer of nested quoting. Absent file => release build.
-rm -f "$PREBUILT_DIR/dev.pkgs"
+rm -f "$PREBUILT_DIR/dev.pkgs" "$PREBUILT_DIR/pack.pkgs"
 if [ "${RETROFORGE_DEV:-}" = "1" ]; then
   printf '%s\n' "${DEV_PKGS[@]}" >"$PREBUILT_DIR/dev.pkgs"
+  printf '%s\n' "${PACK_PKGS[@]}" >"$PREBUILT_DIR/pack.pkgs"
 fi
 
 # The from-source overlay repo is REQUIRED, not optional. PKGS names packages that exist in no
@@ -509,7 +527,7 @@ fi
 # inside a container for exactly this reason).
 echo "[retroforge] clearing the target root -> ${DEST#"$ROOT"/}" >&2
 mkdir -p "$ROOT/work"
-ctr run --rm -v "$ROOT/work":/wb "$REF" sh -c 'rm -rf /wb/base && mkdir -m0755 /wb/base'
+ctr run --rm -v "$ROOT/work":/wb "$REF" sh -c 'rm -rf /wb/base /wb/devpack && mkdir -m0755 /wb/base /wb/devpack'
 
 if [ -n "$RESOLVE" ]; then
   echo "[retroforge] resolving the root under arm64: ${INSTALL_PKGS[*]}" >&2
@@ -520,6 +538,7 @@ ctr run --rm --platform linux/arm64 -v "$PREBUILT_DIR":/prebuilt:ro \
   -v "$PACMAN_CACHE":/var/cache/pacman/pkg \
   -v "$OVERLAY_REPO":/novarepo:ro \
   -v "$DEST":/target \
+  -v "$DEVPACK":/devpack \
   "$REF" \
   bash -euo pipefail -c '
   # PA is the pacman invocation every step below shares. Three flags carry the whole phase:
@@ -586,6 +605,24 @@ ctr run --rm --platform linux/arm64 -v "$PREBUILT_DIR":/prebuilt:ro \
   if [ -s /prebuilt/dev.pkgs ]; then
     mapfile -t devpkgs < /prebuilt/dev.pkgs
     "${PA[@]}" -Sy --noconfirm --needed --disable-download-timeout "${devpkgs[@]}"
+  fi
+
+  # The developer tools pack: its packages, and whatever of their dependencies the base lacks,
+  # go into /devpack/root. Installing against a COPY of the base database keeps everything the
+  # base already has out of the pack. No scriptlets: the tree has no shell to run them, and a
+  # system extension carries /usr only. For the same reason perl`s detect-old-perl-modules hook
+  # fails there; pacman reports it and goes on. The snapshot`s core-debug repo carries
+  # glibc-debug, which valgrind needs: it refuses to start without ld.so`s symbols.
+  if [ -s /prebuilt/pack.pkgs ]; then
+    mapfile -t packpkgs < /prebuilt/pack.pkgs
+    mkdir -p /devpack/root /devpack/db
+    cp -a /target/var/lib/pacman/. /devpack/db/
+    { cat /prebuilt/pacman.conf
+      printf "\n[core-debug]\nSigLevel = Optional\nInclude = /prebuilt/mirrorlist\n"
+    } >/devpack/pacman.conf
+    pacman -r /devpack/root --dbpath /devpack/db --config /devpack/pacman.conf \
+      --cachedir /var/cache/pacman/pkg --noscriptlet \
+      -Sy --noconfirm --needed --disable-download-timeout "${packpkgs[@]}"
   fi
 
   # Assert the tree against the DECLARATION (base + PKGS + prebuilt deps + dev), not only
@@ -793,6 +830,7 @@ ctr run --rm --platform linux/arm64 -v "$PREBUILT_DIR":/prebuilt:ro \
   # re-bootstraps instead of shipping a half-populated root. (It used to be written before this
   # block, which made "the marker exists" a weaker claim than the comment said it was.)
   install -Dm0644 /prebuilt/pkgs /target/usr/lib/retroforge/pkgs
+  if [ -s /prebuilt/pack.pkgs ]; then install -Dm0644 /prebuilt/pkgs /devpack/pkgs; fi
 
   # NB: no `pacman -Scc` here — /var/cache/pacman/pkg is a persistent host bind-mount (the retry
   # cache) and lives outside the target root, so cleaning it would only throw the cache away

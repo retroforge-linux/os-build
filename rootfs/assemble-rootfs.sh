@@ -199,6 +199,11 @@ mkdir -p "$stage/etc"
   echo "VERSION_ID=${RETROFORGE_VERSION:-dev}"
   echo "VERSION=\"${RETROFORGE_VERSION:-dev} (${RETROFORGE_GIT:-unknown})\""
   echo "BUILD_ID=$(sed -n 's/^RETROFORGE_BUILD=//p' "$stage/etc/retroforge-release")"
+  # Dev builds: the base's identity, which a system extension must match. The developer tools pack
+  # on dev cards (rootfs/lib-assemble-devpack.sh) was resolved against this base and no other.
+  if [ "${RETROFORGE_DEV:-}" = "1" ]; then
+    echo "SYSEXT_LEVEL=$(sha256sum "$stage/usr/lib/retroforge/pkgs" | cut -c1-16)"
+  fi
 } >>"$stage/etc/os-release"
 
 # The same three fields are needed OUTSIDE the image, by ota/genbundle.sh: a RAUC bundle has to
@@ -263,6 +268,7 @@ fi
 dev_wifi=0
 if [ "${RETROFORGE_DEV:-}" = "1" ]; then
   . "$ROOT/rootfs/lib-assemble-devcard.sh"
+  . "$ROOT/rootfs/lib-assemble-devpack.sh"
 fi
 
 # boot-splash runs on EVERY build; it only has to precede debug-capture.
@@ -556,6 +562,13 @@ mkfs.btrfs --rootdir "$stage" --compress zstd --shrink -L retroforge-root-A -f "
 # reads it to name the bundle, and the device compares the bundle's name against its own copy.
 # Reading it back out of the btrfs image instead would need `btrfs restore` for four lines.
 cp "$release_file" "$IMGDIR/rootfs.release"
+
+# The developer tools pack, dev builds only. A release build removes any older one, so make-sdcard
+# can never put a pack built for another base on a card.
+rm -f "$IMGDIR/retroforge-devtools.raw"
+if [ "${RETROFORGE_DEV:-}" = "1" ]; then
+  devpack_image
+fi
 
 # Report the APPARENT size, not the allocated one. `mkfs.btrfs --shrink` leaves the image sparse
 # (~2 GiB of holes), so a bare `du -h` understates it by that much -- and this number is what

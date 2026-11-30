@@ -7,4 +7,6 @@ PartOf=retroforge-devtools.target
 # perfetto client find them without settings. UMask 0 lets the player's processes connect.
 UMask=0000
 ExecStart=/usr/bin/tracebox traced
+# traced leaves its sockets behind, and Mesa starts Perfetto whenever the producer socket exists.
+ExecStopPost=/usr/bin/rm -f /tmp/perfetto-producer /tmp/perfetto-consumer
 Restart=on-failure

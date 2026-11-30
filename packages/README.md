@@ -262,9 +262,9 @@ Current overlay:
   deviations are `gallium-drivers`/`vulkan-drivers` narrowed to **freedreno** (GL) + **freedreno**
   Vulkan (Turnip), plus `gallium-rusticl=false` (no OpenCL → no Rust crate chain) and
   `html-docs=disabled`, and `perfetto=true` + `tools=freedreno` for Settings > General > Developer
-  tools (split into `mesa-freedreno-tools`, every image, and `mesa-freedreno-extra-tools`, dev
-  images). LLVM/clang stay on, as upstream. Replaces holo's stale, all-driver
-  `mesa`/`vulkan-freedreno`. Carries SM8750 / Adreno a830 enablement patches under
+  tools (split into `mesa-freedreno-tools`, every image, and `mesa-freedreno-extra-tools`, in
+  the dev tools pack, docs/developer-tools.md). LLVM/clang stay on, as upstream. Replaces holo's
+  stale, all-driver `mesa`/`vulkan-freedreno`. Carries SM8750 / Adreno a830 enablement patches under
   `packages/mesa/patches/`.
 - `ffmpeg/` — **local PKGBUILD**: the snapshot's own ffmpeg `2:8.1.2-7` recipe (read from its
   `sources/packages/`), plus FFmpeg master's V4L2 M2M encoder fix (`b8f159858e`, `c0c7f3366a`):

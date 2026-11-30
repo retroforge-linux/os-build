@@ -1,0 +1,54 @@
+#!/bin/sh
+# devtools-pack merge|unmerge — the developer tools pack (gdb, valgrind, renderdoc, perf and the
+# extra freedreno tools) over /usr while Settings > General > Developer tools is on.
+#
+# Dev cards carry it in /home/.retroforge/devtools/<level>/retroforge-devtools.raw, a system
+# extension built with the image's base (rootfs/lib-assemble-devpack.sh). <level> is the
+# SYSEXT_LEVEL in os-release, a hash of the base, so a pack serves every image assembled from the
+# same base and systemd-sysext refuses it on any other. No pack for this level: nothing to do.
+set -eu
+
+PACKS="${PACKS:-/home/.retroforge/devtools}"
+OS_RELEASE="${OS_RELEASE:-/etc/os-release}"
+LINK="${LINK:-/run/extensions/retroforge-devtools.raw}"
+SYSEXT="${SYSEXT:-systemd-sysext}"
+
+level="$(sed -n 's/^SYSEXT_LEVEL=//p' "$OS_RELEASE" | tr -d '"')"
+img="$PACKS/$level/retroforge-devtools.raw"
+
+# systemd-sysext mounts the image as root, so it and every directory above it must be root's and
+# not writable by anyone else.
+root_only() {
+  p="$1"
+  while :; do
+    [ "$(stat -c %u "$p")" = 0 ] || return 1
+    case "$(stat -c %A "$p")" in ?????w????|????????w?) return 1 ;; esac
+    [ "$p" = "$PACKS" ] && return 0
+    p="$(dirname "$p")"
+  done
+}
+
+case "${1:-}" in
+  merge)
+    if [ -z "$level" ] || [ ! -f "$img" ]; then
+      echo "no developer tools pack for this image (${level:-no SYSEXT_LEVEL})"
+      exit 0
+    fi
+    if [ -L "$img" ] || ! root_only "$img"; then
+      echo "refusing $img: not a root-owned file in root-owned directories" >&2
+      exit 1
+    fi
+    mkdir -p "$(dirname "$LINK")"
+    ln -sfn "$img" "$LINK"
+    ;;
+  unmerge)
+    [ -L "$LINK" ] || exit 0
+    rm -f "$LINK"
+    ;;
+  *)
+    echo "usage: devtools-pack merge|unmerge" >&2
+    exit 2
+    ;;
+esac
+# The pack carries no units, so the service manager needs no reload.
+exec "$SYSEXT" refresh --no-reload

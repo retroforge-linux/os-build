@@ -26,7 +26,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # D-Bus activation files, a different format that happens to share the extension. The enable
 # symlinks under rootfs/overlay/etc/systemd/system point back into these, so they add no coverage.
 #
-UNITDIRS=("$ROOT/rootfs/overlay/usr/lib/systemd/system" "$ROOT/rootfs/overlay/usr/lib/systemd/user")
+# rootfs/devpack holds the dev images' developer tools pack unit (rootfs/lib-assemble-devpack.sh).
+UNITDIRS=("$ROOT/rootfs/overlay/usr/lib/systemd/system" "$ROOT/rootfs/overlay/usr/lib/systemd/user"
+          "$ROOT/rootfs/devpack")
 
 PASS=0; FAIL=0; SKIP=0
 ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }

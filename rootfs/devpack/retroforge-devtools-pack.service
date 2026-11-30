@@ -1,0 +1,12 @@
+[Unit]
+Description=Developer tools pack over /usr (developer tools)
+PartOf=retroforge-devtools.target
+RequiresMountsFor=/home
+
+[Service]
+# Dev images only (rootfs/lib-assemble-devpack.sh). With no pack for the image both steps do
+# nothing.
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/retroforge/devtools-pack merge
+ExecStop=/usr/lib/retroforge/devtools-pack unmerge
