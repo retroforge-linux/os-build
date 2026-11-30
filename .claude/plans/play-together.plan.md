@@ -154,6 +154,10 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
     by name; an absent pad stays DISCONNECTED ("Keep pads connected" off), attaches mid-game.
   - ARMSX2 2.9 (bundled SDL 3.4.16): `[SDLHints]` + `[Pad2]` DualShock2 on SDL-1 (Pad1's bindings);
     port 2 always connected (HasConnectedPad checks the type). No multitap.
+    HW 2026-11-30 (FIT host, Max joined before ARMSX2's first run, Soulcalibur II): the Max is
+    player 2 (user); emulog: `Opened gamepad 1 (... player id 0): Microsoft Xbox One Elite 2` (SDL-0),
+    `Opened gamepad 2 (... player id 1): Xbox Series Controller` (SDL-1, 16 buttons = the evdev
+    node, so the hint held), and "Rumble is supported" on both: evdev keeps the guest's rumble.
   - DuckStation latest (2c79bd36, SDL 3.4.20): `[SDLHints]` + `[Pad2]` AnalogController on SDL-1.
     HW 2026-11-30 (FIT host, Max joined BEFORE the game started; the player's settings.ini merged
     by hand): the Max is player 2 (user); log `Device 'SDL-0' connected: 'Microsoft Xbox One Elite 2'`,
