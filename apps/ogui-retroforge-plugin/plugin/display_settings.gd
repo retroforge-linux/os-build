@@ -23,8 +23,13 @@ extends RefCounted
 ##    (RETROFORGE_UI_RENDERER=opengl, the SM6115 boards: ~130 MiB more RAM left to games, more long
 ##    frames while navigating). retroforge-session reads the choice from UI_RENDERER=vulkan|opengl
 ##    in ~/.config/retroforge/display.conf when it starts the shell, so it applies after a restart.
+##  - Pixel shift: only on a board with an OLED panel (RETROFORGE_PANEL_OLED, and
+##    RETROFORGE_SECONDARY_PANEL_OLED for its second panel). gamescope moves the picture 2 px a minute
+##    there from its start (retroforge-session --pixel-shift, gamescope 0061); turned off here, it is
+##    turned off through gamescopectl at every start of the shell.
 ##
-## The first two are stored in OGUI's settings (section "retroforge"); absent = the profile default.
+## The first two and Pixel shift are stored in OGUI's settings (section "retroforge"); absent = the
+## profile default (Pixel shift: on).
 
 const SECTION := "retroforge"
 const RESOLUTIONS := [
@@ -44,6 +49,8 @@ var tree: SceneTree
 var _resolution: Control  # OGUI Dropdown
 var _reduced_ui: Control  # OGUI Toggle
 var _vulkan: Control  # OGUI Toggle, only where the board starts the shell on OpenGL
+var _pixel_shift: Control  # OGUI Toggle, only on a board with an OLED panel
+var gamescope_tool := "gamescopectl"  # a seam for tests
 var _backgrounded := false  # a game has the foreground; the shell is only an overlay
 ## The output size, read once before the shell's display is first resized; shared with the game
 ## settings page's instance, which asks only later.
@@ -57,6 +64,8 @@ func apply_all(scene_tree: SceneTree) -> void:
 	_shell = native_size()  # gamescope starts it at the output size
 	apply_game_resolution(stored_resolution())
 	apply_reduced_ui(reduced_ui_enabled())
+	if not pixel_shift_enabled():
+		apply_pixel_shift(false)
 
 
 ## Add the two rows to Settings > Display. False when its layout is not the expected one.
@@ -98,13 +107,50 @@ func attach() -> bool:
 		box.move_child(_vulkan, index + 2)
 		_vulkan.button_pressed = chosen_renderer() == "vulkan"
 		_vulkan.toggled.connect(func(on: bool): set_renderer("vulkan" if on else "opengl"))
+
+	if not pixel_shift_switches().is_empty():
+		_pixel_shift = toggle_scene.instantiate()
+		_pixel_shift.name = "RetroForgePixelShift"
+		_pixel_shift.text = "Pixel shift"
+		_pixel_shift.description = "Move the picture by 2 pixels once a minute, so a still image does not burn into the OLED panel. Up to 2 pixels at an edge are hidden."
+		box.add_child(_pixel_shift)
+		box.move_child(_pixel_shift, index + (3 if _vulkan else 2))
+		_pixel_shift.button_pressed = pixel_shift_enabled()
+		_pixel_shift.toggled.connect(_on_pixel_shift_toggled)
 	return true
 
 
 func detach() -> void:
-	for n in [_resolution, _reduced_ui, _vulkan]:
+	for n in [_resolution, _reduced_ui, _vulkan, _pixel_shift]:
 		if is_instance_valid(n):
 			n.queue_free()
+
+
+## gamescope's pixel shift switches of this board's OLED panels.
+static func pixel_shift_switches() -> Array[String]:
+	var out: Array[String] = []
+	if OS.get_environment("RETROFORGE_PANEL_OLED") == "1":
+		out.append("pixel_shift")
+	if OS.get_environment("RETROFORGE_SECONDARY_PANEL_OLED") == "1":
+		out.append("pixel_shift_secondary")
+	return out
+
+
+func pixel_shift_enabled() -> bool:
+	return settings.get_value(SECTION, "pixel_shift", true) as bool
+
+
+func apply_pixel_shift(on: bool) -> void:
+	for switch in pixel_shift_switches():
+		var out := []
+		if OS.execute(gamescope_tool, [switch, "1" if on else "0"], out, true) != 0:
+			logger.warn("could not set %s: %s" % [switch, "".join(out).strip_edges()])
+
+
+func _on_pixel_shift_toggled(on: bool) -> void:
+	settings.set_value(SECTION, "pixel_shift", on)
+	apply_pixel_shift(on)
+	logger.info("pixel shift " + ("on" if on else "off"))
 
 
 static func _keys() -> Array:

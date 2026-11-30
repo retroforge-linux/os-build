@@ -9,6 +9,7 @@ extends CanvasLayer
 ## against the account's daily quota). With no such art at all it is the logo instead.
 ## "logo": the RetroForge logo crosses the screen diagonally and bounces off its edges, as the DVD
 ## players' screensavers did.
+## "off": black, and screensaver.gd turns the panel off once it is.
 ##
 ## OGUI draws only what changes (low-processor mode): the slides cost a frame only while they fade,
 ## the logo LOGO_HZ frames a second.
@@ -72,7 +73,7 @@ func _ready() -> void:
 	set_process(false)
 	if style == "logo":
 		_start_logo()
-	else:
+	elif style != "off":
 		_start_art()
 
 

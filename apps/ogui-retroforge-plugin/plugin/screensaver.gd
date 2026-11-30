@@ -1,36 +1,49 @@
 extends RefCounted
 ## Settings > General > "Screensaver" and "Screensaver style": after the chosen time with no input in
 ## OGUI's menus, a screensaver in the manner of Steam's Big Picture one covers the screen
-## (screensaver_screen.gd): the art of the games on the device, or the RetroForge logo bouncing
-## around. Any input takes it away and does nothing else.
+## (screensaver_screen.gd): the art of the games on the device, the RetroForge logo bouncing around,
+## or black with the panel turned off (Power off). Any input takes it away and does nothing else.
 ##
-## Not while a game or app runs: its own screen is what the player left there. OGUI's PowerSaver is
-## left as it is, so the screen still dims after 5 minutes without input and the board suspends
-## after 20 on battery, under the screensaver too.
+## Not while a game or app runs: its own screen is what the player left there. With Power off the
+## panel still turns off then, after GAME_OFF_MINUTES without input (the input that wakes it reaches
+## the game too). On the charger as on battery. OGUI's PowerSaver is left as it is, so the screen
+## still dims after 5 minutes without input and the board suspends after 20 on battery.
 ##
 ## Input is watched as PowerSaver watches it (0048): the root window's window_input, emitted before
-## any node handles the event, and a stick resting below 0.2 is not activity.
-## Stored in OGUI's settings, section "retroforge": screensaver_minutes (0 is off; default 3) and
-## screensaver_style ("art", the default, or "logo").
+## any node handles the event, and a stick resting below 0.2 is not activity; during a game also
+## gamescope's input counters (keyboard, mouse and touch reach the game, not OGUI).
+## Stored in OGUI's settings, section "retroforge": screensaver_minutes (0 is off) and
+## screensaver_style ("art", "logo" or "off"). Absent: 3 minutes of game art, or on an OLED panel
+## (RETROFORGE_PANEL_OLED) Power off after 1 minute.
 
 const GeneralBox := preload("general_box.gd")
 const SECTION := "retroforge"
 const KEY_MINUTES := "screensaver_minutes"
 const KEY_STYLE := "screensaver_style"
-const DEFAULT_MINUTES := 3
 const MINUTES := [0, 1, 3, 5, 10]
-const STYLES := ["art", "logo"]
-const STYLE_NAMES := ["Game art", "Bouncing logo"]
+const STYLES := ["art", "logo", "off"]
+const STYLE_NAMES := ["Game art", "Bouncing logo", "Power off"]
 const STICK_ACTIVITY := 0.2
+const GAME_OFF_MINUTES := 10  # after PowerSaver's dim at 5
+const OFF_AFTER_SECS := 1.0  # Power off: the screen fades to black first
+const INPUT_POLL_SECS := 1.0
 
 var settings := load("res://core/global/settings_manager.tres") as SettingsManager
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
+var gamescope := load("res://core/systems/gamescope/gamescope.tres") as GamescopeInstance
+## Turns the panel off and on (gamescope's drm_sleep_internal_screen; with it a dual-screen board's
+## second panel, gamescope 0061). A seam for tests.
+var panel_tool := "gamescopectl"
 var dropdown_scene := load("res://core/ui/components/dropdown.tscn") as PackedScene
 var logger := Log.get_logger("RetroForgeScreensaver", Log.LEVEL.INFO)
 var tree: SceneTree
 var _screen_script: Script
 var _logo_path := ""
 var _timer: Timer
+var _game_timer: Timer  # Power off during a game
+var _poll_timer: Timer  # gamescope's input counters, while _game_timer runs
+var _counters := {}
+var _panel_off := false
 var _screen: Node  # screensaver_screen.gd, while it is up
 var _minutes_row: Control  # OGUI Dropdown
 var _style_row: Control  # OGUI Dropdown
@@ -45,6 +58,16 @@ func setup(scene_tree: SceneTree, plugin_base: String) -> RefCounted:
 	_timer.one_shot = true
 	_timer.timeout.connect(_on_idle)
 	tree.root.add_child(_timer)
+	_game_timer = Timer.new()
+	_game_timer.name = "RetroForgeScreenOffTimer"
+	_game_timer.one_shot = true
+	_game_timer.timeout.connect(_on_game_idle)
+	tree.root.add_child(_game_timer)
+	_poll_timer = Timer.new()
+	_poll_timer.name = "RetroForgeInputCounterTimer"
+	_poll_timer.wait_time = INPUT_POLL_SECS
+	_poll_timer.timeout.connect(_on_poll)
+	tree.root.add_child(_poll_timer)
 	tree.root.window_input.connect(_on_input)
 	launch_manager.app_launched.connect(_on_app_launched)
 	launch_manager.all_apps_stopped.connect(_restart)
@@ -63,11 +86,11 @@ func attach() -> bool:
 	_minutes_row = dropdown_scene.instantiate()
 	_minutes_row.name = "RetroForgeScreensaver"
 	_minutes_row.title = "Screensaver"
-	_minutes_row.description = "Shows your games' art after this long without input in the menus, not during a game. Any button brings the menu back."
+	_minutes_row.description = "Comes up after this long without input in the menus. With Power off, a game's screen also turns off after %d minutes without input. Any button brings it back." % GAME_OFF_MINUTES
 	_style_row = dropdown_scene.instantiate()
 	_style_row.name = "RetroForgeScreensaverStyle"
 	_style_row.title = "Screensaver style"
-	_style_row.description = "Game art: your library's games, installed or not, the last played first. Bouncing logo: the RetroForge logo."
+	_style_row.description = "Game art: your library's games, installed or not, the last played first. Bouncing logo: the RetroForge logo. Power off: the screen turns off, which spares an OLED panel."
 	box.add_child(_minutes_row)
 	box.add_child(_style_row)
 	box.move_child(_minutes_row, after.get_index() + 1)
@@ -92,20 +115,34 @@ func detach() -> void:
 		launch_manager.app_launched.disconnect(_on_app_launched)
 	if launch_manager.all_apps_stopped.is_connected(_restart):
 		launch_manager.all_apps_stopped.disconnect(_restart)
-	for node in [_timer, _screen, _minutes_row, _style_row]:
+	_set_panel_off(false)
+	for node in [_timer, _game_timer, _poll_timer, _screen, _minutes_row, _style_row]:
 		if is_instance_valid(node):
 			node.queue_free()
 
 
+## An OLED panel (the board profile's RETROFORGE_PANEL_OLED, exported by retroforge-session).
+static func oled() -> bool:
+	return OS.get_environment("RETROFORGE_PANEL_OLED") == "1"
+
+
+static func default_minutes() -> int:
+	return 1 if oled() else 3
+
+
+static func default_style() -> String:
+	return "off" if oled() else "art"
+
+
 ## Minutes without input before it comes up; 0 is off.
 func minutes() -> int:
-	var m := settings.get_value(SECTION, KEY_MINUTES, DEFAULT_MINUTES) as int
-	return m if m in MINUTES else DEFAULT_MINUTES
+	var m := settings.get_value(SECTION, KEY_MINUTES, default_minutes()) as int
+	return m if m in MINUTES else default_minutes()
 
 
 func style() -> String:
-	var s := str(settings.get_value(SECTION, KEY_STYLE, STYLES[0]))
-	return s if s in STYLES else STYLES[0]
+	var s := str(settings.get_value(SECTION, KEY_STYLE, default_style()))
+	return s if s in STYLES else default_style()
 
 
 func _show_rows() -> void:
@@ -126,23 +163,35 @@ func _on_style_selected(index: int) -> void:
 	if index >= 0 and index < STYLES.size():
 		settings.set_value(SECTION, KEY_STYLE, STYLES[index])
 	_show_rows()
+	_restart()
 
 
 func _on_input(event: InputEvent) -> void:
 	var motion := event as InputEventJoypadMotion
 	if motion and absf(motion.axis_value) < STICK_ACTIVITY:
 		return
+	_on_activity()
+
+
+func _on_activity() -> void:
+	_set_panel_off(false)
 	if is_instance_valid(_screen) and _screen.showing:
 		_screen.dismiss()
 		logger.info("screensaver closed by input")
 	_restart()
 
 
-## The idle countdown starts over (or stops, when the screensaver is off).
+## The idle countdowns start over (or stop, when the screensaver is off).
 func _restart() -> void:
 	_timer.stop()
-	if minutes() > 0:
-		_timer.start(minutes() * 60)
+	_game_timer.stop()
+	_poll_timer.stop()
+	if minutes() == 0:
+		return
+	_timer.start(minutes() * 60)
+	if style() == "off" and not launch_manager.get_running().is_empty():
+		_game_timer.start(GAME_OFF_MINUTES * 60)
+		_poll_timer.start()
 
 
 func _on_idle() -> void:
@@ -152,9 +201,53 @@ func _on_idle() -> void:
 	_screen.setup(style(), _logo_path)
 	tree.root.add_child(_screen)  # the last child: its _input sees every event first
 	logger.info("screensaver up (%s) after %d min without input" % [style(), minutes()])
+	if style() == "off":
+		tree.create_timer(OFF_AFTER_SECS).timeout.connect(_off_if_showing.bind(_screen))
+
+
+func _off_if_showing(screen: Node) -> void:
+	if is_instance_valid(screen) and screen == _screen and screen.showing:
+		_set_panel_off(true)
+
+
+## Power off during a game: no input for GAME_OFF_MINUTES.
+func _on_game_idle() -> void:
+	_poll_timer.stop()
+	if style() == "off" and minutes() > 0 and not launch_manager.get_running().is_empty():
+		logger.info("screen off after %d min without input in a game" % GAME_OFF_MINUTES)
+		_set_panel_off(true)
+
+
+## Keyboard, mouse and touch input go to the game, not OGUI: gamescope counts them per Xwayland.
+func _on_poll() -> void:
+	if not gamescope:
+		return
+	var moved := false
+	for type in [gamescope.XWAYLAND_TYPE_PRIMARY, gamescope.XWAYLAND_TYPE_OGUI]:
+		var xwayland := gamescope.get_xwayland(type)
+		if not xwayland:
+			continue
+		var count := xwayland.get_input_counter()
+		moved = moved or (type in _counters and _counters[type] != count)
+		_counters[type] = count
+	if moved:
+		_on_activity()
+
+
+func _set_panel_off(off: bool) -> void:
+	if off == _panel_off:
+		return
+	_panel_off = off
+	var out := []
+	if OS.execute(panel_tool, ["drm_sleep_internal_screen", "1" if off else "0"], out, true) != 0:
+		logger.warn("could not turn the panel %s: %s" % ["off" if off else "on", "".join(out).strip_edges()])
+	else:
+		logger.info("panel " + ("off" if off else "on"))
 
 
 ## A launch while it is up (from another device over OGUI's socket): the game's screen, not ours.
 func _on_app_launched(_app: RunningApp) -> void:
+	_set_panel_off(false)
 	if is_instance_valid(_screen) and _screen.showing:
 		_screen.dismiss()
+	_restart()

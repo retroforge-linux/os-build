@@ -2593,7 +2593,8 @@ GD
     CASE="display"
     mkdir -p "$T/display/bin" "$T/display/d" "$T/display/home"
     printf '#!/bin/sh\nfor a; do last=$a; done\necho "$last" >> "$FAKE_DIR/xprop-calls"\n' >"$T/display/bin/xprop"
-    chmod +x "$T/display/bin/xprop"
+    printf '#!/bin/sh\necho "$*" >> "$FAKE_DIR/gamescopectl-calls"\n' >"$T/display/bin/gamescopectl"
+    chmod +x "$T/display/bin/xprop" "$T/display/bin/gamescopectl"
     cat >"$OGUI_PROJECT/retroforge_display_test.gd" <<'GD'
 extends SceneTree
 
@@ -2636,7 +2637,44 @@ func run() -> void:
 	DisplaySettings._output = Vector2i(1280, 960)
 	check("a panel no bigger than the design size (Air Y, 1280x960) keeps its size", d.reduced_size(), Vector2i(1280, 960))
 	await test_renderer(DisplaySettings)
+	await test_pixel_shift(DisplaySettings)
 	quit(failed)
+
+func gamescopectl_calls() -> Array:
+	return Array(FileAccess.get_file_as_string(D.path_join("gamescopectl-calls")).split("\n", false))
+
+# Pixel shift: offered only on a board with an OLED panel; gamescope starts with it on there, so a
+# switch turned off is turned off again at every start of the shell.
+func test_pixel_shift(DisplaySettings) -> void:
+	OS.set_environment("RETROFORGE_UI_RENDERER", "")
+	root.get_node("DisplaySettings").free()  # test_renderer's; attach() finds the first one
+	var menu: Node = load("res://core/ui/common/settings/display_settings_menu.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	OS.set_environment("RETROFORGE_PANEL_OLED", "0")
+	var lcd = DisplaySettings.new()
+	lcd.tree = self
+	lcd.attach()
+	check("pixel shift: no switch on an LCD", menu.find_child("RetroForgePixelShift", true, false), null)
+	lcd.detach()
+	await process_frame
+	OS.set_environment("RETROFORGE_PANEL_OLED", "1")
+	OS.set_environment("RETROFORGE_SECONDARY_PANEL_OLED", "1")
+	var d = DisplaySettings.new()
+	d.tree = self
+	d.attach()
+	var toggle: Node = menu.find_child("RetroForgePixelShift", true, false)
+	check("pixel shift: on an OLED, on by default, under Reduced UI resolution", [toggle != null, toggle.button_pressed if toggle else null, toggle.get_index() if toggle else -1], [true, true, menu.find_child("RetroForgeReducedUI", true, false).get_index() + 1])
+	check("pixel shift: gamescope is left as it started", gamescopectl_calls(), [])
+	toggle.button_pressed = false
+	toggle.toggled.emit(false)
+	check("pixel shift: off turns both OLED panels' shift off, and is stored", [gamescopectl_calls(), d.pixel_shift_enabled()], [["pixel_shift 0", "pixel_shift_secondary 0"], false])
+	DisplaySettings.new().apply_all(self)
+	check("pixel shift: stored off is turned off again at the shell's start", gamescopectl_calls().slice(2), ["pixel_shift 0", "pixel_shift_secondary 0"])
+	toggle.button_pressed = true
+	toggle.toggled.emit(true)
+	check("pixel shift: on again", gamescopectl_calls().slice(4), ["pixel_shift 1", "pixel_shift_secondary 1"])
+	d.detach()
 
 # Vulkan renderer: offered only where the board starts the shell on OpenGL; the choice goes to
 # ~/.config/retroforge/display.conf as UI_RENDERER=, which retroforge-session reads.
@@ -2845,12 +2883,18 @@ GD
     # art it shows (only what is on the device, the recently played first) and the bouncing logo.
     CASE="screensaver"
     SS="$T/screensaver"
-    mkdir -p "$SS/home" "$SS/data"
+    mkdir -p "$SS/home" "$SS/data" "$SS/bin"
+    printf '#!/bin/sh\necho "$*" >> "$FAKE_DIR/gamescopectl-calls"\n' >"$SS/bin/gamescopectl"
+    chmod +x "$SS/bin/gamescopectl"
     cat >"$OGUI_PROJECT/retroforge_screensaver_test.gd" <<'GD'
 extends SceneTree
 
 var failed := 0
 var H := OS.get_environment("HOME")
+var D := OS.get_environment("FAKE_DIR")
+
+func panel_calls() -> Array:
+	return Array(FileAccess.get_file_as_string(D.path_join("gamescopectl-calls")).split("\n", false))
 
 func check(what: String, got, want) -> void:
 	if got == want:
@@ -3051,13 +3095,46 @@ func run() -> void:
 	check("a resting stick does not end it", up.showing, true)
 	saver._on_input(action(true))
 	check("a button ends it, and the countdown starts over", [up.showing, saver._timer.time_left > 50], [false, true])
+	await wait(2.2)
+
+	# Power off: black, then the panel off through gamescope; any input turns it back on.
+	check("Power off: the third style", [style_row.option_button.item_count, style_row.option_button.get_item_text(2)], [3, "Power off"])
+	style_row.item_selected.emit(2)
+	saver._on_idle()
+	var dark: Node = saver._screen
+	check("Power off: a black screen first, the panel still on", [dark.style, dark._slides.size(), is_instance_valid(dark._bouncer), panel_calls()], ["off", 0, false, []])
+	await wait(1.3)
+	check("Power off: then the panel goes off", panel_calls(), ["drm_sleep_internal_screen 1"])
+	saver._on_input(action(true))
+	check("Power off: a button turns it on and takes the screen away", [panel_calls(), dark.showing], [["drm_sleep_internal_screen 1", "drm_sleep_internal_screen 0"], false])
+	await wait(2.2)
+	# During a game the game's screen stays, and goes off after GAME_OFF_MINUTES without input.
+	launch_manager._running.append(RunningApp.new(LibraryLaunchItem.new(), ":1"))
+	saver._restart()
+	check("in a game: a 10-minute countdown, gamescope's input counters watched", [saver._game_timer.time_left > 590, saver._poll_timer.is_stopped()], [true, false])
+	saver._on_idle()
+	check("in a game: no screensaver over it", is_instance_valid(saver._screen), false)
+	saver._on_game_idle()
+	check("in a game: the panel goes off when the 10 minutes are up", panel_calls().back(), "drm_sleep_internal_screen 1")
+	saver._on_input(drift)
+	check("in a game: a resting stick leaves it off", panel_calls().size(), 3)
+	saver._on_input(action(true))
+	check("in a game: a button turns it on, the countdown starts over", [panel_calls().back(), saver._game_timer.time_left > 590], ["drm_sleep_internal_screen 0", true])
+	style_row.item_selected.emit(1)
+	check("in a game with another style: no screen-off countdown", saver._game_timer.is_stopped(), true)
+	launch_manager._running.clear()
+	OS.set_environment("RETROFORGE_PANEL_OLED", "1")
+	check("an OLED panel: Power off after 1 minute by default", [saver.default_minutes(), saver.default_style()], [1, "off"])
+	OS.set_environment("RETROFORGE_PANEL_OLED", "0")
+	check("an LCD: game art after 3 minutes by default", [saver.default_minutes(), saver.default_style()], [3, "art"])
+
 	saver.detach()
 	await wait(2.2)
-	check("detach: rows, timer and screen go", [box.has_node("RetroForgeScreensaver"), box.has_node("RetroForgeScreensaverStyle"), is_instance_valid(saver._timer), is_instance_valid(up)], [false, false, false, false])
+	check("detach: rows, timers and screen go", [box.has_node("RetroForgeScreensaver"), box.has_node("RetroForgeScreensaverStyle"), is_instance_valid(saver._timer), is_instance_valid(saver._game_timer), is_instance_valid(up)], [false, false, false, false, false])
 	load("res://core/systems/threading/watchdog_thread.tres").stop()
 	quit(failed)
 GD
-    out="$(cd "$OGUI_PROJECT" && HOME="$SS/home" XDG_DATA_HOME="$SS/data" XDG_CONFIG_HOME="$SS/home/.config" timeout 120 "$GODOT" --headless --path . --script res://retroforge_screensaver_test.gd 2>&1)"; rc=$?
+    out="$(cd "$OGUI_PROJECT" && FAKE_DIR="$SS" PATH="$SS/bin:$PATH" HOME="$SS/home" XDG_DATA_HOME="$SS/data" XDG_CONFIG_HOME="$SS/home/.config" timeout 120 "$GODOT" --headless --path . --script res://retroforge_screensaver_test.gd 2>&1)"; rc=$?
     rm -f "$OGUI_PROJECT/retroforge_screensaver_test.gd"
     printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
     n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
