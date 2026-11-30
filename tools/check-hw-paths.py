@@ -80,6 +80,7 @@ PANELS = {
     "mangmi,bm5460bb1": "borrows",          # 0570
     "mangmi,td4310": "borrows",             # 0575
     "mangmi,air-y-pro-panel": "borrows",    # 0580
+    "ayaneo,ar18-panel": "borrows",         # 0595
     "mangmi,gh7005": "borrows",             # 0585
     "focaltech,ft7131m": "borrows",         # 0590
     "boe,xm91080g": "none",                 # 0525 (the Mini's backlight is ayn,odin2miniled)

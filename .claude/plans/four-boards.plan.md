@@ -3,7 +3,8 @@
 Status: agreed in chat 2026-11-30 (branch feat/four-boards). No unit of any of the four boards is
 available: every commit ships build-checked only and says so (user, 2026-11-30). Steps 1-3 DONE
 2026-11-30 (0557 per-panel knobs, Odin 3 Portal, Odin 2 Portal Visionox), build- and test-checked,
-not on hardware; steps 4-6 next.
+not on hardware. Step 4 DONE 2026-12-01 (Pocket MICRO 2), build- and test-checked, not on
+hardware; steps 5-6 next.
 
 ## Sources
 
@@ -53,8 +54,17 @@ armada is read from a blobless clone at `work/armada-src` (never named refs in t
 3. DONE e8caa26c — Odin 2 Portal Visionox: `0559` (D2), `qcs8550-ayn-odin2portal-vtdr6130.dts`
    with model "AYN Odin 2 Portal Visionox" (OpenABL Device model picks it), compatible unchanged
    (InputPlumber / UCM still match), device conf, boards.map, device-env, tests.
-4. Pocket Micro 2: `0301` AR18 panel, `0302` ST7123 touch, `0303` HID FF, DTS, UCM, WirePlumber,
-   InputPlumber (+ LC/RC -> L4/R4), device conf, boards.map, tests.
+4. DONE — Pocket MICRO 2: armada `0301`/`0302`/`0303` as `0595` (AR18 panel; 7.3.5's
+   `drm_of_get_panel_orientation()` name), `0741` (ST7123 touch, =m: TDDI on the panel rails) and
+   `0777` (hid-ayaneo rumble, =y); `sm8250-ayaneo-pocket-micro2.dts` = armada's + our SM8250 rules
+   (SDE rotator include, crypto disabled, venus on); UCM `PocketMICRO2/` with armada's BootSequence
+   gains moved into the device EnableSequences (no HDMI verb: DP is disabled), WirePlumber
+   headphone-only no-suspend drop-in (armada's covered every output), InputPlumber
+   `50-ayaneo_pocket_micro2.yaml` on xbox-elite with `sm8250-` maps; device conf (3:2 -> 150x100,
+   no skin zone: the DTS has none), boards.map, device-env, tests, README, hardware-map,
+   check-hw-paths. DECIDED: LC/RC go to LeftPaddle2/RightPaddle2, not #840's LeftTop/RightTop —
+   no Xbox target carries those (only InputPlumber's unified gamepad), and the pad's BTN_Z/BTN_C
+   already take the first paddle pair.
 5. Pocket S Mini: AR16 panel, ath12k `0507`, DTS on `qcs8550-ayaneo-pocket-common.dtsi`, IP gpio map,
    quirks, device conf, boards.map, tests.
 6. make kernel + make test + dev card build (with dev.env), then merge (ff) to main and push.

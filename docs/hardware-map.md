@@ -94,6 +94,7 @@ journal line above is how a wrong name will show.
 | Retroid Pocket 5, Flip2, Mini, Mini V2 | `ae94000.dsi.0` | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
 | MANGMI Pocket Max | `ae94000.dsi.0` | `ring-left`/`ring-right` = `*:indicator-0..7` / `8..15` |
 | MANGMI Air Y Pro (SM8250) | `backlight` (PM8150L WLED) | as the Pocket Max |
+| AYANEO Pocket MICRO 2 (SM8250) | `backlight` (PM8150L WLED) | — |
 | MANGMI Air X MQ65, MQ66, MQ66B (SM6115) | `backlight` (pwm) | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` (9 pixels each) |
 | MANGMI Air Y (SM6115) | `backlight` (pwm) | `ring` = `rgb:l*` (10 pixels) |
 | Retroid Pocket Classic, Rev Q, Classic 6 Rev Q (SM4450) | `ae94000.dsi.0` | — |

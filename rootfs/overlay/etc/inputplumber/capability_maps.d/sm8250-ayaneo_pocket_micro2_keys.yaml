@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
+#
+# The AYANEO Pocket MICRO 2's SoC-GPIO buttons on `aya-keys` (sm8250-ayaneo-pocket-micro2.dts):
+# AYA SPACE, Home, LC and RC. armada-os/armada ayaneo_pocket_micro2_keys.yaml (#613, LC/RC from
+# #840) with ONE CHANGE: armada sends LC/RC to LeftTop/RightTop, which its Steam client shows as the
+# Deck's L4/R4. No Xbox target carries LeftTop/RightTop (only InputPlumber's unified gamepad does),
+# so on our xbox-elite target they would be dropped; they go to the Elite's second paddle pair
+# instead, as the pad's own BTN_Z/BTN_C already hold the first.
+#
+# THE FILE NAME KEEPS OUR `<soc>-` CONVENTION and the `id` is namespaced: on a capability-map name
+# tie UPSTREAM wins (sm8550-ayaneo_evo_keys.yaml has the argument).
+version: 2
+kind: CapabilityMap
+name: AYANEO Pocket MICRO 2 GPIO Keys
+id: sm8250_ayaneo_pocket_micro2_keys
+
+mapping:
+  - name: AYA SPACE
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_PROG2
+          value_type: button
+    target_event:
+      gamepad:
+        button: QuickAccess
+
+  - name: Home
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_PROG1
+          value_type: button
+    target_event:
+      gamepad:
+        button: Guide
+
+  - name: LC Left Paddle
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_PROG3
+          value_type: button
+    target_event:
+      gamepad:
+        button: LeftPaddle2
+
+  - name: RC Right Paddle
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_PROG4
+          value_type: button
+    target_event:
+      gamepad:
+        button: RightPaddle2
