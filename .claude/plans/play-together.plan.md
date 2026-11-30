@@ -226,6 +226,11 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
   Please join it in Play Together first." (Moonlight 0001). Joining again was blocked: the Join row was
   disabled for a host the guest still lists. Fixed in f4173fc0 (as on Nova-Deck). HW: Join, PIN on the
   FIT, the Max streams again.
+- HW 2026-11-30, Max -> FIT (the Max hosting, card e97bc72a, no 0007): the FIT joined (PIN) and streams;
+  HEVC 8-bit (hevc_vaapi; Main10 refused) at 14.99 Mbps, capture followed the Max's rotated bottom plane
+  (`Reinitializing capture: bottom plane [53] is rotated unlike plane [59]`, 0001/0002), the FIT's pad
+  is js3, Sunshine ~30% CPU. Both cards' hostname is "retroforge": the Max's mDNS service became
+  "retroforge #2" while the FIT still hosted (the join side shows serverinfo's name, so harmless).
 - Gen2 host <-> SM8250 guest both ways: picture, sound both sides, player 2 in RetroArch + one
   standalone, Disconnect, Remove, rejoin without PIN; a guest's quit ends only its own stream (0005).
 - SM8250 hosting: h264_vaapi 1080p encode on our kernel 1270 (not Nova-Deck's 1106).
