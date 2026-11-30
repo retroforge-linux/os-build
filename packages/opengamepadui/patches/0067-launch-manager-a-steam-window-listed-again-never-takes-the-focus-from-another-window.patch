@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 29 Nov 2026 16:51:40 -0800
+Subject: [PATCH] fix(LaunchManager): a Steam window listed again never takes
+ the focus from another window of its app
+
+Steam shows its volume HUD over a game or a Remote Play stream by making
+Big Picture its overlay, and gamescope leaves an overlay out of the
+focusable windows. When the HUD closed, Big Picture was listed again,
+counted as a newly focusable window and got the focus, so the stream
+stayed hidden behind it, showing only while the next HUD was up.
+
+A window of Steam's that becomes focusable now leaves the focus where it
+is when another window of the same app that is not Steam's has it and
+gamescope can still focus that one. The rule for a game launched through
+Steam already kept Steam's windows from the game; this covers the Steam
+client launched as an app, whose stream window and games Steam started
+from its own UI had no such guard.
+---
+ core/global/launch_manager.gd               |  4 ++++
+ core/systems/launcher/running_app.gd        | 12 ++++++++++++
+ core/systems/launcher/steam_window_focus.gd | 15 +++++++++++++++
+ 3 files changed, 31 insertions(+)
+ create mode 100644 core/systems/launcher/steam_window_focus.gd
+
+diff --git a/core/global/launch_manager.gd b/core/global/launch_manager.gd
+index 1abacd7..9cbc56b 100644
+--- a/core/global/launch_manager.gd
++++ b/core/global/launch_manager.gd
+@@ -255,6 +255,10 @@ func _focus_focusable_window(to: PackedInt64Array, dropped: bool) -> void:
+ 			# desktop window at times during a game.
+ 			if not app.may_focus(window, to):
+ 				continue
++			# Not one of Steam's over another window of the app: Big Picture is listed again
++			# when Steam's volume HUD over Remote Play's stream closes.
++			if app.leaves_focus(window, baselayer_window, focusable):
++				continue
+ 			if window != baselayer_window:
+ 				app.switch_window(window)
+ 			return
+diff --git a/core/systems/launcher/running_app.gd b/core/systems/launcher/running_app.gd
+index 134ca14..8e30a42 100644
+--- a/core/systems/launcher/running_app.gd
++++ b/core/systems/launcher/running_app.gd
+@@ -127,6 +127,7 @@ var window_app_ids: Dictionary[int, int] = {}
+ var _steam_game_windows: Dictionary[int, bool] = {}
+ var logger := Log.get_logger("RunningApp", Log.LEVEL.INFO)
+ const SteamGameFocus := preload("res://core/systems/launcher/steam_game_focus.gd")
++const SteamWindowFocus := preload("res://core/systems/launcher/steam_window_focus.gd")
+ 
+ 
+ func _init(item: LibraryLaunchItem, dsp: String) -> void:
+@@ -676,6 +677,17 @@ func may_focus(window: int, focusable: PackedInt64Array) -> bool:
+ 	return SteamGameFocus.may_focus(window, steam_game_window(focusable), steam)
+ 
+ 
++## Whether `window`, newly focusable, leaves the focus with `focused`: it is one of Steam's and
++## `focused` another window of the app that is not, which gamescope can still focus
++## (steam_window_focus.gd). `focusable` holds window ids only.
++func leaves_focus(window: int, focused: int, focusable: PackedInt64Array) -> bool:
++	var steam := PackedInt64Array()
++	for id: int in [window, focused]:
++		if id > 0 and is_steam_window(id):
++			steam.append(id)
++	return SteamWindowFocus.leaves_focus(window, focused, self.window_ids, focusable, steam)
++
++
+ ## Returns true if the given window id is detected as a Steam window
+ func is_steam_window(window_id: int) -> bool:
+ 	var xwayland := gamescope.get_xwayland_by_name(display)
+diff --git a/core/systems/launcher/steam_window_focus.gd b/core/systems/launcher/steam_window_focus.gd
+new file mode 100644
+index 0000000..9ad04d9
+--- /dev/null
++++ b/core/systems/launcher/steam_window_focus.gd
+@@ -0,0 +1,15 @@
++extends RefCounted
++
++## Whether one of Steam's windows that gamescope lists as focusable again may take the focus from
++## another window of its app. Steam draws its volume HUD over that window by making Big Picture its
++## overlay, which gamescope leaves out of the focusable windows; listed again once the HUD closes,
++## Big Picture counted as a new window and took the focus from Remote Play's stream.
++
++
++## Whether `window`, newly focusable, leaves the focus with `focused`: a window of the same app
++## (`app_windows`) that gamescope can still focus and that is not Steam's (`steam_windows`).
++static func leaves_focus(window: int, focused: int, app_windows: PackedInt64Array, focusable: PackedInt64Array,
++		steam_windows: PackedInt64Array) -> bool:
++	if not window in steam_windows or focused <= 0 or focused == window:
++		return false
++	return focused in app_windows and focused in focusable and not focused in steam_windows
