@@ -165,6 +165,9 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
     hint keeps HIDAPI's other GUID away. Player 2 always connected (padscore checks the type only).
   - Flycast 2.7: port = SDL device index; `[input] device2 = 0` (port B, built at game start), env hint.
     Guest mapping pad-guest.cfg on the guest's raw numbers (measured, below), no menu combo.
+    HW 2026-11-30 (FIT host, Max joined before the first Flycast run, Dead or Alive 2): the Max is
+    player 2 (user); `Opened joystick 0 on port 0: 'Xbox One Elite 2 Controller'`, `Opened joystick 1
+    on port 1: 'Xbox Series X Controller'`; both mappings seeded, emu.cfg keeps `device2 = 0`.
   - hakuX: the front end ORs every pad into player 1 (linux_main.c:503-509) and reads no config, so a
     seed cannot do it; the core supports 4 players and live plug (nc_pad_plug). Needs a change in
     sunshineinabox/hakux: 045e:0b13 pads take players 2-4, fed per player (not ours to make).
