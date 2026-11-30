@@ -1,7 +1,9 @@
 # Four new boards: Odin 3 Portal, Odin 2 Portal Visionox, Pocket Micro 2, Pocket S Mini — plan
 
 Status: agreed in chat 2026-11-30 (branch feat/four-boards). No unit of any of the four boards is
-available: every commit ships build-checked only and says so (user, 2026-11-30).
+available: every commit ships build-checked only and says so (user, 2026-11-30). Steps 1-3 DONE
+2026-11-30 (0557 per-panel knobs, Odin 3 Portal, Odin 2 Portal Visionox), build- and test-checked,
+not on hardware; steps 4-6 next.
 
 ## Sources
 
@@ -20,23 +22,37 @@ armada is read from a blobless clone at `work/armada-src` (never named refs in t
   vtdr6130-cog panel. The Portal panels lay that table out differently (ROCKNIX #3664 notes it), so
   the knobs move to the panel descriptor (writer + defaults + ranges), as `0533` does: RP6, RP5 /
   Flip2 Visionox keep theirs; the Odin 3 Portal gets armada `1305`'s writer; the Odin 2 Portal
-  Visionox gets #931's values where #3664 has none.
-- **D2 O2P Visionox = #3664 + #931 extras** (user, 2026-11-30): #3664's panel entry, EDID, 40-120 Hz
-  frame length from the mode and backlight floor; from #931 whatever #3664 lacks (Android supply
-  loads, frame_len knobs if they coexist with frame-length-from-mode — decide when porting, note it).
+  Visionox has none (see D2).
+- **D2 O2P Visionox = #3664 + #931 extras** (user, 2026-11-30): #3664's panel entry (its own
+  init: DCS writes, PPS before display on, the sequence its author tested), EDID, 40-120 Hz frame
+  length from the mode and backlight floor; from #931 the four-supply list with Android's voltages
+  and loads (0558's supply_config). DECIDED when porting: **no frame_len knobs on this panel** —
+  its frame length follows the mode being set (gamescope's arbitrary rates), which two stored
+  per-rate values cannot express; #931's 0x12 / 0x7b6 knobs are not taken. Ours: get_brightness
+  maps the DBV back through the floor.
 - **D3 Separate DTB per panel revision**, as for the RP5/Flip2 Visionox (both sources do this).
-- **D4 Vendor blobs go to retroforge-linux/qcom-firmwares**, not this repo (Odin 3 Portal adsp,
-  adsp_dtb, soccp, aw883xx_acf; anything else a board needs).
+- **D4 No vendor blobs shipped** (user correction, 2026-11-30: qcom-firmwares is no longer used).
+  Each board's DSP / SoCCP / amp-tuning firmware comes from its own partitions through
+  msm-firmware-loader under the DT device folder, as for the Odin 3: the Odin 3 Portal's paths are
+  qcom/sm8750/ayn/odin3portal/{adsp,adsp_dtb,cdsp,cdsp_dtb,soccp}.mbn and aw883xx_acf.bin, not
+  embedded (the Odin 3 embeds nothing either). Untested: that the partitions hold those names.
 - **D5 Pins and hashes measured here** ([[pins-measured-not-copied]]), patch numbers fit our bands,
   README rows per patch, one commit per board after one shared vtdr6130 commit.
 
 ## Steps
 
-1. vtdr6130-cog: per-descriptor frame_len (regenerate `0557`). make kernel.
-2. Odin 3 Portal: panel (`1304` rebased off armada's Pocket Duo `1111`, `1305` into D1), DTS on our
-   ayn common dtsi, firmware (qcom-firmwares), UCM, InputPlumber, gyro/SSC data, device conf,
-   boards.map, device-env, tests, README rows.
-3. Odin 2 Portal Visionox: D2 patches, DTB, device conf / boards.map / device-env, tests.
+1. DONE 521fd7f2 — vtdr6130-cog: per-descriptor frame_len (`0557` regenerated, armada 1305's lock
+   and ready flag).
+2. DONE 3e113e52 — Odin 3 Portal: `0558` (armada `1304` + `1305`'s writer, the parts of `1111` it
+   needs), `cq8725s-ayn-odin3portal.dts` from our Odin 3 board DTS plus armada's Portal
+   differences, firmware via msm-firmware-loader (D4), UCM links to the Odin 3 profile (armada's
+   Portal HiFi is its Odin 3 one), InputPlumber `50-ayn_odin3portal.yaml` (no IMU: our InputPlumber
+   has no fastrpc source), device conf, boards.map, device-env, tests, README / hardware-map. Not
+   taken: armada's SSC registry data (our hexagonrpcd tree comes from persist), gamescope-session
+   quirks, HDR / backlight curve, `armada,dpu-8bpc-dither` (no counterpart).
+3. DONE e8caa26c — Odin 2 Portal Visionox: `0559` (D2), `qcs8550-ayn-odin2portal-vtdr6130.dts`
+   with model "AYN Odin 2 Portal Visionox" (OpenABL Device model picks it), compatible unchanged
+   (InputPlumber / UCM still match), device conf, boards.map, device-env, tests.
 4. Pocket Micro 2: `0301` AR18 panel, `0302` ST7123 touch, `0303` HID FF, DTS, UCM, WirePlumber,
    InputPlumber (+ LC/RC -> L4/R4), device conf, boards.map, tests.
 5. Pocket S Mini: AR16 panel, ath12k `0507`, DTS on `qcs8550-ayaneo-pocket-common.dtsi`, IP gpio map,
