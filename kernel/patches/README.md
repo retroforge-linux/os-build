@@ -179,6 +179,7 @@ suspends the kernel.
 | `0610` | community | Teguh Sobirin via ROCKNIX `0058`. Never posted. | never |
 | `0630` | community | ROCKNIX SM8750 `0056`. The AW99706 driver itself is upstream in 7.2.11 and ROCKNIX's `0055` fixes are already in; this one (enable HWEN before the chip-id read) is not. | when upstreamed |
 | `0635` | community | ROCKNIX SM8750 `0057`: the KONKR Pocket FIT Elite's cfg7 wiring for AW99706. | never |
+| `0640` | retroforge | Written here 2026-11-30. Every backlight starts at half its range, whatever its driver chose (ch13726a and the Odin 2 Mini at their maximum, the Air X's DT default its maximum); pwm_bl no longer sets its DT default after registering. systemd-backlight still restores the saved level, so this is the boot and fresh-install level. Not for upstream. | never |
 | `0650` | community | Teguh Sobirin via ROCKNIX `0033`. Never posted. | never |
 | `0660` | community | ROCKNIX SM6115 `0013` (2026-10 state): aw200xx vdd supply + power off in suspend. Supersedes the SM8250 `0061` vdd-only version this slot used to carry; serves the Pocket Max, Air X and Air Y. | when upstreamed |
 | `0680` | posted | BigfootACA, in Xilin Wu's Odin 2 v1 02/10 `<20240424-ayn-odin2-initial-v1-2-e0aa05c991fd@gmail.com>`. v2 never sent. ROCKNIX fix `4609c5017f` folded in (`set_bit()` on a `u8[3]`: alignment fault + overflow, #74). | never |

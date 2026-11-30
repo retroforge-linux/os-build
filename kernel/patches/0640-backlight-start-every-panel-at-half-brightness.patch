@@ -1,0 +1,51 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 30 Nov 2026 03:10:00 -0800
+Subject: [PATCH] backlight: start every panel at half brightness
+
+A backlight's first level is whatever its driver picks: the most the
+panel does (ch13726a, the Odin 2 Mini's), a device tree default (the Air
+X's is its maximum), or what the bootloader left. On an OLED that is a
+full-brightness boot, and on a fresh install it stays until the player
+moves the slider. Every backlight now starts at half its range;
+systemd-backlight still puts the player's saved level back. pwm_bl set
+its own default after registering, so it no longer does.
+---
+ drivers/video/backlight/backlight.c | 4 ++++
+ drivers/video/backlight/pwm_bl.c    | 9 +--------
+ 2 files changed, 5 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/video/backlight/backlight.c b/drivers/video/backlight/backlight.c
+index fc9bb30..2f0a1ce 100644
+--- a/drivers/video/backlight/backlight.c
++++ b/drivers/video/backlight/backlight.c
+@@ -392,6 +392,10 @@ struct backlight_device *backlight_device_register(const char *name,
+ 			WARN(1, "%s: invalid backlight type", name);
+ 			new_bd->props.type = BACKLIGHT_RAW;
+ 		}
++		/* RetroForge: every panel starts at half, whatever the driver chose */
++		if (new_bd->props.max_brightness)
++			new_bd->props.brightness =
++				DIV_ROUND_UP(new_bd->props.max_brightness, 2);
+ 	} else {
+ 		new_bd->props.type = BACKLIGHT_RAW;
+ 	}
+diff --git a/drivers/video/backlight/pwm_bl.c b/drivers/video/backlight/pwm_bl.c
+index 8e99821..f6edf97 100644
+--- a/drivers/video/backlight/pwm_bl.c
++++ b/drivers/video/backlight/pwm_bl.c
+@@ -597,14 +597,7 @@ static int pwm_backlight_probe(struct platform_device *pdev)
+ 		goto err_alloc;
+ 	}
+ 
+-	if (data->dft_brightness > data->max_brightness) {
+-		dev_warn(&pdev->dev,
+-			 "invalid default brightness level: %u, using %u\n",
+-			 data->dft_brightness, data->max_brightness);
+-		data->dft_brightness = data->max_brightness;
+-	}
+-
+-	bl->props.brightness = data->dft_brightness;
++	/* The level the backlight core starts every panel at, not dft_brightness */
+ 	bl->props.power = pwm_backlight_initial_power_state(pb);
+ 	backlight_update_status(bl);
+ 
