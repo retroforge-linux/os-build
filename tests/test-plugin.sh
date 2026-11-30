@@ -267,6 +267,11 @@ grep -A8 'func show_emulator' "$PT" | grep -q '_search()' \
   && ok "Play Together: the join page searches when it opens" || bad "the join page waits for the player to search"
 grep -q 'set_block_signals(true)' "$PT" \
   && ok "Play Together: showing the host's state never acts on it" || bad "setting the switch from the state would start or stop hosting"
+# A host that removed this guest is still in this guest's list, and joining it again is the only way
+# back (Nova-Deck keeps the button too): a joined host's Join row stays enabled.
+! grep -A6 'for host in _found:' "$PT" | grep -q 'disabled = joined' \
+  && ok "Play Together: a host already joined can be joined again (after the host removed this guest)" \
+  || bad "playtogether_page.gd disables Join on a joined host, so a removed guest cannot pair again"
 grep -q 'PackedStringArray(\["join", "stream", str(host\["uuid"\])\])' "$SRC/library_playtogether.gd" \
   && ok "Play Together: a tile streams its host by id" || bad "library_playtogether.gd: a tile must run \`playtogether join stream <id>\`"
 grep -A2 'func _add_playtogether_screen' "$SRC/plugin.gd" | grep -q 'cli.available()' \

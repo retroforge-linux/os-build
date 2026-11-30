@@ -343,10 +343,12 @@ func _build_join() -> void:
 	for host in _hosts:
 		mine[str(host.get("uuid"))] = true
 	for host in _found:
+		# A joined host stays joinable: one that removed this guest is still listed here, and joining
+		# it again (a new PIN) is the way back. Moonlight asks the host, so a host that still knows this
+		# guest answers "already paired" and nothing changes.
 		var joined: bool = mine.has(str(host.get("uuid")))
 		var row := _row(str(host.get("name", "")), "%s%s" % [str(host.get("address", "")),
 			" - joined: play it from the library's Play Together tab" if joined else ""], "Join")
-		row.disabled = joined
 		row.button_up.connect(_join.bind(str(host.get("address", "")), row))
 	var field = _input_row("Join by address", "A host on this network, or on your tailnet with Tailscale.", "192.168.1.20")
 	var by_address := _row("Join this address", "", "Join")
