@@ -693,7 +693,9 @@ Mac's pointer over a Remote Play stream held it near 25 fps.
   run behind the stream's own job (30 fps), and a rotator cannot clip it at the screen's edge.
 HW 2026-11-29, Retroid Pocket 5, Remote Play from a Mac: the pointer follows in the right direction,
 changes shape and shows at every edge, at 60 commits/s while it moves (cursor plane `rotation=1`).
-Not tested on a right-side-up panel or on the Air X yet.
+MANGMI Air X, same test: 59-60 commits/s with the pointer moving (was about 25), the cursor and the
+stream's pre-rotated frame both on planes at `rotation=1`, no GPU work in gamescope. Not tested on a
+right-side-up panel yet.
 
 Drop the patch files here with those exact names (or rename and update `source.pin`'s
 `patches:` line). **Until a declared patch is present, `make overlay` / `make base` fail fast**
