@@ -193,7 +193,10 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
   guest's hidraw open, so a guest's buttons closed the host's screensaver and kept it lit (window_input,
   as OGUI 0048). Menus were never driven: InputManager drops raw joypad events while InputPlumber runs.
   User: ignore the guest. 207ffe25: screensaver.gd and PowerSaver (0048) skip 045e:0b13 joypad events
-  (Input.get_joy_info vendor_id "1118", product_id "2835"), plugin 0.1.146. Built, not yet on HW.
+  (Input.get_joy_info vendor_id "1118", product_id "2835"), plugin 0.1.146. HW 2026-11-30, FIT host
+  with the Max joined (OGUI pck + plugin hot-deployed): screensaver up at 18:46:27, the Max's buttons
+  did not close it, the FIT's did at 18:46:55 (user + log). Hot-deploy note: a bumped plugin must go
+  to /usr/share/retroforge/opengamepadui/retroforge.zip, or install-ogui-plugin puts the image's back.
 - OPEN, Sunshine crash with two guests (HW 2026-11-30 16:24:20, FIT): NSMBW started while both
   streamed; the plane changed (939x528), both sessions rebuilt capture + encoder at once, and Sunshine
   died with SIGBUS (BUS_ADRALN, pc 0x2) in libgallium `st_init_limits` (st_extensions.c:498,
