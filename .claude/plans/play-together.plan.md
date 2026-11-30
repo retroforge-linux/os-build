@@ -189,6 +189,11 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
   "Sunshine (libvirtualhid) X-Box Series Controller" (js2). Its evdev node: the whole BTN_A..BTN_THUMBR
   block (SDL raw A0 B1 X3 Y4 Select10 Start11 Guide12) and the host's axes (abs 3003f): Flycast's
   pad-guest.cfg uses those numbers.
+- Host screen vs a guest's pad (2026-11-30): Godot's joypad driver (SDL3 in Godot 4.7.1) holds the
+  guest's hidraw open, so a guest's buttons closed the host's screensaver and kept it lit (window_input,
+  as OGUI 0048). Menus were never driven: InputManager drops raw joypad events while InputPlumber runs.
+  User: ignore the guest. 207ffe25: screensaver.gd and PowerSaver (0048) skip 045e:0b13 joypad events
+  (Input.get_joy_info vendor_id "1118", product_id "2835"), plugin 0.1.146. Built, not yet on HW.
 - OPEN, Sunshine crash with two guests (HW 2026-11-30 16:24:20, FIT): NSMBW started while both
   streamed; the plane changed (939x528), both sessions rebuilt capture + encoder at once, and Sunshine
   died with SIGBUS (BUS_ADRALN, pc 0x2) in libgallium `st_init_limits` (st_extensions.c:498,
