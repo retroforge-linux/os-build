@@ -1,0 +1,31 @@
+From 96fb11ffcf162ff35bef403fef78685d76b6f346 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 30 Nov 2026 21:17:01 -0800
+Subject: [PATCH] util/perfetto: don't name tracks when Perfetto hasn't started
+
+The Wayland loader names a presentation track for every surface it wraps.
+When Perfetto was not started (no tracing service), the track registry
+does not exist and SetTrackDescriptor crashes the process on its first
+Wayland surface. Return the id without naming the track in that case.
+---
+ src/util/perf/u_perfetto.cc | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/util/perf/u_perfetto.cc b/src/util/perf/u_perfetto.cc
+index c06d6c6..755455d 100644
+--- a/src/util/perf/u_perfetto.cc
++++ b/src/util/perf/u_perfetto.cc
+@@ -143,6 +143,10 @@ uint64_t
+ util_perfetto_new_track(const char *name)
+ {
+    uint64_t track_id = util_perfetto_next_id();
++   /* Perfetto not started: no track registry to name the track in */
++   if (!util_perfetto_is_initialized())
++      return track_id;
++
+    auto track = perfetto::Track(track_id);
+    auto desc = track.Serialize();
+    desc.set_name(name);
+-- 
+2.56.1
+

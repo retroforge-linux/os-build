@@ -386,3 +386,13 @@ four with 0026-0030 on hardware (the patches apply on them, and on 0031-0032, wi
   from `start`, so a call with `start` above 0 read past the array and skipped the format check and
   descriptor update for the views it bound. GL binds from slot 0, so nothing here is known to hit it.
   Not compiled yet.
+
+## Wayland surfaces with Perfetto not started (0041), added 2026-11-30
+
+- **0041-util-perfetto-don-t-name-tracks-when-perfetto-hasn-t-started.patch** — ours, fixes 0037.
+  Mesa's Wayland loader names a presentation track (`util_perfetto_new_track()`) for every surface
+  it wraps. With 0037 and no tracing service, Perfetto never starts, so there is no track registry
+  and `SetTrackDescriptor()` crashed the process on its first Vulkan or EGL Wayland surface: OGUI
+  segfaulted at startup and the session restarted it every ~13 s (2026-11-30; creating
+  /tmp/perfetto-producer, which starts Perfetto, brought it up). Such a track now gets its id but
+  no name. Not for upstream, which always starts Perfetto.
