@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 30 Nov 2026 13:48:34 -0800
+Subject: [PATCH] freedreno/a6xx: drop cached texture state when a BO is swapped
+
+An upload into a texture that a pending draw has already sampled gives
+the texture a new BO instead of flushing (fd_try_shadow_resource(), or
+invalidate_resource() on a discard), then calls rebind_resource(). The
+a6xx hook drops the cached texture states that sampled it by matching
+the resource's seqno, but since 6d14cad330a the rebind runs after the
+seqno has moved on to the new BO. Nothing matches, later draws keep the
+old BO's descriptor and the upload is lost; with asserts on, the
+view_rsc_seqno assert in fd6_texture_state() trips instead.
+
+Hand the hook the seqno from before the swap.
+
+Fixes: 6d14cad330a ("freedreno: Fix resource tracking on repeated map with discard")
+---
+ .../drivers/freedreno/a6xx/fd6_texture.cc      |  5 +++--
+ .../drivers/freedreno/freedreno_context.h      |  3 ++-
+ .../drivers/freedreno/freedreno_resource.c     | 18 ++++++++++--------
+ 3 files changed, 15 insertions(+), 11 deletions(-)
+
+diff --git a/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc b/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
+index 3b58956..e64aeae 100644
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
+@@ -897,7 +897,8 @@ fd6_texture_state_destroy(struct fd6_texture_state *state)
+ }
+ 
+ static void
+-fd6_rebind_resource(struct fd_context *ctx, struct fd_resource *rsc) assert_dt
++fd6_rebind_resource(struct fd_context *ctx, struct fd_resource *rsc,
++                    uint16_t old_seqno) assert_dt
+ {
+    fd_screen_assert_locked(ctx->screen);
+ 
+@@ -912,7 +913,7 @@ fd6_rebind_resource(struct fd_context *ctx, struct fd_resource *rsc) assert_dt
+       STATIC_ASSERT(ARRAY_SIZE(state->view_rsc_seqno) == ARRAY_SIZE(state->key.view_seqno));
+ 
+       for (unsigned i = 0; i < ARRAY_SIZE(state->view_rsc_seqno); i++) {
+-         if (rsc->seqno == state->view_rsc_seqno[i]) {
++         if (old_seqno == state->view_rsc_seqno[i]) {
+             struct fd6_texture_state *tex =
+                   (struct fd6_texture_state *)entry->data;
+             tex->invalidate = true;
+diff --git a/src/gallium/drivers/freedreno/freedreno_context.h b/src/gallium/drivers/freedreno/freedreno_context.h
+index 79529aa..a72f1cd 100644
+--- a/src/gallium/drivers/freedreno/freedreno_context.h
++++ b/src/gallium/drivers/freedreno/freedreno_context.h
+@@ -525,7 +525,8 @@ struct fd_context {
+    uint32_t submit_count;
+ 
+    /* Called on rebind_resource() for any per-gen cleanup required: */
+-   void (*rebind_resource)(struct fd_context *ctx, struct fd_resource *rsc) dt;
++   void (*rebind_resource)(struct fd_context *ctx, struct fd_resource *rsc,
++                           uint16_t old_seqno) dt;
+ 
+    /* GMEM/tile handling fxns: */
+    void (*emit_tile_init)(struct fd_batch *batch) dt;
+diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
+index 2b498f6..ea89e45 100644
+--- a/src/gallium/drivers/freedreno/freedreno_resource.c
++++ b/src/gallium/drivers/freedreno/freedreno_resource.c
+@@ -42,13 +42,13 @@
+  * emitted so the GPU looks at the new backing bo.
+  */
+ static void
+-rebind_resource_in_ctx(struct fd_context *ctx,
+-                       struct fd_resource *rsc) assert_dt
++rebind_resource_in_ctx(struct fd_context *ctx, struct fd_resource *rsc,
++                       uint16_t old_seqno) assert_dt
+ {
+    struct pipe_resource *prsc = &rsc->b.b;
+ 
+    if (ctx->rebind_resource)
+-      ctx->rebind_resource(ctx, rsc);
++      ctx->rebind_resource(ctx, rsc, old_seqno);
+ 
+    /* VBOs */
+    if (rsc->dirty & FD_DIRTY_VTXBUF) {
+@@ -142,7 +142,7 @@ rebind_resource_in_ctx(struct fd_context *ctx,
+ }
+ 
+ static void
+-rebind_resource(struct fd_resource *rsc) assert_dt
++rebind_resource(struct fd_resource *rsc, uint16_t old_seqno) assert_dt
+ {
+    struct fd_screen *screen = fd_screen(rsc->b.b.screen);
+ 
+@@ -151,7 +151,7 @@ rebind_resource(struct fd_resource *rsc) assert_dt
+ 
+    if (rsc->dirty)
+       list_for_each_entry (struct fd_context, ctx, &screen->context_list, node)
+-         rebind_resource_in_ctx(ctx, rsc);
++         rebind_resource_in_ctx(ctx, rsc, old_seqno);
+ 
+    fd_resource_unlock(rsc);
+    fd_screen_unlock(screen);
+@@ -275,7 +275,7 @@ fd_replace_buffer_storage(struct pipe_context *pctx, struct pipe_resource *pdst,
+     * it's batch connections.
+     */
+    fd_bc_invalidate_resource(dst, true);
+-   rebind_resource(dst);
++   rebind_resource(dst, dst->seqno);
+ 
+    util_idalloc_mt_free(&ctx->screen->buffer_ids, delete_buffer_id);
+ 
+@@ -437,6 +437,7 @@ fd_try_shadow_resource(struct fd_context *ctx, struct fd_resource *rsc,
+    rsc->needs_ubwc_clear = temp;
+ 
+    SWAP(rsc->layout, shadow->layout);
++   uint16_t old_seqno = rsc->seqno;
+    rsc->seqno = seqno_next_u16(&ctx->screen->rsc_seqno);
+ 
+    /* at this point, the newly created shadow buffer is not referenced
+@@ -453,7 +454,7 @@ fd_try_shadow_resource(struct fd_context *ctx, struct fd_resource *rsc,
+ 
+    fd_screen_unlock(ctx->screen);
+ 
+-   rebind_resource(rsc);
++   rebind_resource(rsc, old_seqno);
+ 
+    struct pipe_blit_info blit = {};
+    blit.dst.resource = prsc;
+@@ -740,8 +741,9 @@ invalidate_resource(struct fd_resource *rsc, unsigned usage) assert_dt
+    unsigned op = translate_usage(usage);
+ 
+    if (needs_flush || resource_busy(rsc, op)) {
++      uint16_t old_seqno = rsc->seqno;
+       realloc_bo(rsc, fd_bo_size(rsc->bo));
+-      rebind_resource(rsc);
++      rebind_resource(rsc, old_seqno);
+    } else {
+       util_range_set_empty(&rsc->valid_buffer_range);
+    }
+-- 
+2.56.1
+

@@ -366,3 +366,23 @@ four with 0026-0030 on hardware (the patches apply on them, and on 0031-0032, wi
   Perfetto; with traced, one producer with both `gpu.renderstages.msm`, `gpu.memory.msm` and
   `track_event` from three libraries; 200 GL frames gave 847 render-stage events; deqp-vk
   `api.smoke.*` 6/6 with 20; pps-producer registers `gpu.counters.msm`.
+
+## Lost texture uploads in GL on a6xx (0039, 0040), added 2026-11-30
+
+- **0039-freedreno-a6xx-drop-cached-texture-state-when-a-bo-is-swapped.patch** — ours, not posted
+  upstream (upstream main of 2026-11-28 still has the bug). An upload into a texture that a pending
+  draw had already sampled was lost to the draws after it. A busy texture gets a new BO instead of a
+  flush (`fd_try_shadow_resource()`, and `invalidate_resource()` on a discard), then
+  `rebind_resource()` runs, whose a6xx hook drops cached texture state by the texture's seqno. Since
+  upstream 6d14cad330a (Nov 2024) the seqno is already the new one by then, so nothing matched and
+  later draws kept the descriptor of the old BO. The hook now gets the seqno from before the swap.
+  Only linear textures take that path (1D, formats whose bytes per pixel are not a power of two,
+  linear or shared ones), and 2D and up only when the upload covers a whole level; tiled and UBWC
+  textures upload through staging. gfx's GL backend flushes before such uploads to avoid it, at
+  about 2% in GL. Not compiled or run on hardware yet; the unpatched driver, built with asserts,
+  trips the `view_rsc_seqno` assert in `fd6_texture_state()` on the same uploads.
+- **0040-freedreno-a6xx-fix-sampler-view-indexing-in-set_sampler_views.patch** — ours, not posted
+  upstream. `fd6_set_sampler_views()` read `views[i + start]`, but `views` holds one view per slot
+  from `start`, so a call with `start` above 0 read past the array and skipped the format check and
+  descriptor update for the views it bound. GL binds from slot 0, so nothing here is known to hit it.
+  Not compiled yet.

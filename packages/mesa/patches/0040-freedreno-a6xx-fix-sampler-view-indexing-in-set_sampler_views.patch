@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 30 Nov 2026 13:48:34 -0800
+Subject: [PATCH] freedreno/a6xx: fix sampler view indexing in set_sampler_views
+
+views holds one view per slot from start, which is how
+fd_set_sampler_views() reads it. With start above 0 the a6xx hook read
+past the end of the array and skipped the format check and descriptor
+update for the views being bound.
+
+Fixes: 29445505f6f ("freedreno/a6xx: Fix set_sampler_views(start != 0)")
+---
+ src/gallium/drivers/freedreno/a6xx/fd6_texture.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc b/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
+index e64aeae..f428276 100644
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
+@@ -580,7 +580,7 @@ fd6_set_sampler_views(struct pipe_context *pctx, mesa_shader_stage shader,
+       return;
+ 
+    for (unsigned i = 0; i < nr; i++) {
+-      struct fd6_pipe_sampler_view *so = fd6_pipe_sampler_view(views[i + start]);
++      struct fd6_pipe_sampler_view *so = fd6_pipe_sampler_view(views[i]);
+ 
+       if (!so)
+          continue;
+-- 
+2.56.1
+
