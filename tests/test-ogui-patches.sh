@@ -39,6 +39,10 @@
 #     Its Format SD Card: which disk gets it (ShownDisks.formattable()). An internal install's SD
 #     card, listed even with nothing on it mounted (a new or NTFS card); never /home's disk, which on
 #     a card boot is the card the system runs from.
+#     Its kept cards (patch lines only: the menu needs OGUI's types). Shown again with the same
+#     partitions mounted and no disk come or gone, it keeps its cards and reads only their free space
+#     again, df in the background: rebuilt at each show, they stalled the settings list as the focus
+#     passed Disks (Air X). Kept too long, a swapped or formatted SD card would show the old card's.
 #   - 0067 SteamWindowFocus: whether a window of Steam's that gamescope lists as focusable again takes
 #     the focus. Taking it from Remote Play's stream hid the stream behind Big Picture after each
 #     volume press (Air X); never taking it would leave a closed stream's screen to nothing.
@@ -747,15 +751,29 @@ else
     && grep -q '^+		mounts = PackedStringArray(\[main_mount\])$' "$P0066" \
     && ok "a partition card shows its main mount point alone, not udisks2's bind mounts" \
     || bad "a partition card still lists every bind mount (/opt, /root, /var/log, ...)"
-  grep -q '^+		var space := ShownDisks.free_of_total(main_mount)$' "$P0066" \
+  grep -q '^+		card.size_label.text = space$' "$P0066" \
     && ok "a mounted partition's size is its free space of its size" || bad "a partition card shows no free space"
   # An SD card is mounted after udisks2 reports it, with no signal: the mount table is read at each show.
   grep -q '^-	if not _stale or not is_visible_in_tree():$' "$P0066" && ! grep -q '^+.*_stale' "$P0066" \
     && ok "the menu reads the mount table again each time it is shown" || bad "the menu keeps cards built before an SD card was mounted"
-  grep -q '^+	if not on_show and shown == _shown:$' "$P0066" \
+  grep -q '^+	if _built and shown == _shown:$' "$P0066" \
     && grep -q '^+		_mounts_timer.stop()$' "$P0066" && grep -q '^+	_mounts_timer.start()$' "$P0066" \
     && ok "and while it is shown, so a card mounted then (inserted, or formatted here) appears" \
     || bad "a card mounted while the menu is shown stays missing until it is shown again"
+  # Shown again, the menu keeps its cards while they are up to date, and runs df in the background.
+  grep -q '^+	if _built and shown == _shown:$' "$P0066" \
+    && ! grep -q '^-	udisks2.unprotected_devices_updated.connect(_on_devices_updated)$' "$P0066" \
+    && awk '/^\+func _on_devices_updated\(/ { f = 1; next } f && /^\+	_built = false$/ { found = 1 } { f = 0 } END { exit !found }' "$P0066" \
+    && ok "the cards are rebuilt only when the mount table names other partitions or a disk came or went" \
+    || bad "the cards are rebuilt on every show, or a swapped card keeps the old card's"
+  grep -q '^+	if not _refresh() and is_visible_in_tree():$' "$P0066" && grep -q '^+		_update_space()$' "$P0066" \
+    && ok "a show that keeps them reads their free space again" || bad "kept cards show stale free space"
+  grep -q '^+	var cmd := Command.create("df", ShownDisks.df_args(card.main_mount))$' "$P0066" \
+    && ! grep -q '^+.*OS.execute' "$P0066" && grep -q '^+	if not space.is_empty() and is_instance_valid(card):$' "$P0066" \
+    && ok "df runs in the background (Command), not on the menu's frame, and a card gone meanwhile is left alone" \
+    || bad "df runs on the main thread, or writes into a freed card"
+  awk '/^\+	_built = false$/ { f = 1; next } f && /^\+	_refresh\(\)$/ { found = 1 } { f = 0 } END { exit !found }' "$P0066" \
+    && ok "a format rebuilds them (the card comes back under its old names)" || bad "a formatted card keeps its old cards"
   # The button is the drive card's own, shown under the card ShownDisks says may be formatted,
   # and the menu runs the format (the card is rebuilt under it), confirmed first, not rebuilt meanwhile.
   grep -q '^+	var rom_card := ShownDisks.formattable(device_path.get_file(), shown_partitions)$' "$P0066" \

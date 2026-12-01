@@ -12,19 +12,26 @@ data on was missing. It now reads /proc/self/mountinfo (shown_disks.gd)
 and shows the disk holding /home with that partition alone (on the
 internal storage or on the SD card booted from), and, when /home is not
 on an SD card, the SD card with its mounted partitions, or alone when
-nothing on it is mounted (a new card, NTFS, a damaged table). The mount
-table is read each time the menu is shown, and each second while it is:
-an SD card is mounted after udisks2 reports it, and again after a
-format, with no udisks2 signal.
+nothing on it is mounted (a new card, NTFS, a damaged table).
+
+The cards are built the first time the menu is shown, and again when
+the mount table names other partitions (read each second while the menu
+is shown: an SD card is mounted after udisks2 reports it, and again
+after a format, with no udisks2 signal) or udisks2 sees a disk,
+partition or filesystem come or go (a card swapped or formatted comes
+back under its old names). Otherwise a show only reads the free space
+again. The settings list shows the menu as soon as the focus passes
+Disks, and rebuilding the cards on every show stalled scrolling through
+the list.
 
 A partition card shows the partition's main mount point alone, the
 first place its whole filesystem is mounted: udisks2 lists the bind
 mounts too, and /home's partition is also bound at /opt, /root, /srv,
 /var/cache/pacman, /var/log, ... Its size is the filesystem's free
-space of its size, from df, and a drive card's the disk's size from
-sysfs, both in binary units ("205.9 GiB free of 206.6 GiB") as df -h
-and lsblk show them: udisks2's decimal units made /home's 206.6 GiB
-read "221.87 GB".
+space of its size, from df run in the background (Command), and a
+drive card's the disk's size from sysfs, both in binary units
+("205.9 GiB free of 206.6 GiB") as df -h and lsblk show them: udisks2's
+decimal units made /home's 206.6 GiB read "221.87 GB".
 
 That SD card gets Format SD Card under its name and size; no other disk
 has it, and neither does the card a card boot runs from (it holds
@@ -43,19 +50,19 @@ method on null instead of failing the call. The handler now stops
 outside the tree, the card's focus groups leave the focus stack before
 it is freed, and the focus goes back to the menu.
 ---
- core/systems/disks/shown_disks.gd             | 122 +++++++++++++++
- .../card_ui/settings/disks_settings_menu.gd   | 141 +++++++++++++-----
- core/ui/components/drive_card.gd              |  39 ++++-
- core/ui/components/partition_card.gd          |  14 +-
- 4 files changed, 273 insertions(+), 43 deletions(-)
+ core/systems/disks/shown_disks.gd             | 120 +++++++++++
+ .../card_ui/settings/disks_settings_menu.gd   | 188 ++++++++++++++----
+ core/ui/components/drive_card.gd              |  39 +++-
+ core/ui/components/partition_card.gd          |  13 +-
+ 4 files changed, 312 insertions(+), 48 deletions(-)
  create mode 100644 core/systems/disks/shown_disks.gd
 
 diff --git a/core/systems/disks/shown_disks.gd b/core/systems/disks/shown_disks.gd
 new file mode 100644
-index 0000000..da2a339
+index 0000000..62988e4
 --- /dev/null
 +++ b/core/systems/disks/shown_disks.gd
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,120 @@
 +extends RefCounted
 +
 +## Which disks and partitions the Disks settings menu shows: the partition mounted at /home on its
@@ -128,16 +135,14 @@ index 0000000..da2a339
 +	return is_sd_card(disk, sys) and "/home" not in partitions.values()
 +
 +
-+## "205.9 GiB free of 206.6 GiB" for the filesystem mounted at `mount`, in the binary units
-+## `df -h` writes as G; "" when df cannot tell.
-+static func free_of_total(mount: String) -> String:
-+	var output := []
-+	if OS.execute("df", ["-B1", "--output=size,avail", "--", mount], output) != 0 or output.is_empty():
-+		return ""
-+	return space_text(output[0])
++## df's arguments for the filesystem mounted at `mount`, its output for space_text(). The Disks menu
++## runs it in the background (Command): run on the menu's frame, it held the menu back.
++static func df_args(mount: String) -> Array[String]:
++	return ["-B1", "--output=size,avail", "--", mount]
 +
 +
-+## The text for df's `--output=size,avail` output (a header line, then the two in bytes), or "".
++## "205.9 GiB free of 206.6 GiB" from df's `--output=size,avail` output (a header line, then the two
++## in bytes), in the binary units `df -h` writes as G; "" when it holds no such line.
 +static func space_text(df_output: String) -> String:
 +	var values := df_output.strip_edges().get_slice("\n", 1).split(" ", false)
 +	if values.size() != 2 or not values[0].is_valid_int() or not values[1].is_valid_int():
@@ -179,7 +184,7 @@ index 0000000..da2a339
 +		data.append_array(file.get_buffer(4096))
 +	return data.get_string_from_utf8()
 diff --git a/core/ui/card_ui/settings/disks_settings_menu.gd b/core/ui/card_ui/settings/disks_settings_menu.gd
-index 9dfef94..918ce32 100644
+index 9dfef94..62b1cb3 100644
 --- a/core/ui/card_ui/settings/disks_settings_menu.gd
 +++ b/core/ui/card_ui/settings/disks_settings_menu.gd
 @@ -2,8 +2,17 @@ extends ScrollContainer
@@ -200,7 +205,7 @@ index 9dfef94..918ce32 100644
  
  var logger := Log.get_logger("DisksMenu", Log.LEVEL.INFO)
  
-@@ -11,10 +20,11 @@ var logger := Log.get_logger("DisksMenu", Log.LEVEL.INFO)
+@@ -11,10 +20,14 @@ var logger := Log.get_logger("DisksMenu", Log.LEVEL.INFO)
  @onready var focus_group: FocusGroup = $%FocusGroup
  @onready var no_drive_label: Label = $%NoDisksLabel
  
@@ -210,26 +215,27 @@ index 9dfef94..918ce32 100644
 -var _stale := true
 +## The partitions the cards were built for (ShownDisks.partitions()).
 +var _shown := {}
++## Whether the cards are up to date: not before the first build, nor once udisks2 has seen a disk,
++## partition or filesystem come or go (an SD card swapped or formatted comes back under its old names).
++var _built := false
 +var _mounts_timer := Timer.new()
 +## While a format runs the cards are not rebuilt: the card is unmounted and mounted again under it.
 +var _formatting := false
  
  
  # Called when the node enters the scene tree for the first time.
-@@ -22,59 +32,69 @@ func _ready():
+@@ -22,59 +35,84 @@ func _ready():
  	if not udisks2.is_running():
  		return
  
--	udisks2.unprotected_devices_updated.connect(_on_devices_updated)
 +	# The cards are built only while the menu is shown: a handheld's internal storage alone is ~85
 +	# vendor partitions, and building them held the shell's first frame back ~2 s at boot.
- 	visibility_changed.connect(_refresh)
-+	_mounts_timer.wait_time = MOUNTS_POLL_INTERVAL
-+	_mounts_timer.timeout.connect(_refresh.bind(false))
-+	add_child(_mounts_timer)
- 	_refresh()
- 
- 
++	visibility_changed.connect(_on_visibility_changed)
+ 	udisks2.unprotected_devices_updated.connect(_on_devices_updated)
+-	visibility_changed.connect(_refresh)
+-	_refresh()
+-
+-
 -func _on_devices_updated(devices: Array[BlockDevice]) -> void:
 -	if is_visible_in_tree():
 -		_on_drives_updated(devices)
@@ -239,26 +245,47 @@ index 9dfef94..918ce32 100644
 -
 -func _refresh() -> void:
 -	if not _stale or not is_visible_in_tree():
-+## Builds a card for each disk ShownDisks names, with only the partitions it names: /home's, and
-+## an internal install's SD card. udisks2's unprotected devices are not used: they leave out the
-+## disk holding /home, the very one to show, and list every other disk's vendor partitions. Each
-+## time the menu is shown, and while it is when the mount table names other partitions.
-+func _refresh(on_show := true) -> void:
-+	if not is_visible_in_tree():
-+		_mounts_timer.stop()
- 		return
+-		return
 -	_on_drives_updated(udisks2.get_unprotected_devices())
 -
 -
 -func _on_drives_updated(devices: Array[BlockDevice]) -> void:
 -	_stale = false
++	_mounts_timer.wait_time = MOUNTS_POLL_INTERVAL
++	_mounts_timer.timeout.connect(_refresh)
++	add_child(_mounts_timer)
++	_on_visibility_changed()
++
++
++## Shown again, the menu keeps the cards it built while they are up to date and only reads their
++## free space again. The settings list shows the menu as soon as the focus passes Disks, so
++## rebuilding the cards on every show stalled scrolling through the list.
++func _on_visibility_changed() -> void:
++	if not _refresh() and is_visible_in_tree():
++		_update_space()
++
++
++func _on_devices_updated(_devices: Array[BlockDevice]) -> void:
++	_built = false
++
++
++## Builds a card for each disk ShownDisks names, with only the partitions it names: /home's, and
++## an internal install's SD card. udisks2's unprotected devices are not used: they leave out the
++## disk holding /home, the very one to show, and list every other disk's vendor partitions. While
++## the menu is shown, when the cards are out of date or the mount table names other partitions.
++## True when it built them.
++func _refresh() -> bool:
++	if not is_visible_in_tree():
++		_mounts_timer.stop()
++		return false
 +	_mounts_timer.start()
 +	if _formatting:
-+		return
++		return false
 +	var shown := ShownDisks.partitions(ShownDisks.read_file("/proc/self/mountinfo"))
-+	if not on_show and shown == _shown:
-+		return
++	if _built and shown == _shown:
++		return false
 +	_shown = shown
++	_built = true
  	logger.debug("Got updated drives")
  
 -	# Clear the current grid of items
@@ -317,7 +344,7 @@ index 9dfef94..918ce32 100644
  
  		# Set up focus
  		var drive_focus: FocusGroup = drive_card.drive_focus_group
-@@ -82,3 +102,54 @@ func _on_drives_updated(devices: Array[BlockDevice]) -> void:
+@@ -82,3 +120,75 @@ func _on_drives_updated(devices: Array[BlockDevice]) -> void:
  			last_focus.focus_neighbor_bottom = drive_focus
  			drive_focus.focus_neighbor_top = last_focus
  		last_focus = drive_focus
@@ -328,6 +355,26 @@ index 9dfef94..918ce32 100644
 +	if had_focus and last_focus:
 +		focus_group.current_focus = null
 +		focus_group.grab_focus()
++	_update_space()
++	return true
++
++
++## Each partition card's free space of its size, read again from df in the background.
++func _update_space() -> void:
++	for node in container.find_children("*", "", true, false):
++		if node is PartitionCard and not node.main_mount.is_empty():
++			_read_space(node)
++
++
++## One card's free space; the card may be gone by the time df answers (the SD card pulled out).
++func _read_space(card: PartitionCard) -> void:
++	var cmd := Command.create("df", ShownDisks.df_args(card.main_mount))
++	if cmd.execute() != OK:
++		return
++	var code := await cmd.finished as int
++	var space := ShownDisks.space_text(cmd.stdout) if code == 0 else ""
++	if not space.is_empty() and is_instance_valid(card):
++		card.size_label.text = space
 +
 +
 +## Confirms, then formats the SD card and shows it again: its new size and free space, focused on
@@ -368,6 +415,7 @@ index 9dfef94..918ce32 100644
 +	else:
 +		logger.warn(FORMAT_TOOL + " exited " + str(code) + ": " + cmd.stderr)
 +		notification_manager.show(Notification.new("Failed to format the SD card"))
++	_built = false
 +	_refresh()
 +	for child in container.get_children():
 +		if child is DriveCard and child.device_path == disk and child.format_button.visible:
@@ -484,14 +532,10 @@ index 7bca717..db0a8c8 100644
 +	if viewport and viewport.gui_focus_changed.is_connected(_on_focus_change):
  		viewport.gui_focus_changed.disconnect(_on_focus_change)
 diff --git a/core/ui/components/partition_card.gd b/core/ui/components/partition_card.gd
-index 09c594b..2ebdd8f 100644
+index 09c594b..4ff6e33 100644
 --- a/core/ui/components/partition_card.gd
 +++ b/core/ui/components/partition_card.gd
-@@ -3,9 +3,13 @@ class_name PartitionCard
- 
- var steam_disks := load("res://core/systems/disks/steam_removable_media_manager.tres") as SteamRemovableMediaManager
- var notification_manager := load("res://core/global/notification_manager.tres") as NotificationManager
-+const ShownDisks := preload("res://core/systems/disks/shown_disks.gd")
+@@ -6,6 +6,9 @@ var notification_manager := load("res://core/global/notification_manager.tres")
  
  var partition_device: PartitionDevice
  var partition_device_path: String
@@ -501,7 +545,7 @@ index 09c594b..2ebdd8f 100644
  
  signal init_partition(device: PartitionDevice)
  
-@@ -19,8 +23,9 @@ var logger: CustomLogger
+@@ -19,8 +22,9 @@ var logger: CustomLogger
  var log_level:= Log.LEVEL.INFO
  
  
@@ -513,15 +557,22 @@ index 09c594b..2ebdd8f 100644
  	# Setup UDisks2 information
  	self.partition_device = device
  	self.partition_device_path = "/dev" + self.partition_device.dbus_path.trim_prefix(steam_disks.BLOCK_PREFIX)
-@@ -80,6 +85,11 @@ func _populate_mounts() -> void:
+@@ -28,7 +32,8 @@ func setup(device: PartitionDevice) -> void:
+ 	logger.debug("Setup card for:", self.partition_device.dbus_path)
+ 	name_label.text = self.partition_device_path
+ 	filesystem_label.text = self.partition_device.get_filesystem_type()
+-	size_label.text = partition_device.get_readable_size()
++	# A main mount's free space of its size comes from df, which the Disks menu runs in the background
++	size_label.text = partition_device.get_readable_size() if main_mount.is_empty() else ""
+ 	_populate_mounts()
+ 
+ 	# Setup SteamRemovableMedia interfaces
+@@ -80,6 +85,8 @@ func _populate_mounts() -> void:
  		return
  	var mounts: PackedStringArray = filesystem_device.get_mounts()
  	logger.debug("Mounts:", str(mounts))
 +	if not main_mount.is_empty():
 +		mounts = PackedStringArray([main_mount])
-+		var space := ShownDisks.free_of_total(main_mount)
-+		if not space.is_empty():
-+			size_label.text = space
  	for mount in mounts:
  		var fs_label := Label.new()
  		fs_label.text = mount
