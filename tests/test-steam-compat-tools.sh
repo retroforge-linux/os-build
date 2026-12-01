@@ -239,21 +239,30 @@ release() { kill "$HOLDER"; wait "$HOLDER" 2>/dev/null; HOLDER=""; }
 
 # ================================================================================================
 CASE="the real pin"
-python3 - "$PIN_REAL" <<'PY' && ok "a channel (no tag): the GitHub API, the arm64 tarball, one folder and name" || bad "the image's proton-cachyos-arm64.pin is not that"
+python3 - "$PIN_REAL" <<'PY' && ok "a channel (no tag): the ARMv8.1 tarball of our releases, one folder and name" || bad "the image's proton-cachyos-arm64.pin is not that"
 import fnmatch, re, sys
 t = open(sys.argv[1]).read()
 f = {}
-for k in ("name", "releases", "asset", "dir", "display_name", "tag", "sha512"):
+for k in ("name", "releases", "asset", "sidecar", "dir", "display_name", "tag", "sha512"):
     m = re.search(rf"^{k}:[ \t]*(.*?)[ \t]*$", t, re.M)
     f[k] = m.group(1) if m and m.group(1) else None
 assert f["name"] == "proton-cachyos-arm64", f
-assert f["releases"] == "https://api.github.com/repos/CachyOS/proton-cachyos/releases", f
-assert fnmatch.fnmatchcase("proton-cachyos-11.0-20261005-slr-arm64.tar.xz", f["asset"]), f
-for other in ("proton-cachyos-11.0-20261005-slr-x86_64.tar.xz", "proton-cachyos-11.0-20261005-slr-arm64.sha512sum"):
+assert f["releases"] == "https://api.github.com/repos/retroforge-linux/proton-cachyos-armv8/releases", f
+assert fnmatch.fnmatchcase("proton-cachyos-11.0-20261015-slr-armv8.1.tar.zst", f["asset"]), f
+# the same releases' ARMv8.0 tarball (proton-cachyos-armv8.pin) and the checksum files are not it
+for other in ("proton-cachyos-11.0-20261015-slr-armv8.tar.zst", "proton-cachyos-11.0-20261015-slr-armv8.1.tar.zst.sha512",
+              "proton-cachyos-11.0-20261015-slr-armv8.1.tar.zst.sha256"):
     assert not fnmatch.fnmatchcase(other, f["asset"]), other
+assert f["sidecar"] == ".sha512", f
 assert f["dir"] == "proton-cachyos-arm64-retroforge", f
 assert f["display_name"] == "Proton-CachyOS arm64 (RetroForge)", f
 assert f["tag"] is None and f["sha512"] is None, f
+PY
+python3 - "$PIN_REAL" "${PIN_REAL%/*}/proton-cachyos-armv8.pin" <<'PY' && ok "the ARMv8.0 pin never takes the ARMv8.1 tarball" || bad "proton-cachyos-armv8.pin matches the ARMv8.1 tarball"
+import fnmatch, re, sys
+asset = lambda p: re.search(r"^asset:[ \t]*(.*?)[ \t]*$", open(p).read(), re.M).group(1)
+assert not fnmatch.fnmatchcase("proton-cachyos-11.0-20261015-slr-armv8.1.tar.zst", asset(sys.argv[2]))
+assert fnmatch.fnmatchcase("proton-cachyos-11.0-20261015-slr-armv8.tar.zst", asset(sys.argv[2]))
 PY
 
 CASE="helper: fresh install"
@@ -863,13 +872,13 @@ proton 0 status
   && [ "$(field "$COUT" steam_default)" = false ] \
   && ok "steam_default: true where it is Steam's tool (an ARMv8.0 CPU, a GPU that needs DXVK-Sarek), false elsewhere" \
   || bad "v80=$OUT8 sarek=$SOUT other=$COUT"
-python3 - "$PIN_REAL" "$PIN8_REAL" "$HELPER" <<'PY' && ok "the real pins credit CachyOS and retroforge-linux, with their GitHub pages" || bad "author/homepage from the real pins"
+python3 - "$PIN_REAL" "$PIN8_REAL" "$HELPER" <<'PY' && ok "the real pins both credit retroforge-linux's rebuild, with its GitHub page" || bad "author/homepage from the real pins"
 import importlib.machinery, importlib.util, os, sys
 os.environ["RETROFORGE_STEAM_ROOT"] = "/nonexistent"
 loader = importlib.machinery.SourceFileLoader("helper", sys.argv[3])
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("helper", loader))
 loader.exec_module(m)
-for pin, author, home in ((sys.argv[1], "CachyOS", "https://github.com/CachyOS/proton-cachyos"),
+for pin, author, home in ((sys.argv[1], "retroforge-linux", "https://github.com/retroforge-linux/proton-cachyos-armv8"),
                           (sys.argv[2], "retroforge-linux", "https://github.com/retroforge-linux/proton-cachyos-armv8")):
     m.PIN = pin
     st = m.status(m.read_pin())

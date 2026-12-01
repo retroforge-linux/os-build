@@ -27,8 +27,8 @@
 #      Its "NN% of MMMM MB" lines are the progress;
 #   3. only on the boards where our Proton is Steam's tool (steam_tool.our_proton): on ARMv8.0 CPUs (no
 #      `atomics` in /proc/cpuinfo, e.g. the SM6115) Proton-CachyOS rebuilt for them (~420 MB,
-#      proton-cachyos-armv8.pin), on another board whose GPU needs DXVK-Sarek (the SM4450) its arm64
-#      build (~356 MB, proton-cachyos-arm64.pin), by retroforge-proton install (steam-compat-tools),
+#      proton-cachyos-armv8.pin), on another board whose GPU needs DXVK-Sarek (the SM4450) its ARMv8.1
+#      build (~470 MB, proton-cachyos-arm64.pin), by retroforge-proton install (steam-compat-tools),
 #      which writes its percentage to ~/.local/share/retroforge/steam-compat-tools.progress, read here
 #      for the bar. Without it Steam has no Proton that runs well there, so the install fails without
 #      it. After the client's update (4), retroforge-steam-proton apply makes it Steam's default (it

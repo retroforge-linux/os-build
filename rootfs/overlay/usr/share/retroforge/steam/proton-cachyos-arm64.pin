@@ -1,5 +1,11 @@
-# Proton-CachyOS, arm64 build: a Steam compatibility tool for the Adreno 610 (SM6115), for its
-# DXVK-Sarek.
+# Proton-CachyOS for CPUs with LSE atomics (ARMv8.1 and later: every board but the SM6115): CachyOS's
+# own arm64 build of each of its cachyos-*-slr releases, rebuilt with -march=armv8.1-a by
+# retroforge-linux/proton-cachyos-armv8 with the fixes that the SM6115's ARMv8.0 build has
+# (proton-cachyos-armv8.pin, the other tarball of the same releases): Wine's mount manager listens to
+# UDisks2 only, DXVK and DXVK-Sarek keep typeless colour textures compressed on the Adreno 6xx, and
+# Sarek's DXGI makes swap chains for vkd3d-proton. Until 2026-11-30 this took CachyOS's own release
+# (CachyOS/proton-cachyos, proton-cachyos-*-slr-arm64.tar.xz); name and dir stay, so a device replaces
+# that folder in place and a game set to the tool keeps it.
 #
 # Read by /usr/lib/retroforge/steam-compat-tools, which runs when the player presses Download or Update
 # in Apps > Proton (retroforge-proton), and when a store game needs a Proton. It downloads the release into the player's home and installs it as
@@ -15,18 +21,16 @@
 # works without it, and its arm64 build has Sarek as ARM64EC. PROTON_DXVK_SAREK=1 turns it on. Its
 # maintainers call the arm64 build untested.
 #
-# Not in the image: the tarball is ~356 MB and unpacks to ~2.2 GB, and a root slot is 2 GB.
+# Not in the image: the tarball is ~470 MB and unpacks to ~2.1 GB, and a root slot is 2 GB.
 # Its toolmanifest.vdf requires tool appid 4185400 (Steam Linux Runtime 4.0, arm64), which Steam
-# downloads itself. A local scan of cachyos-11.0-20261005-slr found nothing beyond ARMv8.0 except LSE
-# atomics (kernel/patches/0025 covers those), apart from libraries that pick their code path at run
-# time. A later release is not scanned before players get it.
+# downloads itself.
 #
 # A CHANNEL, NOT A VERSION. This names where releases come from and which build, and the device
 # resolves what is published now: at each `steam` start while the setting is on, ONE request to
 # GitHub's API (60 an hour are allowed without a token), and the newest release that has the asset
-# below and its .sha512sum. Newest = the highest Proton version, then the latest published:
+# below and its checksum file. Newest = the highest Proton version, then the latest published:
 # cachyos-10.0-sunset-slr came out a week after cachyos-11.0-20260601-slr and is not an update. Drafts
-# and prereleases are skipped. The tarball is checked against that .sha512sum and the sha256 GitHub
+# and prereleases are skipped. The tarball is checked against that checksum file and the sha256 GitHub
 # lists for it. Offline, rate limited or on any API error, the installed release stays. A new release
 # replaces the old one in place (in the same run, or at the next start while a game runs from the old
 # one), under the same name, so a game set to the tool keeps it.
@@ -36,22 +40,25 @@
 #                 is never touched.
 #   releases      GitHub's API for the repo's releases: ?per_page=20 is added for the channel,
 #                 /tags/<tag> for a tag.
-#   asset         the tarball, as a glob. Its .sha512sum is <name without .tar.xz>.sha512sum next to
-#                 it, and its top folder is <name without .tar.xz>.
+#   asset         the tarball, as a glob. Its top folder is its name without .tar.xz or .tar.zst.
+#   sidecar       OPTIONAL: its checksum file is its name plus this suffix (.sha512); without it,
+#                 <name without .tar.xz>.sha512sum.
 #   dir           the folder under compatibilitytools.d AND the tool's internal name: its
 #                 compatibilitytool.vdf is rewritten so. Steam keys a game's tool (CompatToolMapping in
 #                 config.vdf) by that name, so a game set to it keeps it across releases. Changing it
 #                 makes every player select the tool again.
 #   display_name  what Steam shows for it.
 #   tag           OPTIONAL: hold one release instead of following the channel, for a reproducible
-#                 build or to keep players off a bad release (e.g. tag: cachyos-11.0-20261005-slr).
+#                 build or to keep players off a bad release (e.g. tag: cachyos-11.0-20261015-slr-armv8-r5).
 #                 Once that release is installed, nothing is asked.
-#   sha512        OPTIONAL, only with tag: the tarball's sha512, used instead of its .sha512sum.
+#   sha512        OPTIONAL, only with tag: the tarball's sha512, used instead of its checksum file.
 #
-# Resolved on 2026-10-16: cachyos-11.0-20261005-slr, proton-cachyos-11.0-20261005-slr-arm64.tar.xz,
-# 356312716 bytes, sha512 81ca1b66...b1c0fa (its .sha512sum), sha256 e59b646e...cd06c37 (GitHub's).
+# Resolved on 2026-11-30: cachyos-11.0-20261015-slr-armv8-r5,
+# proton-cachyos-11.0-20261015-slr-armv8.1.tar.zst, 470369715 bytes, sha512 d2dc0fb8...6733c2 (its .sha512),
+# sha256 15d6327f...f2c609 (GitHub's).
 name: proton-cachyos-arm64
-releases: https://api.github.com/repos/CachyOS/proton-cachyos/releases
-asset: proton-cachyos-*-slr-arm64.tar.xz
+releases: https://api.github.com/repos/retroforge-linux/proton-cachyos-armv8/releases
+asset: proton-cachyos-*-slr-armv8.1.tar.zst
+sidecar: .sha512
 dir: proton-cachyos-arm64-retroforge
 display_name: Proton-CachyOS arm64 (RetroForge)

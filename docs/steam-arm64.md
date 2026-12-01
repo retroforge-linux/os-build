@@ -1022,18 +1022,20 @@ download serves both. Log: `~/.local/share/retroforge/steam-compat-tools.log`.
 
 **Which release: a channel.** `/usr/share/retroforge/steam/proton-cachyos-arm64.pin` names a channel,
 not a version: the device resolves what is published now. Each `install` makes one request to GitHub's
-API (`/repos/CachyOS/proton-cachyos/releases?per_page=20`; 60 an hour are allowed without a token: one
-per Download/Update press or store launch) and takes the newest release that has
-`proton-cachyos-*-slr-arm64.tar.xz` and its `.sha512sum`. Newest means the
-highest Proton version, then the latest published: `cachyos-10.0-sunset-slr` was published a week after
+API (`/repos/retroforge-linux/proton-cachyos-armv8/releases?per_page=20`; 60 an hour are allowed without a
+token: one per Download/Update press or store launch) and takes the newest release that has
+`proton-cachyos-*-slr-armv8.1.tar.zst` and its `.sha512`: Proton-CachyOS rebuilt for ARMv8.1 with our
+patches (below). Until 2026-11-30 it took CachyOS's own release (`proton-cachyos-*-slr-arm64.tar.xz`);
+the pin's name and folder stayed, so a device replaces that one in place. Newest means the highest Proton
+version, then the latest published: CachyOS's `cachyos-10.0-sunset-slr` was published a week after
 `cachyos-11.0-20260601-slr`, and a newest-by-date rule would have moved every player back to 10.0.
-Drafts, prereleases and assets still uploading are skipped. The tarball (~356 MB) has to match the
-`.sha512sum`, and the sha256 GitHub's API lists for it. Offline, rate-limited, or on any API error or
-answer without an arm64 build, the installed release stays (exit 0, and the log says why); on a card
+Drafts, prereleases and assets still uploading are skipped. The tarball (~470 MB) has to match its
+`.sha512`, and the sha256 GitHub's API lists for it. Offline, rate-limited, or on any API error or
+answer without an ARMv8.1 build, the installed release stays (exit 0, and the log says why); on a card
 with nothing installed yet, it fails (exit 1) and the row says so. A `tag:` in the pin holds one release
 instead (reproducible builds, or keeping players off a bad release), optionally with its `sha512:`;
-once that release is installed nothing is asked. On 2026-10-16 the channel resolves to
-`cachyos-11.0-20261005-slr`.
+once that release is installed nothing is asked. On 2026-11-30 the channel resolves to
+`cachyos-11.0-20261015-slr-armv8-r5`.
 
 **One name.** Whatever the release, the tool is
 `~/.local/share/Steam/compatibilitytools.d/proton-cachyos-arm64-retroforge/`, and its
@@ -1109,12 +1111,16 @@ peaked at 3.36M/s, about 1-1.5 cores. ~94% came from Proton's `aarch64-windows/n
 
 [retroforge-linux/proton-cachyos-armv8](https://github.com/retroforge-linux/proton-cachyos-armv8) rebuilds
 each new Proton-CachyOS `cachyos-*-slr` release on GitHub's arm64 runners: CachyOS's own arm64 build
-(`configure.sh --target-arch=arm64 --without-nvidia-libs`, `make redist`) with `Makefile.in`'s arm64
-targets at `-march=armv8-a` (C), `-Ctarget-cpu=generic` (Rust) and FEX at `TUNE_CPU=generic`. When those
-lines change upstream the build stops instead of shipping LSE, and a release (`<tag>-armv8`) goes out only
-when its LSE scan (`scan-lse.py`, from sunshineinabox/proton-armv8) finds no inline LSE/RCpc. Being
-Proton-CachyOS, it carries DXVK-Sarek and umu-protonfixes, and runs a game without the Steam client when
-`UMU_ID` is set, which the store's launcher needs.
+(`configure.sh --target-arch=arm64 --without-nvidia-libs`, `make redist`) twice, with `Makefile.in`'s arm64
+targets at `-march=armv8-a` (C), `-Ctarget-cpu=generic` (Rust) and FEX at `TUNE_CPU=generic` for ARMv8.0,
+and at `-march=armv8.1-a`, `+v8.1a` and FEX built for ARMv8.1 for every other CPU, plus its patches
+(Wine's mount manager listens to UDisks2 only; DXVK and DXVK-Sarek keep typeless colour textures
+compressed on the Adreno 6xx; Sarek's DXGI makes swap chains for vkd3d-proton). Both tarballs go into one
+release (`<tag>-armv8`, `<tag>-armv8-r<n>`). When those Makefile lines change upstream the build stops,
+and a release goes out only when both builds succeed and the ARMv8.0 one's LSE scan (`scan-lse.py`, from
+sunshineinabox/proton-armv8) finds no inline LSE/RCpc. Being Proton-CachyOS, it carries DXVK-Sarek and
+umu-protonfixes, and runs a game without the Steam client when `UMU_ID` is set, which the store's launcher
+needs.
 
 When `/proc/cpuinfo` has no `atomics`, `steam-compat-tools` takes `proton-cachyos-armv8.pin` instead of
 `proton-cachyos-arm64.pin`: assets `proton-cachyos-*-slr-armv8.tar.zst`, each checked by its `.sha512`
@@ -1161,7 +1167,7 @@ Linux Runtime 1.0 (its Linux build) as the other choice. A game Valve leaves on 
 
 **GPUs that need DXVK-Sarek on a CPU with LSE atomics (the SM4450's Adreno 613; user's choice,
 2026-11-28).** Valve's Protons start no DirectX game there either, so the same rules hold with
-Proton-CachyOS's own arm64 build (`proton-cachyos-arm64-retroforge`, ~356 MB;
+Proton-CachyOS's ARMv8.1 rebuild (`proton-cachyos-arm64-retroforge`, ~470 MB;
 `steam_tool.our_proton` says which build a board takes): part of Steam Client's install, Steam's
 default, and the own tool of each game Steam would start with a Proton. A device that has Steam Client
 already downloads it in the background at the next `steam` start, and it is set at the first start of

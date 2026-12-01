@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-# steam-compat-tools — Proton-CachyOS's arm64 build as a Steam compatibility tool, kept on its newest
-# release (on ARMv8.0 CPUs its ARMv8.0 rebuild instead, below), with DXVK-Sarek on in it where the GPU
-# needs it. Run by /usr/bin/retroforge-proton (the player's Download / Update in Apps > Proton, and
+# steam-compat-tools — Proton-CachyOS's arm64 build, as rebuilt by retroforge-linux/proton-cachyos-armv8
+# for ARMv8.1 and later (on ARMv8.0 CPUs its ARMv8.0 build instead, below), as a Steam compatibility tool
+# kept on its newest release, with DXVK-Sarek on in it where the GPU needs it. Run by
+# /usr/bin/retroforge-proton (the player's Download / Update in Apps > Proton, and
 # Steam Client's install on the boards where the tool is Steam's own: ARMv8.0 CPUs, GPUs that need
 # Sarek), by /usr/bin/retroforge-steam-proton (those boards, at each `steam` start) and by the store's
 # launcher.
@@ -33,7 +34,7 @@
 # Every upstream DXVK needs multiViewport. Turnip gives the Adreno 610 (SM6115) that only under
 # TU_DEBUG=noconform (etc/retroforge/session.conf), and Mesa 26.3 removes noconform. DXVK-Sarek works
 # without it, and Proton-CachyOS ships it (as ARM64EC in its arm64 build), turned on by
-# PROTON_DXVK_SAREK=1. None of it is in the image (a ~356 MB download, ~2.2 GB unpacked), so `install`
+# PROTON_DXVK_SAREK=1. None of it is in the image (a ~470 MB download, ~2.1 GB unpacked), so `install`
 # downloads it into the player's home.
 #
 # WHICH RELEASE. /usr/share/retroforge/steam/proton-cachyos-arm64.pin names a channel, not a version.

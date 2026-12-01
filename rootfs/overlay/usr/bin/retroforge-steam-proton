@@ -4,10 +4,11 @@
 #   - ARMv8.0 CPUs (no LSE atomics, e.g. the SM6115): Proton-CachyOS rebuilt for them
 #     (retroforge-linux/proton-cachyos-armv8). Valve builds its Protons with LSE atomics, which the
 #     kernel emulates there;
-#   - another board whose GPU needs DXVK-Sarek (the SM4450's Adreno 613): Proton-CachyOS's own arm64
-#     build. Valve's Protons carry only upstream DXVK, so no DirectX game starts with them there (the
-#     Adreno 610: Among Us and Hollow Knight, "d3d11: failed to create factory (80004005)", MANGMI
-#     Air X, 2026-11-28; user's choice for the SM4450 too, 2026-11-28, not run on one).
+#   - another board whose GPU needs DXVK-Sarek (the SM4450's Adreno 613): Proton-CachyOS rebuilt for
+#     ARMv8.1 (the same repo). Valve's Protons carry only upstream DXVK, so no DirectX game starts with
+#     them there (the Adreno 610: Among Us and Hollow Knight, "d3d11: failed to create factory
+#     (80004005)", MANGMI Air X, 2026-11-28; user's choice for the SM4450 too, 2026-11-28, not run on
+#     one).
 # On every other board it does nothing and Steam keeps its own default: there Proton-CachyOS is an
 # optional download (Apps > Proton), never a default.
 #
