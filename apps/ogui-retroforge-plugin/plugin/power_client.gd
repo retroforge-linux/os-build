@@ -4,11 +4,40 @@ extends RefCounted
 ## touches sysfs for them, so it is the same on every board -- a board without LEDs reports
 ## LedCount 0 and the controls stay hidden.
 ##
-## busctl, because OGUI has no generic D-Bus client. Reads block (one short call when the quick
-## bar shows); writes run as a separate process so the UI never waits on them.
+## busctl, because OGUI has no generic D-Bus client. request_led() reads on a worker thread (the
+## settings list shows Settings > Controllers each time the focus passes it, so a blocking read
+## would stall the shell); writes run as a separate process so the UI never waits on them.
+
+## get_led()'s answer to request_led(), on the main thread.
+signal led_received(led: Dictionary)
 
 const DEST := ["--system", "org.retroforge.Power", "/org/retroforge/Power", "org.retroforge.Power1"]
 const Spawn := preload("spawn.gd")
+
+var _reading := false
+# Held while a read runs: the worker's Callable does not keep this object alive, and the page
+# that owns it can be freed mid-call (plugin reload).
+var _keepalive: RefCounted
+
+
+## get_led() on a worker thread; the answer comes as led_received. One read at a time.
+func request_led() -> void:
+	if _reading:
+		return
+	_reading = true
+	_keepalive = self
+	WorkerThreadPool.add_task(_read_led)
+
+
+# Worker thread.
+func _read_led() -> void:
+	_end_read.call_deferred(get_led())
+
+
+func _end_read(led: Dictionary) -> void:
+	_reading = false
+	_keepalive = null
+	led_received.emit(led)
 
 
 ## {count, enabled, color: [r, g, b], brightness}, or {} when powerd is not there.

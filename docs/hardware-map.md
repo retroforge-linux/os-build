@@ -132,8 +132,8 @@ Known gaps, from the source:
 ## Consumers
 
 - The OpenGamepadUI plugin's **Quick bar > Hardware** card (`apps/ogui-retroforge-plugin/plugin/hardware_card.gd`
-  over `hardware_info.gd`) shows battery, charger, temperatures, fan, clocks, backlight and LED
-  groups from this tree, hiding whatever the board lacks. No board-specific code.
+  over `hardware_info.gd`) shows battery, charger, temperatures, fan, clocks and backlight from
+  this tree, hiding whatever the board lacks. No board-specific code.
 - **retroforge-powerd** drives the `fan` link's hwmon (a two-speed gpio-fan is switched on/off at
   the curve's first step, or at the board's `RETROFORGE_FAN_ON_ABOVE`/`_OFF_BELOW` temperatures) and every LED in `leds/<group>/` (colour on multicolor LEDs; a
   `red:`/`green:`/`blue:` channel LED at its component of the colour; of on/off coloured LEDs
@@ -144,7 +144,8 @@ Known gaps, from the source:
   `LedCount`, `LedEnabled`, `LedColor` (R, G, B), `LedBrightness` (0-255), kept in
   `/etc/retroforge/power.conf.d/50-{fan-curves,leds}.conf`. `retroforge-powerd.service` starts after
   `retroforge-hw.service`.
-- The plugin's Hardware card also carries the LED controls (Lights, Brightness, colour), through
+- The plugin's **Settings > Controllers > Lighting** section (`led_settings.gd`) shows the LED
+  groups from this tree and carries the LED controls (Lights, Brightness, colour), through
   powerd's D-Bus interface only (`power_client.gd`), hidden when `LedCount` is 0.
 - Scripts: `. /run/retroforge/hw/hw.env` or read through the links. `soc/serial_number` is the
   per-unit serial ROCKNIX reads on these SoCs.

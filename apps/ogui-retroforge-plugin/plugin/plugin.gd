@@ -78,6 +78,7 @@ var _fex: RefCounted  # steam_fex.gd
 var _stores_page: RefCounted  # steam_settings.gd: Settings > Stores
 var _store_rows: RefCounted  # store_settings.gd: GOG and Epic sign-in
 var _gamepad: RefCounted  # gamepad_settings.gd: Settings > Controllers > Calibration
+var _leds: RefCounted  # led_settings.gd: Settings > Controllers > Lighting
 var _watch: RefCounted  # rom_watch.gd
 var _steam_watch: RefCounted  # steam_watch.gd
 var _rescan_timer: Timer
@@ -202,6 +203,10 @@ func _ready() -> void:
 	_gamepad = load(plugin_base.path_join("gamepad_settings.gd")).new().setup(get_tree())
 	if not _gamepad.attach():
 		logger.info("no calibratable pad or no Settings > Controllers page; no calibration rows")
+	# After Calibration: the Lighting section must be the page's last rows (led_settings.gd).
+	_leds = load(plugin_base.path_join("led_settings.gd")).new().setup(get_tree())
+	if not _leds.attach():
+		logger.warn("OGUI controller settings layout not found; no Lighting rows")
 	if not _layout.order_tabs():
 		logger.warn("OGUI settings menu layout not found; tabs keep OGUI's order")
 	_setup_input_boost()
@@ -267,6 +272,8 @@ func unload() -> void:
 		_store_rows.detach()
 	if _gamepad:
 		_gamepad.detach()
+	if _leds:
+		_leds.detach()
 	if _stores_page:
 		_stores_page.detach()
 	if _layout:
@@ -571,8 +578,7 @@ func _scroll_to_card(card: Control, tab: ScrollContainer) -> void:
 	_scroll_tween.tween_property(tab, "scroll_vertical", card.position.y - card.size.y / 3, 0.25)
 
 
-## Quick bar > Hardware: the board's battery, temperatures, fan, clocks, backlight and LED
-## groups, read from the standard tree /run/retroforge/hw that /usr/lib/retroforge/hw-map resolves from
+## Quick bar > Hardware: the board's battery, temperatures, fan, clocks and backlight, read from the standard tree /run/retroforge/hw that /usr/lib/retroforge/hw-map resolves from
 ## the board profile -- the one path every board exposes them at, so this card has no per-board
 ## code. Rows the map did not resolve stay hidden.
 func _add_hardware_card() -> void:

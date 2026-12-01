@@ -94,6 +94,25 @@ sys.exit(0 if min(adds) >= 0 and max(adds) < first else 1)
 PY2
 grep -q 'load(plugin_base.path_join("screensaver.gd")).new().setup(get_tree(), plugin_base)' "$SRC/plugin.gd" && grep -q '_screensaver.detach()' "$SRC/plugin.gd" \
   && ok "plugin.gd sets up and detaches the screensaver" || bad "plugin.gd does not load screensaver.gd"
+# Settings > Controllers > Lighting (led_settings.gd): the same crash rule (every component in the
+# tree before it is touched), the brightness listened to only once the slider's range is set (else
+# building the page writes one), after Calibration (the swatches' FocusGroup is the page's bottom
+# neighbour: the section must be its last rows), and gone from Quick bar > Hardware.
+python3 - "$SRC/led_settings.gd" "$SRC/plugin.gd" "$SRC/hardware_card.gd" <<'PY2' && ok "led_settings.gd: Lighting on Settings > Controllers, after Calibration, built in the tree first" || bad "led_settings.gd touches a component before add_child, listens to the slider before its range, is not attached after Calibration, or the LED controls are still on Quick bar > Hardware"
+import sys
+leds, plugin, card = (open(p).read() for p in sys.argv[1:4])
+attach = leds[leds.find("func attach("):leds.find("func _swatch(")]
+def after_add(var, *props):
+    add = attach.find("_add(%s)" % var)
+    return add >= 0 and all(add < attach.find("%s.%s" % (var, p)) for p in props)
+ok = (after_add("label", "text") and after_add("_groups_row", "title", "description", "text")
+      and after_add("_toggle", "text") and after_add("_slider", "text", "min_value", "max_value", "step")
+      and attach.find("_slider.step") < attach.find("_slider.value_changed.connect")
+      and '_page_group.set("focus_neighbor_bottom", _swatch_group if on else null)' in leds
+      and 0 < plugin.find("_gamepad.attach()") < plugin.find("_leds.attach()") and "_leds.detach()" in plugin
+      and "power_client" not in card and '"leds"' not in card)
+sys.exit(0 if ok else 1)
+PY2
 # Asking OGUI for art fetches what is missing (ScreenScraper quota): the screensaver asks only for a
 # game whose art local_art found on the device, for both layouts it shows.
 python3 - "$SRC/screensaver_screen.gd" <<'PY2' && ok "screensaver_screen.gd asks OGUI only for art already on the device" || bad "screensaver_screen.gd may ask OGUI for art that is not on the device (a fetch)"

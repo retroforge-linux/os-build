@@ -69,6 +69,7 @@ func attach() -> bool:
 	var label = section_scene.instantiate()
 	label.text = "Calibration"
 	_add(label)
+	_add(HSeparator.new())  # the line under the heading
 	_calibrate_row = _row("RetroForgeCalibrate", "Calibrate Gamepad", "Calibrate")
 	_calibrate_row.pressed.connect(_start_wizard)
 	for stick in ["left", "right"]:
@@ -179,6 +180,7 @@ func _show_rows(on: bool) -> void:
 	for node in [_calibrate_row, _reset_row] + _sliders.values():
 		node.visible = on
 	_nodes[0].visible = on  # the section label
+	_nodes[1].visible = on  # and its line
 
 
 func _on_deadzone_changed(value: float, stick: String) -> void:
