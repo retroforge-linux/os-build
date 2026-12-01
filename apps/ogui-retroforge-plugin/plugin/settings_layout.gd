@@ -109,8 +109,19 @@ func fix_theme_focus() -> bool:
 ## A moved node keeps its old get_path() in Godot 4.7.1 (reparent() or remove and add alike), and the
 ## FocusGroups link rows by path: Up from Blur went to where Animated Effects used to be. A rename
 ## makes Godot drop the cached path; the node keeps its name.
+## The old page's FocusGroup follows its rows' focus_entered and would keep taking this row for its
+## current one: General then opened on a row that is on Display, nothing had the focus, and presses
+## there did nothing. Its link and its memory of the row go.
 static func _move(node: Node, to: Node, index: int) -> void:
-	node.get_parent().remove_child(node)
+	var from := node.get_parent()
+	from.remove_child(node)  # first: the group links the rows again as one leaves
+	for c in node.get_signal_connection_list("focus_entered"):
+		var target: Object = (c["callable"] as Callable).get_object()
+		if target is Node and (target as Node).get_parent() == from:
+			node.disconnect("focus_entered", c["callable"])
+	for child in from.get_children():
+		if "current_focus" in child and child.current_focus == node:
+			child.current_focus = null
 	to.add_child(node)
 	var keep := node.name
 	node.name = String(keep) + "Moved"

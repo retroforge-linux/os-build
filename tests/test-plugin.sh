@@ -2914,6 +2914,31 @@ func run() -> void:
 	check("Display: Up from Blur walks every row to the top", ups, ["BlurToggle", "AnimatedEffectsToggle",
 		"RetroForgePixelShift", "RetroForgeScreensaverStyle", "RetroForgeScreensaver", "RetroForgeReducedUI",
 		"RetroForgeGameResolution", "ScaleSlider"])
+	# The moved row's focus is Display's: General's FocusGroup, which followed it there, would open
+	# General on a row it no longer has (nothing focused, presses lost).
+	var animated: Control = box.get_node("AnimatedEffectsToggle")
+	animated.focus_entered.emit()
+	check("focusing Animated Effects is Display's current row, not General's",
+		[box.get_node("FocusGroup").current_focus == animated, general.get_node("FocusGroup").current_focus == animated], [true, false])
+	# A press on every row saves its setting where its consumer reads it.
+	var sm := load("res://core/global/settings_manager.tres") as SettingsManager
+	var press := InputEventAction.new()
+	press.action = "ui_accept"
+	press.pressed = true
+	var saved := []
+	for row in [["BlurToggle", "display", "enable_overlay_blur"], ["AnimatedEffectsToggle", "general", "animated_effects"]]:
+		var t: Control = box.get_node(row[0])
+		var before := sm.get_value(row[1], row[2], false) as bool
+		t._gui_input(press)
+		saved.append(sm.get_value(row[1], row[2], false) as bool != before)
+	var pause: Control = games.get_node("RetroForgePauseInMenus")
+	var paused := sm.get_value("retroforge", "pause_in_menus", true) as bool
+	pause._gui_input(press)
+	saved.append(sm.get_value("retroforge", "pause_in_menus", true) as bool != paused)
+	var minutes: Control = box.get_node("RetroForgeScreensaver")
+	minutes.item_selected.emit(2)
+	saved.append(sm.get_value("retroforge", "screensaver_minutes", 0) == saver.MINUTES[2])
+	check("a press saves Blur, Animated Effects, Pause game in menus; a choice saves the screensaver's minutes", saved, [true, true, true, true])
 	var gs: Node = menu.find_child("GeneralSettings", true, false)
 	var astray := []
 	for c in general.get_children():
