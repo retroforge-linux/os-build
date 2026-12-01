@@ -317,6 +317,8 @@ kept_unstick_focus() {  # APPID
 kept_launch() {
   local arg pid pids="" alive deadline stage=wait step="" ran=0 since proc="${RETROFORGE_PROC:-/proc}"
   local light="" focused="" ctl="$RETROFORGE_STEAM_ROOT/logs/controller_ui.txt" seen=0 fast=0 fast_at=0
+  # the wait loop reads these on a cold start too, where the kept client has not run yet
+  local installed="" queue_id="" queue_from=0
   local games="${XDG_CONFIG_HOME:-$HOME/.config}/retroforge/steam-games.json"
   appid=""
   since="$(date '+%F %T')"
@@ -351,7 +353,6 @@ kept_launch() {
     fi
     # Steam downloads while its client runs: with Keep Steam running off, the client stops once its UI
     # is left, so an install there stays on Steam's page, with the player, as before.
-    local installed="" queue_id="" queue_from=0
     if [ -z "$appid" ]; then
       kept_open_bpm "$@"
       if [ "$("$keep_cli" status 2>/dev/null)" = on ]; then

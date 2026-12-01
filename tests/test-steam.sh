@@ -623,6 +623,17 @@ gone 4242
 finish
 [ "$WRC" = 0 ] && [ -e "$W/unit-active" ] && ok "and ends with it, exit 0; Steam keeps running" || bad "rc=$WRC $(cat "$W/err")"
 
+CASE="keep: Steam's UI, Steam not running"   # issue #60: the wait loop read a variable only set for a kept client
+reset_keep
+bg_wrap RETROFORGE_STEAM_KEEP=on -- -gamepadui -steamos3 steam://open/bigpicture
+until_true '[ -s "$W/sdrun.args" ]'
+sleep 1.5
+kill -0 "$wpid" 2>/dev/null && ! grep -q "unbound variable" "$W/err" \
+  && ok "starts the user unit and stays while Steam runs" || bad "exited: $(cat "$W/err")"
+rm -f "$W/unit-active"
+finish
+[ "$WRC" = 0 ] && ok "and ends once Steam stops, exit 0" || bad "rc=$WRC $(cat "$W/err")"
+
 CASE="FEX: the game's FEXServer first"
 reset_keep; touch "$W/unit-active"
 mkdir -p "$W/fex/usr/bin" "$WROOT/steamapps/compatdata/42/fex-emu/AppConfig"; : >"$WROOT/steamapps/compatdata/42/fex-emu/Config.json"
