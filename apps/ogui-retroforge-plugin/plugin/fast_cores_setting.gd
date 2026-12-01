@@ -1,5 +1,5 @@
 extends RefCounted
-## Settings > General > "Fast cores only": how "Run on fast cores" (a game's choice on its RetroForge
+## Settings > Games > "Fast cores only": how "Run on fast cores" (a game's choice on its RetroForge
 ## settings page, or an emulator's default in Apps) puts a game there. Off, the default: preferred, a
 ## uclamp.min on each of its threads, so they run on the fast cores and spill onto the slow ones only
 ## when every fast one is busy. On: pinned with taskset, never on a slow core, even when the fast ones
@@ -43,13 +43,13 @@ static func pinned() -> bool:
 	return value == "pin"
 
 
-## Add the toggle under Settings > General, after Pause game in menus. False when the layout differs.
-func attach() -> bool:
-	var menu: Node = tree.root.find_child("GeneralSettings", true, false)
-	var box: Node = GeneralBox.find(menu)
+## Add the toggle at the end of `into` (Settings > Games), else under Settings > General after
+## Pause game in menus. False when the layout differs.
+func attach(into: Node = null) -> bool:
+	var box: Node = into if into else GeneralBox.find(tree.root.find_child("GeneralSettings", true, false))
 	if not box:
 		return false
-	var after: Node = box.get_node_or_null("RetroForgePauseInMenus")
+	var after: Node = null if into else box.get_node_or_null("RetroForgePauseInMenus")
 	_toggle = toggle_scene.instantiate()
 	_toggle.name = "RetroForgeFastCores"
 	_toggle.text = "Fast cores only"
@@ -74,7 +74,7 @@ func _on_toggled(on: bool) -> void:
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file:
-		file.store_string("# Settings > General > Fast cores only (python/fastcores.py)\n%s=%s\n" % [KEY, "pin" if on else "prefer"])
+		file.store_string("# Settings > Games > Fast cores only (python/fastcores.py)\n%s=%s\n" % [KEY, "pin" if on else "prefer"])
 		file.close()
 	if pinned() == on:
 		logger.info("Run on fast cores: " + ("pinned" if on else "preferred"))

@@ -9,7 +9,8 @@ extends RefCounted
 ##
 ## Calibrate runs gamepad_wizard.gd in place of the page's rows. Everything goes through
 ## retroforge-gamepadd (gamepad_client.gd); the rows follow its Status() each time the page shows
-## and after every change.
+## and after every change. Until the first answer they show the last one (STATUS_KEY), so nothing
+## pops in after the page is up.
 
 const GamepadMath := preload("gamepad_math.gd")
 const GamepadClient := preload("gamepad_client.gd")
@@ -17,10 +18,13 @@ const GamepadWizard := preload("gamepad_wizard.gd")
 const INPUT_DIR := "/sys/class/input"
 ## A deadzone change is saved once the slider rests this long.
 const SAVE_DELAY_S := 0.6
+const SECTION := "retroforge"
+const STATUS_KEY := "gamepad_status"
 
 var section_scene := load("res://core/ui/components/section_label.tscn") as PackedScene
 var setting_scene := load("res://core/ui/components/card_button_setting.tscn") as PackedScene
 var slider_scene := load("res://core/ui/components/slider.tscn") as PackedScene
+var settings := load("res://core/global/settings_manager.tres") as SettingsManager
 var logger := Log.get_logger("RetroForgeGamepad", Log.LEVEL.INFO)
 var tree: SceneTree
 var input_dir := INPUT_DIR
@@ -84,10 +88,10 @@ func attach() -> bool:
 	_wizard.client = client
 	_wizard.finished.connect(_on_wizard_finished)
 	_add(_wizard)
-	_show_rows(false)
+	var last = settings.get_value(SECTION, STATUS_KEY, {})
+	_apply_status(last if last is Dictionary and not last.is_empty() else {"devices": [{}]}, true)
 	client.replied.connect(_on_replied)
-	# The rows show once the page is first shown and Status() answers: nothing wakes the daemon
-	# at the shell's start.
+	# Status() is asked once the page shows: nothing wakes the daemon at the shell's start.
 	_page.visibility_changed.connect(_on_page_visibility)
 	return true
 
@@ -128,32 +132,37 @@ func _on_replied(method: String, result: Dictionary) -> void:
 		logger.warn("%s: %s" % [method, result["error"]])
 	if method == "Status":
 		_apply_status(result)
+		if not result.has("error") and settings.get_value(SECTION, STATUS_KEY, {}) != result:
+			settings.set_value(SECTION, STATUS_KEY, result)
 	elif method in ["Save", "Reset"] and not _wizard.active:
 		client.status()
 
 
-## The rows from a Status() reply.
-func _apply_status(status: Dictionary) -> void:
+## The rows from a Status() reply. A remembered one only shows: a change waits for the real answer.
+func _apply_status(status: Dictionary, remembered := false) -> void:
 	var devices: Array = status.get("devices", [])
 	if devices.is_empty():
 		_device = {}
 		_show_rows(false)
 		return
-	_device = devices[0]
+	_device = {} if remembered else devices[0]
+	var pad: Dictionary = devices[0]
 	_show_rows(true)
-	var saved: Dictionary = _device.get("saved", {})
-	var current: Dictionary = _device.get("current", {})
+	var saved: Dictionary = pad.get("saved", {})
+	var current: Dictionary = pad.get("current", {})
 	for stick in ["left", "right"]:
 		var x := "%s_x" % stick
 		var slider: Control = _sliders[stick]
-		slider.visible = x in _device.get("sticks", [])
+		slider.visible = x in pad.get("sticks", ["left_x", "right_x"])
 		if not slider.visible:
 			continue
 		_syncing = true
-		slider.value = maxi(GamepadMath.deadzone_pct(x, current[x]), GamepadMath.deadzone_pct("%s_y" % stick, current["%s_y" % stick]))
+		if current.has(x) and current.has("%s_y" % stick):
+			slider.value = maxi(GamepadMath.deadzone_pct(x, current[x]), GamepadMath.deadzone_pct("%s_y" % stick, current["%s_y" % stick]))
 		_syncing = false
-	var axes: Array = _device.get("sticks", []) + _device.get("triggers", [])
-	_calibrate_row.description = "Gamepad calibrated" if is_calibrated(saved, axes) else "Gamepad not calibrated"
+	var axes: Array = pad.get("sticks", []) + pad.get("triggers", [])
+	_calibrate_row.description = "" if pad.is_empty() \
+		else "Gamepad calibrated" if is_calibrated(saved, axes) else "Gamepad not calibrated"
 
 
 ## Calibrated once every stick and trigger axis has a saved entry (the wizard saves them all).

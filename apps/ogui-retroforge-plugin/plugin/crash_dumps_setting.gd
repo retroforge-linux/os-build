@@ -1,5 +1,5 @@
 extends RefCounted
-## Settings > General > "Game crash dumps": off, the default, a game that crashes leaves no core file and
+## Settings > Developer > "Game crash dumps": off, the default, a game that crashes leaves no core file and
 ## is gone at once (systemd-coredump logs the crash); on, its core is kept for coredumpctl, which holds
 ## the crashed game's memory until it is written (41-46 s for Ghostrunner on the MANGMI Air X).
 ## GAME_CORE_DUMPS=on|off in ~/.config/retroforge/game-core-dumps.conf, which python/crash_dumps.py
@@ -42,13 +42,13 @@ static func enabled() -> bool:
 	return value == "on"
 
 
-## Add the toggle under Settings > General, after Fast cores only. False when the layout differs.
-func attach() -> bool:
-	var menu: Node = tree.root.find_child("GeneralSettings", true, false)
-	var box: Node = GeneralBox.find(menu)
+## Add the toggle at the end of `into` (Settings > Developer), else under Settings > General after
+## Fast cores only. False when the layout differs.
+func attach(into: Node = null) -> bool:
+	var box: Node = into if into else GeneralBox.find(tree.root.find_child("GeneralSettings", true, false))
 	if not box:
 		return false
-	var after: Node = box.get_node_or_null("RetroForgeFastCores")
+	var after: Node = null if into else box.get_node_or_null("RetroForgeFastCores")
 	_toggle = toggle_scene.instantiate()
 	_toggle.name = "RetroForgeCrashDumps"
 	_toggle.text = "Game crash dumps"
@@ -73,7 +73,7 @@ func _on_toggled(on: bool) -> void:
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file:
-		file.store_string("# Settings > General > Game crash dumps (python/crash_dumps.py)\n%s=%s\n" % [KEY, "on" if on else "off"])
+		file.store_string("# Settings > Developer > Game crash dumps (python/crash_dumps.py)\n%s=%s\n" % [KEY, "on" if on else "off"])
 		file.close()
 	if enabled() == on:
 		logger.info("Game crash dumps: " + ("on" if on else "off"))

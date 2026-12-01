@@ -16,7 +16,7 @@ extends ScrollContainer
 ## Compatibility tool row offers only the tools of the build it runs.
 ## For both, the graphics API of a Unity, Unreal or Godot game built with more than one
 ## (python/graphics_api.py), and Run on fast cores ("cpus": on, python/fastcores.py; how is Settings >
-## General > Fast cores only).
+## Games > Fast cores only).
 ## "Run on fast cores": the emulator's default (Main menu > Apps), On or Off for this game
 ## (CPUS=big / all in the game's conf, which retroforge-launch reads; launch_args.gd). "Screen size"
 ## (SCREEN=WxH: gamescope's games display for this game, the sizes of Settings > Display > Game
@@ -84,7 +84,7 @@ const STORE_TSO_ABOUT := "How closely FEX keeps x86 memory ordering between a ga
 const BUILD_ABOUT := "Which of the game's builds is installed. Linux: GOG's Linux build, run through Steam's FEX, without cloud saves. Windows: through Proton, with GOG's cloud saves. Changing it downloads the other build; this one stays until that one is in."
 const BUILD_LABELS := {"linux": "Linux", "windows": "Windows"}
 ## The Build row's items: what runs each build (an x86 Linux build through FEX: Steam's tool, whose
-## version is Apps > Steam Client > FEX for Linux games; Steam offers no FEX choice per game).
+## version is Settings > Games > FEX for Linux games; Steam offers no FEX choice per game).
 const BUILD_ITEMS := {"linux": "Linux, through FEX", "windows": "Windows, through Proton"}
 const PROTON_ABOUT := "The Proton this game runs with. Default: the one RetroForge keeps up to date for this device (Main menu > Apps > Proton)."
 const FIXES_ABOUT := "Per-game fixes from umu-protonfixes and RetroForge's own, applied before the game starts. Off runs the game as it is. Default: On."
@@ -92,7 +92,7 @@ const ONLINE_ABOUT := "Online, the game starts signed in to Epic: online play, a
 const STORE_RESOLUTION_ABOUT := "The size the game draws at; the display scales it to the panel. Default: Settings > Display."
 const API_ABOUT := "The graphics API the game renders with, of those its engine has. DirectX runs through DXVK or vkd3d-proton; Vulkan and OpenGL go to the device's own driver. A game built without the one picked may not start or may draw wrong: set it back to Default."
 const API_STEAM := " When Steam itself starts the game, only with Proton-CachyOS."
-const GAME_CPUS_ABOUT := "On: this game runs on the fast CPU cores. Helps a game the CPU holds back; uses more power. Whether it may spill onto the slow cores when the fast ones are busy is one switch for all games: Settings > General > Fast cores only. Default: Off."
+const GAME_CPUS_ABOUT := "On: this game runs on the fast CPU cores. Helps a game the CPU holds back; uses more power. Whether it may spill onto the slow cores when the fast ones are busy is one switch for all games: Settings > Games > Fast cores only. Default: Off."
 const GAME_CPUS_STEAM := " When the game starts from this library."
 const API_LABELS := {"d3d11": "DirectX 11", "d3d12": "DirectX 12", "vulkan": "Vulkan", "opengl": "OpenGL"}
 const STORE_TOOL := "/usr/lib/retroforge/store"
@@ -184,7 +184,7 @@ func _build_page() -> void:
 
 	_fast_cores = dropdown_scene.instantiate()
 	_fast_cores.title = "Run on fast cores"
-	_fast_cores.description = "On: this game's emulator runs on the fast CPU cores. Helps demanding systems (PS2, PS3, Wii U); PS1 does not need it. Emulator default is what Apps sets for the emulator. Whether it may spill onto the slow cores: Settings > General > Fast cores only."
+	_fast_cores.description = "On: this game's emulator runs on the fast CPU cores. Helps demanding systems (PS2, PS3, Wii U); PS1 does not need it. Emulator default is what Apps sets for the emulator. Whether it may spill onto the slow cores: Settings > Games > Fast cores only."
 	_fast_cores.item_selected.connect(_on_fast_cores_selected)
 	_focus_group = focus_group_scene.instantiate() as FocusGroup
 	_focus_group.focus_stack = focus_stack

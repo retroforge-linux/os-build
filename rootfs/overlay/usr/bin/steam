@@ -58,7 +58,7 @@ MAGIC_RESTART_EXITCODE=42
 
 log() { echo "steam: $*" >&2; }
 
-# Settings > General > Game crash dumps (python/crash_dumps.py), off by default: no core files from the
+# Settings > Developer > Game crash dumps (python/crash_dumps.py), off by default: no core files from the
 # client or anything it starts (games, FEX), as a crash's core holds its memory until written (383 MB for
 # Stardew Valley under FEX, MANGMI Air X, 2026-11-27). The soft limit only: a kept client's is set again
 # at each launch handed to it (kept_core_limit), so the switch needs no restart of Steam.

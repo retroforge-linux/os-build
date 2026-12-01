@@ -20,7 +20,7 @@
 # Run on fast cores (CPUS=big): the emulator is started on the device's fast cores (fastcores in
 # /usr/lib/retroforge/python, shared with Steam and store games): preferred by default (a uclamp.min on
 # every thread, so they run on the fast cores and spill onto the slow ones only when all fast ones are
-# busy), or pinned with taskset when the player turns on Settings > General > Fast cores only (and
+# busy), or pinned with taskset when the player turns on Settings > Games > Fast cores only (and
 # under a sched_ext scheduler, which reads no uclamp; scx_lavd honours the affinity mask, HW
 # 2026-10-03). "Fast" is every ONLINE CPU whose cpu_capacity is above the smallest online one; with
 # none of them online (PowerStation's core-count slider offlines them first) or on a homogeneous SoC,
@@ -117,7 +117,7 @@
 # OGUI, and pipewire-pulse and wireplumber (200, systemd's user@ default) above both. Raising a
 # child needs no privilege. The launcher stays at 0 so it is still there to release the mount.
 #
-# No core file unless Settings > General > Game crash dumps is on (python/crash_dumps.py): the emulator
+# No core file unless Settings > Developer > Game crash dumps is on (python/crash_dumps.py): the emulator
 # starts with RLIMIT_CORE 0, so systemd-coredump logs a crash in the journal (no stack) and reads nothing.
 # core_dumps true in a definition keeps them for that emulator.
 #

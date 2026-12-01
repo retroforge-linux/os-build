@@ -93,6 +93,7 @@ func attach() -> bool:
 	_reduced_ui.name = "RetroForgeReducedUI"
 	_reduced_ui.text = "Reduced UI resolution"
 	_reduced_ui.description = "Draw this interface at 1280x800 and scale it up. Smoother menus on a slower GPU, slightly softer text."
+	_reduced_ui.separator_visible = false  # no line under a row, as the rest of Display; read in _ready
 	box.add_child(_reduced_ui)
 	box.move_child(_reduced_ui, index + 1)
 	_reduced_ui.button_pressed = reduced_ui_enabled()
@@ -103,6 +104,7 @@ func attach() -> bool:
 		_vulkan.name = "RetroForgeVulkanRenderer"
 		_vulkan.text = "Vulkan renderer"
 		_vulkan.description = "Draw this interface with Vulkan instead of OpenGL: fewer stutters while navigating, about 130 MB less memory left for games. Takes effect after a restart."
+		_vulkan.separator_visible = false
 		box.add_child(_vulkan)
 		box.move_child(_vulkan, index + 2)
 		_vulkan.button_pressed = chosen_renderer() == "vulkan"
@@ -113,6 +115,7 @@ func attach() -> bool:
 		_pixel_shift.name = "RetroForgePixelShift"
 		_pixel_shift.text = "Pixel shift"
 		_pixel_shift.description = "Move the picture by 2 pixels once a minute, so a still image does not burn into the OLED panel. Up to 2 pixels at an edge are hidden."
+		_pixel_shift.separator_visible = false
 		box.add_child(_pixel_shift)
 		box.move_child(_pixel_shift, index + (3 if _vulkan else 2))
 		_pixel_shift.button_pressed = pixel_shift_enabled()

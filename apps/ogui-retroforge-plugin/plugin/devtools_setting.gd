@@ -1,5 +1,5 @@
 extends RefCounted
-## Settings > General > "Developer tools": on, retroforge-devtools.target runs Perfetto (tracebox
+## Settings > Developer > "Developer tools": on, retroforge-devtools.target runs Perfetto (tracebox
 ## traced + traced_probes), Mesa's GPU counters (pps-producer) and lets the player profile with perf;
 ## off, none of it runs. The choice is kept in OGUI's settings and the target is started again at
 ## each session start while it is on. polkit 50-retroforge-devtools.rules allows exactly start/stop.
@@ -54,16 +54,15 @@ func _systemctl(verb: String) -> bool:
 	return code == 0
 
 
-## Add the toggle under Settings > General, after Game crash dumps. False when the layout differs;
-## true with no toggle on a release image.
-func attach() -> bool:
+## Add the toggle at the end of `into` (Settings > Developer), else under Settings > General after
+## Game crash dumps. False when the layout differs; true with no toggle on a release image.
+func attach(into: Node = null) -> bool:
 	if not available():
 		return true
-	var menu: Node = tree.root.find_child("GeneralSettings", true, false)
-	var box: Node = GeneralBox.find(menu)
+	var box: Node = into if into else GeneralBox.find(tree.root.find_child("GeneralSettings", true, false))
 	if not box:
 		return false
-	var after: Node = box.get_node_or_null("RetroForgeCrashDumps")
+	var after: Node = null if into else box.get_node_or_null("RetroForgeCrashDumps")
 	_toggle = toggle_scene.instantiate()
 	_toggle.name = "RetroForgeDevTools"
 	_toggle.text = "Developer tools"

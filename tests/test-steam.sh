@@ -361,7 +361,7 @@ grep -qx "core: 0" "$W/call1" && ok "no core files from the client or what it st
   || bad "$(grep core: "$W/call1")"
 CCONF="$W/home/.config/retroforge/game-core-dumps.conf"; mkdir -p "$(dirname "$CCONF")"; echo "GAME_CORE_DUMPS=on" >"$CCONF"
 ( ulimit -c unlimited 2>/dev/null; wrap 0 -gamepadui -silent steam://rungameid/42 )
-grep -qx "core: unlimited" "$W/call1" && ok "Settings > General > Game crash dumps on: the session's core limit" \
+grep -qx "core: unlimited" "$W/call1" && ok "Settings > Developer > Game crash dumps on: the session's core limit" \
   || bad "Game crash dumps on: $(grep core: "$W/call1")"
 rm -f "$CCONF"
 [ -z "$WERR" ] && ok "nothing on stderr" || bad "stderr: $WERR"

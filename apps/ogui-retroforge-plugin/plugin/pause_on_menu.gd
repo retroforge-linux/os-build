@@ -1,5 +1,5 @@
 extends RefCounted
-## Settings > General > "Pause game in menus": the running game, emulator or app is frozen
+## Settings > Games > "Pause game in menus": the running game, emulator or app is frozen
 ## (SIGSTOP on its whole process tree, OGUI's RunningApp.suspend) while an OGUI menu covers it --
 ## the quick bar, the in-game menu, anything pushed over the in-game state -- and continued the
 ## moment it has the foreground again. Gamescope keeps showing its last frame under the menu; the
@@ -58,13 +58,13 @@ func setup(scene_tree: SceneTree) -> RefCounted:
 	return self
 
 
-## Add the toggle under Settings > General's Animated Effects. False when the layout differs.
-func attach() -> bool:
-	var menu: Node = tree.root.find_child("GeneralSettings", true, false)
-	var box: Node = GeneralBox.find(menu)
+## Add the toggle at the end of `into` (Settings > Games), else under Settings > General's Animated
+## Effects. False when the layout differs.
+func attach(into: Node = null) -> bool:
+	var box: Node = into if into else GeneralBox.find(tree.root.find_child("GeneralSettings", true, false))
 	if not box:
 		return false
-	var after: Node = box.get_node_or_null("AnimatedEffectsToggle")
+	var after: Node = null if into else box.get_node_or_null("AnimatedEffectsToggle")
 	_toggle = toggle_scene.instantiate()
 	_toggle.name = "RetroForgePauseInMenus"
 	_toggle.text = "Pause game in menus"

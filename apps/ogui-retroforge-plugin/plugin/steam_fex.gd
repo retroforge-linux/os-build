@@ -1,5 +1,5 @@
 extends RefCounted
-## Apps > Steam Client > "FEX for Linux games": the branch of Steam's FEX tool, which runs x86 Linux
+## Settings > Games > "FEX for Linux games": the branch of Steam's FEX tool, which runs x86 Linux
 ## games (its Properties > Betas in Steam): Stable, Beta or Bleeding edge. Steam keeps one FEX tool for
 ## every game, so this is one setting, not a game's; Windows games use the FEX inside their Proton.
 ## /usr/bin/retroforge-steam-fex says what the tool is on and what it can be (`status`) and has the
@@ -27,8 +27,8 @@ func setup(scene_tree: SceneTree) -> RefCounted:
 	return self
 
 
-## Add the row at the end of target (Apps > Steam Client's rows, after the two toggles). False when
-## there is no page or the command is missing.
+## Add the row at the end of target (Settings > Games), read again each time its page shows: Steam
+## installs its FEX with the first x86 game. False when there is no page or the command is missing.
 func attach(target: Node = null) -> bool:
 	if not target or not FileAccess.file_exists(TOOL):
 		return false
@@ -41,7 +41,18 @@ func attach(target: Node = null) -> bool:
 	_row.clear()  # dropdown.tscn ships one placeholder item
 	_row.item_selected.connect(_on_selected)
 	_load_status(_row)
+	var page: Node = target
+	while page and not page is ScrollContainer:
+		page = page.get_parent()
+	if page:
+		page.visibility_changed.connect(_on_page_shown.bind(page))
 	return true
+
+
+## The row keeps what it shows while it is read again; never in the middle of a change.
+func _on_page_shown(page: Control) -> void:
+	if page.is_visible_in_tree() and is_instance_valid(_row) and _row.description != CHANGING:
+		_load_status(_row)
 
 
 func detach() -> void:

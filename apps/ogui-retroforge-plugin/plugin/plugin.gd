@@ -56,11 +56,14 @@ var _overlay: RefCounted  # overlay_hiding.gd
 var _osk_nav: RefCounted  # osk_navigation.gd
 var _touch_keyboard: RefCounted  # touch_keyboard.gd
 var _buttons: RefCounted  # button_layout.gd
-var _pause: RefCounted  # pause_on_menu.gd
-var _fast_cores: RefCounted  # fast_cores_setting.gd: Settings > General > Fast cores only
-var _crash_dumps: RefCounted  # crash_dumps_setting.gd: Settings > General > Game crash dumps
-var _devtools: RefCounted  # devtools_setting.gd: Settings > General > Developer tools
-var _screensaver: RefCounted  # screensaver.gd: Settings > General > Screensaver
+var _pause: RefCounted  # pause_on_menu.gd: Settings > Games > Pause game in menus
+var _fast_cores: RefCounted  # fast_cores_setting.gd: Settings > Games > Fast cores only
+var _crash_dumps: RefCounted  # crash_dumps_setting.gd: Settings > Developer > Game crash dumps
+var _devtools: RefCounted  # devtools_setting.gd: Settings > Developer > Developer tools
+var _screensaver: RefCounted  # screensaver.gd: Settings > Display > Screensaver
+var _layout: RefCounted  # settings_layout.gd: the tabs' order, Display's sections
+var _games_page: RefCounted  # steam_settings.gd: Settings > Games
+var _developer_page: RefCounted  # steam_settings.gd: Settings > Developer
 var _time_zone: RefCounted  # time_zone_settings.gd
 var _scraper: RefCounted  # scraper_settings.gd
 var _psn: RefCounted  # psn_settings.gd
@@ -126,21 +129,35 @@ func _ready() -> void:
 	_buttons = load(plugin_base.path_join("button_layout.gd")).new().setup(get_tree())
 	if not _buttons.attach():
 		logger.warn("OGUI controller settings layout not found; no Nintendo layout toggle")
+	# Settings > Games and Developer (settings_layout.gd); without them the rows stay in General.
+	_layout = load(plugin_base.path_join("settings_layout.gd")).new().setup(get_tree())
+	_games_page = load(plugin_base.path_join("steam_settings.gd")).new().setup(get_tree(), "Games")
+	var games: Node = _games_page.box if _games_page.attach("LibraryButton") else null
+	_developer_page = load(plugin_base.path_join("steam_settings.gd")).new().setup(get_tree(), "Developer")
+	var developer: Node = _developer_page.box if _developer_page.attach("DisksButton") else null
+	if games:
+		_layout.section(games, "While playing")
+	if developer:
+		_layout.section(developer, "Debugging")
 	_pause = load(plugin_base.path_join("pause_on_menu.gd")).new().setup(get_tree())
-	if not _pause.attach():
+	if not _pause.attach(games):
 		logger.warn("OGUI general settings layout not found; no pause-in-menus toggle")
 	_fast_cores = load(plugin_base.path_join("fast_cores_setting.gd")).new().setup(get_tree())
-	if not _fast_cores.attach():
+	if not _fast_cores.attach(games):
 		logger.warn("OGUI general settings layout not found; no Fast cores only toggle")
 	_crash_dumps = load(plugin_base.path_join("crash_dumps_setting.gd")).new().setup(get_tree())
-	if not _crash_dumps.attach():
+	if not _crash_dumps.attach(developer):
 		logger.warn("OGUI general settings layout not found; no Game crash dumps toggle")
 	_devtools = load(plugin_base.path_join("devtools_setting.gd")).new().setup(get_tree())
-	if not _devtools.attach():
+	if not _devtools.attach(developer):
 		logger.warn("OGUI general settings layout not found; no Developer tools toggle")
+	var screensaver_line: Node = _layout.arrange_display()
 	_screensaver = load(plugin_base.path_join("screensaver.gd")).new().setup(get_tree(), plugin_base)
-	if not _screensaver.attach():
+	if not _screensaver.attach(screensaver_line.get_parent() if screensaver_line else null,
+			screensaver_line.get_index() + 1 if screensaver_line else -1):
 		logger.warn("OGUI general settings layout not found; no Screensaver rows (it runs with the stored settings)")
+	if not _layout.fix_theme_focus():
+		logger.warn("OGUI general settings layout not found; theme buttons keep OGUI's Up")
 	_time_zone = load(plugin_base.path_join("time_zone_settings.gd")).new().setup(get_tree())
 	if not _time_zone.attach():
 		logger.warn("no tzdata, or OGUI general settings layout not found; no Time zone row")
@@ -166,6 +183,9 @@ func _ready() -> void:
 	_keep = load(plugin_base.path_join("steam_keep.gd")).new().setup(get_tree())
 	_direct = load(plugin_base.path_join("steam_direct.gd")).new().setup(get_tree())
 	_fex = load(plugin_base.path_join("steam_fex.gd")).new().setup(get_tree())
+	if games and FileAccess.file_exists(_fex.TOOL):
+		_layout.section(games, "Steam")
+		_fex.attach(games)
 	if is_instance_valid(_emulators_screen):
 		_emulators_screen.page.steam_rows = _add_steam_rows
 		_emulators_screen.page.proton_entry = _tool.entry
@@ -182,6 +202,8 @@ func _ready() -> void:
 	_gamepad = load(plugin_base.path_join("gamepad_settings.gd")).new().setup(get_tree())
 	if not _gamepad.attach():
 		logger.info("no calibratable pad or no Settings > Controllers page; no calibration rows")
+	if not _layout.order_tabs():
+		logger.warn("OGUI settings menu layout not found; tabs keep OGUI's order")
 	_setup_input_boost()
 
 
@@ -247,6 +269,11 @@ func unload() -> void:
 		_gamepad.detach()
 	if _stores_page:
 		_stores_page.detach()
+	if _layout:
+		_layout.detach()
+	for page in [_games_page, _developer_page]:
+		if page:
+			page.detach()
 	if is_instance_valid(_hardware_card):
 		var qb_card: Node = _hardware_card.find_parent("QuickBarCard*")
 		(qb_card if qb_card else _hardware_card).queue_free()
@@ -352,10 +379,10 @@ func _add_playtogether_screen(buttons: Node, holder: Node) -> void:
 
 
 ## Apps > Steam Client's page ends with these, under its own rows (apps_page.gd builds the page
-## again at each visit, so this runs each time): keep Steam running, start without Steam, the FEX
-## tool's branch. A row whose command is missing is left out.
+## again at each visit, so this runs each time): keep Steam running, start without Steam. (The FEX
+## tool's branch is on Settings > Games.) A row whose command is missing is left out.
 func _add_steam_rows(box: Node) -> void:
-	for row in [_keep, _direct, _fex]:
+	for row in [_keep, _direct]:
 		row.attach(box)
 
 

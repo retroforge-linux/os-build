@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline test for /usr/bin/retroforge-steam-fex: the branch of Steam's FEX tool, which runs x86 Linux
-# games (Apps > Steam Client > "FEX for Linux games").
+# games (Settings > Games > "FEX for Linux games").
 #
 #   tests/test-steam-fex.sh
 #

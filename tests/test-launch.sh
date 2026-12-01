@@ -1101,7 +1101,7 @@ touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null; reset_logs
 ( ulimit -c unlimited; exec "$LAUNCH" psx "$ROM" 2>"$T/launch.err" ) & lpid=$!; echo "$lpid" >> "$T/pids"
 wait_for emu_up; [ "$(field core)" = 0 ] && ok "by default the emulator runs with no core file (RLIMIT_CORE 0)" || bad "default core limit: '$(field core)'"
 touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null; reset_logs
-# Settings > General > Game crash dumps (game-core-dumps.conf, python/crash_dumps.py): on keeps the limit.
+# Settings > Developer > Game crash dumps (game-core-dumps.conf, python/crash_dumps.py): on keeps the limit.
 CCONF="$HOME/.config/retroforge/game-core-dumps.conf"; mkdir -p "$(dirname "$CCONF")"; echo "GAME_CORE_DUMPS=on" > "$CCONF"
 ( ulimit -c unlimited; exec "$LAUNCH" psx "$ROM" 2>"$T/launch.err" ) & lpid=$!; echo "$lpid" >> "$T/pids"
 wait_for emu_up; [ "$(field core)" = unlimited ] && ok "Game crash dumps on: the emulator keeps the session's core limit" || bad "Game crash dumps on: '$(field core)'"
@@ -1829,7 +1829,7 @@ touch "$T/stop-emu"; reap_launcher "$lpid"
 # =================================================================================================
 CASE="fast cores (CPUS=big)"
 # The game's own conf (Game settings > RetroForge) holds the per-game choice; how, prefer (uclamp) or pin
-# (taskset), is Settings > General > Fast cores only (fast-cores.conf, python/fastcores.py).
+# (taskset), is Settings > Games > Fast cores only (fast-cores.conf, python/fastcores.py).
 GCONF="$HOME/.config/retroforge/games/psx/$(basename "$ROM").conf"
 FCONF="$HOME/.config/retroforge/fast-cores.conf"
 # A fake /sys/devices/system/cpu: online list + per-CPU cpu_capacity (offline CPUs have none).

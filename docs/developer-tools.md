@@ -1,6 +1,6 @@
 # Developer tools
 
-Settings > General > Developer tools, dev images only, off by default. Off, none of it runs and
+Settings > Developer > Developer tools, dev images only, off by default. Off, none of it runs and
 Mesa starts no Perfetto thread. On, `retroforge-devtools.target` starts:
 
 | Unit | What it does |

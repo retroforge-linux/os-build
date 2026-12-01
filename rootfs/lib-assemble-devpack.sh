@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# retroforge read-only root assembler — stages Settings > General > Developer tools, DEV-ONLY.
+# retroforge read-only root assembler — stages Settings > Developer > Developer tools, DEV-ONLY.
 #
 # SOURCED by rootfs/assemble-rootfs.sh inside its RETROFORGE_DEV gate: it puts the switch's units,
 # polkit rule, retroforge-trace and the pack's merge script (rootfs/devpack/) in the stage there,
@@ -11,7 +11,7 @@
 # work/devpack/root. devpack_image turns that tree into out/images/retroforge-devtools.raw, a
 # system extension: make-sdcard.sh puts it in
 # /home/.retroforge/devtools/<level>/ and /usr/lib/retroforge/devtools-pack merges it over /usr
-# while Settings > General > Developer tools is on. <level> is the image's SYSEXT_LEVEL, a hash of
+# while Settings > Developer > Developer tools is on. <level> is the image's SYSEXT_LEVEL, a hash of
 # the base's package marker, so the pack also serves later images assembled from the same base.
 # docs/developer-tools.md has the whole path and what it does not cover.
 

@@ -16,7 +16,8 @@ extends CanvasLayer
 ##
 ## The input that ends it does nothing else: this node is the root's last child, so its _input sees
 ## every event before OGUI's own nodes do, and marks it handled while the screen is up and for
-## GRACE_MS after. A button still held then is let go later, so its release is eaten for RELEASE_MS.
+## GRACE_MS after. A button pressed by then is let go later, so its release is eaten too, for up to
+## RELEASE_MS; only its own: OGUI's A and B act on release, so eating every release ate the next press.
 
 const ArtPaths := preload("art_paths.gd")
 const SteamApps := preload("steam_apps.gd")
@@ -50,6 +51,7 @@ var _advancing := false
 var _tween: Tween
 var _eat_until := 0
 var _release_until := 0
+var _held := {}  # _input_id -> true: pressed while eating, its release still to come
 var _bouncer: Control
 var _velocity := Vector2.ZERO
 var _since_step := 0.0
@@ -79,8 +81,31 @@ func _ready() -> void:
 
 func _input(event: InputEvent) -> void:
 	var now := Time.get_ticks_msec()
-	if showing or now < _eat_until or (now < _release_until and event.is_released()):
+	var id := _input_id(event)
+	var eat := showing or now < _eat_until
+	if eat and event.is_pressed() and id != "":
+		_held[id] = true
+	elif event.is_released() and _held.erase(id):
+		eat = eat or now < _release_until
+	if eat:
 		get_viewport().set_input_as_handled()
+
+
+## What a press and its release share: the key, button, axis or touch.
+static func _input_id(event: InputEvent) -> String:
+	if event is InputEventKey:
+		return "key %d" % (event.physical_keycode if event.physical_keycode else event.keycode)
+	if event is InputEventJoypadButton:
+		return "pad %d %d" % [event.device, event.button_index]
+	if event is InputEventJoypadMotion:
+		return "axis %d %d" % [event.device, event.axis]
+	if event is InputEventMouseButton:
+		return "mouse %d" % event.button_index
+	if event is InputEventScreenTouch:
+		return "touch %d" % event.index
+	if event is InputEventAction:
+		return "action " + event.action
+	return ""
 
 
 ## Hides it at once; the node stays RELEASE_MS to eat the rest of the press, then goes.

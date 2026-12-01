@@ -21,7 +21,6 @@ const STORES := {"gog": "GOG", "epic": "Epic Games"}
 
 var notification_manager := load("res://core/global/notification_manager.tres")
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
-var section_scene := load("res://core/ui/components/section_label.tscn") as PackedScene
 var setting_scene := load("res://core/ui/components/card_button_setting.tscn") as PackedScene
 var button_scene := load("res://core/ui/components/card_button.tscn") as PackedScene
 var logger := Log.get_logger("RetroForgeStores", Log.LEVEL.INFO)
@@ -49,8 +48,7 @@ func attach(box: Node) -> bool:
 	_box = box
 	for store in STORES:
 		var title: String = STORES[store]
-		var label = section_scene.instantiate()
-		label.text = title
+		# No heading over it: the row's own title is the store's name, in the heading's style.
 		var row = setting_scene.instantiate()
 		row.name = "RetroForgeStore" + title.replace(" ", "")
 		row.text = title
@@ -58,7 +56,7 @@ func attach(box: Node) -> bool:
 		var cancel = button_scene.instantiate()
 		cancel.text = "Cancel"
 		# In the tree FIRST: a component's @onready children only exist once it is ready.
-		for node in [label, row, cancel]:
+		for node in [row, cancel]:
 			box.add_child(node)
 			_nodes.append(node)
 		var runner := Runner.new()

@@ -894,7 +894,7 @@ reset_calls()
 store("gog", "launch", "1")
 ok(not [c for c in calls() if c[0] == "runner" and "wineboot" in c], "the prefix is set up once")
 
-CCONF = os.path.join(HOME, ".config", "retroforge", "game-core-dumps.conf")  # Settings > General > Game crash dumps
+CCONF = os.path.join(HOME, ".config", "retroforge", "game-core-dumps.conf")  # Settings > Developer > Game crash dumps
 with open(CCONF, "w") as f:
     f.write("GAME_CORE_DUMPS=on\n")
 os.remove(OOMS)

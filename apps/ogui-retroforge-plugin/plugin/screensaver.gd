@@ -1,5 +1,5 @@
 extends RefCounted
-## Settings > General > "Screensaver" and "Screensaver style": after the chosen time with no input in
+## Settings > Display > "Screensaver" and "Screensaver style": after the chosen time with no input in
 ## OGUI's menus, a screensaver in the manner of Steam's Big Picture one covers the screen
 ## (screensaver_screen.gd): the art of the games on the device, the RetroForge logo bouncing around,
 ## or black with the panel turned off (Power off). Any input takes it away and does nothing else.
@@ -75,14 +75,18 @@ func setup(scene_tree: SceneTree, plugin_base: String) -> RefCounted:
 	return self
 
 
-## Add both rows under Settings > General's Animated Effects. False when the layout differs; the
-## screensaver still runs then, with the stored settings.
-func attach() -> bool:
-	var menu: Node = tree.root.find_child("GeneralSettings", true, false)
-	var box: Node = GeneralBox.find(menu)
-	var after: Node = box.get_node_or_null("AnimatedEffectsToggle") if box else null
-	if not after:
+## Add both rows to `into` at index `at` (Settings > Display's Screensaver section), else under
+## Settings > General's Animated Effects. False when the layout differs; the screensaver still runs
+## then, with the stored settings.
+func attach(into: Node = null, at := -1) -> bool:
+	var box: Node = into if into else GeneralBox.find(tree.root.find_child("GeneralSettings", true, false))
+	var after: Node = box.get_node_or_null("AnimatedEffectsToggle") if box and not into else null
+	if not (into or after):
 		return false
+	if not into:
+		at = after.get_index() + 1
+	elif at < 0:
+		at = box.get_child_count()
 	_minutes_row = dropdown_scene.instantiate()
 	_minutes_row.name = "RetroForgeScreensaver"
 	_minutes_row.title = "Screensaver"
@@ -93,8 +97,8 @@ func attach() -> bool:
 	_style_row.description = "Game art: your library's games, installed or not, the last played first. Bouncing logo: the RetroForge logo. Power off: the screen turns off, which spares an OLED panel."
 	box.add_child(_minutes_row)
 	box.add_child(_style_row)
-	box.move_child(_minutes_row, after.get_index() + 1)
-	box.move_child(_style_row, after.get_index() + 2)
+	box.move_child(_minutes_row, at)
+	box.move_child(_style_row, at + 1)
 	# Only now, in the tree: a Dropdown's items before its _ready segfault OGUI (tests/test-plugin.sh).
 	_minutes_row.clear()  # dropdown.tscn ships one placeholder item
 	for m in MINUTES:

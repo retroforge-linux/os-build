@@ -547,16 +547,19 @@ steam = s[s.index("func _fill_steam("):s.index("func _fill_store(")]
 store = s[s.index("func _fill_store("):s.index("## DXVK-Sarek or upstream DXVK")]
 assert '_fill_dxvk(data, str(tool.get("build", "")) != "linux")' in steam and '_fill_dxvk(data, data.get("linux", false) != true)' in store
 PY7
-# The FEX tool's branch (x86 Linux games) is Steam's own setting too, one for every game: its row ends
-# Apps > Steam Client's rows, shows what retroforge-steam-fex says and changes it through that command,
-# and says why nothing changed while Steam runs a game (exit 3) or is not running (exit 4).
+# The FEX tool's branch (x86 Linux games) is Steam's own setting too, one for every game: its row is
+# Settings > Games' "Steam" section (not Apps > Steam Client's page), shows what retroforge-steam-fex
+# says and changes it through that command, and says why nothing changed while Steam runs a game
+# (exit 3) or is not running (exit 4).
 python3 - "$SRC/plugin.gd" "$SRC/steam_fex.gd" <<'PY5' \
-  && ok "Apps > Steam Client ends with the FEX tool's branch row, read from and changed through retroforge-steam-fex" \
-  || bad "plugin.gd does not attach steam_fex.gd after the Steam toggles, or the row does not go through retroforge-steam-fex"
+  && ok "Settings > Games ends with the FEX tool's branch row, read from and changed through retroforge-steam-fex" \
+  || bad "plugin.gd does not attach steam_fex.gd to Settings > Games, or the row does not go through retroforge-steam-fex"
 import sys
 plugin, row = (open(p).read() for p in sys.argv[1:3])
 assert 'load(plugin_base.path_join("steam_fex.gd")).new().setup(get_tree())' in plugin and "_fex.detach()" in plugin
-assert "for row in [_keep, _direct, _fex]:" in plugin
+assert "for row in [_keep, _direct]:" in plugin
+assert '_layout.section(games, "Steam")\n\t\t_fex.attach(games)' in plugin
+assert "page.visibility_changed.connect(_on_page_shown.bind(page))" in row
 assert 'const TOOL := "/usr/bin/retroforge-steam-fex"' in row
 assert 'Command.create(TOOL, ["status"])' in row and 'Command.create(TOOL, ["set", want])' in row
 assert row.index("_row.disabled = true") < row.index("target.add_child(_row)") < row.index("_row.clear()")
@@ -2812,6 +2815,139 @@ GD
     fi
 
     # ===============================================================================================
+    # The Settings menu's layout (settings_layout.gd, 2026-12-01) in OGUI's own settings_menu.tscn, set
+    # up as plugin.gd does: the tabs in three groups with Games and Developer pages of ours; Pause game
+    # in menus and Fast cores only on Games, Game crash dumps on Developer; Display as Screen,
+    # Screensaver, Effects, with OGUI's Animated Effects moved there from General; the theme buttons'
+    # Up reaching the rows above them (OGUI 0.47.0 pointed it at a node that no longer exists).
+    CASE="settings-layout"
+    mkdir -p "$T/layout/home"
+    cat >"$OGUI_PROJECT/retroforge_layout_test.gd" <<'GD'
+extends SceneTree
+
+const P := "res://plugins/retroforge/"
+var failed := 0
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   settings-layout -- ", what)
+	else:
+		failed += 1
+		print("  FAIL settings-layout -- ", what, ": got ", got, ", want ", want)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+## A box's rows: "Heading:" for a section label, "|" for a line, else the node's name.
+func rows(box: Node) -> Array:
+	var out := []
+	for c in box.get_children():
+		if c is HSeparator:
+			out.append("|")
+		elif c.scene_file_path.ends_with("section_label.tscn"):
+			out.append(str(c.text) + ":")
+		elif c is Control:
+			out.append(str(c.name))
+	return out
+
+func run() -> void:
+	OS.set_environment("RETROFORGE_PANEL_OLED", "1")
+	OS.set_environment("RETROFORGE_UI_RENDERER", "")
+	var menu: Node = load("res://core/ui/card_ui/settings/settings_menu.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	var display = load(P + "display_settings.gd").new()
+	display.tree = self
+	display.attach()
+	var layout = load(P + "settings_layout.gd").new().setup(self)
+	var games_page = load(P + "steam_settings.gd").new().setup(self, "Games")
+	var games: Node = games_page.box if games_page.attach("LibraryButton") else null
+	var dev_page = load(P + "steam_settings.gd").new().setup(self, "Developer")
+	var dev: Node = dev_page.box if dev_page.attach("DisksButton") else null
+	layout.section(games, "While playing")
+	layout.section(dev, "Debugging")
+	load(P + "pause_on_menu.gd").new().setup(self).attach(games)
+	load(P + "fast_cores_setting.gd").new().setup(self).attach(games)
+	load(P + "crash_dumps_setting.gd").new().setup(self).attach(dev)
+	var line: Node = layout.arrange_display()
+	var saver = load(P + "screensaver.gd").new().setup(self, P)
+	check("the screensaver's rows go to Display", saver.attach(line.get_parent(), line.get_index() + 1), true)
+	check("the theme buttons' Up is fixed", layout.fix_theme_focus(), true)
+	check("the tabs are put in order", layout.order_tabs(), true)
+
+	var buttons: Node = menu.find_child("GeneralButton", true, false).get_parent()
+	check("tabs: General, (Stores), Library, Games | Display, Audio, Controllers, Network, Bluetooth, Disks | Developer, Logging, Processes",
+		rows(buttons), ["GeneralButton", "LibraryButton", "RetroForgeGamesButton", "|", "DisplayButton", "AudioButton",
+		"ControllerButton", "NetworkButton", "BluetoothButton", "DisksButton", "|", "RetroForgeDeveloperButton",
+		"LoggingButton", "ProcessesButton"])
+	check("Games: While playing, with Pause game in menus and Fast cores only",
+		rows(games), ["While playing:", "|", "RetroForgePauseInMenus", "RetroForgeFastCores"])
+	check("Developer: Debugging, with Game crash dumps (Developer tools only on dev images)",
+		rows(dev), ["Debugging:", "|", "RetroForgeCrashDumps"])
+	var box: Node = menu.find_child("DisplaySettings", true, false).get_node("VBoxContainer")
+	check("Display: Screen, Screensaver (with Pixel shift on OLED), Effects (Animated Effects, Blur)",
+		rows(box), ["Screen:", "|", "ScaleSlider", "RetroForgeGameResolution", "RetroForgeReducedUI",
+		"Screensaver:", "|", "RetroForgeScreensaver", "RetroForgeScreensaverStyle", "RetroForgePixelShift",
+		"Effects:", "|", "AnimatedEffectsToggle", "BlurToggle"])
+	var lines := []
+	for c in box.get_children():
+		if c is Control and "hsep" in c and c.hsep and c.hsep.visible:
+			lines.append(str(c.name))
+	check("Display: no row draws a line of its own; only the headings have one", lines, [])
+	var general: Node = menu.find_child("GeneralSettings", true, false).get_node("MarginContainer/VBoxContainer/UpdateSection")
+	var left := []
+	for n in ["AnimatedEffectsToggle", "RetroForgePauseInMenus", "RetroForgeFastCores", "RetroForgeCrashDumps", "RetroForgeScreensaver"]:
+		if general.get_node_or_null(n):
+			left.append(n)
+	check("none of them is left in General", left, [])
+	# Up and Down walk the whole Display page, the moved Animated Effects included.
+	for i in 3:
+		await process_frame
+	var ups := []
+	var at: Control = box.get_node("BlurToggle")
+	for i in 12:
+		ups.append(str(at.name))
+		var next: Node = at.get_node_or_null(at.focus_neighbor_top)
+		if next == null or next == at or next.name == "BlurToggle":
+			break
+		at = next
+	check("Display: Up from Blur walks every row to the top", ups, ["BlurToggle", "AnimatedEffectsToggle",
+		"RetroForgePixelShift", "RetroForgeScreensaverStyle", "RetroForgeScreensaver", "RetroForgeReducedUI",
+		"RetroForgeGameResolution", "ScaleSlider"])
+	var gs: Node = menu.find_child("GeneralSettings", true, false)
+	var astray := []
+	for c in general.get_children():
+		if c is Control and c.focus_mode == Control.FOCUS_ALL:
+			for p in [c.focus_neighbor_top, c.focus_neighbor_bottom]:
+				var n: Node = c.get_node_or_null(p)
+				if n == null or not gs.is_ancestor_of(n):
+					astray.append("%s -> %s" % [c.name, p])
+	check("General: Up and Down from every row stay on General", astray, [])
+	var themes: Node = menu.find_child("ThemeButtonContainer", true, false)
+	var first: Control = null
+	for c in themes.get_children():
+		if c is Control:
+			first = c
+			break
+	var up: Node = first.get_node_or_null(first.focus_neighbor_top)
+	check("Up from the first theme button leaves the themes", up != null and not themes.is_ancestor_of(up), true)
+	layout.detach()
+	check("detach puts Animated Effects back in General", general.get_node_or_null("AnimatedEffectsToggle") != null, true)
+	quit(failed)
+GD
+    out="$(cd "$OGUI_PROJECT" && HOME="$T/layout/home" timeout 120 "$GODOT" --headless --path . --script res://retroforge_layout_test.gd 2>&1)"; rc=$?
+    rm -f "$OGUI_PROJECT/retroforge_layout_test.gd"
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+    PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+    if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR' | head -3)"
+    fi
+    if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
+      bad "a script did not compile: $(printf '%s\n' "$out" | grep 'SCRIPT ERROR' | head -3)"
+    fi
+
+    # ===============================================================================================
     # Settings > General > Time zone (time_zone_settings.gd) in OGUI's own scenes, against a fake
     # timedatectl: the row sits under Language, lists the zones at the page's first visit, sets one
     # through timedatectl and moves OGUI's clock to it at once.
@@ -3005,9 +3141,9 @@ func _initialize() -> void:
 func wait(sec: float) -> void:
 	await create_timer(sec).timeout
 
-func action(pressed: bool) -> InputEventAction:
+func action(pressed: bool, name := "ui_accept") -> InputEventAction:
 	var ev := InputEventAction.new()
-	ev.action = "ui_accept"
+	ev.action = name
 	ev.pressed = pressed
 	return ev
 
@@ -3123,13 +3259,15 @@ func run() -> void:
 	check("the input while it shows reaches nothing else", probe.got, [])
 	s.dismiss()
 	check("dismiss hides it at once", [s.visible, s.showing], [false, false])
-	root.push_input(action(true))
-	root.push_input(action(false))
-	check("the rest of that press reaches nothing either", probe.got, [])
+	root.push_input(action(true, "ui_cancel"))
+	check("a press in GRACE_MS reaches nothing either", probe.got, [])
 	await wait(0.6)
 	root.push_input(action(false))
+	root.push_input(action(false, "ui_cancel"))
+	check("their releases, after GRACE_MS, are eaten too", probe.got, [])
 	root.push_input(action(true))
-	check("later a release is still eaten, a new press goes through", probe.got, ["ui_accept"])
+	root.push_input(action(false))
+	check("the next press and its release go through (OGUI's A and B act on the release)", probe.got, ["ui_accept", "release ui_accept"])
 	await wait(1.6)
 	check("and the screen is gone", is_instance_valid(s), false)
 
