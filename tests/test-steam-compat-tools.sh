@@ -28,9 +28,9 @@
 #     runs from it (working folder), and a player's user_settings.py in one comes along;
 #   - a tag in the pin holds that release (asked by tag, then not at all), and a sha512 with it is
 #     checked instead of the .sha512sum;
-#   - on a GPU that does not need Sarek, deletes only its own user_settings.py (also the old toggle's
-#     text) from every tool of ours, keeps the tools; where it is needed, writes it into each, over
-#     the old text;
+#   - on a GPU that does not need Sarek, writes the per-game DXVK user_settings.py into every tool of
+#     ours (each game's choice by SteamAppId, else the GPU's default: Sarek on the A650, upstream DXVK
+#     beyond the Adreno 6xx), over its own earlier texts; where it is needed, the Sarek one;
 #   - never touches a folder it did not install, or a user_settings.py the player edited;
 #   - sweeps what a killed run left, replaces a broken folder of its own, refuses a tarball without
 #     its folder, proton or a compatibilitytool.vdf it can rename, and leaves a running install alone
@@ -213,11 +213,14 @@ tools() {  # tools <args>: the helper against the test's Steam root and pin, on 
 asked() { grep -c . "$API/requests.log"; }
 leftovers() { find "$SROOT" -maxdepth 1 -name '.retroforge-compat-tools-*' | head -3; }
 tag_of() { sed -n 's/^tag: //p' "$1/.retroforge-pin" 2>/dev/null; }
-settings() {  # settings <tool dir>: the user_settings dict Proton would load, as JSON
-  python3 -I -c 'import json, sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import user_settings; print(json.dumps(user_settings.user_settings, sort_keys=True))' "$1"
+settings() {  # settings <tool dir>: the user_settings dict Proton would load, as JSON (for game APPID, the
+  # player's choices in $T/cfg: retroforge-steam-direct's steam-games.json)
+  XDG_CONFIG_HOME="$T/cfg" SteamAppId="${APPID:-}" python3 -I -c 'import json, sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import user_settings; print(json.dumps(user_settings.user_settings, sort_keys=True))' "$1"
 }
 # The Sarek user_settings: DXVK-Sarek, and vkd3d-proton in the 4 descriptor sets the Adreno 610/613 offer.
 SAREK_JSON='{"PROTON_DXVK_SAREK": "1", "VKD3D_CONFIG": "mutable_single_set", "VKD3D_DISABLE_EXTENSIONS": "VK_EXT_descriptor_buffer"}'
+# Elsewhere the per-game one (DXVK PER GAME): the game's choice, else the GPU's default.
+DXVK_OFF='{"PROTON_DXVK_SAREK": "0"}'; DXVK_ON='{"PROTON_DXVK_SAREK": "1"}'
 vdf_strings() {  # vdf_strings <tool dir>: compatibilitytool.vdf's quoted strings, comments dropped, |-joined
   python3 -c 'import re, sys; t = re.sub(r"//[^\n]*", "", open(sys.argv[1]).read()); print("|".join(re.findall(r"\"([^\"]*)\"", t)))' "$1/compatibilitytool.vdf"
 }
@@ -310,10 +313,14 @@ mv "$DL/$D1.away" "$DL/$D1.tar.xz"
 
 CASE="helper: a GPU that does not need Sarek"
 SAREK=off tools install
-[ "$RC" = 0 ] && [ ! -e "$TOOL/user_settings.py" ] && [ -x "$TOOL/proton" ] && grep -q "turned off in $STABLE" <<<"$ERR" \
-  && ok "deletes its user_settings.py, keeps the tool" || bad "rc=$RC err=$ERR requests=$REQS"
+[ "$RC" = 0 ] && [ "$(settings "$TOOL")" = "$DXVK_OFF" ] && [ -x "$TOOL/proton" ] \
+  && ok "the per-game DXVK user_settings.py in place of the Sarek one: upstream DXVK by default; the tool stays" || bad "rc=$RC err=$ERR $(settings "$TOOL" 2>&1)"
+mkdir -p "$T/cfg/retroforge"; printf '{"220": {"dxvk": "sarek"}, "70": {"dxvk": "dxvk"}}\n' >"$T/cfg/retroforge/steam-games.json"
+[ "$(APPID=220 settings "$TOOL")" = "$DXVK_ON" ] && [ "$(APPID=70 settings "$TOOL")" = "$DXVK_OFF" ] && [ "$(APPID=999 settings "$TOOL")" = "$DXVK_OFF" ] \
+  && ok "a game the player set to DXVK-Sarek (Game settings > DXVK) gets it, by SteamAppId; the rest the default" || bad "220=$(APPID=220 settings "$TOOL" 2>&1)"
+rm -rf "$T/cfg"
 tools install
-[ "$RC" = 0 ] && [ -f "$TOOL/user_settings.py" ] && ok "one that needs it gets it again" || bad "rc=$RC err=$ERR"
+[ "$RC" = 0 ] && [ "$(settings "$TOOL")" = "$SAREK_JSON" ] && ok "one that needs Sarek gets the Sarek one again" || bad "rc=$RC err=$ERR"
 
 CASE="helper: the player's user_settings.py"
 printf 'user_settings = {"PROTON_LOG": "1", "PROTON_DXVK_SAREK": "1"}\n' >"$TOOL/user_settings.py"
@@ -598,6 +605,26 @@ CASE="which GPUs need Sarek"
 [ "$(needs SM6115 RETROFORGE_DEVICE_ENV="$T/missing")" = off ] && ok "not when device-env cannot run" || bad "no device-env: on"
 [ "$(needs SM8250 RETROFORGE_STEAM_SAREK=on)" = on ] && [ "$(needs SM6115 RETROFORGE_STEAM_SAREK=off)" = off ] \
   && [ "$(needs SM6115 RETROFORGE_STEAM_SAREK=maybe)" = on ] && ok "RETROFORGE_STEAM_SAREK=on|off overrides it, anything else does not" || bad "override"
+gpu_settings() {  # gpu_settings <SoC class>: the user_settings dict of ours for that GPU, no choice made
+  echo "$1" >"$T/soc"
+  env -u RETROFORGE_STEAM_SAREK RETROFORGE_DEVICE_ENV="$T/device-env" python3 -I -c '
+import importlib.machinery, importlib.util, json, os, sys, tempfile
+loader = importlib.machinery.SourceFileLoader("helper", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("helper", loader))
+loader.exec_module(m)
+d = tempfile.mkdtemp()
+open(os.path.join(d, "user_settings.py"), "w").write(m.settings_text(m.needs_sarek(), m.sarek_default()))
+os.environ["XDG_CONFIG_HOME"] = d
+sys.dont_write_bytecode = True; sys.path.insert(0, d)
+import user_settings
+print(json.dumps(user_settings.user_settings, sort_keys=True))' "$HELPER"
+}
+CASE="each GPU's DXVK default (DXVK PER GAME)"
+[ "$(gpu_settings SM8250)" = "$DXVK_ON" ] && ok "the A650 (SM8250): DXVK-Sarek by default, as on every Adreno 6xx, the player's choice per game" || bad "SM8250=$(gpu_settings SM8250)"
+[ "$(gpu_settings SM8550)" = "$DXVK_OFF" ] && [ "$(gpu_settings SM8750)" = "$DXVK_OFF" ] && [ "$(gpu_settings "")" = "$DXVK_OFF" ] \
+  && ok "the A740, A830 and an unknown board: upstream DXVK by default" || bad "SM8550=$(gpu_settings SM8550)"
+[ "$(gpu_settings SM6115)" = "$SAREK_JSON" ] && [ "$(gpu_settings SM4450)" = "$SAREK_JSON" ] \
+  && ok "the A610/A613: the Sarek one, no choice (upstream DXVK finds no adapter there)" || bad "SM6115=$(gpu_settings SM6115)"
 
 # ================================================================================================
 # ARMv8.0: proton-cachyos-armv8.pin (retroforge-linux/proton-cachyos-armv8), taken when /proc/cpuinfo
@@ -742,8 +769,8 @@ mkdir -p "$TOOLS8/$STABLE"
 printf 'name: proton-cachyos-arm64\ntag: %s\n' "$R1" >"$TOOLS8/$STABLE/.retroforge-pin"
 cp "$TOOLS8/$DIR8/user_settings.py" "$TOOLS8/$STABLE/user_settings.py"
 SAREK=off tools8 "$T/cpuinfo-v80" - install
-[ "$RC" = 0 ] && [ ! -e "$TOOLS8/$DIR8/user_settings.py" ] && [ ! -e "$TOOLS8/$STABLE/user_settings.py" ] && [ -e "$TOOLS8/$DIR8/proton" ] \
-  && ok "Sarek off in it and in a Proton-CachyOS left on the device; the tools stay" || bad "rc=$RC err=$ERR"
+[ "$RC" = 0 ] && [ "$(settings "$TOOLS8/$DIR8")" = "$DXVK_OFF" ] && [ -e "$TOOLS8/$DIR8/proton" ] \
+  && ok "the per-game DXVK one in it on a GPU without the need; the tool stays" || bad "rc=$RC err=$ERR"
 
 # ================================================================================================
 # install (what Apps > Proton's Download runs), status, and retroforge-proton.
@@ -768,8 +795,8 @@ m.progress = progress
 rc = m.main(["steam-compat-tools", "install"])
 print(rc, " ".join(seen))' "$HELPER" 2>"$T/err")"
 ERR="$(cat "$T/err")"; SEEN="${SEEN##*$'\n'}"   # after the tool's folder, on the helper's stdout
-[ "${SEEN%% *}" = 0 ] && [ -x "$TOOL/proton" ] && [ "$(tag_of "$TOOL")" = "$R1" ] && [ ! -e "$TOOL/user_settings.py" ] \
-  && ok "installs the newest release; no user_settings.py on a GPU without the need" || bad "seen=$SEEN err=$ERR"
+[ "${SEEN%% *}" = 0 ] && [ -x "$TOOL/proton" ] && [ "$(tag_of "$TOOL")" = "$R1" ] && [ "$(settings "$TOOL")" = "$DXVK_OFF" ] \
+  && ok "installs the newest release, with the per-game DXVK user_settings.py on a GPU without the need" || bad "seen=$SEEN err=$ERR"
 grep -qE '^0 0( [0-9]+)* 100 unpacking$' <<<"$SEEN" && ok "0, percentages, 100, then unpacking" || bad "progress: $SEEN"
 [ ! -e "$PROGRESS" ] && ok "the progress file is gone once it ends (a stale one too)" || bad "left: $(cat "$PROGRESS")"
 
@@ -793,14 +820,14 @@ tools install
   && ok "the Sarek text before the vkd3d-proton settings: ours, rewritten in today's text" || bad "rc=$RC err=$ERR $(cat "$TOOL/user_settings.py")"
 legacy "$TOOL/user_settings.py" 2
 SAREK=off tools install
-[ "$RC" = 0 ] && [ ! -e "$TOOL/user_settings.py" ] && ok "and on a GPU without the need, deleted" || bad "rc=$RC err=$ERR"
+[ "$RC" = 0 ] && [ "$(settings "$TOOL")" = "$DXVK_OFF" ] && ok "and on a GPU without the need, rewritten as the per-game DXVK one" || bad "rc=$RC err=$ERR"
 legacy "$TOOL/user_settings.py"
 tools install
 [ "$RC" = 0 ] && ! grep -q "Settings > General" "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$SAREK_JSON" ] \
   && ok "a GPU that needs Sarek: ours, rewritten in today's text" || bad "rc=$RC err=$ERR $(cat "$TOOL/user_settings.py")"
 legacy "$TOOL/user_settings.py"
 SAREK=off tools install
-[ "$RC" = 0 ] && [ ! -e "$TOOL/user_settings.py" ] && ok "one without the need: ours, deleted" || bad "rc=$RC err=$ERR"
+[ "$RC" = 0 ] && [ "$(settings "$TOOL")" = "$DXVK_OFF" ] && ok "one without the need: ours, rewritten as the per-game DXVK one" || bad "rc=$RC err=$ERR"
 
 CASE="helper: an update"
 tools install
@@ -887,8 +914,8 @@ PY
 
 CASE="proton: install, with a user manager"
 ACTIVE=1 proton 0 install
-[ "$CRC" = 0 ] && [ "$(tag_of "$TOOL")" = "$R2" ] && [ ! -e "$TOOL/user_settings.py" ] \
-  && ok "installs it (no Sarek: no device-env here)" || bad "rc=$CRC err=$CERR"
+[ "$CRC" = 0 ] && [ "$(tag_of "$TOOL")" = "$R2" ] && [ "$(settings "$TOOL")" = "$DXVK_OFF" ] \
+  && ok "installs it (no Sarek: no device-env here, so upstream DXVK by default)" || bad "rc=$CRC err=$CERR"
 grep -qx -- --wait "$C/systemd-run.args" && grep -qx -- --unit=retroforge-steam-compat-tools "$C/systemd-run.args" \
   && grep -qx -- "--setenv=RETROFORGE_STEAM_ROOT=$SROOT" "$C/systemd-run.args" \
   && [ "$(tail -2 "$C/systemd-run.args" | tr '\n' ' ')" = "install --wait " ] && ok "as the user unit, waited for, the helper waiting for any other run" || bad "$(cat "$C/systemd-run.args" 2>&1)"

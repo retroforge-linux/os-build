@@ -376,6 +376,25 @@ direct v80 game 1145360 set build linux
 [ "$RC" = 2 ] && cmp -s "$VDF" "$T/before.vdf" && ok "and no Linux one to switch to" || bad "rc=$RC"
 echo "$soc0" >"$T/soc"; vdf
 
+CASE="dxvk"
+# A Windows build's DXVK, per game: DXVK-Sarek or upstream DXVK, Default the GPU's (Sarek on every Adreno 6xx).
+# Kept in steam-games.json, which our Proton's user_settings.py reads by SteamAppId (steam-compat-tools).
+dx() { python3 -c 'import json, sys; d = json.loads(sys.argv[1]); print(d["dxvk"]["default"], "|", " ".join(d["dxvk"]["choices"]), "|", d["settings"]["dxvk"])' "$OUT"; }
+soc0="$(cat "$T/soc")"; echo SM8550 >"$T/soc"
+direct v82 game 1145360
+[ "$RC" = 0 ] && [ "$(dx)" = "dxvk | sarek dxvk | default" ] && ok "the A740: both offered, upstream DXVK the default" || bad "rc=$RC dx=$(dx 2>&1)"
+direct v82 game 1145360 set dxvk sarek
+[ "$RC" = 0 ] && [ "$(dx)" = "dxvk | sarek dxvk | sarek" ] \
+  && python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["1145360"]["dxvk"] == "sarek"' "$H/.config/retroforge/steam-games.json" \
+  && ok "DXVK-Sarek chosen: kept in steam-games.json, where our Proton's user_settings.py finds it" || bad "rc=$RC dx=$(dx 2>&1) err=$ERR"
+echo SM8250 >"$T/soc"; direct v82 game 1145360 set dxvk default
+[ "$RC" = 0 ] && [ "$(dx)" = "sarek | sarek dxvk | default" ] && ok "the A650: DXVK-Sarek the default, as on every Adreno 6xx" || bad "dx=$(dx 2>&1)"
+echo SM6115 >"$T/soc"; direct v80 game 1145360
+[ "$RC" = 0 ] && [ "$(dx)" = "sarek |  | default" ] && ok "the A610: no choice (upstream DXVK finds no adapter there)" || bad "dx=$(dx 2>&1)"
+direct v80 game 1145360 set dxvk dxvk
+[ "$RC" = 2 ] && ok "and upstream DXVK refused there" || bad "rc=$RC"
+echo "$soc0" >"$T/soc"
+
 CASE="a client running"
 client; reset; vdf; echo woke >"$T/keep.full"
 direct v82 game 1145360 set tool proton_11-arm64

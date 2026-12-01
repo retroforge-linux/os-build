@@ -488,7 +488,7 @@ store = s[s.index("func _fill_store("):s.index("func _fill_api(")]
 assert "_fill_tool(data)" in steam and "_fill_tool(" not in store
 fill = s[s.index("func _fill_tool("):s.index("func _fill_steam(")]
 assert 'data.get("tool", {})' in fill and '_fill_row(_tool, "tool", items, mine, str(tool.get("other", "")))' in fill
-assert "for row in [_build, _tool, _tso, " in s and "_focus_group.current_focus = _build if _build.visible else _tool if _tool.visible else _tso" in s
+assert "for row in [_build, _tool, _dxvk, _tso, " in s and "_focus_group.current_focus = _build if _build.visible else _tool if _tool.visible else _tso" in s
 choice = s[s.index("func _on_game_choice("):s.index("## The game's emulator options")]
 assert 'args.append_array(["set", key, str(values[index])])' in choice and "if code == 3" in choice
 PY4
@@ -530,6 +530,23 @@ assert "var request := InstallManager.Request.new(provider, _store_item)" in ins
 # Air X, 2026-12-01, the row stayed hidden until the page was opened again).
 assert install.index("request.completed.connect(") < install.index("_fill_game_rows()") < install.index("install_manager.install(request)")
 PY6
+# A Windows build's DXVK (user, 2026-12-01): a row after Compatibility tool for Steam and store games,
+# Default (the GPU's: Sarek on every Adreno 6xx), DXVK-Sarek, DXVK; hidden for a Linux build and where
+# only Sarek runs (the Adreno 610/613: no choices from the helpers).
+python3 - "$SRC/game_settings_page.gd" <<'PY7' \
+  && ok "Game settings: a DXVK row (Default, DXVK-Sarek, DXVK) for a Steam or store game's Windows build, hidden where only Sarek runs" \
+  || bad "game_settings_page.gd has no DXVK row, or shows it for a Linux build or where only Sarek runs"
+import sys
+s = open(sys.argv[1]).read()
+assert s.index('_tool = _game_dropdown("Compatibility tool"') < s.index('_dxvk = _game_dropdown("DXVK", DXVK_ABOUT, "dxvk")') < s.index('_tso = _game_dropdown("FEX TSO"')
+assert "for row in [_build, _tool, _dxvk, _tso, " in s
+fill = s[s.index("func _fill_dxvk("):s.index("func _fill_api(")]
+assert 'data.get("dxvk", {})' in fill and '"Default (%s)" % DXVK_LABELS.get(gpu_default, gpu_default)' in fill
+assert '_fill_row(_dxvk, "dxvk", items, mine,' in fill and "_dxvk.visible = windows and not choices.is_empty()" in fill
+steam = s[s.index("func _fill_steam("):s.index("func _fill_store(")]
+store = s[s.index("func _fill_store("):s.index("## DXVK-Sarek or upstream DXVK")]
+assert '_fill_dxvk(data, str(tool.get("build", "")) != "linux")' in steam and '_fill_dxvk(data, data.get("linux", false) != true)' in store
+PY7
 # The FEX tool's branch (x86 Linux games) is Steam's own setting too, one for every game: its row ends
 # Apps > Steam Client's rows, shows what retroforge-steam-fex says and changes it through that command,
 # and says why nothing changed while Steam runs a game (exit 3) or is not running (exit 4).

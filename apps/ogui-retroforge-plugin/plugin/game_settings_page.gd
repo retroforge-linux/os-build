@@ -9,6 +9,8 @@ extends ScrollContainer
 ## or Epic game: its FEX TSO, Proton, game fixes, (Epic) online and resolution, which `store <s>
 ## launch` reads (its GAME CHOICES); and a GOG game's build, Linux or Windows, whose change OGUI's
 ## Install then carries out (`store gog install`: the other build downloads, progress on the card).
+## A Windows build's DXVK (DXVK-Sarek or upstream; Default is the GPU's, Sarek on every Adreno 6xx) is a
+## row for Steam and store games, except where only Sarek runs (the Adreno 610/613).
 ## A Steam game with both builds has a Build row too (the tool that runs the build, which Steam
 ## downloads at the next start). Only a Build row swaps builds, after an are-you-sure: a Steam game's
 ## Compatibility tool row offers only the tools of the build it runs.
@@ -71,6 +73,8 @@ const STEAM_LIBRARY_ID := "retroforge-steam"
 const STEAM_DIRECT := "/usr/bin/retroforge-steam-direct"
 const TSO_CHOICES := ["default", "on", "off"]
 const TOOL_ABOUT := "What Steam runs this game with, as its Properties > Compatibility in Steam: a Proton for its Windows build, Steam Linux Runtime for its Linux build (all of it through FEX). Build picks the build. Steam downloads a tool that is not installed when the game next starts."
+const DXVK_ABOUT := "The DirectX 9-11 translation the game's Windows build runs with, in RetroForge's Proton. DXVK-Sarek: an older DXVK for GPUs like the Adreno 6xx. DXVK: upstream, newer. Default: this GPU's. Valve's Protons always use DXVK."
+const DXVK_LABELS := {"sarek": "DXVK-Sarek", "dxvk": "DXVK"}
 const STEAM_BUILD_ABOUT := "Which of the game's builds Steam runs. Linux: its Linux build, all of it through FEX. Windows: through a Proton. Steam downloads the other build in place of this one when the game next starts."
 const TOOL_CHANGING := "Changing it in Steam, a few seconds..."
 const TSO_ABOUT := "How closely FEX keeps x86 memory ordering between a game's threads. Off is faster on this CPU; some games then crash or glitch. Default: Valve's tested setting for the game, else On."
@@ -101,6 +105,7 @@ var _store_item: LibraryLaunchItem  # its launch item, which a Build change inst
 var _steam_installed := false  # whether the Steam game is installed (a tool change then swaps builds)
 var _tool: Control  # OGUI Dropdowns: the Steam or store game's own choices
 var _build: Control
+var _dxvk: Control
 var _tso: Control
 var _proton: Control
 var _fixes: Control
@@ -197,11 +202,12 @@ func _build_page() -> void:
 	_scrape.progressed.connect(func(pct: int) -> void: _art.description = "Scraping... %d%%" % pct)
 	_scrape.finished.connect(_on_art_scraped)
 
-	# In this order, so a Steam game shows Build, Compatibility tool, FEX TSO, Launch option, Resolution,
-	# Graphics driver, Graphics API, Run on fast cores, and a store game Build (GOG), FEX TSO, Proton,
-	# Game fixes, Online, Resolution, Graphics API, Run on fast cores.
+	# In this order, so a Steam game shows Build, Compatibility tool, DXVK, FEX TSO, Launch option,
+	# Resolution, Graphics driver, Graphics API, Run on fast cores, and a store game Build (GOG), DXVK, FEX
+	# TSO, Proton, Game fixes, Online, Resolution, Graphics API, Run on fast cores.
 	_build = _game_dropdown("Build", BUILD_ABOUT, "build")
 	_tool = _game_dropdown("Compatibility tool", TOOL_ABOUT, "tool")
+	_dxvk = _game_dropdown("DXVK", DXVK_ABOUT, "dxvk")
 	_tso = _game_dropdown("FEX TSO", TSO_ABOUT, "tso")
 	_proton = _game_dropdown("Proton", PROTON_ABOUT, "proton")
 	_fixes = _game_dropdown("Game fixes", FIXES_ABOUT, "protonfixes")
@@ -306,7 +312,7 @@ func _on_game_settings_entered(_from: State) -> void:
 ## another one is installed, a graphics API when the game's engine has more than one).
 func _fill_game_rows() -> void:
 	var cmd := _rows_command()
-	for row in [_build, _tool, _tso, _proton, _fixes, _online, _launch, _resolution, _driver, _api, _game_cpus]:
+	for row in [_build, _tool, _dxvk, _tso, _proton, _fixes, _online, _launch, _resolution, _driver, _api, _game_cpus]:
 		row.visible = false
 	if _item != null:
 		_focus_group.current_focus = _fast_cores
@@ -402,6 +408,8 @@ func _fill_tool(data: Dictionary) -> void:
 
 func _fill_steam(data: Dictionary) -> void:
 	_fill_tool(data)
+	var tool: Dictionary = data.get("tool", {}) if data.get("tool") is Dictionary else {}
+	_fill_dxvk(data, str(tool.get("build", "")) != "linux")
 	var settings: Dictionary = data.get("settings", {})
 	var entries: Array = data.get("launch", [])
 	var hint := str(data.get("tso_hint", ""))
@@ -437,6 +445,7 @@ func _fill_store(data: Dictionary) -> void:
 	_builds["build"] = _values["build"]
 	_build.description = BUILD_ABOUT
 	_build.visible = builds.size() > 1
+	_fill_dxvk(data, data.get("linux", false) != true)
 	_fill_row(_tso, "tso", [["default", "Default (On)"], ["on", "On"], ["off", "Off"]], str(settings.get("tso", "default")))
 	_tso.description = STORE_TSO_ABOUT
 	# Display names as Main menu > Apps > Proton shows them (proton_tool.gd): without " (RetroForge)".
@@ -460,6 +469,20 @@ func _fill_store(data: Dictionary) -> void:
 	_proton.visible = (_values["proton"] as Array).size() > 1
 	_online.visible = data.get("online", false) == true
 	_resolution.visible = (_values["resolution"] as Array).size() > 1
+
+
+## DXVK-Sarek or upstream DXVK for a Windows build (steam_tool.dxvk_choices: none where only Sarek runs,
+## the Adreno 610/613, and the row stays hidden there); Default names the GPU's (Sarek on every Adreno 6xx).
+func _fill_dxvk(data: Dictionary, windows: bool) -> void:
+	var dxvk: Dictionary = data.get("dxvk", {}) if data.get("dxvk") is Dictionary else {}
+	var choices: Array = dxvk.get("choices", [])
+	var gpu_default := str(dxvk.get("default", "dxvk"))
+	var items := [["default", "Default (%s)" % DXVK_LABELS.get(gpu_default, gpu_default)]]
+	for c in choices:
+		items.append([str(c), DXVK_LABELS.get(str(c), str(c))])
+	var mine := str((data.get("settings", {}) as Dictionary).get("dxvk", "default"))
+	_fill_row(_dxvk, "dxvk", items, mine, DXVK_LABELS.get(mine, mine))
+	_dxvk.visible = windows and not choices.is_empty()
 
 
 func _fill_api(data: Dictionary) -> void:

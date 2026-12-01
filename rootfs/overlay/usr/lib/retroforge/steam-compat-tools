@@ -22,10 +22,16 @@
 # WHICH GPUS NEED SAREK. The a6xx_gen1_low Adreno 610 (SM6115) and 613 (SM4450): no hardware
 # multiview, so no multiViewport, which every upstream DXVK requires; Turnip fakes it only under
 # TU_DEBUG=noconform (etc/retroforge/session.conf), which Mesa 26.3 removes. There DXVK-Sarek is not a
-# choice: it is on in every tool of ours, and nothing offers to turn it off. Every other GPU runs
-# upstream DXVK, and nothing of ours turns Sarek on there (a player can, per game, in Steam's launch
-# options). The SoC class comes from device-env; RETROFORGE_STEAM_SAREK=on|off overrides it, for testing
-# (python/steam_tool.py's needs_sarek, which a Steam game's Compatibility tool row asks too).
+# choice: it is on in every tool of ours, and nothing offers to turn it off. Every other GPU picks per
+# game (DXVK PER GAME). The SoC class comes from device-env; RETROFORGE_STEAM_SAREK=on|off overrides it,
+# for testing (python/steam_tool.py's needs_sarek and sarek_default, which Game settings asks too).
+#
+# DXVK PER GAME (user, 2026-12-01). Elsewhere every tool of ours gets DXVK_SETTINGS: PROTON_DXVK_SAREK for
+# the game being started (SteamAppId) as the player chose it in Game settings > RetroForge > DXVK
+# (retroforge-steam-direct keeps it in ~/.config/retroforge/steam-games.json, "dxvk": "sarek" | "dxvk"),
+# else the GPU's default: DXVK-Sarek on every other Adreno 6xx (the SM8250's 650: steam_tool.sarek_default),
+# upstream DXVK on the rest. With the client or without it; the store sets PROTON_DXVK_SAREK itself, and a
+# game's own environment (launch options) wins over this file, as Proton loads it.
 #
 # PROGRESS. While a run downloads, ~/.local/share/retroforge/steam-compat-tools.progress holds its
 # percentage (0-100), then `unpacking` while the tarball unpacks; it is removed when the run ends. The
@@ -71,7 +77,7 @@
 # every game run with it, with the client or without it (nothing exports PROTON_DXVK_SAREK, which
 # Valve's Proton ignores anyway). A user_settings.py that is not exactly one
 # this writes (or wrote, LEGACY_SETTINGS) is the player's: never written over, carried into an update,
-# never deleted. On a GPU that does not need Sarek, ours is deleted (left by the old DXVK-Sarek toggle).
+# never deleted. On a GPU that does not need Sarek, ours is the per-game one (DXVK PER GAME).
 # Ours also ends Steam's driver query (d3ddriverquery64.exe) at once: on these boards the tool is Steam's
 # default (retroforge-steam-proton), the query's two Wine starts cost the first game after a boot ~10 s, and the
 # per-tool shader caches it selects had no shader in common with what Hades created here (2026-11-23).
@@ -114,7 +120,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "python"))
 import steam_tool  # noqa: E402
-from steam_tool import needs_sarek  # noqa: E402  (WHICH GPUS NEED SAREK: the Game settings row asks too)
+from steam_tool import needs_sarek, sarek_default  # noqa: E402  (WHICH GPUS NEED SAREK, DXVK PER GAME)
 
 DATA = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
 STEAM_ROOT = os.environ.get("RETROFORGE_STEAM_ROOT") or os.path.join(DATA, "Steam")
@@ -181,7 +187,43 @@ import sys as _sys
 if any(_arg.endswith("d3ddriverquery64.exe") for _arg in _sys.argv[1:]):
     raise SystemExit(1)
 """
-# What earlier releases wrote, still ours: replaced or deleted like SAREK_SETTINGS.
+# DXVK PER GAME: the game's own choice, else this GPU's default (@DEFAULT@: "1" DXVK-Sarek, "0" DXVK).
+DXVK_SETTINGS = """\
+# Written by /usr/lib/retroforge/steam-compat-tools: DXVK-Sarek or DXVK for each game run with this tool,
+# as the player chose for it in Game settings > RetroForge > DXVK, else this GPU's default (@LABEL@).
+# A game's own PROTON_DXVK_SAREK=0|1 in its launch options wins.
+# Edit it and it is yours: RetroForge never writes over it or deletes it again.
+import json as _json
+import os as _os
+
+
+# The game's DXVK choice ("sarek", "dxvk"), from retroforge-steam-direct's file; "" for Default.
+def _choice():
+    config = _os.environ.get("XDG_CONFIG_HOME") or _os.path.expanduser("~/.config")
+    try:
+        with open(_os.path.join(config, "retroforge", "steam-games.json"), encoding="utf-8") as f:
+            mine = _json.load(f).get(_os.environ.get("SteamAppId", ""))
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return str(mine.get("dxvk", "")) if isinstance(mine, dict) else ""
+
+
+user_settings = {
+    "PROTON_DXVK_SAREK": {"sarek": "1", "dxvk": "0"}.get(_choice(), "@DEFAULT@"),
+}
+"""
+
+
+def settings_text(need, default):
+    """The user_settings.py of ours for this GPU: SAREK_SETTINGS where only Sarek runs (need), else
+    DXVK_SETTINGS with the GPU's default (default: DXVK-Sarek)."""
+    if need:
+        return SAREK_SETTINGS
+    return DXVK_SETTINGS.replace("@DEFAULT@", "1" if default else "0").replace(
+        "@LABEL@", "DXVK-Sarek, as on every Adreno 6xx" if default else "upstream DXVK")
+
+
+# What earlier releases wrote, still ours: replaced like SAREK_SETTINGS.
 LEGACY_SETTINGS = ("""\
 # Written by /usr/lib/retroforge/steam-compat-tools: this GPU (Adreno 610/613) needs DXVK-Sarek, the one
 # DXVK that runs without multiViewport. DXVK-Sarek instead of DXVK for every game run with this tool.
@@ -493,18 +535,25 @@ def our_settings(path):
     """Whether path is a user_settings.py this wrote (now or in an earlier release), unchanged."""
     try:
         with open(path, encoding="utf-8") as f:
-            return f.read() in (SAREK_SETTINGS,) + LEGACY_SETTINGS
+            return f.read() in (SAREK_SETTINGS, settings_text(False, True), settings_text(False, False)) + LEGACY_SETTINGS
     except (OSError, UnicodeDecodeError):
         return False
 
 
-def sarek_on(tool):
-    """Writes the Sarek user_settings.py into tool, unless the player has one of their own there."""
+def settings_on(tool, text):
+    """Writes our user_settings.py (text: settings_text's) into tool, unless the player has one of their own
+    there."""
     path = os.path.join(tool, SETTINGS)
     if os.path.lexists(path) and not our_settings(path):
         log(f"{path} is the player's own; not writing PROTON_DXVK_SAREK into it")
         return
-    write(path, SAREK_SETTINGS)  # also over an earlier release's text
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == text:
+                return
+    except (OSError, UnicodeDecodeError):
+        pass
+    write(path, text)  # also over an earlier release's text, or another GPU's
 
 
 def our_tools():
@@ -517,47 +566,22 @@ def our_tools():
             if marker(os.path.join(TOOLS, n)) is not None and complete(os.path.join(TOOLS, n))]
 
 
-def sarek(need):
-    """Every tool of ours as the GPU needs it: Sarek on in each, or off in each (one the old
-    DXVK-Sarek toggle left on)."""
-    if need:
-        for tool in our_tools():
-            sarek_on(tool)
-    else:
-        sarek_off()
+def sarek(text):
+    """Every tool of ours with our user_settings.py for this GPU (settings_text's text)."""
+    for tool in our_tools():
+        settings_on(tool, text)
 
 
-def sarek_off():
-    """Deletes the Sarek user_settings.py from every folder this installed, under any pin (a
-    Proton-CachyOS left on an ARMv8.0 device too). The tools stay."""
-    try:
-        names = sorted(os.listdir(TOOLS))
-    except FileNotFoundError:
-        return
-    for name in names:
-        tool = os.path.join(TOOLS, name)
-        path = os.path.join(tool, SETTINGS)
-        if marker(tool) is None or not os.path.lexists(path):
-            continue
-        if our_settings(path):
-            os.unlink(path)
-            log(f"DXVK-Sarek turned off in {name}")
-        else:
-            log(f"{path} is the player's own; leaving it (it may still turn DXVK-Sarek on)")
-
-
-def settings_into(new, final, pin, need):
+def settings_into(new, final, pin, text):
     """The user_settings.py for a tree about to go in: the player's own from the tool (or, before the
-    first one-name install, from a folder of the earlier scheme), else the Sarek one when the GPU needs
-    it."""
+    first one-name install, from a folder of the earlier scheme), else ours for this GPU (text)."""
     for tool in [final] if ours(final, pin) else earlier(pin):
         path = os.path.join(tool, SETTINGS)
         if os.path.lexists(path) and not our_settings(path):
             shutil.copy2(path, os.path.join(new, SETTINGS), follow_symlinks=False)
             log(f"keeping the player's own {SETTINGS} (from {os.path.basename(tool)})")
             return
-    if need:
-        sarek_on(new)
+    settings_on(new, text)
 
 
 def in_use(path):
@@ -679,7 +703,7 @@ def prepare(rel, pin, tmp):
     return new
 
 
-def update(rel, pin, final, was, need):
+def update(rel, pin, final, was, text):
     """Puts rel in as final: from NEXT when it is there, else downloaded. Waits in NEXT while a
     process runs from final."""
     started = time.monotonic()
@@ -692,7 +716,7 @@ def update(rel, pin, final, was, need):
             log(f"a game runs from {final}: {rel['tag']} is ready and goes in at the next `steam` "
                 f"start with nothing running from it")
             return
-        settings_into(new, final, pin, need)
+        settings_into(new, final, pin, text)
         if os.path.lexists(final):
             os.rename(final, os.path.join(tmp, "old"))
             try:
@@ -712,8 +736,8 @@ def update(rel, pin, final, was, need):
             f"from its next start.")
 
 
-def install(pin, need, wait=False):
-    """The newest release in place, Sarek on in it when need. With the lock only: PROGRESS is the
+def install(pin, text, wait=False):
+    """The newest release in place, with our user_settings.py for this GPU (text). With the lock only: PROGRESS is the
     running one's. Another run holding it: None at once, or with wait, its end waited for first (its
     progress is in PROGRESS meanwhile), and then this run."""
     os.makedirs(TOOLS, exist_ok=True)
@@ -727,20 +751,20 @@ def install(pin, need, wait=False):
             log("another steam-compat-tools is already running; waiting for it")
             fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            return locked_install(pin, need)
+            return locked_install(pin, text)
         finally:
             progress_done()
 
 
-def locked_install(pin, need):
+def locked_install(pin, text):
     sweep()
     final = os.path.join(TOOLS, pin["dir"])
     if os.path.lexists(final) and not ours(final, pin):
         log(f"{final} is already there and was not installed by RetroForge; leaving it alone")
         return final
     have = marker(final) if complete(final) else None
-    if have and need:
-        sarek_on(final)
+    if have:
+        settings_on(final, text)
     if have and pin["tag"] and have["tag"] == pin["tag"] and (not pin["sha512"] or have["sha512"] == pin["sha512"]):
         current = True  # the pin's own release is in: nothing to ask
     else:
@@ -754,7 +778,7 @@ def locked_install(pin, need):
         else:
             current = bool(have) and holds(have, rel, pin)
             if not current:
-                update(rel, pin, final, have and have["tag"], need)
+                update(rel, pin, final, have and have["tag"], text)
     if current and os.path.lexists(NEXT):
         discard(NEXT)  # a release that waited there and is no longer the one to install
     if marker(final) is not None and complete(final):
@@ -787,17 +811,17 @@ def main(argv):
     if argv[1:] not in (["install"], ["install", "--wait"]):
         log("usage: steam-compat-tools install [--wait]|status")
         return 2
-    need = needs_sarek()
+    text = settings_text(needs_sarek(), sarek_default())
     rc, path = 0, None
     try:
-        path = install(read_pin(), need, wait=argv[2:] == ["--wait"])
+        path = install(read_pin(), text, wait=argv[2:] == ["--wait"])
     except (Failed, OSError) as err:
         log(str(err))
         rc = 1
     try:
-        sarek(need)  # the tools already there, also when no release could be installed
+        sarek(text)  # the tools already there, also when no release could be installed
     except OSError as err:
-        log(f"could not turn DXVK-Sarek {'on' if need else 'off'} in the installed tools: {err}")
+        log(f"could not write {SETTINGS} into the installed tools: {err}")
     if path is not None:
         print(path)
     return rc

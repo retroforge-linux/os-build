@@ -283,6 +283,8 @@ with open(os.path.join(os.path.dirname(CALLS), "vram"), "w") as f:
     f.write(" ".join(k for k in os.environ if "VRAM_REPORT_LIMIT" in k))
 with open(os.path.join(os.path.dirname(CALLS), "fexenv"), "w") as f:
     json.dump({k: os.environ.get(k) for k in ("FEX_ROOTFS", "FEX_TSOENABLED")}, f)
+with open(os.path.join(os.path.dirname(CALLS), "dxvk"), "w") as f:
+    f.write(os.environ.get("PROTON_DXVK_SAREK", "-"))
 call({**{k: os.environ.get(k) for k in ("UMU_ID", "STORE", "PROTONFIXES_DISABLE")}, **({"watch": os.path.exists(w)} if w else {})}, os.environ.get("STEAM_FEX_TSOENABLED", ""), os.environ.get("STEAM_COMPAT_INSTALL_PATH", ""), os.environ.get("STEAM_COMPAT_LIBRARY_PATHS", ""),
      os.getcwd(), os.environ.get("STEAM_COMPAT_DATA_PATH", ""), os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", ""),
      os.environ.get("STEAM_COMPAT_TOOL_PATHS", ""))
@@ -974,7 +976,7 @@ r, g = game("set", "api", "vulkan")
 ok(r.returncode == 0 and g["apis"] == ["d3d11", "d3d12", "vulkan"] and g["settings"]["api"] == "vulkan",
    "a build that lists Vulkan offers it; the choice saved", str(g))
 ok(g and g["settings"] == {"tso": "off", "proton": "cachy-test", "protonfixes": "off", "online": "default",
-                           "resolution": "1280x720", "api": "vulkan", "cpus": "default", "build": "default"}, "every choice as saved", str(g))
+                           "resolution": "1280x720", "api": "vulkan", "cpus": "default", "build": "default", "dxvk": "default"}, "every choice as saved", str(g))
 reset_calls()
 r = store("gog", "launch", "1", unset=["DISPLAY"])
 run = game_run(calls())
@@ -1177,6 +1179,36 @@ os.remove(choices)
 ok(not os.path.exists(os.path.join(DATA, "prefixes", "gog-1", "pfx", "drive_c", "users", "steamuser", "AppData", "Local", "GRIP")),
    "a game without an entry gets none")
 
+# ---- DXVK: DXVK-Sarek or upstream DXVK for a Windows build (GAME CHOICES dxvk) --------------------
+CASE = "dxvk"
+dxvk_env = lambda: open(os.path.join(FAKE, "dxvk")).read()
+socdir = os.path.join(T, "soc")
+os.makedirs(socdir, exist_ok=True)
+A650 = {"RETROFORGE_DEVICE_ENV": os.path.join(socdir, "device-env")}
+with open(A650["RETROFORGE_DEVICE_ENV"], "w") as f:
+    f.write("#!/bin/sh\necho RETROFORGE_SOC_CLASS=SM8250\n")
+os.chmod(A650["RETROFORGE_DEVICE_ENV"], 0o755)
+OTHER, LOW = {"RETROFORGE_STEAM_SAREK": "off"}, {"RETROFORGE_STEAM_SAREK": "on"}
+r, g = game(env=OTHER)
+ok(g and g["dxvk"] == {"choices": ["sarek", "dxvk"], "default": "dxvk"} and g["settings"]["dxvk"] == "default",
+   "beyond the Adreno 6xx: both offered, upstream DXVK the default", str(g))
+store("gog", "launch", "1", env=OTHER)
+ok(dxvk_env() == "0", "and the game runs upstream DXVK (PROTON_DXVK_SAREK=0)", dxvk_env())
+r, g = game("set", "dxvk", "sarek", env=OTHER)
+store("gog", "launch", "1", env=OTHER)
+ok(r.returncode == 0 and g["settings"]["dxvk"] == "sarek" and dxvk_env() == "1", "DXVK-Sarek chosen for the game: it runs Sarek", r.stderr)
+r, g = game("set", "dxvk", "default", env=A650)
+store("gog", "launch", "1", env=A650)
+ok(g and g["dxvk"]["default"] == "sarek" and dxvk_env() == "1", "the A650 (SM8250): DXVK-Sarek by default, as on every Adreno 6xx", str(g))
+game("set", "dxvk", "dxvk", env=A650)
+store("gog", "launch", "1", env=A650)
+ok(dxvk_env() == "0", "and upstream DXVK when the player picks it there")
+r, g = game(env=LOW)
+store("gog", "launch", "1", env=LOW)
+ok(g and g["dxvk"]["choices"] == [] and dxvk_env() == "1" and game("set", "dxvk", "dxvk", env=LOW)[0].returncode == 2,
+   "the Adreno 610/613: no choice (upstream DXVK finds no adapter), Sarek whatever was saved, DXVK refused", str(g))
+game("set", "dxvk", "default", env=OTHER)
+
 # ---- GOG Linux builds (the store's LINUX BUILDS) -------------------------------------------------
 CASE = "gog linux builds"
 GUEST_DIR = os.path.join(T, "guest")
@@ -1237,8 +1269,8 @@ ok(not os.path.exists(os.path.join(DATA, "prefixes", "gog-3")) and not [c for c 
    "no Wine prefix, no cloud saves (GOG has none for Linux builds)", str(cs))
 r = store("gog", "game", "3", env=LINUX)
 g = json.loads(r.stdout or "{}")
-ok(r.returncode == 0 and g.get("linux") is True and g.get("protons") == [] and g.get("apis") == [],
-   "settings: a Linux build, no Proton or graphics API to choose", r.stdout + r.stderr)
+ok(r.returncode == 0 and g.get("linux") is True and g.get("protons") == [] and g.get("apis") == [] and g["dxvk"]["choices"] == [],
+   "settings: a Linux build, no Proton, graphics API or DXVK to choose", r.stdout + r.stderr)
 ok(store("gog", "game", "3", "set", "protonfixes", "off", env=LINUX).returncode == 2, "nor Proton's fixes")
 store("gog", "game", "3", "set", "tso", "off", env=LINUX)
 store("gog", "launch", "3", env=LINUX)

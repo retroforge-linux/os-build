@@ -79,6 +79,9 @@ ARM64_LIST, STEAMPLAY_LIST = 3043620, 891390  # Steam's tool lists in the app ca
 LISTS = (ARM64_LIST, STEAMPLAY_LIST)  # the arm64 one first: its aliases win, as in the client (proton-stable)
 FULLY_INSTALLED = 4
 SAREK_SOCS = ("SM6115", "SM4450")  # Adreno 610 and 613: steam-compat-tools' WHICH GPUS NEED SAREK
+# Every Adreno 6xx (the 610, 613 and the SM8250's 650): DXVK-Sarek is a game's Default there, upstream DXVK
+# elsewhere (user, 2026-12-01); steam-compat-tools' DXVK PER GAME.
+SAREK_DEFAULT_SOCS = SAREK_SOCS + ("SM8250",)
 PROC = os.environ.get("RETROFORGE_PROC", "/proc")
 KEEP = os.environ.get("RETROFORGE_STEAM_KEEP_CLI", "/usr/bin/retroforge-steam-keep")
 DEVTOOLS_LIB = os.environ.get("RETROFORGE_STEAM_DEVTOOLS_LIB", "/usr/lib/retroforge/steam-install-app")
@@ -279,22 +282,42 @@ def lacks_atomics(cpuinfo=None):
 
 
 @functools.lru_cache(maxsize=None)
-def needs_sarek():
-    """Whether this GPU needs DXVK-Sarek, by the SoC class device-env reports (RETROFORGE_STEAM_SAREK=on|off
-    decides instead, when set). Asked once a run."""
-    forced = os.environ.get("RETROFORGE_STEAM_SAREK")
-    if forced in ("on", "off"):
-        return forced == "on"
+@functools.lru_cache(maxsize=None)
+def soc_class():
+    """device-env's SoC class ("SM6115"...), "" when it does not say. Asked once a run."""
     try:
         out = subprocess.run([os.environ.get("RETROFORGE_DEVICE_ENV", "/usr/lib/retroforge/device-env")],
                              capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
-        return False
+        return ""
     for line in out.splitlines():
         if line.startswith("RETROFORGE_SOC_CLASS="):
-            value = shlex.split(line.split("=", 1)[1]) or [""]
-            return value[0] in SAREK_SOCS
-    return False
+            return (shlex.split(line.split("=", 1)[1]) or [""])[0]
+    return ""
+
+
+def needs_sarek():
+    """Whether this GPU needs DXVK-Sarek, by the SoC class device-env reports (RETROFORGE_STEAM_SAREK=on|off
+    decides instead, when set)."""
+    forced = os.environ.get("RETROFORGE_STEAM_SAREK")
+    if forced in ("on", "off"):
+        return forced == "on"
+    return soc_class() in SAREK_SOCS
+
+
+def sarek_default():
+    """Whether DXVK-Sarek is a game's Default here (every Adreno 6xx, SAREK_DEFAULT_SOCS), not upstream DXVK.
+    RETROFORGE_STEAM_SAREK=on|off decides instead, when set."""
+    forced = os.environ.get("RETROFORGE_STEAM_SAREK")
+    if forced in ("on", "off"):
+        return forced == "on"
+    return soc_class() in SAREK_DEFAULT_SOCS
+
+
+def dxvk_choices():
+    """What a game's DXVK row offers besides Default: nothing where only DXVK-Sarek runs (needs_sarek: no
+    multiViewport, so upstream DXVK finds no adapter; user, 2026-12-01: hidden there), else both."""
+    return [] if needs_sarek() else ["sarek", "dxvk"]
 
 
 def platforms(app):

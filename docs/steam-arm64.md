@@ -943,19 +943,25 @@ LSE atomics (covered by `0025`), apart from libraries that pick their code path 
 `proton` also turns Sarek on by itself when the GPU lacks Vulkan 1.3 with `descriptorIndexing`, but
 under noconform the A610 reports 1.3, so that check does not pick Sarek today.
 
-**Sarek follows the GPU, with no setting (2026-10-31).** On the Adreno 610 (SM6115) and 613 (SM4450)
+**DXVK-Sarek or DXVK, per game (2026-12-01).** On the Adreno 610 (SM6115) and 613 (SM4450)
 DXVK-Sarek is the only DXVK that will run, so it is not a choice: every Proton of ours installed there
 (Proton-CachyOS, or its ARMv8.0 rebuild) gets a `user_settings.py` holding `PROTON_DXVK_SAREK=1`, which the
-tool applies to every game it runs, with the client or without it. Every other GPU runs upstream DXVK,
-and nothing of ours turns Sarek on there: a player who wants it for one game sets
-`PROTON_DXVK_SAREK=1 %command%` in its launch options in Steam, as for any other Proton option.
+tool applies to every game it runs, with the client or without it. Elsewhere Game settings > RetroForge
+has a **DXVK** row for a game's Windows build (user's choice, 2026-12-01): Default, DXVK-Sarek, DXVK.
+Default is the GPU's: DXVK-Sarek on every other Adreno 6xx (the SM8250's A650, `steam_tool.sarek_default`),
+upstream DXVK beyond. A Steam game's choice is kept in `~/.config/retroforge/steam-games.json`
+(`retroforge-steam-direct game APPID set dxvk sarek|dxvk|default`), and the `user_settings.py` that
+`steam-compat-tools` writes into every tool of ours there reads it by `SteamAppId` at each start, so it
+holds for the client's launches too; a store game's comes from `store <s> game <id> set dxvk ...`, and the
+store sets `PROTON_DXVK_SAREK` itself. Proton takes the environment first, then the prefix's and the
+tool's `user_settings.py`, so `PROTON_DXVK_SAREK=0|1 %command%` in a game's launch options still wins.
 `steam-compat-tools install` decides from device-env's SoC class (`RETROFORGE_STEAM_SAREK=on|off`
-overrides it, for testing) and makes every tool of ours agree: it writes the file where it is
-needed, and deletes ours (only ours) elsewhere. Nothing exports `PROTON_DXVK_SAREK` (Valve's Proton
-ignores it anyway). Until 2026-10-31 there was a `DXVK_SAREK` setting (`retroforge-steam-sarek`, a
-"Steam: DXVK-Sarek (low-end GPUs)" toggle, and a per-game DXVK-Sarek row): its toggle said it turned
-Sarek on, but only downloaded a tool nothing selected. A leftover `DXVK_SAREK=` line in `steam.conf`
-is ignored, and a `user_settings.py` that toggle wrote is still recognised as ours.
+overrides it, for testing) and writes the matching file into every tool of ours, over its own earlier
+texts, never over one the player edited. Valve's Protons ignore `PROTON_DXVK_SAREK`. From 2026-10-31 to
+2026-12-01 Sarek followed the GPU with no setting; before that a `DXVK_SAREK` setting
+(`retroforge-steam-sarek`, a "Steam: DXVK-Sarek (low-end GPUs)" toggle) only downloaded a tool nothing
+selected. A leftover `DXVK_SAREK=` line in `steam.conf` is ignored, and a `user_settings.py` that toggle
+wrote is still recognised as ours.
 
 **Steam's driver query ends at once there (2026-11-23).** At every start the client runs
 `proton run d3ddriverquery64.exe` (and `-d3d12`) with its default tool, inside Steam Linux Runtime 4.0,

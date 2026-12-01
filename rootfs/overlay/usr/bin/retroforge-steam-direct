@@ -14,7 +14,7 @@
 #                                        runs it before the client starts)
 #   retroforge-steam-direct game APPID [set KEY VALUE]
 #                                        print (JSON) APPID's own FEX TSO, launch option, resolution,
-#                                        graphics driver, graphics API and Run on fast cores (Game
+#                                        graphics driver, graphics API, Run on fast cores and DXVK (Game
 #                                        settings > RetroForge), after saving one; and its compatibility
 #                                        tool, the choice of Steam's Properties > Compatibility, after
 #                                        making it in Steam (`set tool NAME|default`; python/steam_tool.py
@@ -473,7 +473,7 @@ def forgotten(appid, launch):
 # The player's per-game choices (Game settings, steam_game_settings.gd), keyed by app id.
 GAMES = os.path.join(os.path.dirname(CONF), "steam-games.json")
 CHOICES = {"tso": ("default", "on", "off"), "driver": ("default", "native", "x86"), "cpus": ("default", "on")}
-SETTING_KEYS = ("tso", "launch", "resolution", "driver", "api", "cpus")
+SETTING_KEYS = ("tso", "launch", "resolution", "driver", "api", "cpus", "dxvk")
 
 
 def read_games():
@@ -486,7 +486,7 @@ def read_games():
 
 
 def game_settings(appid):
-    """tso, launch, resolution, driver, api and cpus for appid: "default" for each one not chosen."""
+    """tso, launch, resolution, driver, api, cpus and dxvk for appid: "default" for each one not chosen."""
     mine = read_games().get(str(appid))
     mine = mine if isinstance(mine, dict) else {}
     return {k: str(mine.get(k, "default")) for k in SETTING_KEYS}
@@ -1300,7 +1300,8 @@ def main(argv):
                 or (key == "resolution" and (value == "default" or sane_size(value))) \
                 or (key == "api" and (value == "default" or value in apis)) \
                 or (key == "tool" and (value == "default" or value in [t["name"] for t in steam_tool.choices(sl, STEAM_ROOT, appid, app)["tools"]])) \
-                or (key == "build" and value in steam_tool.choices(sl, STEAM_ROOT, appid, app)["builds"])
+                or (key == "build" and value in steam_tool.choices(sl, STEAM_ROOT, appid, app)["builds"]) \
+                or (key == "dxvk" and value in ["default"] + steam_tool.dxvk_choices())
             if not ok:
                 log(f"not a choice: {key} {value}")
                 return 2
@@ -1335,7 +1336,9 @@ def main(argv):
         print(json.dumps({"settings": game_settings(appid), "direct": state()[0],
                           "launch": [{"key": e["key"], "description": e["description"]} for e in entries],
                           "steam_resolution": "%dx%d" % steam if steam else "", "tso_hint": tso_hint(app),
-                          "x86": x86, "apis": apis, "tool": steam_tool.choices(sl, STEAM_ROOT, appid, app)}))
+                          "x86": x86, "apis": apis, "tool": steam_tool.choices(sl, STEAM_ROOT, appid, app),
+                          "dxvk": {"choices": steam_tool.dxvk_choices(),
+                                   "default": "sarek" if steam_tool.sarek_default() else "dxvk"}}))
         return 0
     log("usage: retroforge-steam-direct status|on|off|remember|check APPID|run APPID|fex APPID|game APPID [set KEY VALUE]"
         "|fastcores APPID PID...")

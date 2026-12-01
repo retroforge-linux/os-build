@@ -89,6 +89,9 @@
 #                (python/fastcores.py); off by default
 #   build        linux | windows: the GOG build an install gets (LINUX BUILDS), when GOG has it and it
 #                runs here; else the installed one, else Linux when it can run
+#   dxvk         sarek | dxvk: DXVK-Sarek or upstream DXVK for a Windows build (PROTON_DXVK_SAREK, set for
+#                every run); Default is the GPU's, DXVK-Sarek on every Adreno 6xx (steam_tool.sarek_default).
+#                Not offered where only Sarek runs (the Adreno 610/613: steam_tool.dxvk_choices)
 #
 # SIGN-IN. RetroForge never takes a password. `sign-in` opens the store's own sign-in page in Chromium
 # (python/chromium_signin.py; .claude/plans/store-signin-window.plan.md), fullscreen over OGUI, where the
@@ -149,6 +152,7 @@ import chromium_signin  # noqa: E402
 import crash_dumps  # noqa: E402
 import fastcores  # noqa: E402
 import graphics_api  # noqa: E402
+import steam_tool  # noqa: E402  (needs_sarek, sarek_default, dxvk_choices: DXVK below)
 import window_size  # noqa: E402
 
 DATA_HOME = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
@@ -513,7 +517,7 @@ def proton_dir(store=None, gid=None, progress=None, update=False):
 
 # The player's per-game choices (GAME CHOICES in the header), keyed "<store>-<id>".
 GAME_CHOICES = os.path.join(CONFIG_HOME, "retroforge", "store-games.json")
-CHOICE_KEYS = ("tso", "proton", "protonfixes", "online", "resolution", "api", "cpus", "build")
+CHOICE_KEYS = ("tso", "proton", "protonfixes", "online", "resolution", "api", "cpus", "build", "dxvk")
 
 
 def game_choice(store, gid, key):
@@ -746,6 +750,15 @@ def game_child():
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
+def dxvk_sarek(store, gid):
+    """Whether the game runs DXVK-Sarek (GAME CHOICES dxvk): always where only Sarek runs, else the player's
+    choice, else the GPU's default (every Adreno 6xx: Sarek)."""
+    choice = game_choice(store, gid, "dxvk")
+    if steam_tool.needs_sarek() or choice not in ("sarek", "dxvk"):
+        return steam_tool.needs_sarek() or steam_tool.sarek_default()
+    return choice == "sarek"
+
+
 def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None):
     """The game through Proton in the runtime; its exit status. game_dir is its install folder: Proton
     maps drive S: to the library folder holding it (STEAM_COMPAT_LIBRARY_PATHS), and a game that
@@ -769,6 +782,7 @@ def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None):
         "STEAM_COMPAT_TOOL_PATHS": f"{proton}:{runtime}",
         "SteamDeck": "1",
         "STEAM_FEX_TSOENABLED": fex_tso(store, gid),
+        "PROTON_DXVK_SAREK": "1" if dxvk_sarek(store, gid) else "0",
     })
     if game_choice(store, gid, "protonfixes") != "off":
         apply_own_fixes(store, gid)
@@ -1695,6 +1709,7 @@ def game_settings(store, gid, change=None):
         key, value = change
         ok = value == "default" or {
             "build": value in builds,
+            "dxvk": not linux and value in steam_tool.dxvk_choices(),
             "tso": value in ("on", "off"), "protonfixes": value == "off" and not linux,
             "online": store.name == "epic" and value == "on",
             "proton": value in [n for n, _ in found],
@@ -1709,7 +1724,9 @@ def game_settings(store, gid, change=None):
     return {"settings": settings, "protons": [{"key": n, "name": d} for n, d in found],
             "default_proton": default_name, "default_proton_key": default_key, "apis": apis,
             "engine": engine or "", "online": store.name == "epic", "linux": linux,
-            "build": store.platform(gid), "builds": builds}
+            "build": store.platform(gid), "builds": builds,
+            "dxvk": {"choices": [] if linux else steam_tool.dxvk_choices(),
+                     "default": "sarek" if steam_tool.sarek_default() else "dxvk"}}
 
 
 def set_up_browser(progress):
