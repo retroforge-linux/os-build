@@ -506,8 +506,11 @@ for name in "${BUILD_NAMES[@]}"; do
       # has, so the fetch never had anything to add. A source the mirror lacks is not seeded, and
       # makepkg still clones it from upstream as before. (--holdver also skips pkgver(); none of
       # our PKGBUILDs has one, every version is pinned.)
+      #
+      # MAKEFLAGS: makepkg.conf in this image leaves it unset, so a make-built package compiled one
+      # file at a time (ffmpeg was still compiling after 50 min under qemu on a 16-core host).
       ( cd "/stage/$PKG" && sudo -u builder \
-          env PKGDEST="/stage/$PKG/out" "${ccache_env[@]}" "${dl_env[@]}" \
+          env PKGDEST="/stage/$PKG/out" MAKEFLAGS="-j$(nproc)" "${ccache_env[@]}" "${dl_env[@]}" \
               GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.version GIT_CONFIG_VALUE_0=HTTP/1.1 \
           makepkg -sf --holdver --noconfirm --nocheck --skipinteg --noprogressbar )
       cp "/stage/$PKG/out"/*.pkg.tar.zst /repo/
