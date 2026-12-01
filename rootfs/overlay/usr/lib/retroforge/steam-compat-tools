@@ -78,13 +78,15 @@
 # Valve's Proton ignores anyway). A user_settings.py that is not exactly one
 # this writes (or wrote, LEGACY_SETTINGS) is the player's: never written over, carried into an update,
 # never deleted. On a GPU that does not need Sarek, ours is the per-game one (DXVK PER GAME).
-# Ours also ends Steam's driver query (d3ddriverquery64.exe) at once: on these boards the tool is Steam's
-# default (retroforge-steam-proton), the query's two Wine starts cost the first game after a boot ~10 s, and the
-# per-tool shader caches it selects had no shader in common with what Hades created here (2026-11-23).
-# And it keeps vkd3d-proton (D3D12) within the 4 descriptor sets Turnip offers on these GPUs (it reserves
-# the 5th): with descriptor buffers vkd3d-proton splits its heap into two sets, and a root signature with
-# static samplers and root descriptors then needs 5, so CreateRootSignature fails (Ghostrunner,
-# 2026-11-26). One mutable set without descriptor buffers needs 4. Only vkd3d-proton reads these.
+# Both texts of ours also end Steam's driver query (d3ddriverquery64.exe) at once. Steam runs it with every
+# tool in compatibilitytools.d at each start of the client (Valve's own only when one changes or the GPU's
+# driver does; retroforge-steam-proton ends it in those too); its two Wine starts cost the first game after
+# a boot ~10 s, and the per-tool shader caches it selects had no shader in common with what Hades created
+# here (2026-11-23). The Sarek text also keeps vkd3d-proton (D3D12) within the 4 descriptor sets Turnip
+# offers on these GPUs (it reserves the 5th): with descriptor buffers vkd3d-proton splits its heap into
+# two sets, and a root signature with static samplers and root descriptors then needs 5, so
+# CreateRootSignature fails (Ghostrunner, 2026-11-26). One mutable set without descriptor buffers needs
+# 4. Only vkd3d-proton reads these.
 #
 # Nothing here tells Steam to use the tool (config.vdf is not edited). retroforge-steam-proton does, on
 # ARMv8.0 CPUs and where the GPU needs Sarek; elsewhere the player picks it per game (Properties >
@@ -187,8 +189,9 @@ import sys as _sys
 if any(_arg.endswith("d3ddriverquery64.exe") for _arg in _sys.argv[1:]):
     raise SystemExit(1)
 """
-# DXVK PER GAME: the game's own choice, else this GPU's default (@DEFAULT@: "1" DXVK-Sarek, "0" DXVK).
-DXVK_SETTINGS = """\
+# DXVK PER GAME: the game's own choice, else this GPU's default (@DEFAULT@: "1" DXVK-Sarek, "0" DXVK). As
+# first written (2026-12-01), without the driver query's end; DXVK_SETTINGS adds it.
+DXVK_SETTINGS_V1 = """\
 # Written by /usr/lib/retroforge/steam-compat-tools: DXVK-Sarek or DXVK for each game run with this tool,
 # as the player chose for it in Game settings > RetroForge > DXVK, else this GPU's default (@LABEL@).
 # A game's own PROTON_DXVK_SAREK=0|1 in its launch options wins.
@@ -212,14 +215,22 @@ user_settings = {
     "PROTON_DXVK_SAREK": {"sarek": "1", "dxvk": "0"}.get(_choice(), "@DEFAULT@"),
 }
 """
+DXVK_SETTINGS = DXVK_SETTINGS_V1 + """
+# Steam's driver query (d3ddriverquery64.exe, D3D11 and D3D12) ends at once: Steam runs it with this tool at
+# every start of the client, two Wine starts beside the first game, and the shader caches it picks brought
+# no shader a game created here (Hades, 2026-11-23).
+import sys as _sys
+if any(_arg.endswith("d3ddriverquery64.exe") for _arg in _sys.argv[1:]):
+    raise SystemExit(1)
+"""
 
 
-def settings_text(need, default):
+def settings_text(need, default, template=DXVK_SETTINGS):
     """The user_settings.py of ours for this GPU: SAREK_SETTINGS where only Sarek runs (need), else
-    DXVK_SETTINGS with the GPU's default (default: DXVK-Sarek)."""
+    the per-game DXVK text (template) with the GPU's default (default: DXVK-Sarek)."""
     if need:
         return SAREK_SETTINGS
-    return DXVK_SETTINGS.replace("@DEFAULT@", "1" if default else "0").replace(
+    return template.replace("@DEFAULT@", "1" if default else "0").replace(
         "@LABEL@", "DXVK-Sarek, as on every Adreno 6xx" if default else "upstream DXVK")
 
 
@@ -535,7 +546,9 @@ def our_settings(path):
     """Whether path is a user_settings.py this wrote (now or in an earlier release), unchanged."""
     try:
         with open(path, encoding="utf-8") as f:
-            return f.read() in (SAREK_SETTINGS, settings_text(False, True), settings_text(False, False)) + LEGACY_SETTINGS
+            return f.read() in (SAREK_SETTINGS,) + LEGACY_SETTINGS + tuple(
+                settings_text(False, default, template) for template in (DXVK_SETTINGS, DXVK_SETTINGS_V1)
+                for default in (True, False))
     except (OSError, UnicodeDecodeError):
         return False
 

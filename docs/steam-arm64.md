@@ -971,19 +971,27 @@ texts, never over one the player edited. Valve's Protons ignore `PROTON_DXVK_SAR
 selected. A leftover `DXVK_SAREK=` line in `steam.conf` is ignored, and a `user_settings.py` that toggle
 wrote is still recognised as ours.
 
-**Steam's driver query ends at once there (2026-11-23).** At every start the client runs
-`proton run d3ddriverquery64.exe` (and `-d3d12`) with its default tool, inside Steam Linux Runtime 4.0,
-to pick that tool's shader-cache buckets (`CGetCompatToolBucketJob` in `shader_log.txt`). On the SM6115,
-where our ARMv8.0 build is that default, the two Wine starts took ~50 s beside the first game after a
-boot and slowed its start ~10 s (Megabonk's window 69-78 s after a cold launch, 61-65 s without them,
+**Steam's driver query ends at once (2026-11-23; every board and Valve's Protons 2026-12-01).** The
+client runs `proton run d3ddriverquery64.exe` (and `-d3d12`) with each Proton, inside Steam Linux
+Runtime 4.0, to pick its shader-cache buckets (`CGetCompatToolBucketJob` in `shader_log.txt`). A tool in
+`compatibilitytools.d`, ours, is asked at every start of the client; Valve's own keep their answer by
+build ID ("Compat tool 4427310 at build ID … has computed cached buckets") and are asked again when one
+is installed or updated, or when the GPU's driver changes ("Current buckets changed!": a Mesa update, the
+card in another device). On the Air X that was Proton 11.0 and Proton Experimental (both ARM64), two
+Wine starts each, ~10 s apiece. On the SM6115, where our ARMv8.0 build is Steam's default, the two
+Wine starts took ~50 s beside the first game after a boot and slowed its start ~10 s (Megabonk's window 69-78 s after a cold launch, 61-65 s without them,
 page cache dropped); the D3D12 one fails on the A610 anyway, so the result is never kept. Nice 19 and
 idle I/O for it changed nothing: it costs the SD card and memory, not CPU time. The caches those
 buckets brought had no shader module in common with what Hades created on the Air X (Steam's own
 recording, `steamapp_pipeline_cache.foz`: 74 modules; the tool's bucket 193, the generic one 155, none
-shared). So our `user_settings.py` ends the query at once (`d3ddriverquery64.exe` in Proton's arguments:
-exit 1). Steam then picks no per-tool bucket for it; the generic Vulkan bucket (`G7:VulkanPipelinesV6`)
-does not depend on the query. A `user_settings.py` with only the Sarek line, which earlier releases
-wrote, is still ours and is rewritten.
+shared). So both `user_settings.py` texts of ours, the Sarek one and the per-game DXVK one, end the
+query at once (`d3ddriverquery64.exe` in Proton's arguments: exit 1), and `retroforge-steam-proton
+apply`, before each start of the client, gives each Proton Steam installed (`steamapps/common`, any
+library) a `user_settings.py` doing only that, unless the player has one there; Steam's updates leave
+it. Proton reads it before any Wine start: exit 1 in 0.3-0.4 s with both of Valve's on the Air X.
+Steam then picks no per-tool bucket for those tools; the generic Vulkan bucket (`G7:VulkanPipelinesV6`)
+does not depend on the query. A `user_settings.py` with only the Sarek line, or the per-game text
+without the query's end (2026-12-01), which earlier releases wrote, is still ours and is rewritten.
 
 **D3D12 with Sarek on (2026-11-26).** vkd3d-proton does D3D12 on these GPUs, but with Sarek on, Proton
 copies Sarek's `dxgi.dll` too, and two things stood between a D3D12 game and its first frame

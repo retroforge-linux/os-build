@@ -16,7 +16,8 @@
 # games' platforms and Valve's mappings come from the client's app cache, the current client's shards
 # or an older client's appinfo.vdf, and one it cannot read leaves the default alone; a GPU that needs
 # DXVK-Sarek on a CPU with LSE atomics gets Proton-CachyOS's arm64 build by the same rules; there is no
-# channel; steam-compat-tools takes proton-cachyos-armv8.pin on ARMv8.0.
+# channel; steam-compat-tools takes proton-cachyos-armv8.pin on ARMv8.0; on every board each Proton Steam
+# installed gets a user_settings.py that ends Steam's driver query at once, unless the player has one.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -276,6 +277,36 @@ SAREK=off; cp "$VDF" "$T/once"
 run "$T/v82" apply
 [ "$OUT" = steam ] && cmp -s "$VDF" "$T/once" && [ ! -e "$T/started" ] && ok "the same CPU with a GPU that runs upstream DXVK: nothing" || bad "out=$OUT err=$ERR"
 rm -rf "$S/steamapps" "$S/appcache" "$T/apps" "$T/maps" "$TOOLS/proton-cachyos-armv8-retroforge"
+
+# Valve's Protons, on every board: a user_settings.py that ends Steam's driver query at once.
+CASE="Valve's Protons"
+vdf; cp "$VDF" "$T/orig"
+C="$S/steamapps/common"; L2="$T/lib2/steamapps/common"
+valve() { mkdir -p "$1"; : >"$1/proton"; : >"$1/toolmanifest.vdf"; }
+valve "$C/Proton Experimental (ARM64)"; valve "$C/Proton 11.0 (ARM64)"; valve "$L2/Proton Hotfix"; valve "$TOOLS/GE-Proton10-1"
+printf 'user_settings = {"PROTON_LOG": "1"}\n' >"$C/Proton 11.0 (ARM64)/user_settings.py"
+mkdir -p "$C/SteamLinuxRuntime_4-arm64" "$C/Hades"; : >"$C/SteamLinuxRuntime_4-arm64/toolmanifest.vdf"; : >"$C/Hades/proton"
+printf '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n\t"2"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n}\n' \
+  "$S" "$T/lib2" "$T/gone" >"$S/steamapps/libraryfolders.vdf"
+EXP="$C/Proton Experimental (ARM64)/user_settings.py"
+run "$T/v82" apply
+[ "$OUT" = steam ] && [ "$RC" = 0 ] && [ -f "$EXP" ] && [ -f "$L2/Proton Hotfix/user_settings.py" ] \
+  && grep -q "ends at once in Proton Experimental (ARM64)" <<<"$ERR" \
+  && ok "a board that keeps Steam's default: each Proton Steam installed gets it, in every library, and says so" || bad "out=$OUT err=$ERR"
+grep -q PROTON_LOG "$C/Proton 11.0 (ARM64)/user_settings.py" && ok "the player's own is kept" || bad "$(cat "$C/Proton 11.0 (ARM64)/user_settings.py")"
+[ ! -e "$C/SteamLinuxRuntime_4-arm64/user_settings.py" ] && [ ! -e "$C/Hades/user_settings.py" ] && [ ! -e "$TOOLS/GE-Proton10-1/user_settings.py" ] \
+  && ok "not a runtime, a game, nor a tool in compatibilitytools.d" || bad "$(find "$S" -name user_settings.py)"
+cmp -s "$VDF" "$T/orig" && [ ! -e "$T/started" ] && ok "nothing else changes there" || bad "err=$ERR"
+loaded() {  # loaded <proton's arguments...>: exit status and user_settings of importing it in a proton run with them
+  python3 -I -c 'import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); sys.argv[1:] = sys.argv[2:]
+import user_settings; print(user_settings.user_settings)' "$(dirname "$EXP")" "$@"
+}
+loaded run "$C/x/d3ddriverquery64.exe" >/dev/null; q11=$?; loaded run "$C/x/d3ddriverquery64.exe" -d3d12 >/dev/null; q12=$?
+[ "$q11" = 1 ] && [ "$q12" = 1 ] && [ "$(loaded waitforexitandrun "$C/Hades/x64/Hades.exe")" = "{}" ] \
+  && ok "it ends the query at once (D3D11 and D3D12), and gives a game no settings" || bad "query $q11/$q12, game $(loaded waitforexitandrun x.exe 2>&1)"
+echo "# mine" >>"$EXP"; run "$T/v80" apply
+grep -q "# mine" "$EXP" && ! grep -q "ends at once" <<<"$ERR" && ok "edited, it is the player's: never written over (ARMv8.0 too)" || bad "err=$ERR"
+rm -rf "$S/steamapps" "$T/lib2" "$TOOLS/GE-Proton10-1" "$TOOLS/proton-cachyos-armv8-retroforge"
 
 CASE="usage"
 run "$T/v80" set stable; [ "$RC" = 2 ] && ok "set is gone: there is no channel" || bad "rc=$RC out=$OUT"

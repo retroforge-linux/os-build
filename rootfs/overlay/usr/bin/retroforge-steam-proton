@@ -9,8 +9,8 @@
 #     them there (the Adreno 610: Among Us and Hollow Knight, "d3d11: failed to create factory
 #     (80004005)", MANGMI Air X, 2026-11-28; user's choice for the SM4450 too, 2026-11-28, not run on
 #     one).
-# On every other board it does nothing and Steam keeps its own default: there Proton-CachyOS is an
-# optional download (Apps > Proton), never a default.
+# On every other board Steam keeps its own default: there Proton-CachyOS is an optional download (Apps >
+# Proton), never a default. Every board: VALVE'S PROTONS, below.
 #
 #   retroforge-steam-proton status   armv8 or arm64 (which build is Steam's tool here), or steam (none)
 #   retroforge-steam-proton apply    /usr/bin/steam runs this before the client starts, and
@@ -47,6 +47,13 @@
 # a kept client nothing else uses before it hands it a launch. An entry the client dropped after we wrote
 # it is not pending again: a restart would not keep it either.
 #
+# VALVE'S PROTONS, on every board. Steam runs its driver query (d3ddriverquery64.exe, D3D11 and D3D12) in
+# each of them after it changes and after the GPU's driver does (a Mesa update, the card in another
+# device): two Wine starts each, ~50 s of the SD card beside the first game on the Air X (Proton 11.0 and
+# Experimental, both ARM64, 2026-12-01). Ours ends it at once (steam-compat-tools), and apply gives each
+# Proton Steam installed (steamapps/common, any library) a user_settings.py doing only that, which
+# Proton reads by design, unless the player has one there. Steam's updates leave it in place.
+#
 # TEST SEAMS (tests/test-steam-proton.sh): RETROFORGE_STEAM_ROOT, RETROFORGE_CPUINFO,
 # RETROFORGE_STEAM_COMPAT_TOOLS (the helper), RETROFORGE_STEAM_PROTON_START (a command run with the
 # helper and `install` as arguments instead of systemd-run), RETROFORGE_STEAM_LIBRARY (the steam-library
@@ -76,6 +83,19 @@ MAPPING, EMPTY_VDF = steam_tool.MAPPING, steam_tool.EMPTY_VDF
 DEFAULT = MAPPING + ["0"]
 # The CompatToolMapping entries set_tools wrote since this boot, one key per line ("0", app ids).
 WRITTEN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge-steam-proton.set")
+
+
+# The user_settings.py of each of Valve's Protons (VALVE'S PROTONS). Proton reads user_settings from it,
+# hence the empty dict.
+VALVE_SETTINGS = """\
+# Written by /usr/bin/retroforge-steam-proton: Steam's driver query (d3ddriverquery64.exe, D3D11 and D3D12)
+# ends at once in this Proton, as in RetroForge's own; nothing else changes.
+# Edit it and it is yours: RetroForge never writes over it or deletes it.
+import sys as _sys
+if any(_arg.endswith("d3ddriverquery64.exe") for _arg in _sys.argv[1:]):
+    raise SystemExit(1)
+user_settings = {}
+"""
 
 
 def log(msg):
@@ -217,7 +237,31 @@ def set_tools(name):
         log(f"Steam's default compatibility tool is now {name}")
 
 
+def valve_protons():
+    """VALVE_SETTINGS into each Proton Steam installed (a proton and a toolmanifest.vdf in
+    steamapps/common/<folder>, any library) that has no user_settings.py."""
+    for lib in steam_library().library_dirs(STEAM_ROOT):
+        common = os.path.join(lib, "steamapps", "common")
+        try:
+            names = sorted(os.listdir(common))
+        except OSError:
+            continue
+        for name in names:
+            tool = os.path.join(common, name)
+            path = os.path.join(tool, "user_settings.py")
+            if os.path.lexists(path) or not all(os.path.isfile(os.path.join(tool, f)) for f in ("proton", "toolmanifest.vdf")):
+                continue
+            with open(path + ".retroforge-tmp", "w", encoding="utf-8") as f:
+                f.write(VALVE_SETTINGS)
+            os.replace(path + ".retroforge-tmp", path)
+            log(f"Steam's driver query ends at once in {name} from now on")
+
+
 def apply():
+    try:
+        valve_protons()
+    except OSError as err:
+        log(f"could not write the driver query's end into Valve's Protons: {err}")
     name = our_tool()
     if not name:
         return "steam"

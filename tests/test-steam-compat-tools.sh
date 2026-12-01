@@ -315,6 +315,11 @@ CASE="helper: a GPU that does not need Sarek"
 SAREK=off tools install
 [ "$RC" = 0 ] && [ "$(settings "$TOOL")" = "$DXVK_OFF" ] && [ -x "$TOOL/proton" ] \
   && ok "the per-game DXVK user_settings.py in place of the Sarek one: upstream DXVK by default; the tool stays" || bad "rc=$RC err=$ERR $(settings "$TOOL" 2>&1)"
+loaded_by "$TOOL" run "$T/bin/d3ddriverquery64.exe"; q11=$?
+loaded_by "$TOOL" run "$T/bin/d3ddriverquery64.exe" -d3d12; q12=$?
+loaded_by "$TOOL" waitforexitandrun "$T/common/Hades/x64/Hades.exe"; game=$?
+[ "$q11" = 1 ] && [ "$q12" = 1 ] && [ "$game" = 0 ] \
+  && ok "it ends Steam's driver query at once too (Steam asks this tool at every client start), not a game" || bad "query $q11/$q12, game $game"
 mkdir -p "$T/cfg/retroforge"; printf '{"220": {"dxvk": "sarek"}, "70": {"dxvk": "dxvk"}}\n' >"$T/cfg/retroforge/steam-games.json"
 [ "$(APPID=220 settings "$TOOL")" = "$DXVK_ON" ] && [ "$(APPID=70 settings "$TOOL")" = "$DXVK_OFF" ] && [ "$(APPID=999 settings "$TOOL")" = "$DXVK_OFF" ] \
   && ok "a game the player set to DXVK-Sarek (Game settings > DXVK) gets it, by SteamAppId; the rest the default" || bad "220=$(APPID=220 settings "$TOOL" 2>&1)"
@@ -828,6 +833,18 @@ tools install
 legacy "$TOOL/user_settings.py"
 SAREK=off tools install
 [ "$RC" = 0 ] && [ "$(settings "$TOOL")" = "$DXVK_OFF" ] && ok "one without the need: ours, rewritten as the per-game DXVK one" || bad "rc=$RC err=$ERR"
+for default in True False; do  # the per-game text as first written, without the driver query's end
+  python3 -I -c '
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("helper", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("helper", loader))
+loader.exec_module(m)
+open(sys.argv[2], "w").write(m.settings_text(False, sys.argv[3] == "True", m.DXVK_SETTINGS_V1))' "$HELPER" "$TOOL/user_settings.py" "$default"
+  ! grep -q d3ddriverquery64 "$TOOL/user_settings.py" || bad "the first per-game text ends the query"
+  SAREK=off tools install
+  [ "$RC" = 0 ] && grep -q d3ddriverquery64 "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$DXVK_OFF" ] \
+    && ok "the per-game text before the driver query's end (default $default): ours, rewritten in today's text" || bad "rc=$RC err=$ERR"
+done
 
 CASE="helper: an update"
 tools install
