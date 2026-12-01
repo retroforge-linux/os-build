@@ -210,6 +210,8 @@ direct() {  # direct <cpuinfo> [VAR=value...] args...: OUT, ERR, RC
   ERR="$(cat "$T/err")"
 }
 tools() { python3 -c 'import json, sys; t = json.loads(sys.argv[1])["tool"]; print(t["choice"], "|", t["default"], "|", "; ".join(x["name"] + "=" + x["label"] for x in t["tools"]), "|", t.get("other", ""))' "$OUT"; }
+# The build each choice runs (Game settings asks before a change that swaps them): Default's | each tool's | other's
+builds() { python3 -c 'import json, sys; t = json.loads(sys.argv[1])["tool"]; print(t.get("default_build"), "|", " ".join(x["build"] for x in t["tools"]), "|", t.get("other_build", ""))' "$OUT"; }
 client() { echo 7780 >"$H/.steam/steam.pid"; mkdir -p "$T/proc/7780"; echo steam >"$T/proc/7780/comm"; }   # a client runs
 no_client() { rm -rf "$T/proc/7780"; rm -f "$H/.steam/steam.pid"; }
 calls() { cat "$1" 2>/dev/null | tr '\n' ';'; }
@@ -223,11 +225,12 @@ direct v82 game 1145360
   && ok "a Windows game: compatibilitytools.d's tools and the arm64 Protons, one of them yet to download; no x86 Proton" \
   || bad "rc=$RC tools=$(tools 2>&1) err=$ERR"
 direct v82 game 413150
-[ "$(tools)" = "default | Default (Steam's choice) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0; proton-experimental-arm64=Proton Experimental (ARM64), not installed; proton_11-arm64=Proton 11.0-3 (ARM64); steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build | " ] \
+[ "$(tools)" = "default | Default (Steam's choice) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0; proton-experimental-arm64=Proton Experimental (ARM64), not installed; proton_11-arm64=Proton 11.0-3 (ARM64); steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build through FEX | " ] \
   && ok "a game with a Linux build: also the Linux runtime Steam lists, not fex nor the runtimes Steam hides" || bad "tools=$(tools 2>&1)"
 direct v80 game 1145360
 [ "$(tools)" = "default | Default (Proton-CachyOS ARMv8.0) | GE-Proton10-1=GE-Proton10-1; proton-experimental-arm64=Proton Experimental (ARM64), slower on this CPU, not installed; proton_11-arm64=Proton 11.0-3 (ARM64), slower on this CPU | " ] \
   && ok "ARMv8.0, a Windows-only game: Default is our build, and Valve's Protons say they are slower here" || bad "tools=$(tools 2>&1)"
+[ "$(builds)" = "windows | windows windows windows | " ] && ok "there every choice runs the Windows build" || bad "builds=$(builds 2>&1)"
 direct v80 game 413150
 grep -q "^default | Default (Steam's choice) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0; " <<<"$(tools)" \
   && ok "ARMv8.0, a game with a Linux build: Default is Steam's choice, and our build is one of the tools" || bad "tools=$(tools 2>&1)"
@@ -242,13 +245,16 @@ direct v80 game 1145360
 [ "$(tools)" = "default | Default (Proton-CachyOS ARMv8.0) | GE-Proton10-1=GE-Proton10-1 | " ] \
   && ok "the Adreno 610 (SM6115): Valve's Protons are not offered; a Windows game has Default and the player's own tools" || bad "tools=$(tools 2>&1)"
 direct v80 game 413150
-[ "$(tools)" = "default | Default (Steam's choice) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0; steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build | " ] \
+[ "$(tools)" = "default | Default (Steam's choice) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0; steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build through FEX | " ] \
   && ok "there a game with a Linux build chooses between our build and its Linux build" || bad "tools=$(tools 2>&1)"
+[ "$(builds)" = "linux | windows windows linux | " ] \
+  && ok "Default runs a game Steam leaves on its Linux build (Stardew Valley) on it; the Protons the Windows build" || bad "builds=$(builds 2>&1)"
 direct v80 game 367520
-[ "$(tools)" = "default | Default (Proton-CachyOS ARMv8.0) | GE-Proton10-1=GE-Proton10-1; steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build | " ] \
+[ "$(tools)" = "default | Default (Proton-CachyOS ARMv8.0) | GE-Proton10-1=GE-Proton10-1; steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build through FEX | " ] \
   && ok "one that Valve's list maps to a Proton (Hollow Knight): Default is our build, as for a Windows game, its Linux build the other choice" || bad "tools=$(tools 2>&1)"
+[ "$(builds)" = "windows | windows linux | " ] && ok "there Default runs the Windows build, the Linux runtime the Linux one" || bad "builds=$(builds 2>&1)"
 direct v80 game 1572920
-[ "$(tools)" = "default | Default (Proton-CachyOS ARMv8.0) | GE-Proton10-1=GE-Proton10-1; steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build | " ] \
+[ "$(tools)" = "default | Default (Proton-CachyOS ARMv8.0) | GE-Proton10-1=GE-Proton10-1; steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build through FEX | " ] \
   && ok "and one whose Deck test result names a Proton (SuperTux)" || bad "tools=$(tools 2>&1)"
 echo SM4450 >"$T/soc"
 direct v82 game 1145360
@@ -265,6 +271,7 @@ rm -r "$TOOLS/proton-cachyos-arm64-retroforge"
 vdf 1145360 proton_11-arm64; cp "$VDF" "$T/before.vdf"
 direct v82 game 1145360
 grep -q "^proton_11-arm64 | .* | Proton 11.0-3 (ARM64)$" <<<"$(tools)" && ok "a game set to one in Steam keeps it, shown by its name" || bad "tools=$(tools 2>&1)"
+grep -q " | windows$" <<<"$(builds)" && ok "and the build it runs" || bad "builds=$(builds 2>&1)"
 vdf
 direct v82 game 1145360 set tool proton_11-arm64
 [ "$RC" = 2 ] && [ -z "$(tool_of 1145360)" ] && ok "and it is no choice to make there" || bad "rc=$RC entry=$(tool_of 1145360)"
@@ -273,6 +280,9 @@ grep -q "proton_11-arm64=Proton 11.0-3 (ARM64)" <<<"$(tools)" || bad "RETROFORGE
 echo SM8550 >"$T/soc"
 direct v82 RETROFORGE_STEAM_SAREK=on game 1145360
 ! grep -q "proton_11-arm64=" <<<"$(tools)" && ok "RETROFORGE_STEAM_SAREK=on|off decides instead of the SoC, for testing" || bad "tools=$(tools 2>&1)"
+direct v82 game 367520
+[ "$(tools | cut -d'|' -f2)" = " Default (Steam's choice) " ] && grep -q "^windows | " <<<"$(builds)" \
+  && ok "where Default is Steam's choice, it runs the Windows build of a game Valve maps to a Proton (Hollow Knight)" || bad "tools=$(tools 2>&1) builds=$(builds 2>&1)"
 mv "$S/appcache" "$T/appcache.away"
 direct v82 game 1145360
 [ "$RC" = 0 ] && [ "$(tools)" = "default | Default (Steam's choice) |  | " ] && ok "no app cache: nothing to offer" || bad "rc=$RC tools=$(tools 2>&1)"
@@ -337,6 +347,34 @@ printf '"InstallConfigStore"\n{\n\t"Software" oops\n' >"$VDF"; cp "$VDF" "$T/bef
 direct v82 game 1145360 set tool proton_11-arm64
 [ "$RC" = 1 ] && cmp -s "$VDF" "$T/before.vdf" && grep -q "could not set its compatibility tool" <<<"$ERR" \
   && ok "a config.vdf that does not parse is left alone, and it says so" || bad "rc=$RC err=$ERR"
+
+CASE="build"
+# Only Game settings' Build row swaps a game's Linux and Windows builds (steam_tool.py BUILD): `set build`
+# gives it the tool that runs that build; the row's data says which build it runs and which it has.
+bb() { python3 -c 'import json, sys; t = json.loads(sys.argv[1])["tool"]; print(t.get("build"), "|", " ".join(t.get("builds", [])))' "$OUT"; }
+soc0="$(cat "$T/soc")"; echo SM6115 >"$T/soc"; no_client; reset; vdf
+direct v80 game 413150
+[ "$RC" = 0 ] && [ "$(bb)" = "linux | linux windows" ] && ok "a game Steam leaves on its Linux build runs that one, and has both" || bad "rc=$RC bb=$(bb 2>&1)"
+direct v80 game 413150 set build windows
+[ "$RC" = 0 ] && [ "$(tool_of 413150)" = "$OURS 250" ] && [ "$(bb)" = "windows | linux windows" ] \
+  && ok "Windows: the Proton Steam's own default names (\"0\": our build) becomes its tool" || bad "rc=$RC entry=$(tool_of 413150) err=$ERR"
+direct v80 game 413150 set build linux
+[ "$RC" = 0 ] && [ -z "$(tool_of 413150)" ] && [ "$(bb)" = "linux | linux windows" ] \
+  && ok "Linux: back to Default, which runs its Linux build" || bad "rc=$RC entry=$(tool_of 413150)"
+direct v80 game 367520
+[ "$(bb)" = "windows | linux windows" ] && ok "a game Valve maps to a Proton (Hollow Knight) runs its Windows build" || bad "bb=$(bb 2>&1)"
+direct v80 game 367520 set build linux
+[ "$RC" = 0 ] && [ "$(tool_of 367520)" = "steamlinuxruntime 250" ] && [ "$(bb)" = "linux | linux windows" ] \
+  && ok "its Linux build: the Linux runtime Steam lists" || bad "rc=$RC entry=$(tool_of 367520) err=$ERR"
+direct v80 game 367520 set build windows
+[ "$RC" = 0 ] && [ "$(tool_of 367520)" = "$OURS 250" ] && [ "$(bb)" = "windows | linux windows" ] \
+  && ok "and back: Default, here the entry of our build" || bad "rc=$RC entry=$(tool_of 367520)"
+direct v80 game 1145360
+[ "$(bb)" = "windows | windows" ] && ok "a Windows-only game has one build" || bad "bb=$(bb 2>&1)"
+cp "$VDF" "$T/before.vdf"
+direct v80 game 1145360 set build linux
+[ "$RC" = 2 ] && cmp -s "$VDF" "$T/before.vdf" && ok "and no Linux one to switch to" || bad "rc=$RC"
+echo "$soc0" >"$T/soc"; vdf
 
 CASE="a client running"
 client; reset; vdf; echo woke >"$T/keep.full"

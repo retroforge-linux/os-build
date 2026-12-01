@@ -16,7 +16,10 @@
 # last sync time; the game's environment names its umu id and store for protonfixes, from the
 # umu-database cached at install and fetched again only when a day old (kept when that fails), or turns
 # protonfixes off when the player did; RetroForge's own fixes (game-fixes.json) set their INI keys in the
-# prefix before the game starts, keeping the file's other lines, and go off with protonfixes.
+# prefix before the game starts, keeping the file's other lines, and go off with protonfixes. With Steam's
+# FEX tool and a downloaded x86 guest, a GOG game's Linux build is the one installed (a Linux-only game
+# is listed then), into a folder of its own id, and runs start.sh with the guest's bash under that FEX,
+# the guest held for the run, with no prefix, Proton or cloud saves.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -236,8 +239,21 @@ elif a == ["auth"]:
     if refresh == "unreached":
         print("[AUTH] ERROR: Failed to refresh credentials", file=sys.stderr)
     print(json.dumps(creds) if os.path.exists(auth) and not refresh else "null")
+elif a[0] == "info" and a[a.index("--os") + 1] == "linux":
+    # gogdl's Linux manager names the folder from the Windows build: UnknownGame without one (game 3)
+    print(json.dumps({"folder_name": "UnknownGame" if a[1] == "3" else f"Game {a[1]}", "versionName": "1.0 linux"}))
 elif a[0] == "info":
     print(json.dumps({"folder_name": "Game One" if a[1] == "1" else f"Game {a[1]}", "buildId": "b1", "versionEtag": "e1"}))
+elif a[0] == "download" and os.environ.get("FAKE_DL_FAIL"):
+    print("[DOWNLOAD] ERROR: connection reset", file=sys.stderr)
+    sys.exit(1)
+elif a[0] == "download" and a[a.index("--platform") + 1] == "linux":
+    base = a[a.index("--path") + 1]
+    print("[PROGRESS] INFO: = Progress: 50.00 1/2, Running for: 00:00:01, ETA: 00:00:01", file=sys.stderr, flush=True)
+    d = os.path.join(base, "UnknownGame" if a[1] == "3" else f"Game {a[1]}")  # the installer's data/noarch
+    os.makedirs(os.path.join(d, "game"), exist_ok=True)
+    open(os.path.join(d, "start.sh"), "w").write("#!/bin/bash\n")
+    open(os.path.join(d, ".gogdl-linux-manifest"), "w").write("{}")
 elif a[0] == "download":
     base = a[a.index("--path") + 1]
     for p in ("12.50", "99.00"):
@@ -247,6 +263,9 @@ elif a[0] == "download":
     json.dump({"clientId": "c1", "playTasks": [{"type": "FileTask", "path": "bin\\game.exe", "isPrimary": True,
                "arguments": "-a \"two words\"", "workingDir": "bin"}]}, open(os.path.join(d, f"goggame-{a[1]}.info"), "w"))
     open(os.path.join(d, "BIN", "game.exe"), "w").close()
+    m = os.path.join(os.environ["GOGDL_CONFIG_PATH"], "heroic_gogdl", "manifests")  # as gogdl keeps one a game
+    os.makedirs(m, exist_ok=True)
+    open(os.path.join(m, a[1]), "w").write("{}")
 elif a[0] == "save-sync":
     if os.environ.get("FAKE_CONFLICT"):
         print("[SAVES] WARNING: Files in conflict force downloading or uploading of files", file=sys.stderr)
@@ -262,6 +281,8 @@ with open(os.path.join(os.path.dirname(CALLS), "oom"), "a") as f:
 w = os.environ.get("FAKE_WATCH")
 with open(os.path.join(os.path.dirname(CALLS), "vram"), "w") as f:
     f.write(" ".join(k for k in os.environ if "VRAM_REPORT_LIMIT" in k))
+with open(os.path.join(os.path.dirname(CALLS), "fexenv"), "w") as f:
+    json.dump({k: os.environ.get(k) for k in ("FEX_ROOTFS", "FEX_TSOENABLED")}, f)
 call({**{k: os.environ.get(k) for k in ("UMU_ID", "STORE", "PROTONFIXES_DISABLE")}, **({"watch": os.path.exists(w)} if w else {})}, os.environ.get("STEAM_FEX_TSOENABLED", ""), os.environ.get("STEAM_COMPAT_INSTALL_PATH", ""), os.environ.get("STEAM_COMPAT_LIBRARY_PATHS", ""),
      os.getcwd(), os.environ.get("STEAM_COMPAT_DATA_PATH", ""), os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", ""),
      os.environ.get("STEAM_COMPAT_TOOL_PATHS", ""))
@@ -953,7 +974,7 @@ r, g = game("set", "api", "vulkan")
 ok(r.returncode == 0 and g["apis"] == ["d3d11", "d3d12", "vulkan"] and g["settings"]["api"] == "vulkan",
    "a build that lists Vulkan offers it; the choice saved", str(g))
 ok(g and g["settings"] == {"tso": "off", "proton": "cachy-test", "protonfixes": "off", "online": "default",
-                           "resolution": "1280x720", "api": "vulkan", "cpus": "default"}, "every choice as saved", str(g))
+                           "resolution": "1280x720", "api": "vulkan", "cpus": "default", "build": "default"}, "every choice as saved", str(g))
 reset_calls()
 r = store("gog", "launch", "1", unset=["DISPLAY"])
 run = game_run(calls())
@@ -1155,6 +1176,133 @@ ok(not os.path.exists(os.path.join(grip_local, "GRIP")) and pf["PROTONFIXES_DISA
 os.remove(choices)
 ok(not os.path.exists(os.path.join(DATA, "prefixes", "gog-1", "pfx", "drive_c", "users", "steamuser", "AppData", "Local", "GRIP")),
    "a game without an entry gets none")
+
+# ---- GOG Linux builds (the store's LINUX BUILDS) -------------------------------------------------
+CASE = "gog linux builds"
+GUEST_DIR = os.path.join(T, "guest")
+FEX_DIR = os.path.join(FAKE, "FEX-Emu")
+os.makedirs(os.path.join(FEX_DIR, "usr", "bin"))
+fexbin = os.path.join(FEX_DIR, "usr", "bin", "FEX")
+open(fexbin, "w").write("#!/bin/sh\n")
+os.chmod(fexbin, 0o755)
+GUEST_HELPER = script("x86-guest", r'''
+call()
+if not os.environ.get("FAKE_NO_GUEST"):  # steam-x86-guest start: the guest mounted on <dir>/root
+    b = os.path.join(os.environ["RETROFORGE_STEAM_X86_GUEST_DIR"], "root", "usr", "bin")
+    os.makedirs(b, exist_ok=True)
+    open(os.path.join(b, "bash"), "w").close()
+''')
+LINUX = {"RETROFORGE_STEAM_FEX": FEX_DIR, "RETROFORGE_STEAM_X86_GUEST_HELPER": GUEST_HELPER,
+         "RETROFORGE_STEAM_X86_GUEST_DIR": GUEST_DIR}
+# Game 4 has both builds: its gamesdb entry, as a listing caches it.
+json.dump({"type": "game", "supported_operating_systems": [{"slug": "windows"}, {"slug": "linux"}]},
+          open(os.path.join(DATA, "gog-meta", "4.json"), "w"))
+r = store("gog", "games", env=LINUX)
+ok(r.returncode == 0 and [g["id"] for g in json.loads(r.stdout or "[]")] == ["1"],
+   "Steam's FEX tool but no x86 guest downloaded yet: no Linux-only game", r.stdout + r.stderr)
+os.makedirs(GUEST_DIR)
+os.symlink("fex-rootfs.sqsh", os.path.join(GUEST_DIR, "current"))
+r = store("gog", "games", env=LINUX)
+ok(r.returncode == 0 and [g["id"] for g in json.loads(r.stdout or "[]")] == ["1", "3"],
+   "with both: the Linux-only game is listed", r.stdout + r.stderr)
+open(COMPAT_LOG, "w").close()
+reset_calls()
+r = store("gog", "install", "3", env=LINUX)
+rec = json.load(open(os.path.join(DATA, "gog-installed.json"))).get("3", {})
+linux_dir = os.path.join(DATA, "games", "gog-linux", "3", "UnknownGame")
+dl = [c for c in calls() if c[0] == "gogdl" and "download" in c]
+ok(r.returncode == 0 and percents(r.stdout)[-1] == 100 and rec.get("platform") == "linux" and rec.get("path") == linux_dir,
+   "its Linux build, in a folder of its own id (gogdl names every Linux-only game UnknownGame)", r.stdout + r.stderr + str(rec))
+ok(dl and dl[-1][dl[-1].index("--platform") + 1] == "linux" and "--support" not in dl[-1] and compat_calls() == [],
+   "gogdl downloads it for linux; no Proton or runtime with it", str(dl[-1:]) + str(compat_calls()))
+r = store("gog", "install", "4")
+ok(r.returncode == 0 and json.load(open(os.path.join(DATA, "gog-installed.json")))["4"]["platform"] == "windows",
+   "a game with both builds, without Steam's FEX tool: the Windows one", r.stderr)
+store("gog", "uninstall", "4")
+r = store("gog", "install", "4", env=LINUX)
+ok(r.returncode == 0 and json.load(open(os.path.join(DATA, "gog-installed.json")))["4"]["platform"] == "linux",
+   "with the tool and the guest: the Linux one", r.stderr)
+reset_calls()
+r = store("gog", "launch", "3", env=LINUX)
+cs = calls()
+run = next((c for c in cs if c[0] == "runner"), None)
+fexenv = json.load(open(os.path.join(FAKE, "fexenv")))
+guest_root = os.path.join(GUEST_DIR, "root")
+ok(r.returncode == 0 and run and run[1:4] == [fexbin, os.path.join(guest_root, "usr", "bin", "bash"), os.path.join(linux_dir, "start.sh")]
+   and run[8] == linux_dir, "start.sh, in its folder, with the guest's bash under Steam's FEX", str(run) + r.stderr)
+ok(fexenv == {"FEX_ROOTFS": guest_root, "FEX_TSOENABLED": "1"}, "FEX's root is the guest; TSO on by default", str(fexenv))
+held = [c for c in cs if c[0] == "x86-guest"]
+ok(held and held[0][1] == "start" and held[0][2].isdigit(), "the guest mounted and held for the run (steam-x86-guest start <pid>)", str(held))
+ok(not os.path.exists(os.path.join(DATA, "prefixes", "gog-3")) and not [c for c in cs if "save-sync" in c or "wineboot" in c],
+   "no Wine prefix, no cloud saves (GOG has none for Linux builds)", str(cs))
+r = store("gog", "game", "3", env=LINUX)
+g = json.loads(r.stdout or "{}")
+ok(r.returncode == 0 and g.get("linux") is True and g.get("protons") == [] and g.get("apis") == [],
+   "settings: a Linux build, no Proton or graphics API to choose", r.stdout + r.stderr)
+ok(store("gog", "game", "3", "set", "protonfixes", "off", env=LINUX).returncode == 2, "nor Proton's fixes")
+store("gog", "game", "3", "set", "tso", "off", env=LINUX)
+store("gog", "launch", "3", env=LINUX)
+ok(json.load(open(os.path.join(FAKE, "fexenv")))["FEX_TSOENABLED"] == "0", "the player's TSO choice reaches FEX")
+store("gog", "game", "3", "set", "tso", "default", env=LINUX)
+shutil.rmtree(guest_root)
+r = store("gog", "launch", "3", env=dict(LINUX, FAKE_NO_GUEST="1"))
+ok(r.returncode == 3 and "x86 guest is not in place" in r.stderr, "no guest mounted: not started, and why (exit 3)", r.stderr)
+r = store("gog", "launch", "3")
+ok(r.returncode == 3 and "Steam's FEX tool" in r.stderr, "no FEX tool any more: not started, and why", r.stderr)
+
+# Game settings' Build row switches an installed GOG game: `game set build`, then OGUI's Install.
+CASE = "gog build switch"
+installed = lambda: json.load(open(os.path.join(DATA, "gog-installed.json")))
+linux4 = os.path.join(DATA, "games", "gog-linux", "4", "Game 4")
+win4 = os.path.join(DATA, "games", "gog", "Game 4")
+manifest4 = os.path.join(DATA, "gogdl", "heroic_gogdl", "manifests", "4")
+r = store("gog", "game", "4", env=LINUX)
+g = json.loads(r.stdout or "{}")
+ok(r.returncode == 0 and g.get("build") == "linux" and g.get("builds") == ["linux", "windows"] and g["settings"]["build"] == "default",
+   "both builds, the Linux one installed: the row offers both", r.stdout + r.stderr)
+r = store("gog", "game", "4", "set", "build", "windows", env=LINUX)
+g = json.loads(r.stdout or "{}")
+ok(r.returncode == 0 and g["settings"]["build"] == "windows" and g["build"] == "linux" and os.path.isfile(os.path.join(linux4, "start.sh")),
+   "choosing Windows only saves the choice: the Linux build stays until the install", r.stdout + r.stderr)
+r = store("gog", "install", "4", env=dict(LINUX, FAKE_DL_FAIL="1"))
+ok(r.returncode == 1 and installed()["4"]["platform"] == "linux" and os.path.isfile(os.path.join(linux4, "start.sh")),
+   "a switch whose download fails leaves the Linux build as it was", r.stderr)
+reset_calls()
+r = store("gog", "install", "4", env=LINUX)
+rec = installed()["4"]
+dl = [c for c in calls() if c[0] == "gogdl" and "download" in c]
+ok(r.returncode == 0 and rec["platform"] == "windows" and rec["path"] == win4 and os.path.isfile(os.path.join(win4, "goggame-4.info"))
+   and not os.path.exists(os.path.join(DATA, "games", "gog-linux", "4")) and "removing its Linux build" in r.stderr,
+   "the install switches it: the Windows build in, then the Linux build's folder gone", r.stderr + str(rec))
+ok(dl and dl[-1][dl[-1].index("--platform") + 1] == "windows" and "--support" in dl[-1] and os.path.isfile(manifest4),
+   "gogdl downloads the Windows build, with its support files, and its manifest stays", str(dl[-1:]))
+r = store("gog", "game", "4", env=LINUX)
+g = json.loads(r.stdout or "{}")
+ok(g.get("build") == "windows" and g.get("builds") == ["linux", "windows"] and g.get("linux") is False,
+   "the row now shows the Windows build, and still offers Linux", r.stdout + r.stderr)
+store("gog", "game", "4", "set", "build", "linux", env=LINUX)
+r = store("gog", "install", "4", env=LINUX)
+ok(r.returncode == 0 and installed()["4"]["platform"] == "linux" and os.path.isfile(os.path.join(linux4, "start.sh"))
+   and not os.path.exists(win4) and not os.path.exists(manifest4),
+   "and back: the Windows build's folder and gogdl's manifest of it go (left, a later Windows install would skip files)", r.stderr)
+store("gog", "game", "4", "set", "build", "windows", env=LINUX)
+store("gog", "uninstall", "4", env=LINUX)
+r = store("gog", "install", "4", env=LINUX)
+ok(r.returncode == 0 and installed()["4"]["platform"] == "windows", "the choice outlives an uninstall: a new install gets Windows", r.stderr)
+store("gog", "game", "4", "set", "build", "default", env=LINUX)
+store("gog", "uninstall", "4", env=LINUX)
+store("gog", "install", "4", env=LINUX)
+ok(installed()["4"]["platform"] == "linux", "with the choice back to default, a new install gets Linux again")
+r = store("gog", "game", "1")
+ok(r.returncode == 0 and json.loads(r.stdout or "{}").get("builds") == ["windows"]
+   and store("gog", "game", "1", "set", "build", "linux").returncode == 2,
+   "without Steam's FEX tool: only the Windows build, Linux refused", r.stdout + r.stderr)
+r = store("epic", "game", "Fortnite2")
+ok(r.returncode == 0 and json.loads(r.stdout or "{}").get("builds") == [], "Epic: no Build row (Windows builds only)", r.stdout + r.stderr)
+for gid in ("3", "4"):
+    store("gog", "uninstall", gid, env=LINUX)
+ok(os.listdir(os.path.join(DATA, "games", "gog-linux")) == []
+   and not {"3", "4"} & set(json.load(open(os.path.join(DATA, "gog-installed.json")))), "uninstall: each Linux build's folder and record go")
 
 # ---- uninstall, sign-out -------------------------------------------------------------------------
 CASE = "uninstall"

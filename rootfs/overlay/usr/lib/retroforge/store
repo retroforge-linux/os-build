@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # store — the GOG and Epic stores for RetroForge: sign-in in Chromium on the device, the library, installs,
-# and launches of Windows builds through our Proton, with cloud saves. .claude/plans/stores.plan.md.
+# and launches of Windows builds through our Proton, with cloud saves, and of GOG's Linux builds through
+# Steam's FEX (LINUX BUILDS). .claude/plans/stores.plan.md.
 #
 #   store <gog|epic> status            {"ready": bool, "signed_in": bool, "account": "..."} (no network)
 #   store <gog|epic> setup             the store's tool, into the player's home; N% lines
@@ -28,7 +29,7 @@
 # compiles it there: a zipapp recompiles its own modules on every run, 3.7 s to start on the Air X for
 # legendary, 0.7 s unpacked (2026-10-24). Both __main__.py skip their own unpacking outside a zip.
 #
-# RUNNING A GAME. Windows builds only. The game runs in its own Wine prefix with the Proton
+# RUNNING A GAME. A Windows build runs in its own Wine prefix with the Proton
 # steam-compat-tools keeps for this CPU: Proton-CachyOS, rebuilt for ARMv8.0 on CPUs without LSE
 # atomics (the SM6115), which runs a game without the Steam client when UMU_ID is set (PROTONFIXES
 # below; Valve's Proton always goes through its steam.exe). It is part of the first game's install,
@@ -43,6 +44,24 @@
 # kernel killed the session's audio and bus instead (2026-10-24). This process keeps the session's
 # value, to upload the saves after the game. Nor do they leave a core file (RLIMIT_CORE 0) unless
 # Settings > General > Game crash dumps is on (python/crash_dumps.py).
+#
+# LINUX BUILDS (GOG; Epic has none). GOG's Linux builds are x86: they run under FEX in the x86 guest that
+# x86 Steam games use, Steam's FEX tool (app 3127680, steamapps/common/FEX-Emu, which the arm64 client
+# installs with the first x86 game) over the guest image steam-x86-guest keeps in the player's home (our
+# x86 Mesa and gamescope's WSI layer on it). When both are there, a game with a Linux build installs that
+# one and a Linux-only game is listed; else the Windows build, as without them. It need not be slower,
+# though its driver runs under FEX too: Shogun Showdown (Unity, GPU-bound) on the Air X played at 38 fps
+# with its Linux build (OpenGL) and 33 with the Windows one (D3D11 through DXVK), on the same CPU time
+# (2026-12-01). gogdl takes it from GOG's installer (its data/noarch: start.sh, game/, support/) into
+# games/gog-linux/<id>/, since a game with no Windows build gets gogdl's folder name UnknownGame. A launch
+# holds the guest mounted while it runs (steam-x86-guest start <its pid>, as /usr/bin/steam does) and runs
+#   <FEX tool>/usr/bin/FEX <guest>/usr/bin/bash start.sh
+# with FEX_ROOTFS on the guest and FEX_TSOENABLED from the game's tso. The guest's own bash, by path:
+# a program FEX is handed is the host's file. No Proton, no prefix, no graphics API choice, no cloud
+# saves (GOG keeps them for Windows and Mac builds only). gog-installed.json records "platform": "linux".
+# Game settings' Build row switches an installed game (its choice `build`, then OGUI's Install, which
+# runs `install`): the other build downloads beside the installed one, which stays playable until it is
+# in and is removed then (a Linux build's saves stay in the player's home, a Windows build's in its prefix).
 #
 # PROTONFIXES. Proton-CachyOS runs umu-protonfixes' per-game fixes, which find a
 # store game by UMU_ID and STORE (gog, egs) in its environment, as umu-run sets them. The umu-database
@@ -68,6 +87,8 @@
 #                built with more than one (python/graphics_api.py: what it offers, and the flags)
 #   cpus         "on": Run on fast cores, preferred or pinned as Settings > General says
 #                (python/fastcores.py); off by default
+#   build        linux | windows: the GOG build an install gets (LINUX BUILDS), when GOG has it and it
+#                runs here; else the installed one, else Linux when it can run
 #
 # SIGN-IN. RetroForge never takes a password. `sign-in` opens the store's own sign-in page in Chromium
 # (python/chromium_signin.py; .claude/plans/store-signin-window.plan.md), fullscreen over OGUI, where the
@@ -97,6 +118,7 @@
 # TEST SEAMS (tests/test-store.sh, tests/test-store-browser.sh): RETROFORGE_STORE_DATA (for <data>/retroforge/stores),
 # RETROFORGE_STORE_PINS, RETROFORGE_STORE_TOOL_<NAME> (a tool's command, instead of the set-up one),
 # RETROFORGE_STEAM_ROOT, RETROFORGE_STEAM_COMPAT_TOOLS, RETROFORGE_STORE_RUNTIME (a runtime folder),
+# RETROFORGE_STEAM_FEX (Steam's FEX tool folder), RETROFORGE_STEAM_X86_GUEST_HELPER, RETROFORGE_STEAM_X86_GUEST_DIR,
 # RETROFORGE_STORE_RUN (a command run with the game's command line instead of it), RETROFORGE_STORE_CHROMIUM
 # (a browser command instead of the set-up Chromium), RETROFORGE_STORE_SCALE (its scale instead of the
 # screen's), RETROFORGE_STORE_API (a server every https:// request goes to instead,
@@ -139,6 +161,10 @@ GAME_PROFILE_DECL = os.environ.get("RETROFORGE_GAME_PROFILE",
                                    os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "opengamepadui", "game_profile"))
 STEAM_ROOT = os.environ.get("RETROFORGE_STEAM_ROOT") or os.path.join(DATA_HOME, "Steam")
 COMPAT_TOOLS = os.environ.get("RETROFORGE_STEAM_COMPAT_TOOLS", "/usr/lib/retroforge/steam-compat-tools")
+# A Linux build's FEX and x86 guest (LINUX BUILDS), where /usr/bin/steam has them.
+FEX_TOOL = os.environ.get("RETROFORGE_STEAM_FEX") or os.path.join(STEAM_ROOT, "steamapps", "common", "FEX-Emu")
+X86_GUEST_HELPER = os.environ.get("RETROFORGE_STEAM_X86_GUEST_HELPER", "/usr/lib/retroforge/steam-x86-guest")
+X86_GUEST = os.environ.get("RETROFORGE_STEAM_X86_GUEST_DIR") or os.path.join(DATA_HOME, "retroforge", "fex-guest")
 # steam-compat-tools' percentage while it downloads, `unpacking` after (its PROGRESS).
 COMPAT_PROGRESS = os.path.join(DATA_HOME, "retroforge", "steam-compat-tools.progress")
 AGENT = "retroforge-store"
@@ -487,7 +513,7 @@ def proton_dir(store=None, gid=None, progress=None, update=False):
 
 # The player's per-game choices (GAME CHOICES in the header), keyed "<store>-<id>".
 GAME_CHOICES = os.path.join(CONFIG_HOME, "retroforge", "store-games.json")
-CHOICE_KEYS = ("tso", "proton", "protonfixes", "online", "resolution", "api", "cpus")
+CHOICE_KEYS = ("tso", "proton", "protonfixes", "online", "resolution", "api", "cpus", "build")
 
 
 def game_choice(store, gid, key):
@@ -559,6 +585,32 @@ def fex_tso(store, gid):
     without TSO GRIP crashed a minute in with a corrupt stack (Air X, 2026-10-24), the kind of race an
     x86 game's threads hit when their memory order is the ARM CPU's."""
     return "0" if game_choice(store, gid, "tso") == "off" else "1"
+
+
+def fex_binary():
+    """Steam's FEX tool's FEX, else "" when Steam has not installed the tool."""
+    path = os.path.join(FEX_TOOL, "usr", "bin", "FEX")
+    return path if os.access(path, os.X_OK) else ""
+
+
+def linux_ready():
+    """Whether a GOG Linux build can run here (LINUX BUILDS): Steam's FEX tool and a downloaded x86 guest
+    (its `current` link, which steam-x86-guest sets only once an image is complete and checked)."""
+    return bool(fex_binary()) and os.path.lexists(os.path.join(X86_GUEST, "current"))
+
+
+def x86_guest():
+    """The x86 guest's root, mounted and held until this process exits (steam-x86-guest start <pid>)."""
+    root = os.path.join(X86_GUEST, "root")
+    try:
+        # The holder it leaves keeps stderr (the session log) until this process exits: never a pipe we read.
+        subprocess.run([X86_GUEST_HELPER, "start", str(os.getpid())], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       env=dict(os.environ, RETROFORGE_STEAM_X86_GUEST_DIR=X86_GUEST), check=False, timeout=180)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise Failed(f"the x86 guest could not be mounted: {err}")
+    if not os.path.isfile(os.path.join(root, "usr", "bin", "bash")):
+        raise NotReady("the x86 guest is not in place yet: it downloads in the background, try again in a few minutes")
+    return root
 
 
 UMU_DATABASE = "https://raw.githubusercontent.com/Open-Wine-Components/umu-database/main/umu-database.csv"
@@ -724,13 +776,30 @@ def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None):
     env.update(extra_env or {})
     cmd = [os.path.join(runtime, "_v2-entry-point"), "--verb=waitforexitandrun", "--",
            os.path.join(proton, "proton"), "waitforexitandrun", exe] + list(args)
-    if game_choice(store, gid, "cpus") == "on":  # inherited by pressure-vessel, Proton and the game
+    return run_game(store, gid, cmd, env, workdir, f"{exe} with {os.path.basename(proton)} in {os.path.basename(runtime)}, "
+                    "protonfixes " + ("off" if "PROTONFIXES_DISABLE" in env else env.get("UMU_ID", "")))
+
+
+def run_linux_game(store, gid, exe, args, workdir):
+    """A GOG Linux build under Steam's FEX in the x86 guest (LINUX BUILDS); its exit status."""
+    fex = fex_binary()
+    if not fex:
+        raise NotReady("this is the game's Linux build, which runs on Steam's FEX tool, and Steam has none installed")
+    root = x86_guest()
+    tso = fex_tso(store, gid)
+    env = dict(os.environ, FEX_ROOTFS=root, FEX_TSOENABLED=tso)
+    cmd = [fex, os.path.join(root, "usr", "bin", "bash"), exe] + list(args)
+    return run_game(store, gid, cmd, env, workdir, f"{exe} (Linux build) under FEX, TSO {'on' if tso == '1' else 'off'}")
+
+
+def run_game(store, gid, cmd, env, workdir, what):
+    """The game's command line with the player's choices around it, run; its exit status."""
+    if game_choice(store, gid, "cpus") == "on":  # inherited by pressure-vessel, Proton (or FEX) and the game
         cmd = fastcores.prefix(log, f"{store} {gid}") + cmd
     seam = os.environ.get("RETROFORGE_STORE_RUN")
     if seam:
         cmd = [seam] + cmd
-    log(f"{store} {gid}: {exe} with {os.path.basename(proton)} in {os.path.basename(runtime)}, protonfixes "
-        + ("off" if "PROTONFIXES_DISABLE" in env else env.get("UMU_ID", "")))
+    log(f"{store} {gid}: {what}")
     proc = subprocess.Popen(cmd, cwd=workdir, env=env, preexec_fn=game_child)
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, lambda s, _f: proc.send_signal(s))
@@ -1105,6 +1174,16 @@ class Epic:
         folder = inst["install_path"]
         return folder, os.path.join(folder, str(inst.get("executable", "")).replace("\\", "/"))
 
+    @staticmethod
+    def platform(_gid):
+        """The installed build's platform: Epic has Windows builds only (LINUX BUILDS)."""
+        return "windows"
+
+    @staticmethod
+    def offered_builds(_gid):
+        """The builds Game settings' Build row offers: none, Epic has one."""
+        return []
+
     def sync_saves(self, gid, direction):
         """down: before the game (and records the save path, from the prefix); up: after it."""
         env = dict(self.env, STEAM_COMPAT_DATA_PATH=os.path.dirname(prefix_path(self.name, gid)))
@@ -1223,8 +1302,23 @@ class Gog:
             game.update(installed=inst is not None, dir=inst["path"] if inst else "")
         return owned
 
+    @staticmethod
+    def _oses(meta):
+        """The platforms gamesdb's entry lists builds for ({"windows", "linux", "osx"} or fewer)."""
+        return {o.get("slug") for o in meta.get("supported_operating_systems", []) if isinstance(o, dict)}
+
+    def builds(self, gid):
+        """The platforms GOG has builds of the game for, from its gamesdb entry (cached by the listing);
+        none when it has no entry (the install then takes the Windows build, as before Linux builds)."""
+        meta = read_json(os.path.join(DATA, "gog-meta", f"{gid}.json"), None)
+        if meta is None:
+            meta = self._safe_details(gid, self.credentials()["access_token"])
+        return self._oses(meta)
+
     def _owned_online(self):
-        """The account's Windows games, from GOG's APIs (as Heroic reads them)."""
+        """The account's games with a Windows build, or a Linux one when Linux builds run here (LINUX
+        BUILDS), from GOG's APIs (as Heroic reads them)."""
+        linux = linux_ready()
         creds = self.credentials()
         ids, page = [], ""
         while True:
@@ -1241,8 +1335,9 @@ class Gog:
         owned = []
         for gid, meta in metas:
             game = meta.get("game") or {}
-            oses = {o.get("slug") for o in meta.get("supported_operating_systems", []) if isinstance(o, dict)}
-            if meta.get("type") != "game" or game.get("visible_in_library") is False or "windows" not in oses:
+            oses = self._oses(meta)
+            if (meta.get("type") != "game" or game.get("visible_in_library") is False
+                    or not ("windows" in oses or (linux and "linux" in oses))):
                 continue
             title = (meta.get("title") or {}).get("*") or (game.get("title") or {}).get("*") or gid
             # GOG's image service sizes by a suffix ("{formatter}"): a cover is 54 KB as it is
@@ -1265,38 +1360,91 @@ class Gog:
             log(f"no details for GOG game {gid}: {err}")
             return {}
 
+    def wanted_build(self, gid):
+        """The build an install gets (GAME CHOICES `build`): the player's choice when GOG has it and it
+        runs here, else the installed one, else Linux when it can run (LINUX BUILDS), else Windows."""
+        if not linux_ready():
+            return "windows"
+        have, choice = self.builds(gid), game_choice(self.name, gid, "build")
+        if choice in have:
+            return choice
+        rec = self.installed().get(gid)
+        if rec:
+            return rec.get("platform", "windows")
+        return "linux" if "linux" in have else "windows"
+
+    def offered_builds(self, gid):
+        """The builds Game settings' Build row offers the installed game, Linux first: the installed
+        one, Windows when GOG has it, Linux when GOG has it and it runs here."""
+        installed, ready = self.platform(gid), linux_ready()
+        if installed == "windows" and not ready:
+            return ["windows"]
+        try:
+            have = self.builds(gid)
+        except Failed:  # no cached entry, and GOG not reachable: only what is there
+            have = set()
+        return [b for b in ("linux", "windows") if b == installed or (b in have and (b == "windows" or ready))]
+
     def install(self, gid, progress):
-        info = json.loads(self.run(["info", gid, "--os", "windows", "--lang", "en-US"]).stdout or "{}")
+        """The build wanted_build() names. Over the other one, installed (Build row): beside it, which
+        is removed once this one is in, so a failed download leaves the game as it was."""
+        platform = self.wanted_build(gid)
+        info = json.loads(self.run(["info", gid, "--os", platform, "--lang", "en-US"]).stdout or "{}")
         folder = info.get("folder_name")
         if not folder:
-            raise Failed("GOG lists no Windows build of it")
-        base = os.path.join(GAMES, self.name)
+            raise Failed(f"GOG lists no {platform.title()} build of it")
         support = os.path.join(DATA, "gog-support", gid)
+        if platform == "linux":  # its own folder: gogdl names every Linux-only game UnknownGame
+            base, extra, done = self.linux_base(gid), [], "start.sh"
+        else:
+            base, extra, done = os.path.join(GAMES, self.name), ["--support", support], f"goggame-{gid}.info"
         os.makedirs(base, mode=0o700, exist_ok=True)
-        code, error = follow(self.tool, ["--auth-config-path", self.auth, "download", gid, "--platform", "windows",
-                                                    "--path", base, "--support", support, "--lang", "en-US",
-                                                    "--skip-dlcs", "--max-workers", MAX_WORKERS],
+        log(f"gog {gid}: installing its {platform.title()} build")
+        code, error = follow(self.tool, ["--auth-config-path", self.auth, "download", gid, "--platform", platform,
+                                         "--path", base] + extra + ["--lang", "en-US", "--skip-dlcs", "--max-workers", MAX_WORKERS],
                              r"= Progress: (\d+(?:\.\d+)?) ", progress, env=self.env)
         path = os.path.join(base, folder)
-        if code != 0 or not os.path.isfile(os.path.join(path, f"goggame-{gid}.info")):
+        if code != 0 or not os.path.isfile(os.path.join(path, done)):
             raise Failed(error.split(": ", 1)[-1] if error else f"gogdl download exited {code}")
         records = read_json(self.records, {})
-        records[gid] = {"path": path, "support": support, "build": info.get("buildId", ""),
+        old = records.get(gid)
+        if old and old.get("platform", "windows") != platform:
+            log(f"gog {gid}: removing its {old.get('platform', 'windows').title()} build")
+            # gogdl's manifest is the Windows build's: kept for a new one, else gone with the old one
+            # (left behind, a later Windows install would take its files as there and fetch only changes)
+            self._remove_build(gid, old, manifest=platform != "windows")
+        records[gid] = {"path": path, "support": support if platform == "windows" else "", "platform": platform,
+                        "build": info.get("buildId", "") or info.get("versionName", ""),
                         "etag": info.get("versionEtag", ""), "lang": "en-US"}
         write_private(self.records, json.dumps(records))
+
+    @staticmethod
+    def linux_base(gid):
+        """The folder a Linux build goes into, gogdl's folder name inside it."""
+        return os.path.join(GAMES, "gog-linux", gid)
+
+    def platform(self, gid):
+        """The installed build's platform: "linux" or "windows" (a record from before Linux builds)."""
+        return (self.installed().get(gid) or {}).get("platform", "windows")
 
     def uninstall(self, gid):
         records = read_json(self.records, {})
         rec = records.pop(gid, None)
         if not rec:
             raise Failed("it is not installed")
+        self._remove_build(gid, rec)
+        write_private(self.records, json.dumps(records))
+
+    def _remove_build(self, gid, rec, manifest=True):
+        """An installed build's files (rec: its record): its folder (a Linux build's gog-linux/<id>), its
+        support files and, with manifest, gogdl's manifest of the game. Not its saves or prefix."""
         for path in (rec.get("path", ""), rec.get("support", ""),
-                     os.path.join(self.env["GOGDL_CONFIG_PATH"], "heroic_gogdl", "manifests", gid)):
+                     self.linux_base(gid) if rec.get("platform") == "linux" else "",
+                     os.path.join(self.env["GOGDL_CONFIG_PATH"], "heroic_gogdl", "manifests", gid) if manifest else ""):
             if path and os.path.isdir(path):
                 shutil.rmtree(path, ignore_errors=True)
             elif path and os.path.isfile(path):
                 os.remove(path)
-        write_private(self.records, json.dumps(records))
 
     def game_info(self, gid):
         rec = self.installed().get(gid)
@@ -1308,8 +1456,15 @@ class Gog:
         return rec["path"], info
 
     def launch_info(self, gid):
-        """(exe, args, working folder, install folder) of the build's primary play task (goggame-<id>.info)."""
+        """(exe, args, working folder, install folder) of the build's primary play task (goggame-<id>.info);
+        a Linux build's start.sh, GOG's launcher for it, in its folder."""
         import shlex
+        rec = self.installed().get(gid) or {}
+        if rec.get("platform") == "linux":
+            exe = os.path.join(rec["path"], "start.sh")
+            if not os.path.isfile(exe):
+                raise Failed("its start.sh is missing")
+            return exe, [], rec["path"], rec["path"]
         path, info = self.game_info(gid)
         tasks = [t for t in info.get("playTasks", []) if t.get("type", "FileTask") == "FileTask" and t.get("path")]
         task = next((t for t in tasks if t.get("isPrimary")), tasks[0] if tasks else None)
@@ -1337,7 +1492,10 @@ class Gog:
         return cur
 
     def save_locations(self, gid):
-        """[(name, folder)] of the game's cloud saves, inside its prefix; [] without cloud saves."""
+        """[(name, folder)] of the game's cloud saves, inside its prefix; [] without cloud saves, as for
+        a Linux build (GOG keeps them for Windows and Mac builds only)."""
+        if self.platform(gid) == "linux":
+            return []
         path, info = self.game_info(gid)
         client = info.get("clientId", "")
         if not client:
@@ -1492,13 +1650,15 @@ def launch(store, gid):
     """Saves down, the game, saves up. No upload after a failed download: this device's saves could
     then be older than the cloud's and still win."""
     exe, args, workdir, game_dir = store.launch_info(gid)
-    api = game_choice(store.name, gid, "api")
+    linux = store.platform(gid) == "linux"
+    api = "" if linux else game_choice(store.name, gid, "api")
     extra = graphics_api.args(game_dir, exe, api) if api else []
     if extra:
         log(f"{store.name} {gid}: graphics API {api} ({' '.join(extra)})")
         args = graphics_api.with_args(args, extra)
     try:
-        prepare_prefix(store.name, gid)
+        if not linux:
+            prepare_prefix(store.name, gid)
         store.sync_saves(gid, "down")
         synced = True
     except Failed as err:
@@ -1506,7 +1666,8 @@ def launch(store, gid):
         synced = False
     display_back = size_display(store.name, gid)
     try:
-        code = run_windows_game(store.name, gid, exe, args, workdir, game_dir)
+        code = (run_linux_game(store.name, gid, exe, args, workdir) if linux
+                else run_windows_game(store.name, gid, exe, args, workdir, game_dir))
     finally:
         if display_back:
             display_back()
@@ -1521,14 +1682,20 @@ def launch(store, gid):
 def game_settings(store, gid, change=None):
     """`game <id> [set KEY VALUE]`: the game's choices (GAME CHOICES), after saving change, and what
     each can be: {"settings": {key: value or "default"}, "protons": [{"key", "name"}],
-    "default_proton": name, "apis": [...], "engine": name or "", "online": whether the store has it}."""
+    "default_proton": name, "apis": [...], "engine": name or "", "online": whether the store has it,
+    "linux": whether it is a Linux build (no Proton, fixes or API to choose: LINUX BUILDS), "build": the
+    installed build's platform, "builds": the ones its Build row offers}. A `build` saved is only the
+    choice: the switch is the `install` Game settings starts after it."""
     game_dir, exe = store.program(gid)
-    engine, apis = graphics_api.offered(game_dir, exe)
-    found = protons()
+    linux = store.platform(gid) == "linux"
+    engine, apis = ("", []) if linux else graphics_api.offered(game_dir, exe)
+    found = [] if linux else protons()
+    builds = store.offered_builds(gid)
     if change:
         key, value = change
         ok = value == "default" or {
-            "tso": value in ("on", "off"), "protonfixes": value == "off",
+            "build": value in builds,
+            "tso": value in ("on", "off"), "protonfixes": value == "off" and not linux,
             "online": store.name == "epic" and value == "on",
             "proton": value in [n for n, _ in found],
             "resolution": bool(window_size.SCREEN_VALUE.fullmatch(value)),
@@ -1541,7 +1708,8 @@ def game_settings(store, gid, change=None):
     settings = {k: game_choice(store.name, gid, k) or "default" for k in CHOICE_KEYS}
     return {"settings": settings, "protons": [{"key": n, "name": d} for n, d in found],
             "default_proton": default_name, "default_proton_key": default_key, "apis": apis,
-            "engine": engine or "", "online": store.name == "epic"}
+            "engine": engine or "", "online": store.name == "epic", "linux": linux,
+            "build": store.platform(gid), "builds": builds}
 
 
 def set_up_browser(progress):
@@ -1611,9 +1779,10 @@ def main(argv):
             # never downloads the runtime: without it the install fails, and installing again
             # finds the game there and fetches only the rest.
             install_tries(lambda: store.install(rest[0], percent_printer(0, 80)))
-            runtime_dir(percent_printer(80, 85))
-            proton_dir(progress=percent_printer(85, 99), update=True)
-            umu_database()
+            if store.platform(rest[0]) != "linux":  # a Linux build runs in none of them (LINUX BUILDS)
+                runtime_dir(percent_printer(80, 85))
+                proton_dir(progress=percent_printer(85, 99), update=True)
+                umu_database()
             print("100%", flush=True)
         elif verb == "uninstall":
             store.uninstall(rest[0])

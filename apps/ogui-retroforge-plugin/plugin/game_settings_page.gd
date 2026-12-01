@@ -7,7 +7,11 @@ extends ScrollContainer
 ## retroforge-steam-direct keeps and uses when it starts the game without the client; and an x86
 ## game's graphics driver, which /usr/bin/steam sets before every launch of it. For an installed GOG
 ## or Epic game: its FEX TSO, Proton, game fixes, (Epic) online and resolution, which `store <s>
-## launch` reads (its GAME CHOICES).
+## launch` reads (its GAME CHOICES); and a GOG game's build, Linux or Windows, whose change OGUI's
+## Install then carries out (`store gog install`: the other build downloads, progress on the card).
+## A Steam game with both builds has a Build row too (the tool that runs the build, which Steam
+## downloads at the next start). Only a Build row swaps builds, after an are-you-sure: a Steam game's
+## Compatibility tool row offers only the tools of the build it runs.
 ## For both, the graphics API of a Unity, Unreal or Godot game built with more than one
 ## (python/graphics_api.py), and Run on fast cores ("cpus": on, python/fastcores.py; how is Settings >
 ## General > Fast cores only).
@@ -66,12 +70,18 @@ var _item: LibraryLaunchItem  # the RetroForge launch item of the game being con
 const STEAM_LIBRARY_ID := "retroforge-steam"
 const STEAM_DIRECT := "/usr/bin/retroforge-steam-direct"
 const TSO_CHOICES := ["default", "on", "off"]
-const TOOL_ABOUT := "What Steam runs this game with, as its Properties > Compatibility in Steam. A Proton runs the game's Windows build; Steam Linux Runtime its Linux build, all of it through FEX. Steam downloads a tool that is not installed, or the game's other build, when the game next starts."
-const TOOL_CHANGING := "Changing it in Steam..."
+const TOOL_ABOUT := "What Steam runs this game with, as its Properties > Compatibility in Steam: a Proton for its Windows build, Steam Linux Runtime for its Linux build (all of it through FEX). Build picks the build. Steam downloads a tool that is not installed when the game next starts."
+const STEAM_BUILD_ABOUT := "Which of the game's builds Steam runs. Linux: its Linux build, all of it through FEX. Windows: through a Proton. Steam downloads the other build in place of this one when the game next starts."
+const TOOL_CHANGING := "Changing it in Steam, a few seconds..."
 const TSO_ABOUT := "How closely FEX keeps x86 memory ordering between a game's threads. Off is faster on this CPU; some games then crash or glitch. Default: Valve's tested setting for the game, else On."
 const DRIVER_CHOICES := ["default", "native", "x86"]
 const DRIVER_ABOUT := "An x86 game's OpenGL and Vulkan driver. x86 Mesa: our x86 driver, emulated with the game. Native: the device's own, which FEX hands the game's calls to (less CPU, faster loading; a 32-bit game's Vulkan stays on x86), but some games crash on it. Default: x86 Mesa."
 const STORE_TSO_ABOUT := "How closely FEX keeps x86 memory ordering between a game's threads. Off is faster on this CPU; some games then crash or glitch. Default: On."
+const BUILD_ABOUT := "Which of the game's builds is installed. Linux: GOG's Linux build, run through Steam's FEX, without cloud saves. Windows: through Proton, with GOG's cloud saves. Changing it downloads the other build; this one stays until that one is in."
+const BUILD_LABELS := {"linux": "Linux", "windows": "Windows"}
+## The Build row's items: what runs each build (an x86 Linux build through FEX: Steam's tool, whose
+## version is Apps > Steam Client > FEX for Linux games; Steam offers no FEX choice per game).
+const BUILD_ITEMS := {"linux": "Linux, through FEX", "windows": "Windows, through Proton"}
 const PROTON_ABOUT := "The Proton this game runs with. Default: the one RetroForge keeps up to date for this device (Main menu > Apps > Proton)."
 const FIXES_ABOUT := "Per-game fixes from umu-protonfixes and RetroForge's own, applied before the game starts. Off runs the game as it is. Default: On."
 const ONLINE_ABOUT := "Online, the game starts signed in to Epic: online play, and games whose DRM needs it. A game that first asks for Epic's consent can then wait forever. Default: Offline."
@@ -87,7 +97,10 @@ const DisplaySettings := preload("display_settings.gd")
 var _steam_app := 0  # the Steam app id of the game being configured, 0 for none
 var _store := ""  # "gog" or "epic" for an installed store game being configured, else ""
 var _store_game := ""  # its id in that store
+var _store_item: LibraryLaunchItem  # its launch item, which a Build change installs again
+var _steam_installed := false  # whether the Steam game is installed (a tool change then swaps builds)
 var _tool: Control  # OGUI Dropdowns: the Steam or store game's own choices
+var _build: Control
 var _tso: Control
 var _proton: Control
 var _fixes: Control
@@ -98,6 +111,11 @@ var _driver: Control
 var _api: Control
 var _game_cpus: Control  # Run on fast cores, for a Steam or store game
 var _values := {}  # a row's key -> what each of its items saves
+var _picked := {}  # a row's key -> the index selected, put back when a change is refused or cancelled
+var _builds := {}  # "build" -> the build ("linux", "windows") each item is
+var _labels := {}  # a row's key -> each item's label, as the row shows it
+var _game_title := ""  # the game being configured, for the notifications
+var install_manager := load("res://core/global/install_manager.tres") as InstallManager
 var _display := DisplaySettings.new()
 const DIRECT_OFF := " Used only while Apps > Steam Client > \"Steam: start games without Steam\" is on."
 
@@ -179,9 +197,10 @@ func _build_page() -> void:
 	_scrape.progressed.connect(func(pct: int) -> void: _art.description = "Scraping... %d%%" % pct)
 	_scrape.finished.connect(_on_art_scraped)
 
-	# In this order, so a Steam game shows Compatibility tool, FEX TSO, Launch option, Resolution,
-	# Graphics driver, Graphics API, Run on fast cores, and a store game FEX TSO, Proton, Game fixes,
-	# Online, Resolution, Graphics API, Run on fast cores.
+	# In this order, so a Steam game shows Build, Compatibility tool, FEX TSO, Launch option, Resolution,
+	# Graphics driver, Graphics API, Run on fast cores, and a store game Build (GOG), FEX TSO, Proton,
+	# Game fixes, Online, Resolution, Graphics API, Run on fast cores.
+	_build = _game_dropdown("Build", BUILD_ABOUT, "build")
 	_tool = _game_dropdown("Compatibility tool", TOOL_ABOUT, "tool")
 	_tso = _game_dropdown("FEX TSO", TSO_ABOUT, "tso")
 	_proton = _game_dropdown("Proton", PROTON_ABOUT, "proton")
@@ -244,14 +263,18 @@ func _on_game_settings_entered(_from: State) -> void:
 	_item = item.get_launch_item(LIBRARY_ID) if item is LibraryItem else null
 	var steam_item = item.get_launch_item(STEAM_LIBRARY_ID) if item is LibraryItem else null
 	_steam_app = int(steam_item.metadata.get("steam_app", 0)) if steam_item and steam_item.metadata else 0
+	_steam_installed = _steam_app > 0 and steam_item.installed
+	_game_title = item.name if item is LibraryItem else ""
 	_store = ""
 	_store_game = ""
+	_store_item = null
 	if item is LibraryItem and _steam_app <= 0:
 		for library_id in STORE_LIBRARY_IDS:
 			var store_item = item.get_launch_item(library_id)
 			if store_item and store_item.installed:
 				_store = library_id.trim_prefix("retroforge-")
 				_store_game = store_item.provider_app_id
+				_store_item = store_item
 				break
 	var show := _item != null or _steam_app > 0 or _store != ""
 	for row in [_fast_cores, _screen, _art]:
@@ -283,7 +306,7 @@ func _on_game_settings_entered(_from: State) -> void:
 ## another one is installed, a graphics API when the game's engine has more than one).
 func _fill_game_rows() -> void:
 	var cmd := _rows_command()
-	for row in [_tool, _tso, _proton, _fixes, _online, _launch, _resolution, _driver, _api, _game_cpus]:
+	for row in [_build, _tool, _tso, _proton, _fixes, _online, _launch, _resolution, _driver, _api, _game_cpus]:
 		row.visible = false
 	if _item != null:
 		_focus_group.current_focus = _fast_cores
@@ -303,7 +326,7 @@ func _fill_game_rows() -> void:
 		str((data.get("settings", {}) as Dictionary).get("cpus", "default")))
 	_game_cpus.description = GAME_CPUS_ABOUT + (GAME_CPUS_STEAM if _steam_app > 0 else "")
 	_game_cpus.visible = true
-	_focus_group.current_focus = _tool if _tool.visible else _tso
+	_focus_group.current_focus = _build if _build.visible else _tool if _tool.visible else _tso
 	_focus_group.recalculate_focus()
 
 
@@ -321,14 +344,19 @@ func _rows_command() -> Array[String]:
 func _fill_row(row: Control, key: String, items: Array, mine: String, other: String = "") -> void:
 	row.clear()
 	var values := []
+	var labels := []
 	for entry in items:
 		values.append(str(entry[0]))
-		row.add_item(str(entry[1]))
+		labels.append(str(entry[1]))
 	if not mine in values:
 		values.append(mine)
-		row.add_item(other if other != "" else mine)
+		labels.append(other if other != "" else mine)
+	for label in labels:
+		row.add_item(label)
 	_values[key] = values
-	row.select(values.find(mine))
+	_labels[key] = labels
+	_picked[key] = values.find(mine)
+	row.select(_picked[key])
 
 
 ## Default, then Settings > Display's sizes (WxH, one item per size).
@@ -344,13 +372,27 @@ func _resolution_items(default_label: String) -> Array:
 	return items
 
 
-## The game's compatibility tool in Steam: Default, then the tools retroforge-steam-direct offers
-## (steam_tool.py). A tool the game was set to in Steam that is not among them stays offered.
+## The game's Build in Steam (Linux or Windows: which tool runs it, steam_tool.py BUILD), shown when it
+## has both; then its compatibility tool: Default, then the tools retroforge-steam-direct offers, only
+## those of the build it runs (a tool of the other build would swap builds: the Build row's job). A tool
+## the game was set to in Steam that is not among them stays offered.
 func _fill_tool(data: Dictionary) -> void:
 	var tool: Dictionary = data.get("tool", {}) if data.get("tool") is Dictionary else {}
-	var items := [["default", str(tool.get("default", "Default"))]]
+	var build := str(tool.get("build", ""))
+	var builds := []
+	for b in tool.get("builds", []):
+		builds.append([str(b), BUILD_ITEMS.get(str(b), str(b))])
+	if builds.size() > 1 and build != "":
+		_fill_row(_build, "build", builds, build, BUILD_ITEMS.get(build, build))
+		_builds["build"] = _values["build"]
+		_build.description = STEAM_BUILD_ABOUT
+		_build.visible = true
+	var ours := func(b: String) -> bool: return build == "" or b == "" or b == build
+	var items := []
+	if ours.call(str(tool.get("default_build", ""))):
+		items.append(["default", str(tool.get("default", "Default"))])
 	for entry in tool.get("tools", []):
-		if entry is Dictionary:
+		if entry is Dictionary and ours.call(str(entry.get("build", ""))):
 			items.append([str(entry.get("name", "")), str(entry.get("label", ""))])
 	var mine := str(tool.get("choice", "default"))
 	_fill_row(_tool, "tool", items, mine, str(tool.get("other", "")))
@@ -386,6 +428,15 @@ func _fill_steam(data: Dictionary) -> void:
 
 func _fill_store(data: Dictionary) -> void:
 	var settings: Dictionary = data.get("settings", {})
+	# Build: the installed one selected, whatever was chosen (a switch may have failed or be under way).
+	var builds := []
+	for b in data.get("builds", []):
+		builds.append([str(b), BUILD_ITEMS.get(str(b), str(b))])
+	var installed := str(data.get("build", "windows"))
+	_fill_row(_build, "build", builds, installed, BUILD_ITEMS.get(installed, installed))
+	_builds["build"] = _values["build"]
+	_build.description = BUILD_ABOUT
+	_build.visible = builds.size() > 1
 	_fill_row(_tso, "tso", [["default", "Default (On)"], ["on", "On"], ["off", "Off"]], str(settings.get("tso", "default")))
 	_tso.description = STORE_TSO_ABOUT
 	# Display names as Main menu > Apps > Proton shows them (proton_tool.gd): without " (RetroForge)".
@@ -405,7 +456,7 @@ func _fill_store(data: Dictionary) -> void:
 		size, size.replace("x", " x "))
 	_resolution.description = STORE_RESOLUTION_ABOUT
 	_tso.visible = true
-	_fixes.visible = true
+	_fixes.visible = data.get("linux", false) != true  # a GOG Linux build has no Proton fixes
 	_proton.visible = (_values["proton"] as Array).size() > 1
 	_online.visible = data.get("online", false) == true
 	_resolution.visible = (_values["resolution"] as Array).size() > 1
@@ -438,26 +489,92 @@ func _on_game_choice(key: String, index: int) -> void:
 	var base := _rows_command()
 	if base.is_empty() or index < 0 or index >= values.size():
 		return
+	var question := _swap_question(key, index)
+	if question != "":
+		var dialog := get_tree().get_first_node_in_group("dialog") as Dialog
+		if dialog:
+			dialog.open(_build, question, "Switch", "Cancel")
+			if not await dialog.choice_selected:
+				_build.select(int(_picked.get(key, 0)))
+				return
+		if base != _rows_command():
+			return  # another game's page by now
 	var args: Array[String] = base.slice(1)
 	args.append_array(["set", key, str(values[index])])
-	if key == "tool":
-		_tool.description = TOOL_CHANGING  # Steam's own setting: a few seconds while its client runs
+	# Steam's own setting: a few seconds while its client takes it (~10 s with the kept client), so the
+	# rows are greyed out, the one changing says so, and a notification says when Steam has it.
+	var steam_tool := key == "tool" or (key == "build" and _steam_app > 0)
+	var changing: Control = _build if key == "build" else _tool
+	if steam_tool:
+		for row in [_build, _tool]:
+			row.disabled = true
+		changing.description = TOOL_CHANGING
 	var cmd := Command.create(base[0], args)
 	var code := -1
 	if cmd.execute() == OK:
 		code = await cmd.finished as int
-	if key == "tool":
+	if steam_tool:
+		for row in [_build, _tool]:
+			row.disabled = false
 		_tool.description = TOOL_ABOUT
+		_build.description = STEAM_BUILD_ABOUT
 	if code == 0:
 		logger.info("%s: %s = %s" % [" ".join(PackedStringArray(base.slice(1))), key, values[index]])
+		_picked[key] = index
+		if steam_tool:
+			var label := str((_labels.get(key, []) as Array)[index]) if index < (_labels.get(key, []) as Array).size() else str(values[index])
+			var what := "its %s build" % BUILD_LABELS.get(str(values[index]), str(values[index])) if key == "build" else "it with " + label
+			notification_manager.show(Notification.new("%sSteam now runs %s" % [_game_title + ": " if _game_title != "" else "", what]))
+		if key == "build" and _store != "":
+			_install_build(str(values[index]))
+		elif key == "build" and base == _rows_command():
+			_fill_game_rows()  # the Compatibility tool row now offers the other build's tools
 		return
 	logger.warn("%s set %s %s exited %d: %s" % [" ".join(PackedStringArray(base)), key, values[index], code, cmd.stderr])
 	var text := "Could not save this game's " + key
-	if key == "tool":  # 3: retroforge-steam-direct changes no tool while Steam runs a game
-		text = "Close the Steam game that is running first" if code == 3 else "Steam did not take this game's compatibility tool"
+	if steam_tool:  # 3: retroforge-steam-direct changes no tool while Steam runs a game
+		text = "Close the Steam game that is running first" if code == 3 else "Steam did not take this game's " + ("build" if key == "build" else "compatibility tool")
 	notification_manager.show(Notification.new(text))
 	if base == _rows_command():
 		_fill_game_rows()
+
+
+## The are-you-sure for picking item index of the Build row, "" when it needs none: a change of an
+## installed game's build (GOG: a download now; Steam: at the game's next start). Only the Build row
+## swaps builds: the Compatibility tool row offers the tools of the build the game runs.
+func _swap_question(key: String, index: int) -> String:
+	var builds: Array = _builds.get(key, [])
+	var was := int(_picked.get(key, -1))
+	if key != "build" or was < 0 or index >= builds.size() or was >= builds.size():
+		return ""
+	var from := str(builds[was])
+	var to := str(builds[index])
+	if from == "" or to == "" or from == to or (_steam_app > 0 and not _steam_installed):
+		return ""
+	if _steam_app > 0:
+		return "Switch to the game's %s build?\nSteam downloads it in place of the %s build when the game next starts." \
+			% [BUILD_LABELS.get(to, to), BUILD_LABELS.get(from, from)]
+	var title := _store_item.name if _store_item else "this game"
+	var saves := "the Linux build's stay on the device" if from == "linux" else "the Windows build's stay in its prefix and GOG's cloud"
+	return "Switch %s to its %s build?\nIt downloads now; the %s build stays until it is in, then is removed. The two keep separate saves: %s." \
+		% [title, BUILD_LABELS.get(to, to), BUILD_LABELS.get(from, from), saves]
+
+
+## A GOG Build change, saved: the game installs again through OGUI's Install, which `store gog install`
+## carries out with the chosen build (its progress on the game's card, as any install). Once it is in,
+## the page's rows follow the new build (a Windows build's Proton and Game fixes) if it still shows it.
+func _install_build(build: String) -> void:
+	var provider := library_manager.get_library_by_id("retroforge-" + _store)
+	if not (provider and _store_item):
+		notification_manager.show(Notification.new("Could not start the download of the %s build" % BUILD_LABELS.get(build, build)))
+		return
+	var request := InstallManager.Request.new(provider, _store_item)
+	var game := _rows_command()
+	request.completed.connect(func(_done: bool) -> void:
+		if game == _rows_command():
+			_fill_game_rows())
+	install_manager.install(request)
+	notification_manager.show(Notification.new("Downloading the %s build: progress on the game's card" % BUILD_LABELS.get(build, build)))
 
 
 ## The game's emulator options, after the fast-cores row. Removed from the tree before they are

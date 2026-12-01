@@ -475,7 +475,13 @@ needs DXVK-Sarek (the Adreno 610 and 613, `steam_tool.needs_sarek`) Valve's Prot
 they carry only upstream DXVK, so no DirectX game starts with them there (Among Us on the MANGMI Air X,
 2026-11-28: `d3d11: failed to create factory (80004005)`, then Unity's crash handler; user's choice). Steam's page
 lists 17 to 21 tools; the 14 x86 Protons and the ones it marks incompatible are left out (user's
-choice, 2026-11-27), and a game set to one of those in Steam keeps it. Default is no entry (Steam's
+choice, 2026-11-27), and a game set to one of those in Steam keeps it. A game with both a Linux and a
+Windows build gets a **Build** row above it, the only one that swaps them (user, 2026-12-01: "changing
+compat tool shouldn't switch windows/linux game builds"): after an are-you-sure for an installed game,
+since Steam downloads the other build at its next start, `game APPID set build linux|windows` gives it
+the tool that runs that build (`steam_tool.build_tool`: Default when that runs it, else the Linux runtime,
+or the Proton Steam's own default names, else our build); the Compatibility tool row then offers only the
+tools of the build the game runs. Default is no entry (Steam's
 choice: Valve's recommendation for the game, else Steam's default), except where our build is Steam's
 tool (an ARMv8.0 CPU, or a GPU that needs DXVK-Sarek) for a game Steam would start with a Proton, where
 it is the entry `retroforge-steam-proton` gives the game ("When it is installed", below). A running client makes the

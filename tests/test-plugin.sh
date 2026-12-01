@@ -488,10 +488,48 @@ store = s[s.index("func _fill_store("):s.index("func _fill_api(")]
 assert "_fill_tool(data)" in steam and "_fill_tool(" not in store
 fill = s[s.index("func _fill_tool("):s.index("func _fill_steam(")]
 assert 'data.get("tool", {})' in fill and '_fill_row(_tool, "tool", items, mine, str(tool.get("other", "")))' in fill
-assert "for row in [_tool, _tso, " in s and "_focus_group.current_focus = _tool if _tool.visible else _tso" in s
+assert "for row in [_build, _tool, _tso, " in s and "_focus_group.current_focus = _build if _build.visible else _tool if _tool.visible else _tso" in s
 choice = s[s.index("func _on_game_choice("):s.index("## The game's emulator options")]
 assert 'args.append_array(["set", key, str(values[index])])' in choice and "if code == 3" in choice
 PY4
+# A game with both builds has a Build row first: a GOG game's (from `store gog game`, the installed one
+# selected) and a Steam game's (`tool.builds`/`tool.build`: the tool that runs the build). Only the Build
+# row swaps builds (user, 2026-12-01: "changing compat tool shouldn't switch windows/linux game builds"):
+# the Compatibility tool row offers Default and the tools of the build the game runs. A Build change asks
+# first (OGUI's dialog; a Steam game only when installed); cancelled, the row goes back; saved, a GOG one
+# installs again through OGUI's InstallManager, a Steam one refills the rows.
+python3 - "$SRC/game_settings_page.gd" <<'PY6' \
+  && ok "Game settings: a Build row (GOG and Steam) that alone swaps builds, after an are-you-sure; GOG reinstalls through OGUI's Install" \
+  || bad "game_settings_page.gd has no Build row, or its tool row swaps builds, or it does not ask, or GOG does not reinstall through InstallManager"
+import sys
+s = open(sys.argv[1]).read()
+assert s.index('_build = _game_dropdown("Build", BUILD_ABOUT, "build")') < s.index('_tool = _game_dropdown("Compatibility tool"') < s.index('_tso = _game_dropdown("FEX TSO"')
+store = s[s.index("func _fill_store("):s.index("func _fill_api(")]
+assert 'data.get("builds", [])' in store and '_fill_row(_build, "build", builds, installed,' in store and "_build.visible = builds.size() > 1" in store
+tool = s[s.index("func _fill_tool("):s.index("func _fill_steam(")]
+assert 'tool.get("builds", [])' in tool and '_fill_row(_build, "build", builds, build,' in tool and "_build.description = STEAM_BUILD_ABOUT" in tool
+assert 'if ours.call(str(tool.get("default_build", ""))):' in tool and 'ours.call(str(entry.get("build", "")))' in tool
+choice = s[s.index("func _on_game_choice("):s.index("## The are-you-sure")]
+ask, save = choice.index('dialog.open(_build, question, "Switch", "Cancel")'), choice.index("var cmd := Command.create(")
+assert choice.index("_swap_question(key, index)") < ask < save
+assert "_build.select(int(_picked.get(key, 0)))" in choice[ask:save] and "return" in choice[ask:save]
+assert 'if key == "build" and _store != "":\n\t\t\t_install_build(str(values[index]))' in choice
+assert 'elif key == "build" and base == _rows_command():\n\t\t\t_fill_game_rows()' in choice
+# The Build items say what runs each build (FEX is no per-game choice in Steam: it runs every x86 Linux
+# build). While Steam takes a change (~10 s), its two rows are greyed out and the changing one says so;
+# a notification says when Steam has it (user, Air X, 2026-12-01: "make it more obvious").
+assert 'const BUILD_ITEMS := {"linux": "Linux, through FEX", "windows": "Windows, through Proton"}' in s
+grey, run, back = choice.index("row.disabled = true"), choice.index("cmd.execute()"), choice.index("row.disabled = false")
+assert grey < run < back and "changing.description = TOOL_CHANGING" in choice[grey:run] and '"%sSteam now runs %s"' in choice[back:]
+question = s[s.index("func _swap_question("):s.index("func _install_build(")]
+assert 'key != "build"' in question and "(_steam_app > 0 and not _steam_installed)" in question and "from == to" in question
+install = s[s.index("func _install_build("):s.index("## The game's emulator options")]
+assert 'library_manager.get_library_by_id("retroforge-" + _store)' in install
+assert "var request := InstallManager.Request.new(provider, _store_item)" in install and "install_manager.install(request)" in install
+# Once the other build is in, the open page's rows follow it (Linux -> Windows brings back Game fixes;
+# Air X, 2026-12-01, the row stayed hidden until the page was opened again).
+assert install.index("request.completed.connect(") < install.index("_fill_game_rows()") < install.index("install_manager.install(request)")
+PY6
 # The FEX tool's branch (x86 Linux games) is Steam's own setting too, one for every game: its row ends
 # Apps > Steam Client's rows, shows what retroforge-steam-fex says and changes it through that command,
 # and says why nothing changed while Steam runs a game (exit 3) or is not running (exit 4).

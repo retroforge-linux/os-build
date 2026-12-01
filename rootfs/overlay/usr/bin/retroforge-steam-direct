@@ -18,7 +18,9 @@
 #                                        settings > RetroForge), after saving one; and its compatibility
 #                                        tool, the choice of Steam's Properties > Compatibility, after
 #                                        making it in Steam (`set tool NAME|default`; python/steam_tool.py
-#                                        says which tools and how). Exit 3: not while Steam runs a game
+#                                        says which tools and how), or the tool that runs the game's Linux
+#                                        or Windows build (`set build linux|windows`: steam_tool BUILD).
+#                                        Exit 3: not while Steam runs a game
 #   retroforge-steam-direct fastcores APPID PID...
 #                                        when APPID runs on fast cores (its choice), put PIDs and the
 #                                        processes below them there (python/fastcores.py): /usr/bin/steam
@@ -1297,10 +1299,16 @@ def main(argv):
             ok = value in CHOICES.get(key, ()) or (key == "launch" and (value == "default" or value in [e["key"] for e in entries])) \
                 or (key == "resolution" and (value == "default" or sane_size(value))) \
                 or (key == "api" and (value == "default" or value in apis)) \
-                or (key == "tool" and (value == "default" or value in [t["name"] for t in steam_tool.choices(sl, STEAM_ROOT, appid, app)["tools"]]))
+                or (key == "tool" and (value == "default" or value in [t["name"] for t in steam_tool.choices(sl, STEAM_ROOT, appid, app)["tools"]])) \
+                or (key == "build" and value in steam_tool.choices(sl, STEAM_ROOT, appid, app)["builds"])
             if not ok:
                 log(f"not a choice: {key} {value}")
                 return 2
+            if key == "build":  # the tool that runs that build (steam_tool.py: BUILD)
+                key, value = "tool", steam_tool.build_tool(sl, STEAM_ROOT, appid, app, value)
+                if not value:
+                    log(f"app {appid}: no compatibility tool offered runs its {argv[4]} build")
+                    return 1
             if key == "tool":
                 # Steam's own setting, not one of ours: made in Steam (python/steam_tool.py)
                 try:

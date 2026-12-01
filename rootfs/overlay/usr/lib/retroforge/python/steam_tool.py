@@ -32,6 +32,12 @@
 # Proton 11.0-3 (ARM64) (both games, MANGMI Air X, 2026-11-28). So a game with a Linux build can be one
 # Steam starts with a Proton all the same (proton_game).
 #
+# BUILD. A game with a Linux and a Windows build runs the one its tool is for (a Proton: Windows; Steam
+# Linux Runtime: Linux), which Steam downloads at its next start. Game settings swaps them only through
+# its Build row (user, 2026-12-01: "changing compat tool shouldn't switch windows/linux game builds"):
+# `set build` gives the game the tool build_tool() names, and the Compatibility tool row offers only the
+# tools of the build the game runs.
+#
 # DEFAULT is no entry of the game's own: Steam's choice. Except on a board where our build is Steam's
 # tool (our_proton: an ARMv8.0 CPU, or a GPU that needs DXVK-Sarek), for a game Steam would start with a
 # Proton, whose entry retroforge-steam-proton sets to our build at every start of the client: there
@@ -452,14 +458,33 @@ def our_default(sl, root, appid, app):
     return name if ours else ""
 
 
+def build_of(source):
+    """The game build a tool runs, from its from_oslist: "linux", "windows", or "" when unknown."""
+    return source if source in ("linux", "windows") else ""
+
+
+def default_build(sl, root, appid, app, default):
+    """The build Default runs (DEFAULT): Windows where it is our build or a Proton Steam picks, Linux
+    where Steam leaves a game with a Linux build on it; "" when the app cache does not say."""
+    have = platforms(app)
+    if default or ("windows" in have and "linux" not in have):
+        return "windows"
+    if "linux" not in have:
+        return ""
+    return "windows" if proton_game(appid, app, valve_mappings(list_nodes(sl, root))) else "linux"
+
+
 def choices(sl, root, appid, app):
     """What the row shows: {"choice": "default" or a tool's name, "default": Default's label, "tools":
-    [{name, label}] (see WHICH TOOLS), and "other", the label of a choice the list does not offer}."""
+    [{name, label, build}] (see WHICH TOOLS), "default_build", and "other" (and "other_build"), the label
+    of a choice the list does not offer; "build", the build the game runs now, and "builds", the ones
+    it has}. The Compatibility tool row offers only the tools of the game's build: the Build row alone
+    swaps builds (BUILD), which Steam downloads at the game's next start."""
     have, armv8, default = platforms(app), lacks_atomics(), our_default(sl, root, appid, app)
     local, tools, sarek = local_tools(root), [], needs_sarek()
     for tool in local:
         if tool["source"] in have and tool["name"] != default:
-            tools.append({"name": tool["name"], "label": short(tool["display"])})
+            tools.append({"name": tool["name"], "label": short(tool["display"]), "build": build_of(tool["source"])})
     for tool in listed_tools(sl, root):
         if tool["source"] not in have:
             continue
@@ -468,14 +493,15 @@ def choices(sl, root, appid, app):
                 continue   # Valve's Protons have no DXVK-Sarek: no DirectX game starts on this GPU
             notes = ["slower on this CPU"] if armv8 else []
         elif tool["source"] == "linux" and tool["unlisted"] == "0":
-            notes = ["the game's Linux build"]
+            notes = ["the game's Linux build through FEX"]
         else:
             continue
         if not app_folder(sl, root, tool["appid"]):
             notes.append("not installed")
-        tools.append({"name": tool["name"], "label": ", ".join([tool["display"]] + notes)})
+        tools.append({"name": tool["name"], "label": ", ".join([tool["display"]] + notes), "build": build_of(tool["source"])})
     ours = next((short(t["display"]) for t in local if t["name"] == default), default)
-    out = {"choice": "default", "default": f"Default ({ours})" if default else "Default (Steam's choice)", "tools": tools}
+    out = {"choice": "default", "default": f"Default ({ours})" if default else "Default (Steam's choice)", "tools": tools,
+           "default_build": default_build(sl, root, appid, app, default)}
     own = own_tool(root, appid)
     if own and own.lower() != default.lower():
         found = find_tool(sl, root, own)
@@ -483,7 +509,32 @@ def choices(sl, root, appid, app):
         out["choice"] = next((t["name"] for t in tools if t["name"].lower() == name), own)
         if not any(t["name"] == out["choice"] for t in tools):
             out["other"] = short(found["display"]) if found else own
+            out["other_build"] = build_of(found["source"]) if found else ""
+        out["build"] = build_of(found["source"]) if found else ""
+    else:
+        out["build"] = out["default_build"]
+    out["builds"] = [b for b in ("linux", "windows") if b in have]
     return out
+
+
+def build_tool(sl, root, appid, app, build):
+    """The tool `set build` gives the game to run its build (BUILD; choose()'s value): Default when
+    that runs it; else for Linux the Linux runtime the row offers, for Windows the Proton Steam's own
+    default ("0") names, else our build, else the first Proton offered. "" when none is offered."""
+    c = choices(sl, root, appid, app)
+    if c["default_build"] == build:
+        return "default"
+    offered = [t["name"] for t in c["tools"] if t["build"] == build]
+    if build == "windows":
+        try:
+            zero = mappings(read(config_path(root))).get("0", "")
+        except (OSError, ValueError):
+            zero = ""
+        for want in (zero, our_proton()):
+            match = next((n for n in offered if want and n.lower() == want.lower()), None)
+            if match:
+                return match
+    return offered[0] if offered else ""
 
 
 # ---- Making the choice --------------------------------------------------------------------------------
