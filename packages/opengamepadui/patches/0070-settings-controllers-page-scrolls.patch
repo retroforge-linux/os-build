@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Philippe Simons <simons.philippe@gmail.com>
+Date: Tue, 1 Dec 2026 12:30:00 +0100
+Subject: [PATCH] fix(GeneralControllerSettings): the Controllers page scrolls
+
+The Controllers page was the one settings page that was not a
+ScrollContainer: its MarginContainer was anchored to the full rect and
+grew in both directions. Once its rows were taller than the page (a
+plugin's sections under Gamepad Settings), the extra height spread up
+as well as down: the first row slid over the page title and the last
+ones went off the bottom, out of reach.
+
+Its root is a ScrollContainer that follows the focus, as General's is,
+and the MarginContainer fills its width. The node paths stay the same.
+---
+ core/ui/card_ui/settings/general_controller_settings_menu.tscn | 15 ++++++++-------
+ 1 file changed, 8 insertions(+), 7 deletions(-)
+
+diff --git a/core/ui/card_ui/settings/general_controller_settings_menu.tscn b/core/ui/card_ui/settings/general_controller_settings_menu.tscn
+index a86f925..cdd1dc6 100644
+--- a/core/ui/card_ui/settings/general_controller_settings_menu.tscn
++++ b/core/ui/card_ui/settings/general_controller_settings_menu.tscn
+@@ -12,13 +12,17 @@
+ [ext_resource type="Resource" uid="uid://bcr6c0281lb5b" path="res://assets/state/state_machines/menu_state_machine.tres" id="10_ij44t"]
+ [ext_resource type="Resource" uid="uid://cx8u1y5j7vyss" path="res://assets/state/states/gamepad_settings.tres" id="10_uoc6p"]
+ 
+-[node name="GeneralControllerSettings" type="Control"]
++[node name="GeneralControllerSettings" type="ScrollContainer"]
+ layout_mode = 3
+ anchors_preset = 15
+ anchor_right = 1.0
+ anchor_bottom = 1.0
+ grow_horizontal = 2
+ grow_vertical = 2
++size_flags_horizontal = 3
++size_flags_vertical = 3
++follow_focus = true
++horizontal_scroll_mode = 0
+ script = ExtResource("1_r712q")
+ 
+ [node name="InputWatcher" parent="." instance=ExtResource("2_w65oc")]
+@@ -39,12 +43,9 @@ target = NodePath("../../MarginContainer/VBoxContainer/FocusGroup")
+ on_signal = "state_entered"
+ 
+ [node name="MarginContainer" type="MarginContainer" parent="."]
+-layout_mode = 1
+-anchors_preset = 15
+-anchor_right = 1.0
+-anchor_bottom = 1.0
+-grow_horizontal = 2
+-grow_vertical = 2
++layout_mode = 2
++size_flags_horizontal = 3
++size_flags_vertical = 3
+ theme_override_constants/margin_left = 5
+ theme_override_constants/margin_top = 5
+ theme_override_constants/margin_right = 5
+-- 
+2.47.0
+
