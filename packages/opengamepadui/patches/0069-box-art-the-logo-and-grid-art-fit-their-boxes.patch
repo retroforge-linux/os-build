@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 30 Nov 2026 23:00:00 -0800
+Subject: [PATCH] fix(BoxArtSettings): the logo and grid art fit their boxes
+
+The logo and the two grid images took their width from the texture's
+aspect ratio at a fixed height (EXPAND_FIT_WIDTH_PROPORTIONAL), so a
+wide image set the minimum width of the whole game settings menu. A
+640x50 logo (Half-Life 2's on Steam) at 128 high asks for over 1600 px:
+the menu grew past both edges of the screen and the section buttons on
+the left went off it.
+
+They now ignore the texture's size and keep its aspect inside the box
+the layout gives them, which is where ordinary art ended up anyway.
+---
+ core/ui/common/launch/game_boxart_settings.tscn | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/core/ui/common/launch/game_boxart_settings.tscn b/core/ui/common/launch/game_boxart_settings.tscn
+index bfb09f8..f8a036b 100644
+--- a/core/ui/common/launch/game_boxart_settings.tscn
++++ b/core/ui/common/launch/game_boxart_settings.tscn
+@@ -91,7 +91,7 @@ unique_name_in_owner = true
+ custom_minimum_size = Vector2(128, 128)
+ layout_mode = 2
+ focus_mode = 2
+-expand_mode = 3
++expand_mode = 1
+ stretch_mode = 5
+ 
+ [node name="CenterContainer" type="CenterContainer" parent="MarginContainer/VBoxContainer/LogoTexture"]
+@@ -123,7 +123,7 @@ layout_mode = 2
+ size_flags_horizontal = 3
+ focus_mode = 2
+ texture = ExtResource("6_qrlwo")
+-expand_mode = 3
++expand_mode = 1
+ stretch_mode = 5
+ 
+ [node name="CenterContainer" type="CenterContainer" parent="MarginContainer/VBoxContainer/HBoxContainer/PortraitTexture"]
+@@ -145,7 +145,7 @@ size_flags_horizontal = 3
+ size_flags_stretch_ratio = 3.0
+ focus_mode = 2
+ texture = ExtResource("7_hrbc6")
+-expand_mode = 3
++expand_mode = 1
+ stretch_mode = 5
+ 
+ [node name="CenterContainer" type="CenterContainer" parent="MarginContainer/VBoxContainer/HBoxContainer/LandscapeTexture"]
