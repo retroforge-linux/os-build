@@ -87,10 +87,10 @@
 #   - the command names no compat tool or no program of the game, or a path in a folder that is gone
 #     (the compat tool was changed or uninstalled), or Steam's launch wrapper or reaper is gone.
 # A launch option the player changes in Steam reaches a game started this way once Steam has started
-# it again (Main menu > Emulators > Steam Client, then the game from there). Its compatibility tool is
+# it again (Main menu > Steam, then the game from there). Its compatibility tool is
 # followed at once (follow_tool): the tool the game is set to in Steam, here or on Steam's own page.
 # An update Steam has queued (StateFlags 2) does not stop a launch: Steam installs it once it runs
-# (Main menu > Emulators > Steam Client), and the game runs its installed version until then.
+# (Main menu > Steam), and the game runs its installed version until then.
 # Not run without the client: the install scripts, the Cloud download before the game, the overlay and
 # the Steam Linux Runtime's update. With the kept client beside the game (/usr/bin/steam), its Steam API
 # connects to it: achievements, stats, playtime, Steam Input, and the Cloud upload when the game ends
@@ -99,7 +99,7 @@
 #
 # THE SETTING is DIRECT_LAUNCH=on|off in ~/.config/retroforge/steam.conf, beside
 # KEEP_RUNNING (the last such line counts; saving rewrites that line and keeps the others). The
-# RetroForge plugin's Settings > Steam toggle "Steam: start games without Steam" runs this. Never
+# RetroForge plugin's Apps > Steam Client toggle "Steam: start games without Steam" runs this. Never
 # set, it is on, on every board: the kept client beside the game keeps Steam's features, and Steam's
 # full client comes up only when the player opens Steam (the user's choice, 2026-10-25; before, only
 # the SM6115 and the 4 GB boards). RETROFORGE_STEAM_DIRECT=on|off overrides the file, for testing and
@@ -1203,7 +1203,7 @@ def run(appid, launch):
     to change."""
     log(f"starting app {appid} without the Steam client, as Steam started it at {launch['stamp']}")
     if launch["waiting"]:
-        log(f"app {appid} has an update waiting: Steam installs it once it runs (Main menu > Emulators > Steam Client)")
+        log(f"app {appid} has an update waiting: Steam installs it once it runs (Main menu > Steam)")
     mine = re.fullmatch(r"(\d+)x(\d+)", game_settings(appid)["resolution"])
     size = (int(mine.group(1)), int(mine.group(2))) if mine else game_resolution(appid)
     if size:

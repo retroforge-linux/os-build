@@ -733,10 +733,15 @@ echo "\$RETROFORGE_STEAM_ROOT/steamrtarm64/steam"
 EOF
 # The kept client: keep-running is on unless $W/keep.state says off; systemd-run fails unless
 # $W/sdrun-ok, and then starts the unit, which signs in (a line in Steam's connection log) unless
-# $W/no-signin; systemctl reports the unit active while $W/unit-active is there.
+# $W/no-signin; systemctl reports the unit active while $W/unit-active is there. Steam's running launches
+# (keep games) are $W/games.
 cat >"$W/keep" <<EOF
 #!/usr/bin/env bash
-echo "\$*" >>"$W/keep.calls"; [ "\$1" = status ] && cat "$W/keep.state" 2>/dev/null || echo on
+echo "\$*" >>"$W/keep.calls"
+case "\$1" in
+  status) cat "$W/keep.state" 2>/dev/null || echo on ;;
+  games) cat "$W/games" 2>/dev/null ;;
+esac
 EOF
 cat >"$W/bin/systemd-run" <<EOF
 #!/usr/bin/env bash
@@ -819,6 +824,22 @@ wrap -- -silent steam://rungameid/1145360
 [ ! -e "$W/sdrun.calls" ] && ! grep -qx minimal "$W/keep.calls" && [ -f "$T/ran.args" ] \
   && ok "keep-running off: the game alone, as before" || bad "sdrun: $(cat "$W/sdrun.calls" 2>&1) keep: $(cat "$W/keep.calls")"
 reset_beside
+
+CASE="wrapper: a game that already runs"   # started from Steam's UI, then from OGUI's library
+reset_beside; touch "$W/unit-active"; echo 4242 >"$W/games"; rm -f "$W"/*.calls; reset_run
+"${WENV[@]}" bash "$WRAP" -silent steam://rungameid/1145360 2>"$W/err" & wpid=$!
+sleep 2
+kill -0 "$wpid" 2>/dev/null && [ ! -e "$T/ran.args" ] && grep -qx "follow 1145360 $wpid" "$W/keep.calls" 2>/dev/null \
+  && grep -q "app 1145360 already runs" "$W/err" \
+  && ok "not started a second time: the launch follows the running one" || bad "ran=$(cat "$T/ran.args" 2>&1) keep: $(cat "$W/keep.calls" 2>&1) err=$(cat "$W/err")"
+rm -f "$W/games"; wait "$wpid"; WRC=$?
+[ "$WRC" = 0 ] && [ ! -e "$T/ran.args" ] && ok "and ends with it" || bad "rc=$WRC"
+echo 4242 >"$W/games"; rm -f "$W"/*.calls
+"${WENV[@]}" bash "$WRAP" -silent steam://rungameid/1145360 2>"$W/err" & wpid=$!
+sleep 2; kill -TERM "$wpid"; wait "$wpid"; WRC=$?
+[ "$WRC" = 143 ] && grep -qx "end 1145360" "$W/keep.calls" 2>/dev/null && [ ! -e "$T/ran.args" ] \
+  && ok "OGUI's Exit (TERM) ends the running game" || bad "rc=$WRC keep: $(cat "$W/keep.calls" 2>&1)"
+rm -f "$W/games"; reset_beside
 
 CASE="wrapper: started in the background after boot"   # retroforge-session, RETROFORGE_STEAM_PRESTART=1
 reset_beside; touch "$W/sdrun-ok"

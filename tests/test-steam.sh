@@ -1144,6 +1144,42 @@ until_true '[ -e "$W/call1" ]'
 kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
 rm -f "$WLOG" "$W/installapp.rc" "$W/installapp.args"
 
+CASE="keep: an install with Steam not running"
+# The kept client starts first, as after boot (Steam signed in from before), and the install goes as with
+# Steam kept: in the background, else Steam's screen. installapp2 appends each call.
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/installapp.args"; exit $(cat "%s/installapp.rc" 2>/dev/null || echo 1)\n' "$W" "$W" >"$W/bin/installapp2"
+chmod +x "$W/bin/installapp2"
+COLD=(RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_KEEP_CLI="$W/bin/keeplog" RETROFORGE_STEAM_INSTALL_APP="$W/bin/installapp2" RETROFORGE_STEAM_UI_SETTLE=0 RETROFORGE_STEAM_UI_CLOSE_WAIT=0)
+CNLOG="$WROOT/logs/connection_log.txt"
+mkdir -p "$WROOT/config" "${WLOG%/*}"; printf '"users"\n{\n\t"1"\n\t{\n\t\t"RememberPassword"\t\t"1"\n\t}\n}\n' >"$WROOT/config/loginusers.vdf"
+signs_in() { until_true '[ -s "$W/sdrun.args" ]'; echo "[2026-12-01 10:00:00] [Logged On, 4, 7] [U:1:1] RecvMsgClientLogOnResponse() : processing complete" >>"$CNLOG"; }
+reset_keep; rm -f "$W/keep.calls" "$W/installapp.args" "$CNLOG"; echo 0 >"$W/installapp.rc"
+signs_in & sp=$!
+bg_wrap "${COLD[@]}" -- -gamepadui -steamos3 -steampal -steamdeck steam://install/1572920
+finish; wait "$sp"
+[ "$WRC" = 0 ] && grep -qx -- -silent "$W/sdrun.args" && ! grep -q "steam://install" "$W/sdrun.args" && grep -q "^minimal" "$W/keep.calls" \
+  && ok "the kept client starts first, hidden (-silent, no Install page), and is minimal once signed in" || bad "rc=$WRC sdrun: $(cat "$W/sdrun.args" 2>&1) keep: $(cat "$W/keep.calls" 2>&1) $(cat "$W/err")"
+[ "$(cat "$W/installapp.args" 2>/dev/null)" = "--quiet 1572920" ] && ! ls "$W"/call* >/dev/null 2>&1 \
+  && ok "then Steam installs it in the background: nothing of Steam's shown, back to OGUI (exit 0)" || bad "installapp: $(cat "$W/installapp.args" 2>&1) $(cat "$W"/call* 2>&1)"
+reset_keep; rm -f "$W/keep.calls" "$W/installapp.args" "$CNLOG" "$CLOG"; echo 3 >"$W/installapp.rc"
+echo "[2026-12-01 10:00:00] SP BPM_uid0-'Steam Big ': WasHidden 0: (0, 0) 1280x800" >"$WLOG"
+signs_in & sp=$!
+bg_wrap "${COLD[@]}" -- -gamepadui -steamos3 -steampal -steamdeck steam://install/1572920
+until_true '[ "$(grep -c . "$W/installapp.args" 2>/dev/null)" = 2 ]'; sleep 0.5
+echo "[2026-12-01 10:00:30] AppID 1572920 state changed : Update Required,Update Queued," >>"$CLOG"
+finish; wait "$sp"
+[ "$WRC" = 0 ] && [ "$(cat "$W/installapp.args" 2>/dev/null | tr '\n' ' ')" = "--quiet 1572920 1572920 " ] \
+  && grep -qx "args: steam://close/bigpicture" "$W/call1" 2>/dev/null && grep -q "^full pid" "$W/keep.calls" \
+  && ok "Steam has to ask: its screen in Big Picture, as with Steam kept, back to OGUI once the download is queued" \
+  || bad "rc=$WRC installapp: $(cat "$W/installapp.args" 2>&1) $(cat "$W"/call* 2>&1) keep: $(cat "$W/keep.calls" 2>&1)"
+reset_keep; rm -f "$W/installapp.args" "$CLOG" "$WROOT/config/loginusers.vdf"; echo 0 >"$W/installapp.rc"
+bg_wrap "${COLD[@]}" -- -gamepadui -steamos3 -steampal -steamdeck steam://install/1572920
+until_true '[ -s "$W/sdrun.args" ]'
+grep -qx "steam://install/1572920" "$W/sdrun.args" && [ ! -e "$W/installapp.args" ] \
+  && ok "no remembered sign-in: Steam starts on its Install page, where the player signs in, as before" || bad "sdrun: $(cat "$W/sdrun.args" 2>&1) installapp: $(cat "$W/installapp.args" 2>&1)"
+kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
+rm -f "$WLOG" "$CNLOG" "$W/installapp.rc" "$W/installapp.args"; reset_keep
+
 CASE="steam-install-app --quiet"
 # OGUI's Install in the background: only with Keep Steam running on and the kept client up, the web helper
 # woken (full) for it and minimal again whatever happens. A keep stub records how it is called.
@@ -1257,7 +1293,7 @@ hp=$!
 until_true '[ -e "$W/held" ]'
 XDG_CACHE_HOME="$W/cache" wrap 0 -gamepadui steam://open/bigpicture
 [ "$WRC" = 1 ] && [ ! -e "$W/count" ] \
-  && grep -q "Steam Client is still being installed: Main menu > Emulators > Steam Client shows its progress" <<<"$WERR" \
+  && grep -q "Steam Client is still being installed: Main menu > Apps > Steam Client shows its progress" <<<"$WERR" \
   && ok "refused while the install holds its lock: exit 1, no client, and it says where the install is" \
   || bad "rc=$WRC runs=$(cat "$W/count" 2>/dev/null) err=$WERR"
 XDG_CACHE_HOME="$W/cache" RETROFORGE_STEAM_KEPT=1 wrap 0 -steamdeck -exitsteam

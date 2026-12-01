@@ -67,9 +67,9 @@ root slot is 2 GB and the client updates itself to ~3 GB. It is installed into t
 player's home from the shell's store (next section); `steam` itself downloads nothing for a client
 that is not there, and says where to install it.
 
-## Installing: Main menu > Emulators
+## Installing: Main menu > Apps
 
-Steam shows in the shell's Emulators screen as one entry, with Download and its progress:
+Steam shows in the shell's Apps screen as one entry, with Download and its progress:
 
 - **Steam Client** (`/usr/lib/retroforge/steam-install install client`): the client's arm64
   binaries (`steam-bootstrap --install`), the x86 guest for FEX (`steam-x86-guest
@@ -188,7 +188,9 @@ instead, so signing into Steam Client is enough (`apps/ogui-retroforge-plugin`: 
   keeps there), through `/usr/lib/retroforge/steam-install-app`, with Steam kept running (below):
   - First in the background, with nothing of Steam's shown (`steam-install-app --quiet`): Steam's
     web helper is woken for it and frozen again after, and Steam starts the download when it has
-    nothing to ask. The player stays in OGUI.
+    nothing to ask. The player stays in OGUI. With no client up yet (before the start after boot, or
+    once Steam was stopped), the Install goes to Steam's launch below, and `/usr/bin/steam` starts the
+    kept client first, hidden, as after boot (Steam signed in from before), then tries this again.
   - Steam asks for a EULA still to accept (`SteamClient.Apps.LoadEula`; Dispatch's), several library
     folders, too little space, a non-default or unmounted folder. Then the background install is
     cancelled before Steam continues it (without Big Picture, Steam's questions are desktop pop-ups a
@@ -202,7 +204,7 @@ instead, so signing into Steam Client is enough (`apps/ogui-retroforge-plugin`: 
     compatibility warning (the Deck's ratings do not describe this device).
 
   An Uninstall, and an Install with Steam not kept running, open Steam's own dialog in Big Picture,
-  started as Emulators > Steam Client > Open starts it. The game's app manifest gives the download's
+  started as Apps > Steam Client > Open starts it. The game's app manifest gives the download's
   end (fully installed, nothing still going) and its progress, `BytesDownloaded` of
   `BytesToDownload`, which Steam writes only when the download starts and ends; in between, the
   progress is what the client has written since the install began (`write_bytes` of its
@@ -223,7 +225,7 @@ instead, so signing into Steam Client is enough (`apps/ogui-retroforge-plugin`: 
 With the OGUI Steam plugin installed too, OGUI shows a game both list as one card with two launch
 items; the plugin is not needed, and its steamcmd (x86, downloaded by the plugin) cannot run here.
 
-## Keeping Steam running in the background (Settings > Steam, on by default)
+## Keeping Steam running in the background (Apps > Steam Client, on by default)
 
 Without it, a game started from OGUI starts Steam first, and OGUI stops Steam when the game ends.
 Measured on the KONKR Pocket FIT (Hades, Proton 11 ARM64, 2026-10-21): the launch at 44.5 s of uptime,
@@ -231,7 +233,7 @@ Steam ready at ~62.5 s (its cold start, ~18 s), Proton at 70.6 s (Steam's own pr
 processes at 85.6 s, its first frame at 95 s. So ~30 s from the press to the game, more than half of it
 Steam's.
 
-Settings > Steam > "Steam: keep running in the background" (`retroforge-steam-keep`, `KEEP_RUNNING=` in
+Apps > Steam Client > "Steam: keep running in the background" (`retroforge-steam-keep`, `KEEP_RUNNING=` in
 `~/.config/retroforge/steam.conf`, on unless the player turned it off) leaves Steam running instead,
 minimal while nothing needs its UI (below). `/usr/bin/steam` then:
 
@@ -256,14 +258,16 @@ minimal while nothing needs its UI (below). `/usr/bin/steam` then:
   processes to its launches) is `Steam` for the kept client and everything it starts;
 - on OGUI's Exit (a TERM), ends the game (that reaper and everything under it: TERM, then KILL 5 s
   later), not Steam;
-- for Steam's own UI (Emulators > Steam Client, an install from the library: launches named "Steam",
+- for Steam's own UI (Main menu > Steam, an install from the library: launches named "Steam",
   whose `OGUI_ID` matches the kept client's, so OGUI finds and focuses its windows), stays until OGUI
   stops it or Steam exits.
 
-Turning it off stops a kept Steam that runs no game; one that does stops when that game ends. Without
+Turning it off stops a kept Steam that runs no game; one that does stops when that game ends. One
+beside a game started without the client stays after it (that game's cloud saves are uploaded then),
+until a launch through the client or Steam's UI ends. Without
 the user's systemd (`systemd-run` fails), Steam runs with the launch as when it is off. A launch Steam
-has not picked up within 300 s ends with "Steam did not start app <id>", and Main menu > Emulators >
-Steam Client shows why. Measured warm, on the Pocket FIT (Hades, 2026-10-22): ~12 s from the press to
+has not picked up within 300 s ends with "Steam did not start app <id>", and Main menu > Steam shows
+why. Measured warm, on the Pocket FIT (Hades, 2026-10-22): ~12 s from the press to
 the game's window (Steam's install scripts 5 s, its process at 7 s), against ~30 s cold.
 
 Steam's windows belong to no OGUI launch between games, and OGUI checks for such orphan windows every
@@ -297,7 +301,7 @@ and a game the client starts (Steam's launch dialogs, install scripts and shader
 until Steam has switched the controller to it (`OnFocusWindowChanged to game window type` in its
 `controller_ui.txt`) and 5 s more (`RETROFORGE_STEAM_MINIMAL_DELAY`). Frozen before that, Steam never
 switched it, and the game had no controls (2026-10-25). Steam's own UI opened from a minimal client
-(Main menu > Emulators > Steam Client) is handed over once the new helper has created the UI's main
+(Main menu > Steam) is handed over once the new helper has created the UI's main
 window (`SP BPM_uid0: STARTUP BrowserCreated`, or `SP Desktop`, in `webhelper.txt`) and 2 s more:
 sent at once, `steam://open/bigpicture` was lost, Steam's window stayed unmapped and OGUI on its
 loading screen (2026-10-25). It waited for `SlowJSMethodCall` in `console_log.txt` until the client
@@ -349,7 +353,7 @@ installed, or while its install runs, it stops at the bootstrap and downloads no
 the client was kept and minimal 47 s after a session start (17 s of it Steam's own), and the first
 launch's window came at 46 s.
 
-## Starting games without Steam (Settings > Steam, on by default)
+## Starting games without Steam (Apps > Steam Client, on by default)
 
 **Why.** On the MANGMI Air X (SM6115, 3.5 GB, zram 3.5 GB) earlyoom killed Hades (Proton 11.0
 ARM64, Vulkan, 1280x720) every time it loaded, last as it entered its first room. It never crashed
@@ -420,7 +424,7 @@ app id and OGUI's Steam handling (patch 0017) works as with the client.
 - the game is not fully installed, or its StateFlags have any bit other than fully installed (4),
   update queued (2) and a run Steam did not see end (64): an update, a download, a validation, files
   missing. An update Steam has only queued does not stop a launch: the game runs its installed
-  version until Steam runs (Main menu > Emulators > Steam Client) and updates it;
+  version until Steam runs (Main menu > Steam) and updates it;
 - an x86 game or an x86 Proton: Steam runs those through its FEX tool (app 3127680) and an x86
   Steam Linux Runtime, with settings only the client makes;
 - the logged command names no compat tool, or no file of the game;
@@ -429,8 +433,12 @@ app id and OGUI's Steam handling (patch 0017) works as with the client.
   is told to write), is fine. Paths are compared resolved, so a library named through a link works.
 
 A launch option the player changes in Steam reaches a game started this way only once Steam has
-started it again. Open Main menu > Emulators > Steam Client and start the game from there once. Its
+started it again. Open Main menu > Steam and start the game from there once. Its
 compatibility tool is followed at once (below).
+
+A game that already runs (started from Steam's UI, say) is not started a second time in its prefix:
+the launch follows the running one until it ends, and OGUI's Exit ends it, as a launch through the
+kept client does when Steam refuses it (`AppError_16`).
 
 **The kept client beside it.** With Steam kept running in the background (on by default),
 `/usr/bin/steam` makes sure the kept client runs beside the game, minimal, before it starts the game.
@@ -451,7 +459,7 @@ then works ("Minimal in the background" above).
 - **The install scripts** Steam runs before each launch (Hades: 19 s on the Air X), the Steam Linux
   Runtime's own update, and anything Steam would update before a launch.
 
-**The setting.** `DIRECT_LAUNCH=on|off` in `~/.config/retroforge/steam.conf`, beside `KEEP_RUNNING`. The player changes it in Settings > Steam > "Steam: start games without Steam"
+**The setting.** `DIRECT_LAUNCH=on|off` in `~/.config/retroforge/steam.conf`, beside `KEEP_RUNNING`. The player changes it in Apps > Steam Client > "Steam: start games without Steam"
 (`steam_direct.gd`), or with `retroforge-steam-direct on|off|status` over SSH. Never set, it is on, on
 every board: with the kept client beside the game, Steam's full client comes up only when the player
 opens Steam (2026-10-25; it was on only for the SM6115 and the 4 GB boards before).

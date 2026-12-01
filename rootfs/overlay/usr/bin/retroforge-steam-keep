@@ -65,7 +65,7 @@
 # (AppError_16: the game already runs).
 #
 # The setting is KEEP_RUNNING=on|off in ~/.config/retroforge/steam.conf, beside the other Steam
-# settings (the last such line counts; saving rewrites that line and keeps the others). The RetroForge plugin's Settings > Steam toggle "Steam: keep running in the background"
+# settings (the last such line counts; saving rewrites that line and keeps the others). The RetroForge plugin's Apps > Steam Client toggle "Steam: keep running in the background"
 # runs this. RETROFORGE_STEAM_KEEP=on|off overrides the file, for testing and debugging.
 #
 # Exit 0; 1 when the setting could not be saved, or (minimal) the client did not start its web helper

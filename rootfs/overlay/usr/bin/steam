@@ -3,7 +3,7 @@
 #   steam -gamepadui -steamos3 -steampal -steamdeck -silent steam://rungameid/<appid>
 #
 # The image ships no Steam (Holo's aarch64 repo has none). The player installs it from Main menu >
-# Emulators > Steam Client (/usr/lib/retroforge/steam-install, which shows the download's progress).
+# Apps > Steam Client (/usr/lib/retroforge/steam-install, which shows the download's progress).
 # This:
 #   1. has /usr/lib/retroforge/steam-bootstrap check that the client is there. When it is not, the
 #      bootstrap says where to install it and exits 10, and so does this, with nothing downloaded.
@@ -31,10 +31,10 @@
 # (RunningApp.find_steam). That is the client: this script runs as `bash`, because env re-execs it.
 # A TERM/INT/HUP sent to this script is passed on to the client, so it is never left running
 # without its wrapper.
-# Unless the player keeps Steam running in the background (Settings > Steam, on by default): then the
+# Unless the player keeps Steam running in the background (Apps > Steam Client, on by default): then the
 # client runs as a user unit, minimal, and outlives the launch, and this script hands launches to it
 # ("Kept running in the background" below). And a game Steam has started here before starts without
-# the client, beside the kept one (Settings > Steam, on by default: "Without the client" below), so
+# the client, beside the kept one (Apps > Steam Client, on by default: "Without the client" below), so
 # Steam's full client comes up only when the player opens Steam.
 #
 # First start: on 2026-10-15 the client updated itself from Valve's manifest (667 MB download) to
@@ -86,7 +86,7 @@ install_lock="${XDG_CACHE_HOME:-$HOME/.cache}/retroforge/steam-install.lock"
 if [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -e "$install_lock" ]; then
   flock -n "$install_lock" true 2>/dev/null
   if [ $? -eq 1 ]; then   # held; not 127 (no flock) or an unreadable file
-    log "Steam Client is still being installed: Main menu > Emulators > Steam Client shows its progress"
+    log "Steam Client is still being installed: Main menu > Apps > Steam Client shows its progress"
     exit 1
   fi
 fi
@@ -109,7 +109,7 @@ for link in steam root; do
   fi
 done
 
-# ---- Without the client (Settings > Steam; on by default) -------------------------------------------
+# ---- Without the client (Apps > Steam Client; on by default) ----------------------------------------
 # A game launch (steam://rungameid/<appid>) can start without the Steam client, which holds ~1 GB
 # beside the game: on the MANGMI Air X (3.5 GB) earlyoom killed Hades in its first room with the
 # client running, and Hades played without it (2026-10-22). /usr/bin/retroforge-steam-direct decides
@@ -122,6 +122,7 @@ done
 # client as before.
 # TEST SEAM (tests/test-steam-direct.sh): RETROFORGE_STEAM_DIRECT_CLI.
 direct_cli="${RETROFORGE_STEAM_DIRECT_CLI:-/usr/bin/retroforge-steam-direct}"
+keep_cli="${RETROFORGE_STEAM_KEEP_CLI:-/usr/bin/retroforge-steam-keep}"
 direct=""
 if [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -x "$direct_cli" ]; then
   for arg in "$@"; do
@@ -130,9 +131,20 @@ if [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -x "$direct_cli" ]; then
   case "$direct" in *[!0-9]*) direct="" ;; esac
   if [ -n "$direct" ] && ! "$direct_cli" check "$direct"; then direct=""; fi
 fi
+# A game that already runs (started from Steam's UI, say) is not started again in its prefix: this
+# launch follows it, as a launch through the kept client does (AppError_16); OGUI's Exit ends it.
+direct_follow() {  # APPID
+  [ -x "$keep_cli" ] && [ -n "$("$keep_cli" games "$1")" ] || return 0
+  log "app $1 already runs: following it, not starting it again"
+  "$keep_cli" follow "$1" $$
+  trap '"$keep_cli" end "$direct"; exit 143' TERM INT HUP
+  while [ -n "$("$keep_cli" games "$1")" ]; do sleep 1 & wait $!; done
+  exit 0
+}
+[ -z "$direct" ] || direct_follow "$direct"
 # ----------------------------------------------------------------------------------------------------
 
-# ---- Kept running in the background (Settings > Steam, on by default) ------------------------------
+# ---- Kept running in the background (Apps > Steam Client, on by default) ---------------------------
 # Off, the client lives as long as this launch: OGUI SIGTERMs it once the game's windows are gone, and
 # every game starts Steam cold (~18 s of a ~30 s launch: KONKR Pocket FIT, Hades, 2026-10-21). On
 # (/usr/bin/retroforge-steam-keep, the default), the client runs as the user unit
@@ -164,8 +176,8 @@ fi
 #     from Big Picture, MANGMI Air X, 2026-11-22). A game launch records the app id it follows
 #     (`follow`), so a game OGUI started from its own library is not among them.
 # The unit's processes carry OGUI_ID=Steam. OGUI tells which app a process belongs to by that
-# variable, and "Steam" is the name of every launch of Steam's own UI (Main menu > Emulators > Steam
-# Client, an install from the library, the desktop Steam entry), so those find a kept client's
+# variable, and "Steam" is the name of every launch of Steam's own UI (Main menu > Steam, Apps > Steam
+# Client's Open, an install from the library, the desktop Steam entry), so those find a kept client's
 # windows.
 # A kept client also takes this path while the setting is off (it was turned off during a game), and
 # is stopped once that launch ends. Without a user manager (systemd-run fails), Steam runs with this
@@ -182,7 +194,6 @@ fi
 # RETROFORGE_STEAM_MINIMAL_DELAY, RETROFORGE_STEAM_SIGNIN_WAIT, RETROFORGE_STEAM_UI_WAIT,
 # RETROFORGE_STEAM_UI_SETTLE, RETROFORGE_STEAM_UI_CLOSE_WAIT, RETROFORGE_PROC, RETROFORGE_STEAM_PROTON_CLI, RETROFORGE_CPUINFO, and
 # systemd-run and systemctl from PATH.
-keep_cli="${RETROFORGE_STEAM_KEEP_CLI:-/usr/bin/retroforge-steam-keep}"
 proton_cli="${RETROFORGE_STEAM_PROTON_CLI:-/usr/bin/retroforge-steam-proton}"
 KEPT_UNIT=retroforge-steam
 kept_active() { systemctl --user is-active --quiet "$KEPT_UNIT.service" 2>/dev/null; }
@@ -332,6 +343,16 @@ kept_launch() {
   if kept_active && [ -x "$proton_cli" ] && "$proton_cli" pending && "$keep_cli" stop-unused; then
     log "stopped the kept Steam: it starts again with Proton-CachyOS as its tool"
   fi
+  # OGUI's install with no client up: the kept client starts first, as after boot, and the install goes
+  # as with Steam kept: in the background when Steam asks nothing, else Steam's screen (below).
+  if [ -z "$appid" ] && ! kept_active && [ -n "$(install_appid "$@")" ] && [ -x "$install_cli" ] \
+      && [ "$("$keep_cli" status 2>/dev/null)" = on ] && kept_signed_in; then
+    log "starting the kept Steam first, for the install"
+    if kept_park "$@" -silent && "$install_cli" --quiet "$(install_appid "$@")" >/dev/null; then
+      log "Steam installs the game by itself (no Install screen): back to OGUI"
+      exit 0
+    fi
+  fi
   if kept_active; then
     local wlog="$RETROFORGE_STEAM_ROOT/logs/webhelper.txt" lines=0 woke wait
     [ -r "$wlog" ] && lines=$(wc -l <"$wlog")
@@ -441,7 +462,7 @@ kept_launch() {
         break   # the game has ended (or died before it was seen)
       fi
     elif [ -z "${step#unknown}" ] && [ "$SECONDS" -ge "$deadline" ]; then
-      log "Steam did not start app $appid within ${RETROFORGE_STEAM_LAUNCH_WAIT:-300} s (open Steam from Main menu > Emulators > Steam Client to see why)"
+      log "Steam did not start app $appid within ${RETROFORGE_STEAM_LAUNCH_WAIT:-300} s (open Steam from Main menu > Steam to see why)"
       exit 1
     elif ! kept_active; then
       log "the kept Steam stopped before it started app $appid"
@@ -516,9 +537,6 @@ fex_server() {  # fex_server ARG...
 [ -n "${RETROFORGE_STEAM_KEPT:-}" ] || fex_server "$@"
 # ----------------------------------------------------------------------------------------------------
 
-if [ -z "$direct" ] && [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -z "${RETROFORGE_STEAM_PRESTART:-}" ] && [ -x "$keep_cli" ]; then
-  kept_launch "$@"
-fi
 # Beside a game started without it: with the setting on, the kept client runs beside the game,
 # minimal. The game's Steam API connects to it: achievements, stats, playtime, Steam Input, and the
 # Cloud upload when the game ends, but not the Cloud download before it, which only Steam's own launch
@@ -535,7 +553,7 @@ kept_park() {
     case "$arg" in steam://*) ;; *) args+=("$arg") ;; esac
   done
   [ -r "$log" ] && { seen=$(wc -l <"$log"); node=$(stat -c %i "$log"); }
-  "$direct_cli" remember
+  [ -x "$direct_cli" ] && "$direct_cli" remember
   kept_start "${args[@]}" || return 1
   deadline=$((SECONDS + ${RETROFORGE_STEAM_SIGNIN_WAIT:-45}))
   while kept_active; do
@@ -566,6 +584,11 @@ kept_beside() {
     2) log "Steam did not sign in within ${RETROFORGE_STEAM_SIGNIN_WAIT:-45} s: app $direct starts without it" ;;
   esac
 }
+
+# Here, not above: an install's kept_launch can start the kept client first (kept_park)
+if [ -z "$direct" ] && [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -z "${RETROFORGE_STEAM_PRESTART:-}" ] && [ -x "$keep_cli" ]; then
+  kept_launch "$@"
+fi
 
 # ---- Started in the background once the shell is up ------------------------------------------------
 # The first Steam game after a boot started the client first: Megabonk's window 57 s after the launch,
