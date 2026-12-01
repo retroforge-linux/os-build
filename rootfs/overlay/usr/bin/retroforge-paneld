@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """org.retroforge.Panel1 -- panel frame-length calibration for the shell, over the system bus.
 
-The quick bar's Hardware card shows the measured refresh rate and, on a panel with frame_len_*
-knobs, a Calibrate button. Calibrating writes sysfs knobs and the per-unit state file, both
+Settings > Display shows the measured refresh rate and, on a panel with frame_len_* knobs, a
+Calibrate button. Calibrating writes sysfs knobs and the per-unit state file, both
 root-only; the shell runs as player. This daemon is the root side: D-Bus activated by the first
 call (no [Install], nothing runs at boot), it exits after IDLE_EXIT_S without a call. The bus
 policy lets root and `wheel` call it, like org.retroforge.Power.

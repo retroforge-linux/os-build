@@ -105,12 +105,33 @@ attach = leds[leds.find("func attach("):leds.find("func _swatch(")]
 def after_add(var, *props):
     add = attach.find("_add(%s)" % var)
     return add >= 0 and all(add < attach.find("%s.%s" % (var, p)) for p in props)
+# Toggle and Slider read `text` only in _ready (no setter): set after add_child, it never shows.
+def before_add(var, *props):
+    add = attach.find("_add(%s)" % var)
+    return add >= 0 and all(0 <= attach.find("%s.%s" % (var, p)) < add for p in props)
 ok = (after_add("label", "text") and after_add("_groups_row", "title", "description", "text")
-      and after_add("_toggle", "text") and after_add("_slider", "text", "min_value", "max_value", "step")
+      and before_add("_toggle", "text") and before_add("_slider", "text")
+      and after_add("_slider", "min_value", "max_value", "step")
       and attach.find("_slider.step") < attach.find("_slider.value_changed.connect")
       and '_page_group.set("focus_neighbor_bottom", _swatch_group if on else null)' in leds
       and 0 < plugin.find("_gamepad.attach()") < plugin.find("_leds.attach()") and "_leds.detach()" in plugin
       and "power_client" not in card and '"leds"' not in card)
+sys.exit(0 if ok else 1)
+PY2
+# Settings > Display > Refresh rate and Panel calibration (panel_settings.gd): the row's text set
+# before it enters the tree (card_button_setting reads it only in _ready), attached right after
+# display_settings.gd's rows and before settings_layout.gd builds the Screensaver section before
+# Effects (so the rows end Screen), and gone from Quick bar > Hardware.
+python3 - "$SRC/panel_settings.gd" "$SRC/plugin.gd" "$SRC/hardware_card.gd" <<'PY2' && ok "panel_settings.gd: Refresh rate and Panel calibration at the end of Display > Screen, text set before the tree" || bad "panel_settings.gd sets the row's text after add_child, is attached after the Screensaver section, or the panel rows are still on Quick bar > Hardware"
+import sys
+rows, plugin, card = (open(p).read() for p in sys.argv[1:4])
+attach = rows[rows.find("func attach("):rows.find("func _add(")]
+add = attach.find("_add(box, _calibrate_row, effects)")
+ok = (0 <= attach.find('_calibrate_row.text = "Panel calibration"') < add
+      and 0 <= attach.find("_calibrate_row.separator_visible = false") < add
+      and 0 < plugin.find("\t_apply_render_mode()") < plugin.find("_layout.arrange_display()")
+      and 0 < plugin.find("func _apply_render_mode(") < plugin.find("_display.attach()") < plugin.find("_panel.attach()")
+      and "_panel.detach()" in plugin and "panel_client" not in card and '"panel"' not in card)
 sys.exit(0 if ok else 1)
 PY2
 # Asking OGUI for art fetches what is missing (ScreenScraper quota): the screensaver asks only for a
@@ -1869,7 +1890,7 @@ GD
     bad "a script did not compile: $(printf '%s\n' "$out" | grep 'SCRIPT ERROR' | head -3)"
   fi
 
-  # panel_client.gd: the Hardware card's busctl to retroforge-paneld, on a worker thread. Against
+  # panel_client.gd: Settings > Display's busctl to retroforge-paneld (panel_settings.gd), on a worker thread. Against
   # the REAL daemon on a dbus-run-session bus over a fabricated sysfs (busctl --user), so what is
   # pinned is busctl's actual --json=short reply and its "Call failed:" text, not a guess at them.
   # No display here: a measured status carries measureError and Calibrate fails, which is the path

@@ -52,6 +52,7 @@ var _hardware_card: Control
 const INPUT_BOOST_SECS := 1.5
 var _boost_timer: Timer
 var _display: RefCounted  # display_settings.gd
+var _panel: RefCounted  # panel_settings.gd: Settings > Display > Refresh rate, Panel calibration
 var _overlay: RefCounted  # overlay_hiding.gd
 var _osk_nav: RefCounted  # osk_navigation.gd
 var _touch_keyboard: RefCounted  # touch_keyboard.gd
@@ -229,6 +230,8 @@ func unload() -> void:
 		_game_settings_page.detach()
 	if _display:
 		_display.detach()
+	if _panel:
+		_panel.detach()
 	if _overlay:
 		_overlay.detach()
 	if _touch_keyboard:
@@ -598,8 +601,9 @@ func _add_hardware_card() -> void:
 	logger.info("Quick bar > Hardware added")
 
 
-## Settings > Display: Game resolution and Reduced UI resolution (display_settings.gd). The stored
-## choices (or the board profile's defaults) are applied at startup whether or not the menu exists.
+## Settings > Display: Game resolution and Reduced UI resolution (display_settings.gd), then the
+## refresh rate and panel calibration (panel_settings.gd). The stored choices (or the board
+## profile's defaults) are applied at startup whether or not the menu exists.
 func _apply_render_mode() -> void:
 	_display = load(plugin_base.path_join("display_settings.gd")).new()
 	_display.apply_all(get_tree())
@@ -607,6 +611,10 @@ func _apply_render_mode() -> void:
 		logger.info("Settings > Display: game resolution added")
 	else:
 		logger.warn("OGUI display settings layout not found; resolution settings not shown")
+	# Here, before settings_layout.gd adds the Screensaver section before Effects: last in Screen.
+	_panel = load(plugin_base.path_join("panel_settings.gd")).new().setup(get_tree())
+	if not _panel.attach():
+		logger.warn("OGUI display settings layout not found; no Refresh rate or Panel calibration rows")
 
 
 ## OpenGamepadUI runs in Godot's low-processor mode, which draws only when something changed --

@@ -77,10 +77,11 @@ func attach() -> bool:
 	_groups_row.title = "LEDs"
 	_groups_row.description = ""
 	_groups_row.text = groups_text(info)
+	# Toggle and Slider read `text` only in _ready: set before they enter the tree.
 	_toggle = toggle_scene.instantiate()
 	_toggle.name = "RetroForgeLights"
-	_add(_toggle)
 	_toggle.text = "Lights"
+	_add(_toggle)
 	_toggle.toggled.connect(func(on: bool):
 		if not _syncing:
 			power.set_led_enabled(on))
@@ -88,8 +89,8 @@ func attach() -> bool:
 	# add it first and only listen afterwards, or merely building the page writes a brightness.
 	_slider = slider_scene.instantiate()
 	_slider.name = "RetroForgeLedBrightness"
-	_add(_slider)
 	_slider.text = "Brightness"
+	_add(_slider)
 	_slider.min_value = 0
 	_slider.max_value = 100
 	_slider.step = 5
