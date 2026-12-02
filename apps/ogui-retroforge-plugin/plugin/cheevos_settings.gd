@@ -64,9 +64,11 @@ func attach() -> bool:
 	_hardcore = toggle_scene.instantiate()
 	_hardcore.text = "Hardcore mode"
 	_hardcore.description = HARDCORE_TEXT
+	_hardcore.separator_visible = false  # the only line is the one under the heading; read in _ready
 	# In the tree FIRST (scraper_settings.gd: a component's @onready children only exist once ready,
 	# and OGUI's release export segfaults on a method call to one that is still null).
-	for node in [label, _user, _password, _account, _hardcore]:
+	# A line under the heading, as every Library section (settings_layout.gd arrange_library()).
+	for node in [label, HSeparator.new(), _user, _password, _account, _hardcore]:
 		box.add_child(node)
 		box.move_child(node, at)
 		at += 1

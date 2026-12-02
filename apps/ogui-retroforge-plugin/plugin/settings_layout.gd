@@ -66,6 +66,21 @@ func section(box: Node, text: String, before: Node = null) -> Node:
 	return line
 
 
+## Library: a line under OGUI's General and Home headings, like the one under each of our sections
+## (ROM Art, PSN Packages, RetroAchievements), and no other line. False when the page differs.
+func arrange_library() -> bool:
+	var menu: Node = tree.root.find_child("LibrarySettingsMenu", true, false)
+	var box: Node = menu.get_node_or_null("MarginContainer/VBoxContainer") if menu else null
+	if not box or not box.has_node("GeneralLabel") or not box.has_node("HomeLabel"):
+		return false
+	for title in ["GeneralLabel", "HomeLabel"]:
+		var line := HSeparator.new()
+		box.add_child(line)
+		box.move_child(line, box.get_node(title).get_index() + 1)
+		_nodes.append(line)
+	return true
+
+
 ## Display as Screen, Screensaver, Effects. Returns the Screensaver section's line, with Pixel shift
 ## already under it (the screensaver's rows go between the two), or null when the page differs.
 func arrange_display() -> Node:

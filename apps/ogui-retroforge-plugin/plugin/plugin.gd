@@ -174,6 +174,8 @@ func _ready() -> void:
 	_scraper = load(plugin_base.path_join("scraper_settings.gd")).new().setup(get_tree())
 	if not _scraper.attach():
 		logger.warn("OGUI library settings layout not found; no ROM art section")
+	if not _layout.arrange_library():
+		logger.warn("OGUI library settings layout not found; no lines under General and Home")
 	# Until here no card fetches (allowed unset): the setting lives in the Settings section.
 	_art_fetch.other = _scraper.runner
 	_art_fetch.allowed = _scraper.can_fetch

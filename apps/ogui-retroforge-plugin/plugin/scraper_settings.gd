@@ -75,6 +75,7 @@ func attach() -> bool:
 	_auto = toggle_scene.instantiate()
 	_auto.text = "Scrape new games automatically"
 	_auto.description = "Fetch art for a new ROM when its card first shows."
+	_auto.separator_visible = false  # the only line is the one under the heading; read in _ready
 	_region = dropdown_scene.instantiate()
 	_region.title = "Art region"
 	_region.description = "Which region's box to prefer when a game has several."
@@ -90,8 +91,8 @@ func attach() -> bool:
 	# In the tree FIRST: a component's @onready children only exist once it is ready, and OGUI is a
 	# release export, where calling a method on such a null child segfaults instead of erroring
 	# (dropdown.clear() before add_child crashed OGUI at every start, ACE 2026-10-17).
-	# A separator closes the section, like the stock one under the last Library section.
-	for node in [label, _missing, _all, _auto, _region, _user, _password, _account, HSeparator.new()]:
+	# A line under the heading, as every Library section (settings_layout.gd arrange_library()).
+	for node in [label, HSeparator.new(), _missing, _all, _auto, _region, _user, _password, _account]:
 		box.add_child(node)
 		box.move_child(node, at)
 		at += 1

@@ -55,8 +55,9 @@ func attach() -> bool:
 	_button.pressed.connect(_on_pressed)
 	# In the tree FIRST: a component's @onready children only exist once it is ready (OGUI is a
 	# release export, where touching such a null child segfaults; scraper_settings.gd's rule).
-	# A separator closes the section (shown and hidden with it, as the sections above and below).
-	for node in [_label, _button, HSeparator.new()]:
+	# A line under the heading, as every Library section (settings_layout.gd arrange_library()),
+	# shown and hidden with the section.
+	for node in [_label, HSeparator.new(), _button]:
 		box.add_child(node)
 		box.move_child(node, at)
 		at += 1
