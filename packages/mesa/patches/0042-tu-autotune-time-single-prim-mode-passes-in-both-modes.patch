@@ -1,0 +1,174 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 1 Dec 2026 22:30:00 -0800
+Subject: [PATCH] tu/autotune: Time SINGLE_PRIM_MODE passes in both modes
+
+On a6xx, whose UBWC flag caches aren't coherent, a pass that reads its
+attachments while drawing to them (a feedback loop, rasterization-order
+access or dynamic rendering local reads) sets SINGLE_PRIM_MODE in
+sysmem, and get_optimal_mode() sent every such pass to GMEM before
+looking at anything else. What those flushes cost depends on the pass:
+armN64 draws the N64 blender with framebuffer fetch, and its frame pass
+in Ocarina of Time at 2x is faster in sysmem on the A610.
+
+With adapt's timing and probes on, such a pass now starts in GMEM, as
+before, until sysmem has been timed for it, and then the measured times
+decide. The costs price neither mode's flushes (that pass measured
+10-25x its GMEM estimate and 20-35x its sysmem one), so its measured to
+estimated ratio isn't capped at 20, and either mode is timed again once
+its time is stale, whatever the estimates say. Passes adapt doesn't
+time stay in GMEM.
+
+OoT on the MANGMI Air X (A610), 3000 fields, interleaved runs: at 2x
+13.96 s before, 13.08 s after (-6.3%) and 13.10 s with TU_DEBUG=sysmem
+(medians of 10); at 4x 49.08, 45.91 (-6.5%) and 45.12 s (medians of 3).
+At 1x, where the CPU sets the pace, 11.56 and 11.57 s. Crash Team Racing
+in armPSX, which has no such pass, is unchanged.
+---
+ src/freedreno/vulkan/tu_autotune.cc | 45 ++++++++++++++++++++++-------
+ src/freedreno/vulkan/tu_autotune.h  |  2 +-
+ 2 files changed, 36 insertions(+), 11 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 44e1e96..57e2bf8 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -591,6 +591,7 @@ struct tu_autotune::rp_entry {
+    /* Estimate per mode (0 sysmem, 1 gmem), in us, or in bytes without costs. */
+    float pred_us[2] = { 0.0f, 0.0f };
+    bool probe = false;
++   bool single_prim = false; /* uses SINGLE_PRIM_MODE in sysmem, which the costs don't price */
+    uint8_t adapt_bucket = 0; /* draw count bucket the adaptive layers used */
+ 
+    /* The binning pass ran, so the first pipe_count VSC sizes are valid. */
+@@ -1140,7 +1141,11 @@ struct tu_autotune::rp_history {
+       if (measured < MIN_MEASURED_US)
+          return;
+ 
+-      const double raw = CLAMP(measured / pred, 0.1, 20.0); /* anything outside this isn't a model error */
++      /* Anything outside this isn't a model error. The costs don't price SINGLE_PRIM_MODE's flushes in either mode, so
++       * a pass that uses them can measure far above both estimates (armN64's frame pass in OoT on the A610: 10-25x in
++       * GMEM, 20-35x in sysmem), and capping that would make the mode measured further off look cheaper.
++       */
++      const double raw = CLAMP(measured / pred, 0.1, entry.single_prim ? 1000.0 : 20.0);
+       adapt_history &h = adapt[entry.adapt_bucket];
+       float ratio = h.ratio[m].load(std::memory_order_relaxed);
+       if (at.adapt_cfg.hash) {
+@@ -2072,6 +2077,9 @@ tu_autotune::cmd_buf_ctx::generate_rp_key(const struct tu_render_pass *pass,
+    return key;
+ }
+ 
++/* adapt probes only passes with at least this many draws. */
++static constexpr uint32_t ADAPT_MIN_DRAWS_FOR_PROBE = 5;
++
+ tu_autotune::render_mode
+ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx, rp_key_opt key_opt)
+ {
+@@ -2096,8 +2104,17 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+    /* If a feedback loop in the subpass caused one of the pipelines used to set
+     * SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP_AND_OVERWRITE) or even SINGLE_PRIM_MODE(FLUSH), then that should cause
+     * significantly increased SYSMEM bandwidth (though we haven't quantified it).
++    *
++    * How much depends on the pass: one that draws over each pixel a few times can still be faster in sysmem than
++    * binned. When adapt times passes and probes (TU_AUTOTUNE_FLAGS=adapt), such a pass starts in GMEM and sysmem is
++    * timed for it, then the measured times decide (adapt_decide()). A pass that isn't timed stays in GMEM.
+     */
+-   if (rp_state->sysmem_single_prim_mode)
++   const bool single_prim = rp_state->sysmem_single_prim_mode;
++   const bool time_single_prim =
++      enabled && adapt_cfg.hash && adapt_cfg.probe && calib.valid && config.is_enabled(algorithm::BANDWIDTH) &&
++      !(cmd_buffer->usage_flags & VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT) &&
++      rp_state->drawcall_count >= ADAPT_MIN_DRAWS_FOR_PROBE;
++   if (single_prim && !time_single_prim)
+       return forced("Uses SINGLE_PRIM_MODE, which is expensive in sysmem", render_mode::GMEM);
+ 
+    /* If the user is using a fragment density map, then this will cause less FS invocations with GMEM, which has a
+@@ -2241,7 +2258,7 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+       entry.pred_us[0] = pred[0];
+       entry.pred_us[1] = pred[1];
+       if (adapt_cfg.enabled())
+-         mode = adapt_decide(history, entry, pred, mode, rp_state->drawcall_count);
++         mode = adapt_decide(history, entry, pred, mode, rp_state->drawcall_count, single_prim);
+       return mode;
+    }
+ 
+@@ -2250,17 +2267,17 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+ 
+ tu_autotune::render_mode
+ tu_autotune::adapt_decide(rp_history &history, rp_entry &entry, const double pred[2], render_mode model_mode,
+-                          uint32_t draws)
++                          uint32_t draws, bool single_prim)
+ {
+    constexpr uint32_t MIN_DECISIONS_BEFORE_PROBE = 3;
+-   constexpr uint32_t MIN_DRAWS_FOR_PROBE = 5;
+ 
+    /* The byte-count heuristic's estimates aren't times, so only the time model is corrected. */
+    if (!calib.valid || pred[0] <= 0.0 || pred[1] <= 0.0)
+-      return model_mode;
++      return single_prim ? render_mode::GMEM : model_mode;
+ 
+    const unsigned bucket = rp_history::adapt_bucket(draws);
+    entry.adapt_bucket = bucket;
++   entry.single_prim = single_prim;
+    auto &h = history.adapt[bucket];
+ 
+    /* Each mode's estimate corrected by what was measured in that mode for this pass. A mode that hasn't run keeps the
+@@ -2272,12 +2289,18 @@ tu_autotune::adapt_decide(rp_history &history, rp_entry &entry, const double pre
+       adj[m] = pred[m] * (measured ? h.ratio[m].load(std::memory_order_relaxed) : 1.0);
+    }
+ 
+-   const bool sysmem = adj[1] >= adj[0] * (1.0 - calib_margin);
++   /* The costs have no term for SINGLE_PRIM_MODE's flushes, so for a pass that uses them the estimates say little
++    * until both modes have been timed: the pass stays in GMEM until sysmem has been, and either mode is timed again
++    * once its time is stale, whatever the estimates say.
++    */
++   const bool sysmem_untimed = single_prim && h.count[0].load(std::memory_order_relaxed) == 0;
++
++   const bool sysmem = !sysmem_untimed && adj[1] >= adj[0] * (1.0 - calib_margin);
+    render_mode mode = sysmem ? render_mode::SYSMEM : render_mode::GMEM;
+    const uint32_t decisions = h.decisions.fetch_add(1, std::memory_order_relaxed) + 1;
+ 
+    bool probing = false;
+-   if (adapt_cfg.probe && draws >= MIN_DRAWS_FOR_PROBE && adj[0] > 0.0) {
++   if (adapt_cfg.probe && draws >= ADAPT_MIN_DRAWS_FOR_PROBE && adj[0] > 0.0) {
+       const int cur = sysmem ? 0 : 1, other = 1 - cur;
+       const double r = adj[1] / adj[0];
+       const uint64_t now = os_time_get_nano();
+@@ -2285,7 +2308,8 @@ tu_autotune::adapt_decide(rp_history &history, rp_entry &entry, const double pre
+       const bool other_unknown =
+          h.count[other].load(std::memory_order_relaxed) == 0 || now - other_last > adapt_cfg.reprobe_ns;
+ 
+-      if (r >= adapt_cfg.band_lo && r <= adapt_cfg.band_hi && decisions >= MIN_DECISIONS_BEFORE_PROBE &&
++      if (((r >= adapt_cfg.band_lo && r <= adapt_cfg.band_hi) || single_prim) &&
++          decisions >= MIN_DECISIONS_BEFORE_PROBE &&
+           h.count[cur].load(std::memory_order_relaxed) >= 1 && other_unknown) {
+          uint64_t last = adapt.last_probe_ns.load(std::memory_order_relaxed);
+          if (now - last >= adapt_cfg.probe_interval_ns &&
+@@ -2298,9 +2322,10 @@ tu_autotune::adapt_decide(rp_history &history, rp_entry &entry, const double pre
+    }
+ 
+    if (adapt_cfg.log) {
+-      mesa_logi("autotune-adapt %016" PRIx64 "/%u: %s%s (model %s) adj sysmem %.1f gmem %.1f, ratio %.3f/%.3f "
++      mesa_logi("autotune-adapt %016" PRIx64 "/%u: %s%s (model %s%s) adj sysmem %.1f gmem %.1f, ratio %.3f/%.3f "
+                 "(n=%u/%u)",
+                 history.hash, bucket, render_mode_str(mode), probing ? " probe" : "", render_mode_str(model_mode),
++                single_prim ? ", single-prim" : "",
+                 adj[0], adj[1], h.ratio[0].load(std::memory_order_relaxed), h.ratio[1].load(std::memory_order_relaxed),
+                 h.count[0].load(std::memory_order_relaxed), h.count[1].load(std::memory_order_relaxed));
+    }
+diff --git a/src/freedreno/vulkan/tu_autotune.h b/src/freedreno/vulkan/tu_autotune.h
+index 37f5e5c..6d0193c 100644
+--- a/src/freedreno/vulkan/tu_autotune.h
++++ b/src/freedreno/vulkan/tu_autotune.h
+@@ -345,7 +345,7 @@ struct tu_autotune {
+    render_mode get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx, rp_key_opt key_opt);
+ 
+    render_mode adapt_decide(rp_history &history, rp_entry &entry, const double pred[2], render_mode model_mode,
+-                            uint32_t draws);
++                            uint32_t draws, bool single_prim);
+ 
+    /* TU_AUTOTUNE_CALIB=payload: count indirect CP_LOAD_STATE6 payloads as CP work. */
+    bool calib_payload = false;
+-- 
+2.56.1
+

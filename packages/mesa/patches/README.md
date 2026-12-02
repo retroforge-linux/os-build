@@ -396,3 +396,38 @@ four with 0026-0030 on hardware (the patches apply on them, and on 0031-0032, wi
   segfaulted at startup and the session restarted it every ~13 s (2026-11-30; creating
   /tmp/perfetto-producer, which starts Perfetto, brought it up). Such a track now gets its id but
   no name. Not for upstream, which always starts Perfetto.
+
+## Single-prim passes timed in both modes (0042), added 2026-12-01
+
+- **0042-tu-autotune-time-single-prim-mode-passes-in-both-modes.patch** — ours, on top of 0018, not
+  posted upstream. On a6xx, whose UBWC flag caches are not coherent (here the A610, A613 and A650;
+  a7xx and a8xx never set the mode), a pass that reads its attachments while drawing to them (a
+  feedback loop, rasterization-order access or dynamic rendering local reads) sets SINGLE_PRIM_MODE
+  for sysmem, and Turnip rendered every such pass in GMEM ("Uses SINGLE_PRIM_MODE, which is expensive
+  in sysmem") before reading any autotune setting, so no `TU_AUTOTUNE_*` variable or drirc option
+  reached it. armN64's GL renderer on gfx (Vulkan) draws the N64 blender with framebuffer fetch, so
+  OoT's frame pass always went GMEM, though it is faster in sysmem. With adapt on (drirc's default
+  here), such a pass starts in GMEM, sysmem is timed for it, and then the measured times decide. The
+  costs price neither mode's flushes (that pass measured 10-25x its GMEM estimate and 20-35x its
+  sysmem one), so for these passes the measured/estimated ratio is not capped at 20 (the cap hid most
+  of sysmem's cost, and an earlier version picked sysmem where GMEM had measured faster), and either
+  mode is timed again once its time is 10 s old, whatever the estimates say: one frame in the slower
+  mode per pass and draw-count bucket every 10 s. A pass adapt does not time (fewer than 5 draws, a
+  simultaneous-use command buffer, `TU_AUTOTUNE_FLAGS` without adapt, another `TU_AUTOTUNE_ALGO`)
+  stays in GMEM as before. DXVK's feedback loops sample textures, which sends their passes to sysmem
+  before the autotune runs (`feedback_loop_may_involve_textures`), so DX games are not affected.
+  Air X (A610), OoT through armN64's GL renderer, 3000 fields, interleaved runs of the same build
+  with and without 0042 (2026-12-01), medians:
+
+  | scale | before | 0042 | `TU_DEBUG=sysmem` |
+  |---|---|---|---|
+  | 1x (CPU-bound), 6 runs (sysmem 3) | 11.56 s | 11.57 s | 11.59 s |
+  | 2x, 10 runs | 13.96 s | 13.08 s (-6.3%) | 13.10 s |
+  | 4x, 3 runs | 49.08 s | 45.91 s (-6.5%) | 45.12 s |
+
+  The first run of each new build is left out (cold shader cache). Four 2x runs were disturbed
+  (sysmem 23.0, 19.2 and 14.8 s, before 18.4 s; another session's GPU benchmark was running during
+  one of them); the medians include them.
+  armPSX's Crash Team Racing attract mode at 2x on Vulkan, which has no such pass: 4.91 ms of GPU a
+  frame and 185-188 fps before and after. Not run: the Vulkan CTS, the A613 and A650, other emulators
+  that read their attachments (PPSSPP, DuckStation, Dolphin), and the x86 guest build (mesa-x86).
