@@ -8,11 +8,11 @@
         "ps2"
       ],
       "github": "ARMSX2/ARMSX2",
-      "tag": "2.9",
+      "tag": "3.0.1",
       "tag_pattern": "^[0-9]+(\\.[0-9]+)+$",
       "asset": "^ARMSX2-[0-9][0-9.]*-Linux-arm64(-4K-pages)?\\.AppImage$",
-      "sha256": "b35c122ebc5f90dcbfd9c1eb20bb02dc0bd3ab796786c5ac9ec43b22fec56f97",
-      "size": 62892552,
+      "sha256": "5527428a9a14eb774d2a158a3d3407e043a9bb0c0bb3cc128bb1e2b66a5e53e7",
+      "size": 63891976,
       "homepage": "https://armsx2.net/",
       "licence": {
         "name": "GPL-3.0",
@@ -26,11 +26,11 @@
         "3ds"
       ],
       "github": "pkgforge-dev/Azahar-AppImage",
-      "tag": "2126.1.2@2026-10-01_1790876552",
+      "tag": "2126.2@2026-11-01_1793557844",
       "tag_pattern": "^[0-9][0-9.]*(-[0-9]+)?@[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]+$",
       "asset": "^Azahar-[0-9][0-9.]*(-[0-9]+)?-anylinux-aarch64\\.AppImage$",
-      "sha256": "30c546f71afea3c4f510058a3d5c460247ddcbbda8ce880615e8facfde2f5b8b",
-      "size": 82871037,
+      "sha256": "0f7a0fb6cced722a73f424ad039f6b9fc667be18492412dc5ee7a6015ff479a3",
+      "size": 84004748,
       "homepage": "https://azahar-emu.org/",
       "licence": {
         "name": "GPL-3.0",
@@ -62,11 +62,11 @@
         "wii"
       ],
       "github": "pkgforge-dev/Dolphin-emu-AppImage",
-      "tag": "2609@2026-10-01_1790876487",
+      "tag": "2609b@2026-12-02_1796196889",
       "tag_pattern": "^[0-9][0-9.]*[a-z]?(-[0-9]+)?@[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]+$",
       "asset": "^Dolphin_Emulator-[0-9][0-9.]*[a-z]?(-[0-9]+)?-anylinux-aarch64\\.AppImage$",
-      "sha256": "9689b6fba9fc9c3be53f3703dcc29511e4b96bb2468ebb23740744c73f24ffc2",
-      "size": 62878695,
+      "sha256": "c8712c211f97e675b50c0cd985eec71d77a94c82ac970b5e6b94244e24ff3593",
+      "size": 62598270,
       "homepage": "https://dolphin-emu.org/",
       "licence": {
         "name": "GPL-2.0-or-later",
@@ -97,11 +97,11 @@
         "dc"
       ],
       "github": "pkgforge-dev/Flycast-AppImage-Enhanced",
-      "tag": "2.7@2026-10-01_1790875174",
+      "tag": "2.7@2026-12-02_1796196824",
       "tag_pattern": "^[0-9][0-9.]*(-[0-9]+)?@[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]+$",
       "asset": "^Flycast-[0-9][0-9.]*(-[0-9]+)?-anylinux-aarch64\\.AppImage$",
-      "sha256": "c6ac065f70b2b678a7605c89b7b5efb338626883270f5b242c35f3c60e60633d",
-      "size": 38674733,
+      "sha256": "6b0cafc1f5dee3a34988d55a7320ef7e37ccc33fae938516e1672c3cd23b1c82",
+      "size": 38777645,
       "homepage": "https://github.com/flyinghead/flycast",
       "licence": {
         "name": "GPL-2.0",
@@ -172,12 +172,12 @@
         "nds"
       ],
       "github": "beebono/DSperate",
-      "tag": "v3.4.1",
+      "tag": "v4.2.0",
       "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
       "asset": "^dsperate-v[0-9][0-9.]*-linux-aarch64\\.tar\\.gz$",
       "extract": "^dsperate-v[0-9][0-9.]*-linux-aarch64/dsperate$",
-      "sha256": "f63248956914bfaba2a35612707d10962e3a667b3603aedc1f1e42733b1341ac",
-      "size": 6306479,
+      "sha256": "3d16b3d29af5e78ca6062cf8dd9005dcb1b2d50a4dba5f2bbd9aa59ca85fab99",
+      "size": 7042023,
       "homepage": "https://github.com/beebono/DSperate",
       "licence": {
         "name": "GPL-3.0",
