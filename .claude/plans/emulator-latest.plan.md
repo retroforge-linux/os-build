@@ -134,8 +134,9 @@ tests/test-catalog.sh` gains a "latest resolves to exactly one asset" check):
 | Emulator | tag_pattern (verified live 2026-10-17) | note |
 |---|---|---|
 | armgba | `^v[0-9]+(\.[0-9]+)+$` | upstream's own AppImage (replaced mGBA 2026-10-25); v0.1 has no AppImage asset, so the asset pattern keeps it out |
-| armsx2 | `^[0-9]+(\.[0-9]+)+$` | stable since 2.9 (2026-10-26, its first stable Linux AppImage; nightlies before); asset must stay the 4K-pages build |
-| azahar, clownmdemu, dolphin, flycast, melonds, snes9x | `^[0-9][0-9.]*(-[0-9]+)?@[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]+$` | pkgforge-dev `<ver>@<date>_<id>`; Azahar's repo also has a `nightly` (prerelease) tag, kept out by the pattern |
+| armsx2 | `^[0-9]+(\.[0-9]+)+$` | stable since 2.9 (2026-10-26, its first stable Linux AppImage; nightlies before); asset: the 4K-pages build up to 2.9, the one `Linux-arm64` build for every page size since 3.0 (pattern takes both, never 2.9's 16K) |
+| azahar, clownmdemu, flycast, melonds, snes9x | `^[0-9][0-9.]*(-[0-9]+)?@[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]+$` | pkgforge-dev `<ver>@<date>_<id>`; Azahar's repo also has a `nightly` (prerelease) tag, kept out by the pattern |
+| dolphin | `^[0-9][0-9.]*[a-z]?(-[0-9]+)?@[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]+$` | pkgforge-dev as above, plus Dolphin's hotfix letter (2609a, 2609b: newer than 2609, in the tag and the asset name); its `nightly` tag and `Dolphin_Emulator_Nightly-` asset stay out |
 | cemu | `^nightly$` | replaces `channel` |
 | duckstation | `^latest$` | was `^v0\.1-[0-9]+$`; 2026-11-26 upstream dropped the Linux AppImages from every numbered release, so no tested build, as Cemu |
 | ppsspp | `^v[0-9]+\.[0-9]+(\.[0-9]+)?$` | |
