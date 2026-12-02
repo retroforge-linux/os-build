@@ -28,6 +28,9 @@ func texture(key: String, src: String, job: Callable) -> Texture2D:
 	_loading[key] = loading
 	var image: Image = await run(job)
 	var made: Texture2D = ImageTexture.create_from_image(image) if image else null
+	if made:
+		for meta in image.get_meta_list():  # what the job marked (art_paths.gd load_art)
+			made.set_meta(meta, image.get_meta(meta))
 	_loading.erase(key)
 	if made:
 		_shared[key] = {"ref": weakref(made), "mtime": mtime}

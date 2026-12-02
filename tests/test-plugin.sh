@@ -159,6 +159,17 @@ grep -q 'if words.size() < 3:' "$SRC/library_roms.gd" && grep -q 'for file_path 
 grep -q '"missing-files":' "$SRC/library_roms.gd" && grep -q 'needs %s and %s' "$SRC/library_roms.gd" \
   && ok "library_roms.gd turns a missing-files status into one message naming every file" \
   || bad "library_roms.gd has no missing-files message (gui_requires)"
+# A launch enters the in-game state at once; the 50 ms idle pace waits until OGUI's loading screen is down,
+# or its spinner gets ~20 uneven frames a second.
+grep -q 'IDLE_SLEEP_IN_GAME_USEC if in_game and not loading else IDLE_SLEEP_MENU_USEC' "$SRC/plugin.gd" \
+  && grep -q 'find_child("GameLoading", true, false)' "$SRC/plugin.gd" \
+  && ok "plugin.gd keeps the menu pace while OGUI's loading screen shows" || bad "plugin.gd paces the loading screen as a game"
+# OGUI's loading screen (patch 0055) shows the icon of the emulator a launch runs in when the game has no
+# art: a game's from launch.conf, an emulator's Open (apps_page.gd: `--gui <id>`) by its id.
+grep -q '^func get_launcher_icon(item: LibraryLaunchItem) -> String:' "$SRC/library_roms.gd" \
+  && grep -q 'item.args\[0\] == "--gui"' "$SRC/library_roms.gd" && grep -q 'emulator = emulator_of(item)' "$SRC/library_roms.gd" \
+  && ok "library_roms.gd gives the loading screen the emulator's icon, for a game and for Open" \
+  || bad "library_roms.gd has no get_launcher_icon for a game and an emulator's Open"
 
 # A Revert row runs its own args: a RetroArch core's carries --core=<core>, which a hardcoded
 # ["rollback", id] would drop (and revert RetroArch itself instead).
@@ -699,6 +710,19 @@ func _init() -> void:
 		LaunchArgs.emulator_for("psx", launch_conf), "other")
 	check("launch.conf: an unmapped system has no emulator",
 		LaunchArgs.emulator_for("gc", launch_conf), "")
+	# The icon retroforge-emu / retroforge-launch copy out of an AppImage (emu_icon.py), for OGUI's
+	# loading screen.
+	var emus := "$T/emus"
+	write(emus + "/armsx2/icon.png", "png")
+	write(emus + "/rpcs3/icon.svg", "svg")
+	write(emus + "/hakux/hakux-linux.AppImage", "binary")
+	check("emulator icon: the PNG or SVG beside the emulator",
+		[LaunchArgs.emulator_icon(emus, "armsx2"), LaunchArgs.emulator_icon(emus, "rpcs3")],
+		[emus + "/armsx2/icon.png", emus + "/rpcs3/icon.svg"])
+	check("emulator icon: none copied, none installed, no emulator, or a path: none",
+		[LaunchArgs.emulator_icon(emus, "hakux"), LaunchArgs.emulator_icon(emus, "ppsspp"),
+			LaunchArgs.emulator_icon(emus, ""), LaunchArgs.emulator_icon(emus, "../emus/armsx2")],
+		["", "", "", ""])
 	check("player conf: CPUS read like retroforge-launch (last line)",
 		LaunchArgs.conf_cpus("CPUS=all\n# x\nCPUS=big\n"), "big")
 	check("player conf: an unknown CPUS value reads as unset",
@@ -873,6 +897,30 @@ func test_update_states() -> void:
 ## thirds of the card empty (ACE, 2026-10-17). A card image is the box scaled to cover the card,
 ## its centre cut out (user decision 2026-10-17, over a fitted box on a blurred backdrop); cached
 ## as a small JPEG until the box changes.
+## load_art(): the marks OGUI's loading screen (patch 0055) reads. Lossy art is enlarged less before it
+## is blurred; a logo with no transparent pixel is key art, not a logo.
+func test_art_marks(media: String) -> void:
+	var logo := Image.create(8, 4, false, Image.FORMAT_RGBA8)
+	logo.fill_rect(Rect2i(2, 1, 4, 2), Color.WHITE)
+	logo.save_png(media + "/psx/Marks-alpha.png")
+	var solid := Image.create(8, 4, false, Image.FORMAT_RGBA8)
+	solid.fill(Color.RED)
+	solid.save_png(media + "/psx/Marks-solid.png")
+	solid.save_jpg(media + "/psx/Marks.jpg")
+	solid.save_webp(media + "/psx/Marks-lossy.webp", true)
+	solid.save_webp(media + "/psx/Marks-lossless.webp", false)
+	check("art marks: a PNG logo with transparency: lossless, not opaque", art_marks(media + "/psx/Marks-alpha.png"), [false, false])
+	check("art marks: a PNG with no transparent pixel: opaque", art_marks(media + "/psx/Marks-solid.png"), [false, true])
+	check("art marks: a JPEG: lossy and opaque", art_marks(media + "/psx/Marks.jpg"), [true, true])
+	check("art marks: WebP, lossy or lossless", [art_marks(media + "/psx/Marks-lossy.webp")[0], art_marks(media + "/psx/Marks-lossless.webp")[0]], [true, false])
+	check("art marks: not an image -> null", ArtPaths.load_art(media + "/psx/Game.chd-box.png"), null)
+
+
+func art_marks(path: String) -> Array:
+	var image: Image = ArtPaths.load_art(path)
+	return [image.get_meta("lossy", null), image.get_meta("opaque", null)] if image else []
+
+
 func test_card_images(media: String) -> void:
 	# A wide box in thirds, red | blue | green: the card keeps the middle, cut at both sides.
 	var wide := Image.create(640, 468, false, Image.FORMAT_RGBA8)
@@ -985,6 +1033,7 @@ func test_art_paths() -> void:
 		[ArtPaths.load_image(media + "/psx/Game.chd-box.png"), ArtPaths.load_image(media + "/nothing.png")], [null, null])
 	test_card_images(media)
 	test_port_art(media)
+	test_art_marks(media)
 	check("art: no system or ROM, or an unknown layout -> no path",
 		[ArtPaths.path_for(media, "", rom, 0), ArtPaths.path_for(media, "psx", "", 0), ArtPaths.path_for(media, "psx", rom, 9)],
 		["", "", ""])
@@ -1740,6 +1789,13 @@ func test_shared_art() -> void:
 	held = null
 	var fresh: Texture2D = await art.texture("card:" + src, src, job)
 	check("shared art: once no card holds it, the file is decoded again", [fresh != null, decodes.size()], [true, 2])
+	var marked_job := func() -> Image:
+		var image := Image.load_from_file(src)
+		image.set_meta("lossy", true)
+		return image
+	var marked: Texture2D = await art.texture("file:" + src, src, marked_job)
+	check("shared art: what the decode marked (load_art) is on the texture", marked.get_meta("lossy", false) if marked else null, true)
+	marked = null
 	OS.execute("touch", ["-m", "-d", "2001-01-01", src])
 	var newer: Texture2D = await art.texture("card:" + src, src, job)
 	check("shared art: a changed file is decoded again, while a card holds the old one", [newer != fresh, decodes.size()], [true, 3])

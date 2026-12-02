@@ -19,6 +19,12 @@
 #   - 0060 SteamGameFocus: which window of a game a running Steam client started may have the focus.
 #     Steam's hidden desktop window given the focus hid the game, which ran behind it (Air X); keeping
 #     Steam's windows from it before the game has a window would hide Steam's launch dialogs instead.
+#   - 0055 LoadingArt: what the game loading screen shows, in what order and how large. The game's
+#     banner (with its logo or name), else its logo, else the icon of what runs it, else OGUI's own
+#     screen; each shown as soon as it is found and never going back. Art blown up past what it can
+#     take looked broken on the 1080p panels (a 640 px wheel stretched to 1150 px, a 320 px PS1
+#     screenshot to 1920); RPCS3's icon is an SVG sized in pt, which read as its 4096 viewBox drew it
+#     16 times too small.
 #   - 0061 VolumeStep: what one press of a volume key does to the level. Off the 5 grid it must land
 #     on it, in the key's direction; a press wrote nine racing levels before, and the speaker moved by
 #     0 to 10 (Air X).
@@ -51,6 +57,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PATCHES="$ROOT/packages/opengamepadui/patches"
 P0032="$PATCHES/0032-card-art-only-near-the-screen.patch"
+P0055="$PATCHES/0055-game-loading-stays-until-the-game-has-focus-with-its-art.patch"
 P0053="$PATCHES/0053-launch-manager-reads-a-process-environment-only-while-it-is-new.patch"
 P0054="$PATCHES/0054-input-manager-does-not-ask-dbus-whether-inputplumber-runs-on-every-event.patch"
 P0060="$PATCHES/0060-launch-manager-a-steam-window-never-takes-the-focus-from-the-game.patch"
@@ -65,7 +72,7 @@ PASS=0; FAIL=0; CASE=""
 ok()  { PASS=$((PASS+1)); printf '  ok   %s -- %s\n' "$CASE" "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL %s -- %s\n' "$CASE" "$1"; }
 
-for f in "$P0032" "$P0053" "$P0054" "$P0060" "$P0061" "$P0062" "$P0064" "$P0065" "$P0066" "$P0067"; do [ -f "$f" ] || { echo "missing input: $f" >&2; exit 1; }; done
+for f in "$P0032" "$P0055" "$P0053" "$P0054" "$P0060" "$P0061" "$P0062" "$P0064" "$P0065" "$P0066" "$P0067"; do [ -f "$f" ] || { echo "missing input: $f" >&2; exit 1; }; done
 T="$(mktemp -d)" && [ -d "$T" ] || { echo "mktemp -d failed" >&2; exit 1; }
 trap 'rm -rf "$T"' EXIT
 
@@ -440,6 +447,174 @@ func _init() -> void:
 	quit(1 if failed else 0)
 GD
   out="$(HOME="$T/home" XDG_CONFIG_HOME="$T/config" timeout 60 "$GODOT" --headless --path "$P60" --script res://steam_focus_test.gd 2>&1)"; rc=$?
+  printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+  n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+  PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+  if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+    bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR|error' | head -3)"
+  fi
+fi
+
+CASE="loading art (0055)"
+if [ -z "$GODOT" ]; then
+  printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
+else
+  P55="$T/p55"; mkdir -p "$P55"
+  added_file "$P0055" core/ui/common/game/loading_art.gd > "$P55/loading_art.gd"
+  grep -q '^static func pick(' "$P55/loading_art.gd" \
+    && ok "the patch adds core/ui/common/game/loading_art.gd" || bad "loading_art.gd not found in the patch"
+  # The three are asked for at once, not one after the other, and a library says what runs a launch.
+  grep -q '^+		_load_banner(app, item)$' "$P0055" && grep -q '^+		_load_logo(app, item)$' "$P0055" && grep -q '^+	_load_icon(app)$' "$P0055" \
+    && ! grep -q '^+	var \(banner\|logo\)_texture: Texture2D = await' "$P0055" \
+    && ok "the banner, the logo and the icon are asked for at once" || bad "the art is still asked for one piece after another"
+  # With art up the big spinner goes and a round one turns above "Starting...": never a still screen.
+  grep -q '^+	spinner.visible = false$' "$P0055" && grep -q '^+	_fade(throbber, true)$' "$P0055" \
+    && grep -q '^+\[node name="Throbber" type="Control" parent="."\]$' "$P0055" && grep -q '^+script = ExtResource("4_ring")$' "$P0055" \
+    && ok "a screen with art turns a round spinner above the text" || bad "a screen with art has no round spinner"
+  added_file "$P0055" core/ui/common/game/loading_ring.gd > "$P55/loading_ring.gd"
+  grep -q '^+func get_launcher_icon(_item: LibraryLaunchItem) -> String:$' "$P0055" \
+    && ok "Library.get_launcher_icon() is there for a library to override" || bad "no Library.get_launcher_icon()"
+  printf 'config_version=5\n[application]\nconfig/name="ogui-patches-test"\n' > "$P55/project.godot"
+  # RPCS3's own icon: an SVG whose size is in pt, with a 4096 viewBox
+  printf '<svg height="256pt" viewBox="0 0 4096 4096" width="256pt" xmlns="http://www.w3.org/2000/svg"><rect width="4096" height="4096" rx="800" fill="#5040c0"/></svg>\n' > "$P55/rpcs3.svg"
+  cat > "$P55/loading_art_test.gd" <<GD
+extends SceneTree
+
+const LoadingArt := preload("res://loading_art.gd")
+const LoadingRing := preload("res://loading_ring.gd")
+const A := LoadingArt.Art
+const S := LoadingArt.Screen
+var failed := 0
+
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+
+func _init() -> void:
+	check("banner and logo: the banner (the logo on it)", LoadingArt.pick(A.FOUND, A.FOUND, A.FOUND, true), S.BANNER)
+	check("banner, no logo: the banner (the name on it)", LoadingArt.pick(A.FOUND, A.NONE, A.NONE, true), S.BANNER)
+	check("logo while the banner is still coming: the logo", LoadingArt.pick(A.PENDING, A.FOUND, A.FOUND, true), S.LOGO)
+	check("logo, no banner: the logo", LoadingArt.pick(A.NONE, A.FOUND, A.NONE, false), S.LOGO)
+	check("only the icon, the game's art still coming: OGUI's screen for ICON_WAIT_S",
+		[LoadingArt.pick(A.PENDING, A.PENDING, A.FOUND, false), LoadingArt.pick(A.PENDING, A.NONE, A.FOUND, false)], [S.PLAIN, S.PLAIN])
+	check("only the icon, after ICON_WAIT_S: the icon", LoadingArt.pick(A.PENDING, A.PENDING, A.FOUND, true), S.ICON)
+	check("the game has no art: the icon at once", LoadingArt.pick(A.NONE, A.NONE, A.FOUND, false), S.ICON)
+	check("nothing: OGUI's own screen", [LoadingArt.pick(A.NONE, A.NONE, A.NONE, true), LoadingArt.pick(A.PENDING, A.PENDING, A.PENDING, true)], [S.PLAIN, S.PLAIN])
+	check_orders()
+	# 1920x1080 (the Air X's window), and 1280x720
+	var hd := Vector2(1920, 1080)
+	var sd := Vector2(1280, 720)
+	check("banner: Steam's 1920x620 hero (JPEG, 1.74x) is sharp", LoadingArt.blur_banner(Vector2(1920, 620), hd, true), false)
+	check("banner: GOG's 1600x900 and a 1280x720 fan art are sharp",
+		[LoadingArt.blur_banner(Vector2(1600, 900), hd, true), LoadingArt.blur_banner(Vector2(1280, 720), hd, true)], [false, false])
+	check("banner: a PS2 640x448 PNG screenshot (2.4x) is sharp, a JPEG one blurred",
+		[LoadingArt.blur_banner(Vector2(640, 448), hd, false), LoadingArt.blur_banner(Vector2(640, 448), hd, true)], [false, true])
+	check("banner: a PS1 320x240 screenshot (4.5x) is blurred, even lossless", LoadingArt.blur_banner(Vector2(320, 240), hd, false), true)
+	check("banner: 3x lossless is still sharp", LoadingArt.blur_banner(Vector2(640, 360), hd, false), false)
+	check("banner: no size, nothing to blur", LoadingArt.blur_banner(Vector2.ZERO, hd, true), false)
+	var shot := Image.create(320, 240, false, Image.FORMAT_RGBA8)
+	shot.fill(Color.ORANGE)
+	var soft := LoadingArt.blurred(shot)
+	check("blurred: the shape kept, its colours kept, small", [soft.get_size(), soft.get_format(), soft.get_pixel(128, 96).to_html(false) == Color.ORANGE.to_html(false)],
+		[Vector2i(256, 192), Image.FORMAT_RGB8, true])
+	var box := Vector2(0.6, 0.35) * hd
+	check("logo: a 640x200 wheel is drawn at 1.25x at most", LoadingArt.logo_size(Vector2(640, 200), box, hd), Vector2(800, 250))
+	check("logo: a 2000x500 one is shrunk into its box", LoadingArt.logo_size(Vector2(2000, 500), box, hd), Vector2(1152, 288))
+	check("logo: a 250x80 one goes up to a fifth of the width", LoadingArt.logo_size(Vector2(250, 80), box, hd).round(), Vector2(384, 123))
+	check("logo: a 150x50 one is too small even at 2x: none", LoadingArt.logo_size(Vector2(150, 50), box, hd), Vector2.ZERO)
+	check("logo: a tall 300x600 one fills the box's height, narrow as it is", LoadingArt.logo_size(Vector2(300, 600), box, hd), Vector2(189, 378))
+	check("logo: Half-Life 2's 640x50 is drawn 800x63", LoadingArt.logo_size(Vector2(640, 50), box, hd).round(), Vector2(800, 63))
+	check("icon: a 512 px bitmap is drawn a quarter of the height", [LoadingArt.icon_size(Vector2(512, 512), hd, false), LoadingArt.icon_size(Vector2(512, 512), sd, false)],
+		[Vector2(270, 270), Vector2(180, 180)])
+	check("icon: a 128 px bitmap is enlarged 1.5x at most", LoadingArt.icon_size(Vector2(128, 128), hd, false), Vector2(192, 192))
+	check("icon: a 64 px bitmap is not used, an SVG of any size is", [LoadingArt.icon_size(Vector2(64, 64), hd, false), LoadingArt.icon_size(Vector2(48, 48), hd, true)],
+		[Vector2.ZERO, Vector2(270, 270)])
+	check("svg size: width and height in pt (RPCS3), in px, plain", [
+		LoadingArt.svg_size('<svg height="256pt" viewBox="0 0 4096 4096" width="256pt">').round(),
+		LoadingArt.svg_size("<?xml version='1.0'?><svg xmlns='x' width='64px' height='32px'>"),
+		LoadingArt.svg_size('<svg width="48" height="48">')], [Vector2(341, 341), Vector2(64, 32), Vector2(48, 48)])
+	check("svg size: a percentage or nothing: the viewBox; neither: none", [
+		LoadingArt.svg_size('<svg width="100%" height="100%" viewBox="0 0 512 256">'),
+		LoadingArt.svg_size('<svg viewBox="0,0,24,24">'), LoadingArt.svg_size('<svg>'), LoadingArt.svg_size("not svg")],
+		[Vector2(512, 256), Vector2(24, 24), Vector2.ZERO, Vector2.ZERO])
+	check_icons(hd)
+
+
+## The ring needs the tree running (the root is in it only after the first frame): its _ready()
+## follows its visibility
+func _initialize() -> void:
+	await process_frame
+	check_ring()
+	quit(1 if failed else 0)
+
+
+## The round spinner turns once a second and runs only while it is shown: a hidden one costs nothing.
+func check_ring() -> void:
+	var ring: Control = LoadingRing.new()
+	ring.visible = false
+	root.add_child(ring)
+	check("ring: hidden, it does not run", ring.is_processing(), false)
+	ring.visible = true
+	check("ring: shown, it runs", ring.is_processing(), true)
+	ring._process(0.25)
+	check("ring: a quarter of a second turns it a quarter", is_equal_approx(ring._angle, TAU / 4), true)
+	ring.visible = false
+	check("ring: hidden again, it stops", ring.is_processing(), false)
+	check("ring: 60 redraws a second unless told otherwise", ring.rate, 60.0)
+	ring.queue_free()
+
+
+## Whatever order the art settles in, and whenever the icon's wait ends: once art is up the screen only
+## moves up the list (banner, logo, icon), never back to OGUI's own.
+func check_orders() -> void:
+	var outcomes := [A.FOUND, A.NONE]
+	var orders := [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+	var bad := []
+	for b in outcomes:
+		for l in outcomes:
+			for i in outcomes:
+				for order in orders:
+					for wait_at in 4:
+						var art := [A.PENDING, A.PENDING, A.PENDING]
+						var waited := false
+						var last: int = S.PLAIN
+						var final := [b, l, i]
+						for step in 4:
+							if step == wait_at:
+								waited = true
+							if step < 3:
+								art[order[step]] = final[order[step]]
+							var screen := LoadingArt.pick(art[0], art[1], art[2], waited)
+							if screen > last and last != S.PLAIN:
+								bad.append([final, order, wait_at, last, screen])
+							last = mini(last, screen) if last != S.PLAIN else screen
+	check("every arrival order and icon wait, every outcome: once art is up the screen never goes back", bad, [])
+
+
+## The icon files as they come from the AppImages: ARMSX2's opaque 512 px PNG tile, RPCS3's SVG
+func check_icons(screen: Vector2) -> void:
+	var tile := Image.create(512, 512, false, Image.FORMAT_RGBA8)
+	tile.fill(Color(0.1, 0.1, 0.5))
+	tile.save_png("res://tile.png")
+	var small := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	small.fill(Color.WHITE)
+	small.save_png("res://small.png")
+	var png := LoadingArt.load_icon(ProjectSettings.globalize_path("res://tile.png"), screen)
+	check("icon: ARMSX2's 512 px tile is drawn 270 px, its square corners rounded",
+		[png.get_size() if png else null, png.get_pixel(0, 0).a if png else -1.0, png.get_pixel(135, 0).a if png else -1.0, png.get_pixel(135, 135).a if png else -1.0],
+		[Vector2i(270, 270), 0.0, 1.0, 1.0])
+	var svg := LoadingArt.load_icon(ProjectSettings.globalize_path("res://rpcs3.svg"), screen)
+	check("icon: RPCS3's SVG (256pt, 4096 viewBox) is drawn 270 px, its own rounded corners kept",
+		[svg.get_size() if svg else null, svg.get_pixel(135, 135).a if svg else -1.0], [Vector2i(270, 270), 1.0])
+	check("icon: a 64 px bitmap, or no file: none",
+		[LoadingArt.load_icon(ProjectSettings.globalize_path("res://small.png"), screen), LoadingArt.load_icon("/nonexistent/icon.png", screen)], [null, null])
+GD
+  out="$(HOME="$T/home" XDG_CONFIG_HOME="$T/config" timeout 60 "$GODOT" --headless --path "$P55" --script res://loading_art_test.gd 2>&1)"; rc=$?
   printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
   n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
   PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))

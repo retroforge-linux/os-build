@@ -277,10 +277,21 @@
 #         went clear and gamescope's held frame of the window it focused last (the previous game)
 #         showed, frozen, for the whole load. It now comes up on every launch and stays until
 #         gamescope focuses a window of the game (a Steam window only after 5 s: its "Starting game"
-#         dialog stays hidden, a prompt is seen; or the app ends, or 180 s), with the game's banner,
-#         its logo or name and "Starting...", all still (no spinner); OGUI's own screen until the
-#         art is found and for a game without art. An app OGUI did not start (taken up when its
-#         window has the focus) gets none.
+#         dialog stays hidden, a prompt is seen; or the app ends, or 180 s). It shows the game's
+#         banner (dimmed 0.55) with its logo or name, else its logo alone on dark grey, else the icon
+#         of what runs it (Library.get_launcher_icon(): the plugin's ROM library gives the emulator's,
+#         which retroforge-emu / retroforge-launch copy out of its AppImage's .DirIcon) with the
+#         game's name: asked for at once, each shown when found, the icon after 1 s, later art faded
+#         in, never back to the big spinner once art is up; with art a round spinner (loading_ring.gd,
+#         60 redraws/s) turns above "Starting...". Air X, loading screen up: ring 60/s = OGUI 37% of
+#         a core, gamescope 12%, GPU ~616 MHz avg; 30/s = 30%, 6%, lowest clock; still = 18%, 1%,
+#         idle. It needs the plugin's menu pace (plugin.gd) while the screen shows, or it gets ~20
+#         uneven frames/s. Logo at most 1.25x (2x to reach 20% of the
+#         width, else none), icon 25% of the height (bitmap at most 1.5x, under 128 px none), a banner
+#         enlarged over 2x (3x lossless) blurred; an opaque logo is passed over (the plugin's "lossy"
+#         and "opaque" texture metadata). The choices are in loading_art.gd (test-ogui-patches.sh).
+#         OGUI's own screen until art is found and for a launch without any. An app OGUI did not
+#         start (taken up when its window has the focus) gets none.
 #   0056  ours, for upstream: the launch menu gave game settings the launcher's own data dictionary,
 #         and game settings erases its "item" when it closes. After the first visit the launcher had no
 #         game ("No library item found", its button stopped following installs) and the next visit to

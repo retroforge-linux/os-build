@@ -100,7 +100,8 @@
 # under "folders" and counts a due one in "size". Checks and layout: emu_folders.py. The download is no
 # longer one file, so `list` names a "progress" file the page reads instead: the N% printed last.
 #
-# Layout (what retroforge-launch runs): /home/player/emulators/<emulator>/{<tag>.AppImage, current}, or
+# Layout (what retroforge-launch runs): /home/player/emulators/<emulator>/{<tag>.AppImage, current}, plus
+# the AppImage's own icon for OGUI's loading screen (icon.png or icon.svg + icon.tag: emu_icon.py), or
 # for an unpacked archive the catalog's `to` (/home/player/emulators/<emulator>/ then only holds the
 # install lock and the download in progress).
 #
@@ -114,7 +115,7 @@
 # (exit 2), and so does install --tested.
 #
 # TEST SEAMS (tests/test-emu.sh runs this file): RETROFORGE_CURL, RETROFORGE_EMU_DIR, RETROFORGE_CATALOG,
-# RETROFORGE_STEAM_INSTALL.
+# RETROFORGE_STEAM_INSTALL, RETROFORGE_EMU_DATA_DIR.
 # RETROFORGE_GITHUB_TOKEN (CI only): sent to the GitHub API, for runners that share an IP.
 import fcntl
 import hashlib
@@ -133,6 +134,7 @@ import zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "retroforge", "python"))
 import emu_cores  # noqa: E402
 import emu_folders  # noqa: E402
+import emu_icon  # noqa: E402
 
 EXIT_OK, EXIT_USAGE, EXIT_NET, EXIT_VERIFY, EXIT_LOCAL, EXIT_RATE = 0, 2, 3, 4, 5, 6
 
@@ -141,6 +143,8 @@ STEAM_INSTALL = os.environ.get("RETROFORGE_STEAM_INSTALL", "/usr/lib/retroforge/
 # id -> (steam-install's name for it, the name the player reads)
 STEAM = {"steam-client": ("client", "Steam Client")}
 EMU_DIR = os.environ.get("RETROFORGE_EMU_DIR", "/home/player/emulators")
+# The emulator definitions (retroforge-launch's): whether a download is an AppImage (emu_icon).
+EMU_DATA_DIR = os.environ.get("RETROFORGE_EMU_DATA_DIR", "/usr/share/retroforge/emulators")
 CATALOGS = [os.environ.get("RETROFORGE_CATALOG", ""), "/usr/share/retroforge/catalog.json"]
 GITHUB_API = "https://api.github.com"
 TOKEN = os.environ.get("RETROFORGE_GITHUB_TOKEN", "")
@@ -689,6 +693,8 @@ def install_build(emu, e, tested):
         if os.path.exists(part):
             os.unlink(part)
         os.close(lock)
+    if spec is None:
+        emu_icon.from_image(emu, d, EMU_DATA_DIR, log)
     fetch_data(emu, e)
     log(f"{emu} {tag} installed")
 
@@ -852,6 +858,7 @@ def cmd_rollback(emu, core=None):
         raise Fail(EXIT_LOCAL, f"rollback of {emu} failed: {err}")
     finally:
         os.close(lock)
+    emu_icon.from_image(emu, d, EMU_DATA_DIR, log)
     log(f"{emu} back to {prev}")
     return EXIT_OK
 

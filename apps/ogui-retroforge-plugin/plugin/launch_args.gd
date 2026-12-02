@@ -44,6 +44,19 @@ static func emulator_for(system: String, launch_conf: String) -> String:
 	return emulator
 
 
+## The emulator's own icon (icon.png or icon.svg), which retroforge-emu and retroforge-launch copy
+## out of its AppImage beside `current` (emu_icon.py): "" when it has none. `emulators` is where
+## retroforge-emu keeps them (~/emulators).
+static func emulator_icon(emulators: String, emulator: String) -> String:
+	if not RegEx.create_from_string("^[a-z0-9_-]+$").search(emulator):
+		return ""
+	for name in ["icon.svg", "icon.png"]:
+		var path := emulators.path_join(emulator).path_join(name)
+		if FileAccess.file_exists(path):
+			return path
+	return ""
+
+
 ## A conf's value for key ("" when unset), read the way retroforge-launch reads it: the last line.
 static func conf_value(conf: String, key: String) -> String:
 	var value := ""

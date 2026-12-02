@@ -97,7 +97,7 @@ func _store_art(launch: LibraryLaunchItem, kind: LAYOUT) -> Texture2D:
 func _texture(path: String, kind: LAYOUT, card_cache: String) -> Texture2D:
 	if kind == LAYOUT.GRID_PORTRAIT:
 		return await _art.texture("card:" + path, path, _card.bind(path, card_cache))
-	return await _art.texture("file:" + path, path, ArtPaths.load_image.bind(path))
+	return await _art.texture("file:" + path, path, ArtPaths.load_art.bind(path))
 
 
 ## A card image: the cached one, else composed from the box and cached (worker thread).

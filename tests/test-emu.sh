@@ -118,6 +118,7 @@ chmod +x "$W/bin/curl"
 D="$W/emus"
 run() {  # run <args...>: sets OUT, ERR, RC
   OUT="$(HOME="$W/home" RETROFORGE_CURL="$W/bin/curl" RETROFORGE_EMU_DIR="$D" RETROFORGE_CATALOG="$W/catalog.json" \
+    RETROFORGE_EMU_DATA_DIR="$W/defs" RETROFORGE_MOUNTS="$W/mounts" PATH="$W/bin:$PATH" \
     python3 "$EMU" "$@" 2>"$W/err")"
   RC=$?
   ERR="$(cat "$W/err")"
@@ -622,6 +623,75 @@ reset; nightly_catalog; run install dummy --tested
 [ "$RC" = 2 ] && [ ! -e "$W/curl.log" ] && ok "an entry with no tested build (nightly): exit 2, no network" || bad "rc=$RC"
 reset; latest_catalog; run install --tested;  [ "$RC" = 2 ] && ok "--tested with no emulator: exit 2" || bad "rc=$RC"
 run install dummy --newest;                   [ "$RC" = 2 ] && ok "an unknown flag: exit 2" || bad "rc=$RC"
+
+# =================================================================================================
+CASE="icon"
+# After an install or a rollback, an emulator whose definition says it is an AppImage is mounted once and
+# the file its .DirIcon links to is copied beside `current` for OGUI's loading screen (emu_icon.py). Any
+# other download is never run with --appimage-mount: hakuX's is a plain binary, which would start.
+# The fake AppImage serves $W/trees/<tag> as its mount, adds it to the stand-in mount table, and serves
+# until SIGHUP, as the type-2 runtime does.
+cat > "$W/bin/fusermount3" <<EOF
+#!/bin/bash
+m="\${!#}"; awk -v m="\$m" '\$2 != m' "$W/mounts" > "$W/mounts.new" && mv "$W/mounts.new" "$W/mounts"
+EOF
+chmod +x "$W/bin/fusermount3"
+mktree() {  # mktree <tag> png|svg|none|outside: what <tag>'s AppImage holds once mounted
+  local t="$W/trees/$1"; rm -rf "$t"; mkdir -p "$t/usr/share/icons"
+  case $2 in
+    png) printf '\x89PNG\r\n\x1a\n%s' "$1" > "$t/usr/share/icons/dummy.png"
+         ln -s usr/share/icons/dummy.png "$t/dummy.png"; ln -s dummy.png "$t/.DirIcon" ;;
+    svg) printf '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"/>\n' > "$t/usr/share/icons/dummy.svg"
+         ln -s usr/share/icons/dummy.svg "$t/.DirIcon" ;;
+    outside) ln -s /etc/hostname "$t/.DirIcon" ;;
+  esac
+}
+mkappimage() {  # mkappimage <tag> <icon>: a fake AppImage of that tag, served and pinned
+  mktree "$1" "$2"
+  cat > "$W/srv/$1.AppImage" <<EOF
+#!/bin/bash
+if [ "\${1-}" != "--appimage-mount" ]; then echo "exec $1" >> "$W/appimage.log"; exit 1; fi
+mnt="$W/mnt.\$\$"; cp -a "$W/trees/$1" "\$mnt"
+echo "fake \$mnt fuse.fake ro 0 0" >> "$W/mounts"; echo "mount $1" >> "$W/appimage.log"
+trap 'rm -rf "\$mnt"; echo "unmount $1" >> "$W/appimage.log"; exit 0' HUP
+echo "\$mnt"
+while :; do sleep 0.05; done
+EOF
+  catalog "$1"; api "$1"
+}
+# A released runtime runs its HUP trap as retroforge-emu exits: wait for it, or a late "unmount" lands in
+# the next case's log.
+unmounted() { [ ! -f "$W/appimage.log" ] || [ "$(grep -c '^mount' "$W/appimage.log")" = "$(grep -c '^unmount' "$W/appimage.log")" ]; }
+settle() { for _ in $(seq 60); do unmounted && return; sleep 0.05; done; }
+icon_reset() { settle; reset; rm -f "$W/appimage.log"; : > "$W/mounts"; mkdir -p "$W/defs/dummy"; printf '{"format": "%s"}\n' "${1:-appimage}" > "$W/defs/dummy/emulator.json"; }
+mounts_released() { settle; [ ! -s "$W/mounts" ] && [ -z "$(find "$W" -maxdepth 1 -name 'mnt.*')" ] && unmounted; }
+icon_reset; mkappimage i1 png; run install dummy
+[ "$RC" = 0 ] && pct_only && cmp -s "$D/dummy/icon.png" "$W/trees/i1/usr/share/icons/dummy.png" && [ "$(cat "$D/dummy/icon.tag")" = i1 ] \
+  && ok "install: the PNG .DirIcon links to (two links) is copied as icon.png, icon.tag names the build" || bad "rc=$RC out=$OUT err=$ERR $(ls -A "$D/dummy" | tr '\n' ' ')"
+[ "$(grep -c '^mount i1' "$W/appimage.log")" = 1 ] && mounts_released && ok "... mounted once, and released" || bad "log: $(tr '\n' ' ' < "$W/appimage.log") mounts: $(cat "$W/mounts")"
+: > "$W/appimage.log"; run install dummy
+[ "$RC" = 0 ] && [ ! -s "$W/appimage.log" ] && ok "the build already installed: not mounted again" || bad "rc=$RC log=$(cat "$W/appimage.log")"
+mkappimage i2 svg; run install dummy
+[ "$RC" = 0 ] && [ -f "$D/dummy/icon.svg" ] && [ ! -e "$D/dummy/icon.png" ] && [ "$(cat "$D/dummy/icon.tag")" = i2 ] \
+  && ok "an update with an SVG icon: icon.svg, the old icon.png gone" || bad "rc=$RC $(ls -A "$D/dummy" | tr '\n' ' ')"
+run rollback dummy
+[ "$RC" = 0 ] && [ -z "$OUT" ] && cmp -s "$D/dummy/icon.png" "$W/trees/i1/usr/share/icons/dummy.png" && [ ! -e "$D/dummy/icon.svg" ] \
+  && [ "$(cat "$D/dummy/icon.tag")" = i1 ] && mounts_released && ok "rollback: the previous build's icon is back, nothing on stdout" || bad "rc=$RC out=$OUT $(ls -A "$D/dummy" | tr '\n' ' ')"
+icon_reset; mkappimage i3 outside; run install dummy
+[ "$RC" = 0 ] && [ ! -e "$D/dummy/icon.png" ] && [ ! -e "$D/dummy/icon.svg" ] && [ "$(cat "$D/dummy/icon.tag")" = i3 ] && grep -q "no PNG or SVG" <<<"$ERR" \
+  && ok "a .DirIcon linking out of the mount: no icon, and the build is not looked at again" || bad "rc=$RC err=$ERR $(ls -A "$D/dummy" | tr '\n' ' ')"
+icon_reset; mkappimage i4 none; run install dummy
+[ "$RC" = 0 ] && [ ! -e "$D/dummy/icon.png" ] && [ "$(cat "$D/dummy/icon.tag")" = i4 ] && mounts_released && ok "no .DirIcon: no icon, the install still succeeds" || bad "rc=$RC err=$ERR"
+icon_reset binary; mkappimage i5 png; run install dummy
+[ "$RC" = 0 ] && [ ! -e "$W/appimage.log" ] && [ ! -e "$D/dummy/icon.tag" ] && ok "a binary download (hakuX): never run, no icon" || bad "rc=$RC log=$(cat "$W/appimage.log" 2>&1)"
+icon_reset; rm -f "$W/defs/dummy/emulator.json"; mkappimage i6 png; run install dummy
+[ "$RC" = 0 ] && [ ! -e "$W/appimage.log" ] && ok "no definition: never run" || bad "rc=$RC"
+icon_reset; mkappimage i7 png; printf '#!/bin/bash\nexit 1\n' > "$W/srv/i7.AppImage"; catalog i7; api i7; run install dummy
+[ "$RC" = 0 ] && [ "$(readlink "$D/dummy/current")" = i7.AppImage ] && [ ! -e "$D/dummy/icon.tag" ] && grep -q "did not mount" <<<"$ERR" \
+  && ok "an AppImage that does not mount: installed all the same, no icon (the next launch tries)" || bad "rc=$RC err=$ERR"
+icon_reset; mkappimage i8 png; run install dummy; run remove dummy
+[ ! -e "$D/dummy" ] && ok "remove takes the icon with the emulator's folder" || bad "left: $(ls -A "$D/dummy" 2>&1)"
+settle; rm -rf "$W/defs"  # the cases below install plain bytes: no definition, never run
 
 # =================================================================================================
 CASE="rollback"

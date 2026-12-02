@@ -25,23 +25,64 @@ running app's), so a window of a steam or steamwebhelper process is
 shown only once it has kept the focus 5 s: the "Starting game" dialog a
 client started by the launch puts up for ~3 s stays hidden, a prompt
 Steam needs answered does not. The app ending or 180 s also take it
-down. Once the game's art is found it shows its banner, dimmed, behind
-its logo (its name when it has no logo) and "Starting...", all still: no
-spinner, so OpenGamepadUI draws nothing while the game loads. Until then,
-and for a game with no art, it is the screen it was.
+down.
+
+While it is up it shows the game's art: its banner, dimmed, with its
+logo on it (its name when it has no logo), else its logo alone on dark
+grey, else the icon of what runs the game with the game's name under it,
+from the new Library.get_launcher_icon() (a ROM library gives its
+emulator's). The three are asked for at once and each shows as soon as
+it is found; the icon waits a second for the game's own art. Art that
+comes later fades in, and once art is up the screen never goes back to
+the big spinner, which stays for a launch with no art at all; with art,
+a round spinner turns above "Starting...", so the screen never looks
+stuck.
+
+Art is not enlarged past what it can take: a logo at most 1.25x (2x to
+reach a fifth of the screen's width; a smaller one is not used), the
+icon to a quarter of the screen's height (a bitmap at most 1.5x), and a
+banner that would be enlarged more than 2x (3x when lossless) is drawn
+as a blurred backdrop instead. A logo without a transparent pixel is key
+art with the title on it and is passed over. A box art provider can say
+which art is lossy or opaque with "lossy" and "opaque" metadata on the
+texture.
 
 An app OpenGamepadUI did not start is taken up once its window has the
 focus, so it gets no loading screen: there is nothing to wait for.
 ---
- core/ui/common/game/game_loading.gd   | 133 +++++++++++++++++++++++++++++++++-
- core/ui/common/game/game_loading.tscn |  42 +++++++++++
- 2 files changed, 173 insertions(+), 2 deletions(-)
+ core/systems/library/library.gd       |   8 +
+ core/ui/common/game/game_loading.gd   | 296 +++++++++++++++++++++++++-
+ core/ui/common/game/game_loading.tscn |  67 +++++-
+ core/ui/common/game/loading_art.gd    | 176 +++++++++++++++
+ core/ui/common/game/loading_ring.gd   |  38 ++++
+ 5 files changed, 582 insertions(+), 3 deletions(-)
+ create mode 100644 core/ui/common/game/loading_art.gd
+ create mode 100644 core/ui/common/game/loading_ring.gd
 
+diff --git a/core/systems/library/library.gd b/core/systems/library/library.gd
+index a88bd63..60edd0e 100644
+--- a/core/systems/library/library.gd
++++ b/core/systems/library/library.gd
+@@ -77,6 +77,14 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
+ 	return []
+ 
+ 
++## Returns the path to an image (PNG or SVG) of what runs the given launch item,
++## such as the emulator a ROM opens in, or "" for none. The game loading screen
++## shows it when the game has no art of its own.
++## This method can be overriden in the child class.
++func get_launcher_icon(_item: LibraryLaunchItem) -> String:
++	return ""
++
++
+ ## Returns an array of available install locations for this library provider.
+ ## This method should be overridden in the child class.
+ ## Example:
 diff --git a/core/ui/common/game/game_loading.gd b/core/ui/common/game/game_loading.gd
-index de84a78..9d1aaa2 100644
+index de84a78..fcbe690 100644
 --- a/core/ui/common/game/game_loading.gd
 +++ b/core/ui/common/game/game_loading.gd
-@@ -2,7 +2,18 @@ extends Control
+@@ -2,7 +2,33 @@ extends Control
  
  signal load_started
  
@@ -52,6 +93,21 @@ index de84a78..9d1aaa2 100644
 +## answered (a cloud conflict, an EULA) is seen
 +const STEAM_GRACE_S := 5.0
 +enum Focus { GAME, STEAM }
++const LoadingArt := preload("res://core/ui/common/game/loading_art.gd")
++## Under a logo or an icon: dark grey, so a dark logo still reads
++const BACKDROP := Color(0.15, 0.15, 0.15)
++## The banner, dimmed under the logo or the name
++const BANNER_DIM := 0.55
++## How long art that arrives takes to fade in
++const ART_FADE_S := 0.3
++## The launcher's icon: the top of it, and the gap to the game's name under it
++const ICON_TOP := 0.18
++const ICON_GAP := 24.0
++## The box the logo, or the game's name on its banner, is centred in
++const LOGO_BOX := Rect2(0.2, 0.25, 0.6, 0.35)
++## The round spinner above "Starting..." on a screen with art, and the gap to the text
++const THROBBER_SIZE := 52.0
++const THROBBER_GAP := 14.0
 +
  var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
 +var library_manager := load("res://core/global/library_manager.tres") as LibraryManager
@@ -60,7 +116,7 @@ index de84a78..9d1aaa2 100644
  var state_machine := (
  	preload("res://assets/state/state_machines/global_state_machine.tres") as StateMachine
  )
-@@ -10,10 +21,20 @@ var menu_state := preload("res://assets/state/states/menu.tres") as State
+@@ -10,10 +36,27 @@ var menu_state := preload("res://assets/state/states/menu.tres") as State
  var popup_state := preload("res://assets/state/states/popup.tres") as State
  var in_game_state := preload("res://assets/state/states/in_game.tres") as State
  var game_launching := false
@@ -70,6 +126,10 @@ index de84a78..9d1aaa2 100644
 +var _last_focus := Vector2i(-1, -1)
 +var _xwayland_primary := gamescope.get_xwayland(gamescope.XWAYLAND_TYPE_PRIMARY)
 +var _xwayland_game := gamescope.get_xwayland(gamescope.XWAYLAND_TYPE_GAME)
++var _banner_art := LoadingArt.Art.NONE
++var _logo_art := LoadingArt.Art.NONE
++var _icon_art := LoadingArt.Art.NONE
++var _icon_waited := false
  
  @onready var fade_effect := $FadeEffect as FadeEffect
  @onready var label := %RichTextLabel as RichTextLabel
@@ -78,10 +138,13 @@ index de84a78..9d1aaa2 100644
 +@onready var logo := %Logo as TextureRect
 +@onready var title := %Title as Label
 +@onready var spinner := $Loading02 as Control
++@onready var backdrop := $ColorRect as ColorRect
++@onready var icon := %Icon as TextureRect
++@onready var throbber := $Throbber as Control
  
  
  # Called when the node enters the scene tree for the first time.
-@@ -29,16 +50,124 @@ func _ready() -> void:
+@@ -29,16 +72,263 @@ func _ready() -> void:
  		visible = to in [in_game_state, popup_state]
  	state_machine.state_changed.connect(on_state_changed)
  
@@ -105,16 +168,20 @@ index de84a78..9d1aaa2 100644
 +	_focused_at_launch = _xwayland_primary.focused_app if _xwayland_primary else 0
 +	_last_focus = Vector2i(-1, -1)
 +	logger.info("Loading screen up for {0} (focused app {1})".format([app.launch_item.name if app.launch_item else "?", _focused_at_launch]))
-+	# OpenGamepadUI's own screen until the game's art is found, and for a game without any
++	# OpenGamepadUI's own screen until art is found, and for a game without any
  	label.text = "Loading..."
  	progress_bar.visible = false
 -	app.app_type_detected.connect(_on_window_created, CONNECT_ONE_SHOT)
 -	app.app_killed.connect(_on_window_created, CONNECT_ONE_SHOT)
 +	spinner.visible = true
++	backdrop.color = Color.BLACK
 +	title.text = app.launch_item.name if app.launch_item else ""
-+	title.visible = false
++	for node: CanvasItem in [banner, logo, icon, title, throbber]:
++		node.visible = false
++		node.modulate.a = 0.0
 +	banner.texture = null
 +	logo.texture = null
++	icon.texture = null
 +	var on_killed := func():
 +		if game_launching and _app == app:
 +			logger.info("The app ended before its window")
@@ -132,25 +199,160 @@ index de84a78..9d1aaa2 100644
 +	_load_art(app)
 +
 +
-+## The game's banner behind its logo (its name when it has no logo) and "Starting...": still images,
-+## nothing animates while the game loads. A game with neither keeps OpenGamepadUI's own screen.
++## The game's banner and logo, and the icon of what runs it (its library's get_launcher_icon), all
++## asked for at once: each shows as soon as it is found, in the order LoadingArt.pick() keeps. Still
++## images, faded in: nothing animates while the game loads. Without any it stays OpenGamepadUI's own
++## screen.
 +func _load_art(app: RunningApp) -> void:
-+	if not app.launch_item or not library_manager.has_app(app.launch_item.name):
-+		return
-+	var item := library_manager.get_app_by_name(app.launch_item.name)
-+	var banner_texture: Texture2D = await boxart_manager.get_boxart(item, BoxArtProvider.LAYOUT.BANNER)
++	_banner_art = LoadingArt.Art.PENDING
++	_logo_art = LoadingArt.Art.PENDING
++	_icon_art = LoadingArt.Art.PENDING
++	_icon_waited = false
++	if app.launch_item and library_manager.has_app(app.launch_item.name):
++		var item := library_manager.get_app_by_name(app.launch_item.name)
++		_load_banner(app, item)
++		_load_logo(app, item)
++	else:
++		_banner_art = LoadingArt.Art.NONE
++		_logo_art = LoadingArt.Art.NONE
++	_load_icon(app)
++	var waited := func():
++		if _app == app and game_launching:
++			_icon_waited = true
++			_show_art()
++	get_tree().create_timer(LoadingArt.ICON_WAIT_S).timeout.connect(waited)
++
++
++func _load_banner(app: RunningApp, item: LibraryItem) -> void:
++	var texture: Texture2D = await boxart_manager.get_boxart(item, BoxArtProvider.LAYOUT.BANNER)
 +	if _app != app or not game_launching:
 +		return
-+	var logo_texture: Texture2D = await boxart_manager.get_boxart(item, BoxArtProvider.LAYOUT.LOGO)
++	# Enlarged too much to draw sharply: a soft backdrop of its colours instead
++	if texture and LoadingArt.blur_banner(texture.get_size(), _screen_px(), texture.get_meta("lossy", true)):
++		var image := texture.get_image()
++		var soft: Image = null
++		if image:
++			soft = await _run(LoadingArt.blurred.bind(image))
++		if _app != app or not game_launching:
++			return
++		texture = ImageTexture.create_from_image(soft) if soft else null
++	banner.texture = texture
++	_banner_art = LoadingArt.Art.FOUND if texture else LoadingArt.Art.NONE
++	_show_art()
++
++
++func _load_logo(app: RunningApp, item: LibraryItem) -> void:
++	var texture: Texture2D = await boxart_manager.get_boxart(item, BoxArtProvider.LAYOUT.LOGO)
 +	if _app != app or not game_launching:
 +		return
-+	if banner_texture == null and logo_texture == null:
++	var size := Vector2.ZERO
++	# A logo with no transparent pixel is key art with the title on it, not a logo
++	if texture and not texture.get_meta("opaque", false):
++		var screen := _screen_px()
++		size = LoadingArt.logo_size(texture.get_size(), LOGO_BOX.size * screen, screen)
++	logo.texture = texture if size != Vector2.ZERO else null
++	_place(logo, LOGO_BOX.get_center(), size)
++	_logo_art = LoadingArt.Art.FOUND if logo.texture else LoadingArt.Art.NONE
++	_show_art()
++
++
++func _load_icon(app: RunningApp) -> void:
++	var library: Library = library_manager.get_library_by_id(app.launch_item._provider_id) if app.launch_item else null
++	var path: String = library.get_launcher_icon(app.launch_item) if library else ""
++	var image: Image = null
++	if path != "":
++		image = await _run(LoadingArt.load_icon.bind(path, _screen_px()))
++	if _app != app or not game_launching:
 +		return
-+	banner.texture = banner_texture
-+	logo.texture = logo_texture
-+	title.visible = logo_texture == null
++	icon.texture = ImageTexture.create_from_image(image) if image else null
++	var size := Vector2(image.get_size()) if image else Vector2.ZERO
++	_place(icon, Vector2(0.5, ICON_TOP), size, true)
++	_icon_art = LoadingArt.Art.FOUND if image else LoadingArt.Art.NONE
++	_show_art()
++
++
++## The screen LoadingArt.pick() chooses for the art found so far, what changes faded in
++func _show_art() -> void:
++	var screen := LoadingArt.pick(_banner_art, _logo_art, _icon_art, _icon_waited)
++	if screen == LoadingArt.Screen.PLAIN:
++		return
 +	spinner.visible = false
++	backdrop.color = BACKDROP
 +	label.text = "Starting..."
++	# A round spinner above the text: the screen is never still while a game starts
++	_place_throbber.call_deferred()
++	_fade(throbber, true)
++	var on_banner := screen == LoadingArt.Screen.BANNER
++	var under_icon := screen == LoadingArt.Screen.ICON
++	_fade(banner, on_banner)
++	_fade(logo, screen in [LoadingArt.Screen.BANNER, LoadingArt.Screen.LOGO] and logo.texture != null)
++	_fade(icon, under_icon)
++	# The game's name: on its banner when it has no logo, under the launcher's icon
++	if under_icon:
++		title.anchor_top = ICON_TOP
++		title.anchor_bottom = 0.8
++		title.offset_top = icon.offset_bottom + ICON_GAP
++		title.vertical_alignment = VERTICAL_ALIGNMENT_TOP
++	else:
++		title.anchor_top = LOGO_BOX.position.y
++		title.anchor_bottom = LOGO_BOX.end.y
++		title.offset_top = 0
++		title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
++	title.offset_bottom = 0
++	_fade(title, under_icon or (on_banner and _logo_art == LoadingArt.Art.NONE))
++
++
++## The spinner centred above the status text, which sits at the bottom
++func _place_throbber() -> void:
++	var rect := label.get_global_rect()
++	var text_top := rect.end.y - float(label.get_content_height())
++	throbber.size = Vector2(THROBBER_SIZE, THROBBER_SIZE)
++	throbber.global_position = Vector2(rect.get_center().x - THROBBER_SIZE / 2, text_top - THROBBER_GAP - THROBBER_SIZE)
++
++
++## Shows or hides a piece of art: faded, and only when that changes
++func _fade(node: CanvasItem, on: bool) -> void:
++	if node.visible == on:
++		return
++	if on:
++		node.visible = true
++	var tween := node.create_tween()
++	tween.tween_property(node, "modulate:a", 1.0 if on else 0.0, ART_FADE_S)
++	if not on:
++		tween.tween_callback(node.hide)
++
++
++## Puts `node` at `size` screen px, centred on `anchor` (its top there when `from_top`)
++func _place(node: Control, anchor: Vector2, size: Vector2, from_top := false) -> void:
++	var units := size / _px_per_unit()
++	node.anchor_left = anchor.x
++	node.anchor_right = anchor.x
++	node.anchor_top = anchor.y
++	node.anchor_bottom = anchor.y
++	node.offset_left = -units.x / 2
++	node.offset_right = units.x / 2
++	node.offset_top = 0.0 if from_top else -units.y / 2
++	node.offset_bottom = units.y if from_top else units.y / 2
++
++
++## The window in its own pixels: art is sized against what is really drawn, whatever the UI scale
++func _screen_px() -> Vector2:
++	return Vector2(get_window().size)
++
++
++func _px_per_unit() -> float:
++	var units := get_viewport_rect().size.x
++	return get_window().size.x / units if units > 0 else 1.0
++
++
++## `job`'s result, computed on a worker thread while frames keep drawing
++func _run(job: Callable) -> Variant:
++	var out := []
++	var task := WorkerThreadPool.add_task(func() -> void: out.append(job.call()))
++	while not WorkerThreadPool.is_task_completed(task):
++		await get_tree().process_frame
++	WorkerThreadPool.wait_for_task_completion(task)
++	return out[0] if not out.is_empty() else null
 +
 +
 +## A window of the game has gamescope's focus: not nothing, not OpenGamepadUI, and not the app that
@@ -208,17 +410,34 @@ index de84a78..9d1aaa2 100644
  	game_launching = false
  	await get_tree().create_timer(0.5).timeout
  	fade_effect.fade_out()
+@@ -59,3 +349,5 @@ func _on_app_lifecycle_notified(text: String, type: AppLifecycleHook.TYPE) -> vo
+ 	if type != AppLifecycleHook.TYPE.PRE_LAUNCH:
+ 		return
+ 	label.text = text
++	if throbber.visible:
++		_place_throbber.call_deferred()
 diff --git a/core/ui/common/game/game_loading.tscn b/core/ui/common/game/game_loading.tscn
-index 83c997e..73a5906 100644
+index 83c997e..e94c33a 100644
 --- a/core/ui/common/game/game_loading.tscn
 +++ b/core/ui/common/game/game_loading.tscn
-@@ -30,6 +30,48 @@ grow_horizontal = 2
+@@ -1,8 +1,9 @@
+-[gd_scene load_steps=4 format=3 uid="uid://b1kist0rarpcy"]
++[gd_scene load_steps=5 format=3 uid="uid://b1kist0rarpcy"]
+ 
+ [ext_resource type="Script" uid="uid://b7rbyufflei7k" path="res://core/ui/common/game/game_loading.gd" id="1_1ucmh"]
+ [ext_resource type="PackedScene" uid="uid://2tdbi1v6qb6h" path="res://core/ui/components/loading02.tscn" id="1_jduoa"]
+ [ext_resource type="PackedScene" uid="uid://bw8113ocotx2r" path="res://core/systems/effects/fade_effect.tscn" id="2_c8n55"]
++[ext_resource type="Script" path="res://core/ui/common/game/loading_ring.gd" id="4_ring"]
+ 
+ [node name="GameLoading" type="Control"]
+ layout_mode = 3
+@@ -30,6 +31,61 @@ grow_horizontal = 2
  grow_vertical = 2
  color = Color(0, 0, 0, 1)
  
 +[node name="Banner" type="TextureRect" parent="."]
 +unique_name_in_owner = true
-+modulate = Color(0.4, 0.4, 0.4, 1)
++modulate = Color(0.55, 0.55, 0.55, 1)
 +layout_mode = 1
 +anchors_preset = 15
 +anchor_right = 1.0
@@ -233,12 +452,25 @@ index 83c997e..73a5906 100644
 +unique_name_in_owner = true
 +layout_mode = 1
 +anchors_preset = -1
-+anchor_left = 0.2
-+anchor_top = 0.25
-+anchor_right = 0.8
-+anchor_bottom = 0.6
++anchor_left = 0.5
++anchor_top = 0.425
++anchor_right = 0.5
++anchor_bottom = 0.425
 +grow_horizontal = 2
 +grow_vertical = 2
++mouse_filter = 2
++expand_mode = 1
++stretch_mode = 5
++
++[node name="Icon" type="TextureRect" parent="."]
++unique_name_in_owner = true
++layout_mode = 1
++anchors_preset = -1
++anchor_left = 0.5
++anchor_top = 0.18
++anchor_right = 0.5
++anchor_bottom = 0.18
++grow_horizontal = 2
 +mouse_filter = 2
 +expand_mode = 1
 +stretch_mode = 5
@@ -261,6 +493,245 @@ index 83c997e..73a5906 100644
  [node name="VBoxContainer" type="VBoxContainer" parent="."]
  layout_mode = 1
  anchors_preset = 15
+@@ -93,3 +149,12 @@ offset_left = -128.0
+ offset_top = -128.0
+ offset_right = 128.0
+ offset_bottom = 128.0
++
++[node name="Throbber" type="Control" parent="."]
++visible = false
++layout_mode = 1
++anchors_preset = 0
++offset_right = 52.0
++offset_bottom = 52.0
++mouse_filter = 2
++script = ExtResource("4_ring")
+diff --git a/core/ui/common/game/loading_art.gd b/core/ui/common/game/loading_art.gd
+new file mode 100644
+index 0000000..aae66e3
+--- /dev/null
++++ b/core/ui/common/game/loading_art.gd
+@@ -0,0 +1,176 @@
++extends RefCounted
++## What the game loading screen shows while a game starts, and how large: the game's banner with its
++## logo (or its name) on it, else its logo alone, else the icon of what runs it (an emulator) with
++## the game's name, else OpenGamepadUI's own screen. No OpenGamepadUI types, so it runs on a stock
++## Godot.
++
++## A piece of art: still being looked for, found, or there is none (a failed fetch is none)
++enum Art { PENDING, FOUND, NONE }
++## The screens, best first. PLAIN is OpenGamepadUI's own.
++enum Screen { BANNER, LOGO, ICON, PLAIN }
++
++## How long the game's own art may take before the launcher's icon shows instead
++const ICON_WAIT_S := 1.0
++## How much a banner may be enlarged to cover the screen before it is drawn blurred instead; lossy
++## art (JPEG, lossy WebP) shows its blocks sooner
++const BANNER_MAX_SCALE_LOSSY := 2.0
++const BANNER_MAX_SCALE := 3.0
++## A blurred banner is shrunk to this width, then smoothed back up to BLUR_UP before the GPU
++## stretches it
++const BLUR_WIDTH := 32
++const BLUR_UP := 256
++## How much a logo may be enlarged. A small one may go up to LOGO_MAX_SCALE_SMALL to be
++## LOGO_MIN_WIDTH of the screen wide; one still smaller than that is not used.
++const LOGO_MAX_SCALE := 1.25
++const LOGO_MAX_SCALE_SMALL := 2.0
++const LOGO_MIN_WIDTH := 0.2
++## The launcher's icon: its height on screen, how much a bitmap may be enlarged to get there, the
++## smallest bitmap used, and the corner radius given to a square tile
++const ICON_HEIGHT := 0.25
++const ICON_MAX_SCALE := 1.5
++const ICON_MIN_PX := 128
++const ICON_MAX_BYTES := 1 << 20
++const ICON_RADIUS := 0.14
++const PNG_MAGIC := [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
++## SVG lengths in pixels, as the SVG loader reads them (RPCS3's icon is 256pt)
++const SVG_UNITS := {"": 1.0, "px": 1.0, "pt": 4.0 / 3.0, "pc": 16.0, "mm": 96.0 / 25.4, "cm": 96.0 / 2.54, "in": 96.0}
++
++
++## The screen for the art found so far. The launcher's icon waits ICON_WAIT_S for the game's own
++## art (`waited`) unless the game has none. Art only ever settles once, so the screen only ever
++## moves up this list: what is up never goes back to OpenGamepadUI's.
++static func pick(banner: Art, logo: Art, icon: Art, waited: bool) -> Screen:
++	if banner == Art.FOUND:
++		return Screen.BANNER
++	if logo == Art.FOUND:
++		return Screen.LOGO
++	if icon == Art.FOUND and (waited or (banner == Art.NONE and logo == Art.NONE)):
++		return Screen.ICON
++	return Screen.PLAIN
++
++
++## Whether a banner `size` px is enlarged too much to cover a `screen` px screen sharply
++static func blur_banner(size: Vector2, screen: Vector2, lossy: bool) -> bool:
++	if size.x <= 0 or size.y <= 0:
++		return false
++	var scale := maxf(screen.x / size.x, screen.y / size.y)
++	return scale > (BANNER_MAX_SCALE_LOSSY if lossy else BANNER_MAX_SCALE)
++
++
++## A banner too small to draw sharply, as a soft backdrop of its colours
++static func blurred(image: Image) -> Image:
++	var out := image.duplicate() as Image
++	if out.is_compressed():
++		out.decompress()
++	out.convert(Image.FORMAT_RGB8)
++	var height := maxi(1, roundi(BLUR_WIDTH * float(out.get_height()) / out.get_width()))
++	out.resize(BLUR_WIDTH, height, Image.INTERPOLATE_LANCZOS)
++	out.resize(BLUR_UP, maxi(1, roundi(BLUR_UP * float(height) / BLUR_WIDTH)), Image.INTERPOLATE_CUBIC)
++	return out
++
++
++## The size a logo of `size` px is drawn at in a `box` px on a `screen` px screen, or
++## Vector2.ZERO when it would be too small to read (under LOGO_MIN_WIDTH of the screen and half the
++## box's height)
++static func logo_size(size: Vector2, box: Vector2, screen: Vector2) -> Vector2:
++	if size.x <= 0 or size.y <= 0:
++		return Vector2.ZERO
++	var min_width := LOGO_MIN_WIDTH * screen.x
++	var scale := clampf(min_width / size.x, LOGO_MAX_SCALE, LOGO_MAX_SCALE_SMALL)
++	scale = minf(scale, minf(box.x / size.x, box.y / size.y))
++	var drawn := size * scale
++	if drawn.x < min_width - 0.5 and drawn.y < box.y / 2:
++		return Vector2.ZERO
++	return drawn
++
++
++## The size the launcher's icon is drawn at: ICON_HEIGHT of the screen's height, a bitmap never
++## enlarged past ICON_MAX_SCALE. Vector2.ZERO for a bitmap under ICON_MIN_PX.
++static func icon_size(size: Vector2, screen: Vector2, vector: bool) -> Vector2:
++	if size.x <= 0 or size.y <= 0:
++		return Vector2.ZERO
++	if not vector and maxf(size.x, size.y) < ICON_MIN_PX:
++		return Vector2.ZERO
++	var scale := ICON_HEIGHT * screen.y / maxf(size.x, size.y)
++	if not vector:
++		scale = minf(scale, ICON_MAX_SCALE)
++	return (size * scale).round()
++
++
++## The launcher's icon file (PNG or SVG) as an Image at the size it is drawn, a square tile's corners
++## rounded; null when it cannot be used. Safe on a worker thread.
++static func load_icon(path: String, screen: Vector2) -> Image:
++	var file := FileAccess.open(path, FileAccess.READ)
++	if not file or file.get_length() > ICON_MAX_BYTES:
++		return null
++	var bytes := file.get_buffer(file.get_length())
++	var image := Image.new()
++	if bytes.slice(0, 8) == PackedByteArray(PNG_MAGIC):
++		if image.load_png_from_buffer(bytes) != OK or image.is_empty():
++			return null
++		var size := icon_size(Vector2(image.get_size()), screen, false)
++		if size == Vector2.ZERO:
++			return null
++		image.convert(Image.FORMAT_RGBA8)
++		image.resize(int(size.x), int(size.y), Image.INTERPOLATE_LANCZOS)
++	else:
++		var natural := svg_size(bytes.get_string_from_utf8())
++		var size := icon_size(natural, screen, true)
++		if size == Vector2.ZERO or image.load_svg_from_buffer(bytes, size.x / natural.x) != OK or image.is_empty():
++			return null
++		image.convert(Image.FORMAT_RGBA8)
++		# A length read differently from the loader: drawn at the size it should have
++		if absf(image.get_width() - size.x) > 1 or absf(image.get_height() - size.y) > 1:
++			image.resize(int(size.x), int(size.y), Image.INTERPOLATE_LANCZOS)
++	_round_corners(image)
++	return image
++
++
++## An SVG's own size from its <svg> element: width and height when both are absolute lengths, else
++## its viewBox's; Vector2.ZERO when it has neither
++static func svg_size(svg: String) -> Vector2:
++	var found := RegEx.create_from_string("<svg\\b[^>]*>").search(svg)
++	if not found:
++		return Vector2.ZERO
++	var tag := found.get_string()
++	var width := _length(tag, "width")
++	var height := _length(tag, "height")
++	if width > 0 and height > 0:
++		return Vector2(width, height)
++	var box := RegEx.create_from_string("viewBox\\s*=\\s*[\"']([^\"']*)[\"']").search(tag)
++	if box:
++		var parts := box.get_string(1).replace(",", " ").split(" ", false)
++		if parts.size() == 4 and parts[2].to_float() > 0 and parts[3].to_float() > 0:
++			return Vector2(parts[2].to_float(), parts[3].to_float())
++	return Vector2.ZERO
++
++
++static func _length(tag: String, name: String) -> float:
++	var found := RegEx.create_from_string("\\s" + name + "\\s*=\\s*[\"']\\s*([0-9.]+)\\s*([a-z]*)\\s*[\"']").search(tag)
++	if not found or not SVG_UNITS.has(found.get_string(2)):
++		return 0.0
++	return found.get_string(1).to_float() * SVG_UNITS[found.get_string(2)]
++
++
++## Rounds the corners of a square tile whose corners are square (ARMSX2's icon is a full square);
++## an icon with its own shape is left as it is
++static func _round_corners(image: Image) -> void:
++	var w := image.get_width()
++	var h := image.get_height()
++	if absi(w - h) > 1:
++		return
++	for corner in [Vector2i(0, 0), Vector2i(w - 1, 0), Vector2i(0, h - 1), Vector2i(w - 1, h - 1)]:
++		if image.get_pixelv(corner).a < 0.99:
++			return
++	var radius := ICON_RADIUS * w
++	for y in ceili(radius):
++		for x in ceili(radius):
++			if x + 0.5 > radius or y + 0.5 > radius:
++				continue
++			var cover := clampf(radius - Vector2(radius - x - 0.5, radius - y - 0.5).length() + 0.5, 0.0, 1.0)
++			if cover >= 1.0:
++				continue
++			for p in [Vector2i(x, y), Vector2i(w - 1 - x, y), Vector2i(x, h - 1 - y), Vector2i(w - 1 - x, h - 1 - y)]:
++				var color := image.get_pixelv(p)
++				color.a *= cover
++				image.set_pixelv(p, color)
+diff --git a/core/ui/common/game/loading_ring.gd b/core/ui/common/game/loading_ring.gd
+new file mode 100644
+index 0000000..1abd8c7
+--- /dev/null
++++ b/core/ui/common/game/loading_ring.gd
+@@ -0,0 +1,38 @@
++extends Control
++## A round spinner: a faint ring with a bright arc turning around it. Redrawn `rate` times a second,
++## and only while it is visible: every redraw is a whole frame for OpenGamepadUI.
++
++## Turns a second
++const SPEED := 1.0
++## The bright arc's share of the ring
++const ARC := 0.25
++
++@export var color := Color(1, 1, 1)
++@export var width := 5.0
++## Redraws a second: 30 looked steppy on the MANGMI Air X
++@export var rate := 60.0
++
++var _angle := 0.0
++var _since_draw := 0.0
++
++
++func _ready() -> void:
++	set_process(is_visible_in_tree())
++	visibility_changed.connect(func() -> void: set_process(is_visible_in_tree()))
++
++
++func _process(delta: float) -> void:
++	_angle = fmod(_angle + delta * SPEED * TAU, TAU)
++	_since_draw += delta
++	if _since_draw >= 1.0 / rate - 0.002:
++		_since_draw = 0.0
++		queue_redraw()
++
++
++func _draw() -> void:
++	var radius := minf(size.x, size.y) / 2 - width / 2
++	if radius <= 0:
++		return
++	var centre := size / 2
++	draw_arc(centre, radius, 0, TAU, 64, Color(color, 0.2), width, true)
++	draw_arc(centre, radius, _angle, _angle + ARC * TAU, 24, color, width, true)
 -- 
 2.56.1
 

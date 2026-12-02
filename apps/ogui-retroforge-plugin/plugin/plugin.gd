@@ -51,6 +51,8 @@ var _hardware_card: Control
 ## Input boost (see _input): how long the UI renders every frame after the last input.
 const INPUT_BOOST_SECS := 1.5
 var _boost_timer: Timer
+var _in_game := false
+var _loading_screen: CanvasItem  # OGUI's GameLoading, once found
 var _display: RefCounted  # display_settings.gd
 var _panel: RefCounted  # panel_settings.gd: Settings > Display > Refresh rate, Panel calibration
 var _overlay: RefCounted  # overlay_hiding.gd
@@ -669,6 +671,7 @@ func _on_input_plumber_event(event: String, value: float) -> void:
 ## The in-game state is current only while the game has the foreground: opening the quick bar
 ## or the in-game menu over it pushes another state (state_exited), closing it re-enters.
 func _set_in_game(in_game: bool) -> void:
+	_in_game = in_game
 	_set_idle_pacing(in_game)
 	if _display:
 		_display.set_backgrounded(in_game)
@@ -679,8 +682,16 @@ func _set_in_game(in_game: bool) -> void:
 const IDLE_SLEEP_MENU_USEC := 16666
 const IDLE_SLEEP_IN_GAME_USEC := 50000
 
+## A launch enters the in-game state at once, but the game covers the shell only once OGUI's loading
+## screen is down (patch 0055): until then it is on screen with its spinner turning, which the
+## in-game pace held to ~20 uneven frames a second (Air X). The menu pace lasts until it goes.
 func _set_idle_pacing(in_game: bool) -> void:
-	OS.low_processor_usage_mode_sleep_usec = IDLE_SLEEP_IN_GAME_USEC if in_game else IDLE_SLEEP_MENU_USEC
+	if not _loading_screen:
+		_loading_screen = get_tree().root.find_child("GameLoading", true, false) as CanvasItem
+		if _loading_screen:
+			_loading_screen.visibility_changed.connect(func() -> void: _set_idle_pacing(_in_game))
+	var loading := _loading_screen != null and _loading_screen.is_visible_in_tree()
+	OS.low_processor_usage_mode_sleep_usec = IDLE_SLEEP_IN_GAME_USEC if in_game and not loading else IDLE_SLEEP_MENU_USEC
 
 
 func _input(event: InputEvent) -> void:

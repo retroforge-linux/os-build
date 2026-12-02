@@ -179,6 +179,18 @@ func emulator_of(item: LibraryLaunchItem) -> String:
 	return LaunchArgs.emulator_for(item.metadata["system"], LaunchArgs.read_text(LaunchArgs.LAUNCH_CONF))
 
 
+## The icon of the emulator a launch runs in, for OGUI's loading screen when the game has no art of
+## its own (patch 0055): a game's, from launch.conf, or the one an emulator's Open names
+## (apps_page.gd: `--gui <id>`). "" when it has none.
+func get_launcher_icon(item: LibraryLaunchItem) -> String:
+	var emulator := ""
+	if item.args.size() >= 2 and item.args[0] == "--gui":
+		emulator = item.args[1]
+	elif item.metadata.has("system"):
+		emulator = emulator_of(item)
+	return LaunchArgs.emulator_icon(OS.get_environment("HOME").path_join("emulators"), emulator)
+
+
 ## Whether the emulator this game runs in defaults to the fast cores (Main menu > Apps).
 func emulator_fast_cores(item: LibraryLaunchItem) -> bool:
 	var emulator := emulator_of(item)

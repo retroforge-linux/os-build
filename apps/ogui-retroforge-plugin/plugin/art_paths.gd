@@ -103,6 +103,21 @@ static func load_image(path: String) -> Image:
 	return image if err == OK and not image.is_empty() else null
 
 
+## An art file as load_image() decodes it, marked for OGUI's loading screen (patch 0055), which draws
+## lossy art less enlarged and takes a logo with no transparency for key art: meta "lossy" (a JPEG
+## or lossy WebP) and "opaque" (no transparent pixel). Worker-thread safe.
+static func load_art(path: String) -> Image:
+	var image := load_image(path)
+	if not image:
+		return null
+	var file := FileAccess.open(path, FileAccess.READ)
+	var head := file.get_buffer(16) if file else PackedByteArray()
+	var webp_lossy := head.size() >= 16 and head.slice(12, 16).get_string_from_ascii() == "VP8 "
+	image.set_meta("lossy", head.slice(0, 3) == PackedByteArray([0xFF, 0xD8, 0xFF]) or webp_lossy)
+	image.set_meta("opaque", image.detect_alpha() == Image.ALPHA_NONE)
+	return image
+
+
 ## A CARD_SIZE card from a box of any shape: the box scaled to cover the card and its centre cut
 ## out (user decision 2026-10-17, preferred over the whole box fitted on a blurred backdrop; a wide
 ## box loses its sides). retroforge-scrape asks boxes 450 high, so this rarely scales up.

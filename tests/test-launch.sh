@@ -123,6 +123,8 @@ echo \$\$ >> "$T/pids"
 [ -f "$T/print-early" ] && { echo "$T/mnt.\$\$"; sleep 0.4; }
 mnt="$T/mnt.\$\$"; mkdir -p "\$mnt/usr/bin"; cp "$T/fake-emu" "\$mnt/usr/bin/duckstation-qt"
 ln -s usr/bin/duckstation-qt "\$mnt/AppRun"
+# The app icon the AppImage spec puts at the root, when the case gives one.
+[ -f "$T/diricon" ] && { cp "$T/diricon" "\$mnt/duckstation.png"; ln -s duckstation.png "\$mnt/.DirIcon"; }
 # A mount whose daemon fails its reads, as the pkgforge runtime's DwarFS did (HW 2026-11-27): the
 # file opens and every read of it is EIO, which is what /proc/self/mem gives. $T/bad-mounts counts
 # the mounts still to come up that way; with $T/bad-shared it is sharun's shared/bin/<name>.
@@ -865,6 +867,31 @@ wait_for emu_up && ok "the game starts once the announced mount point is really 
   || bad "an early-printed mount point failed the launch: $(cat "$T/launch.err")"
 touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null
 rm -f "$T/print-early"
+
+# =================================================================================================
+CASE="the emulator's icon (emu_icon.py)"
+# OGUI's loading screen shows the emulator's icon for a game with no art of its own: the launch copies the
+# file the AppImage's .DirIcon links to beside `current`, from the mount it makes anyway, once per build
+# (icon.tag), for a build installed before retroforge-emu copied it at install.
+icon="$T/emus/duckstation/icon.png"
+# The runs above had no .DirIcon: their build is stamped as having none.
+rm -f "$T/emus/duckstation/icon.tag"
+printf '\x89PNG\r\n\x1a\nduck' > "$T/diricon"; reset_logs
+start_launcher; wait_for emu_up || bad "the emulator never started: $(cat "$T/launch.err")"
+cmp -s "$icon" "$T/diricon" && [ "$(cat "$T/emus/duckstation/icon.tag")" = 0.1-test ] \
+  && ok "the icon is copied out of the mount before the emulator starts, icon.tag names the build" || bad "icon: $(ls -A "$T/emus/duckstation" | tr '\n' ' ')"
+touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null
+printf '\x89PNG\r\n\x1a\nother' > "$T/diricon"; reset_logs
+start_launcher; wait_for emu_up; touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null
+cmp -s "$icon" <(printf '\x89PNG\r\n\x1a\nduck') && ok "the same build again: not copied again" || bad "copied again: $(cat "$icon")"
+rm -f "$T/emus/duckstation/icon.tag"; reset_logs
+start_launcher; wait_for emu_up; touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null
+cmp -s "$icon" "$T/diricon" && ok "a build with no icon.tag yet: copied" || bad "not copied: $(cat "$icon")"
+rm -f "$T/diricon" "$T/emus/duckstation/icon.png" "$T/emus/duckstation/icon.tag"; reset_logs
+start_launcher; wait_for emu_up; touch "$T/stop-emu"; reap_launcher "$lpid"; rc=$?
+[ "$rc" = 7 ] && [ "$(cat "$T/emus/duckstation/icon.tag")" = 0.1-test ] && [ ! -e "$icon" ] \
+  && ok "an AppImage with no .DirIcon: the game runs, no icon, the build is not looked at again" || bad "rc=$rc $(ls -A "$T/emus/duckstation" | tr '\n' ' ')"
+rm -f "$T/emus/duckstation/icon.tag"
 
 # =================================================================================================
 CASE="a mount that cannot be read"
