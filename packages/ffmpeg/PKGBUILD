@@ -1,8 +1,9 @@
 # ffmpeg with upstream's fix for V4L2 M2M encoders whose buffers are taller than the frame.
 #
-# Recipe source: the pinned snapshot's own ffmpeg-2:8.1.2-7 (Arch's), read from
-# archlinux-deckard/archlinux/mash-20260704.2.pvt/sources/packages/ffmpeg-2:8.1.2-7.src.tar.gz
-# (sha256 ccded623db89866b4475ac86ae58895504f7cac76150f1c9860ca726b232d480).
+# Recipe source: the pinned snapshot's own ffmpeg-2:8.1.2-11 (Arch's), read from
+# archlinux-deckard/archlinux/mash-20260801.2.pvt/sources/packages/ffmpeg-2:8.1.2-11.src.tar.gz
+# (sha256 0116fc45d735fe9a2a8e09d994ed257f7bbb83bc4e54abbe842b50bf2fd123be). Over -7 it only
+# comments out the libjxl.so soname depends (libjxl moved to 0.12); libjxl itself stays a depends.
 #
 # Why we build it: iris aligns an encoder's input buffers (1280x720 NV12 becomes 1280x736), and
 # 8.1.2 copies as many lines as the buffer has from a frame that has fewer, so h264_v4l2m2m and
@@ -10,8 +11,7 @@
 # c0c7f3366a for the multi-plane formats); release/8.1 does not have it. Patches 0002 and 0003
 # are those two commits. Drop them, and this package, once the snapshot's ffmpeg has both.
 #
-# Dev images only: ffmpeg is in DEV_PKGS (rootfs/customize-base.sh), nothing in a release image
-# needs it, so rootfs/manifest.lock has no row for it.
+# In PKGS since Play Together (moonlight-qt links it): see source.pin.
 #
 # Deviations from the upstream recipe:
 #   - Its Chromium patch (0001) moved from source=() and prepare() to source.pin's patches:,
@@ -27,7 +27,7 @@
 
 pkgname=ffmpeg
 pkgver=8.1.2
-pkgrel=7
+pkgrel=11
 epoch=2
 pkgdesc='Complete solution to record, convert and stream audio and video'
 arch=(x86_64 aarch64)
@@ -243,7 +243,7 @@ package() {
     libdav1d.so
     libfreetype.so
     libharfbuzz.so
-    libjxl.so
+#   libjxl.so
     libopenmpt.so
     libplacebo.so
     librav1e.so

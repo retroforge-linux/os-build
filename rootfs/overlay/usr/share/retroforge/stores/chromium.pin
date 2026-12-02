@@ -3,11 +3,11 @@
 # /usr/lib/retroforge/store downloads them at the first Sign in, checks each against its sha256 and
 # unpacks them into the player's home. Fields: repo, file, sha256, size in bytes.
 # 17 packages, 195 MB to download.
-snapshot: https://holo-packages.steamos.cloud/archlinux-deckard/archlinux/mash-20260704.2.pvt
+snapshot: https://holo-packages.steamos.cloud/archlinux-deckard/archlinux/mash-20260801.2.pvt
 package: extra adwaita-cursors-50.0-1-any.pkg.tar.zst 895066c2404a301eade011fe252681919939f2ba6a1b16c66f1c6c7dec23bf14 573484
 package: extra adwaita-icon-theme-50.0-1-any.pkg.tar.zst 39bf76835780f01b82df1502c37c0ffc26d5319e834fc288e84ea7a6f7360d53 251377
 package: extra adwaita-icon-theme-legacy-46.2-3-any.pkg.tar.zst c14690d14e1d8a67e6b5570a2b28a2da6de4ebeb592a629b2a70e41411bafc5a 2275676
-package: extra chromium-150.0.7871.46-1-aarch64.pkg.tar.zst 5e68776386125062e82eeac542d62cf479e2ef1f2a482f07b0859f3bd4c12768 167559657
+package: extra chromium-150.0.7871.186-1-aarch64.pkg.tar.zst d21499b8ab832b27c41a7785e59ef9d793f301b0290d1e059d80fc193cd8ac70 167559158
 package: extra glib-networking-1:2.80.1-1-aarch64.pkg.tar.zst f68eda63052f47d90c203571c28315b4d8ad44d492612c5adb7fed909460f27b 174576
 package: extra gtk3-1:3.24.52-1-aarch64.pkg.tar.zst 142c8c60ca3b053b021025072e6e2dc4516f78ef4bff36d5a6d19f71b606c112 13020096
 package: extra iso-codes-4.20.1-1-any.pkg.tar.zst 708a4a0c059d86884cc2d5e0ede6a8715e0e6bf1f9ba2c3c62dedd0947ddb0ab 6415296

@@ -1,5 +1,5 @@
 # ffmpeg — built FROM SOURCE via a retroforge-owned PKGBUILD (packages/ffmpeg/PKGBUILD): the
-# snapshot's own 2:8.1.2-7 recipe plus upstream's V4L2 M2M encoder fix (patches 0002-0003). See the
+# snapshot's own 2:8.1.2-11 recipe plus upstream's V4L2 M2M encoder fix (patches 0002-0003). See the
 # PKGBUILD header for why and for its two deviations.
 #
 # In PKGS (rootfs/customize-base.sh) since Play Together: moonlight-qt links it. The [retroforge]
