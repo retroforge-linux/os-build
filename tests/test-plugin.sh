@@ -1074,8 +1074,12 @@ func test_credits() -> void:
 		Credits.credit_text({"homepage": "https://x.org/", "licence": lic}), "x.org · Licence CC BY-NC-ND 4.0")
 	check("credits: JSON nulls (retroforge-emu list of an old catalog) are skipped",
 		Credits.credit_text({"author": null, "homepage": null, "licence": null}), "")
-	check("version: a pkgforge tag shows its version only",
-		Credits.version_text("2609@2026-10-01_1790876487"), "2609")
+	check("version: a pkgforge tag shows its version and build date (rebuilds of one version differ)",
+		[Credits.version_text("2609@2026-10-01_1790876487"), Credits.version_text("2.7@2026-12-02_1796196824"),
+			Credits.version_text("2.7-1@2026-09-01_1788274795"), Credits.version_text("2609b@2026-11-22_1795373059")],
+		["2609 (2026-10-01)", "2.7 (2026-12-02)", "2.7-1 (2026-09-01)", "2609b (2026-11-22)"])
+	check("version: an @ tag that is not pkgforge's <date>_<id> is shown as it is",
+		Credits.version_text("1.0@beta"), "1.0@beta")
 	check("version: other tags are shown as they are",
 		Credits.version_text("v0.1-11894"), "v0.1-11894")
 	check("version: a nightly build (retroforge-emu's nightly-<id>) says Nightly",

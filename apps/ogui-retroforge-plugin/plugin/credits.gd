@@ -21,8 +21,9 @@ static func credit_text(emu: Dictionary) -> String:
 	return " · ".join(parts)
 
 
-## A release tag as the player reads it: pkgforge-dev's "<version>@<date>_<id>" is just <version>;
-## a nightly (catalog tag "nightly", installed as retroforge-emu's "nightly-<id>") says so, and
+## A release tag as the player reads it: pkgforge-dev's "<version>@<date>_<id>" is "<version> (<date>)",
+## since pkgforge rebuilds the same version every few weeks (Flycast 2.7@2026-11-22, 2.7@2026-12-02)
+## and the version alone made an update read "2.7" before and after; a nightly (catalog tag "nightly", installed as retroforge-emu's "nightly-<id>") says so, and
 ## DuckStation's rolling "latest" ("latest-<12 hex of the digest>") says Latest with 8 digits; RPCS3's
 ## "build-<40 hex commit>" keeps the commit's first 8 digits.
 static func version_text(tag: String) -> String:
@@ -32,4 +33,8 @@ static func version_text(tag: String) -> String:
 		return ("Latest " + tag.trim_prefix("latest").trim_prefix("-").left(8)).strip_edges()
 	if tag.begins_with("build-") and tag.length() == 46:
 		return "Build " + tag.substr(6, 8)
-	return tag.get_slice("@", 0)
+	var pkgforge := RegEx.create_from_string("^(.+)@([0-9]{4}-[0-9]{2}-[0-9]{2})_[0-9]+$")
+	var m := pkgforge.search(tag)
+	if m != null:
+		return "%s (%s)" % [m.get_string(1), m.get_string(2)]
+	return tag
