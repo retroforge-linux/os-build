@@ -1,0 +1,278 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Wed, 2 Dec 2026 17:57:24 -0800
+Subject: [PATCH] Input: himax_hx83112a - hold lifts briefly to absorb touch
+ bounce
+
+A lifting finger sometimes drops out of one frame and comes back in the
+next at the same position before it leaves for good. Userspace sees a
+second tap: a key typed twice, or a tap landing again on whatever the
+first one opened.
+
+Hold each lift for 20 ms. A contact that comes back in its slot within
+that time, close to where it left, carries on as the same touch;
+otherwise the lift is reported when the hold runs out. A new finger
+ends any held lifts first, so it never shows up beside a finger that
+has already left.
+
+Every lift now reaches userspace up to 20 ms later.
+---
+ drivers/input/touchscreen/himax_hx83112a.c | 171 +++++++++++++++++++--
+ 1 file changed, 154 insertions(+), 17 deletions(-)
+
+diff --git a/drivers/input/touchscreen/himax_hx83112a.c b/drivers/input/touchscreen/himax_hx83112a.c
+index 5214598..b72809b 100644
+--- a/drivers/input/touchscreen/himax_hx83112a.c
++++ b/drivers/input/touchscreen/himax_hx83112a.c
+@@ -16,6 +16,7 @@
+ #include <linux/err.h>
+ #include <linux/firmware.h>
+ #include <linux/gpio/consumer.h>
++#include <linux/hrtimer.h>
+ #include <linux/input.h>
+ #include <linux/input/mt.h>
+ #include <linux/input/touchscreen.h>
+@@ -26,6 +27,7 @@
+ #include <linux/mutex.h>
+ #include <linux/regmap.h>
+ #include <linux/spi/spi.h>
++#include <linux/spinlock.h>
+ #include <linux/unaligned.h>
+ 
+ #include <drm/drm_panel.h>
+@@ -120,6 +122,14 @@ struct himax_fw_part {
+ #define HIMAX_WATCHDOG_INTERVAL_MS	30000
+ #define HIMAX_RECOVERY_MAX_RETRIES	3
+ 
++/*
++ * A lifting finger can drop out for one frame and come back at the same
++ * spot, which reads as a second tap. Hold each lift this long and let a
++ * contact that comes back within it, near where it left, carry on.
++ */
++#define HIMAX_LIFT_HOLD_MS		20
++#define HIMAX_BOUNCE_DIST		48
++
+ struct himax_ts_data {
+ 	struct spi_device *spi;
+ 	struct regmap *map;
+@@ -134,6 +144,13 @@ struct himax_ts_data {
+ 	struct work_struct panel_on_work;
+ 	struct drm_panel_follower panel_follower;
+ 	struct mutex panel_lock;
++	struct hrtimer lift_timer;
++	spinlock_t report_lock;
++	unsigned long down;
++	unsigned long held;
++	ktime_t lift_at[HIMAX_MAX_POINTS];
++	u16 last_x[HIMAX_MAX_POINTS];
++	u16 last_y[HIMAX_MAX_POINTS];
+ 	u8 *xfer_buf;
+ 	bool reset_activate;
+ 	bool idle_enabled;
+@@ -742,40 +759,156 @@ static u8 himax_event_get_num_points(const struct himax_event *event)
+ 	return event->num_points & 0x0f;
+ }
+ 
+-static bool himax_process_event_point(struct himax_ts_data *ts,
+-				      const struct himax_event *event,
+-				      int point_index)
++static bool himax_event_point_valid(const struct himax_event *event, int i)
+ {
+-	const struct himax_event_point *point = &event->points[point_index];
+-	u16 x = be16_to_cpu(point->x);
+-	u16 y = be16_to_cpu(point->y);
+-	u8 w = event->majors[point_index];
++	return be16_to_cpu(event->points[i].x) != HIMAX_INVALID_COORD &&
++	       be16_to_cpu(event->points[i].y) != HIMAX_INVALID_COORD;
++}
+ 
+-	if (x == HIMAX_INVALID_COORD || y == HIMAX_INVALID_COORD)
+-		return false;
++static void himax_report_point(struct himax_ts_data *ts,
++			       const struct himax_event *event, int i)
++{
++	u16 x = be16_to_cpu(event->points[i].x);
++	u16 y = be16_to_cpu(event->points[i].y);
++	u8 w = event->majors[i];
+ 
+-	input_mt_slot(ts->input_dev, point_index);
++	input_mt_slot(ts->input_dev, i);
+ 	input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, true);
+ 	touchscreen_report_pos(ts->input_dev, &ts->props, x, y, true);
+ 	input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, w);
+ 	input_report_abs(ts->input_dev, ABS_MT_WIDTH_MAJOR, w);
+ 
+-	return true;
++	ts->last_x[i] = x;
++	ts->last_y[i] = y;
++}
++
++static bool himax_is_bounce(struct himax_ts_data *ts,
++			    const struct himax_event *event, int i)
++{
++	int dx = be16_to_cpu(event->points[i].x) - ts->last_x[i];
++	int dy = be16_to_cpu(event->points[i].y) - ts->last_y[i];
++
++	return abs(dx) <= HIMAX_BOUNCE_DIST && abs(dy) <= HIMAX_BOUNCE_DIST;
++}
++
++/* Close a frame: slots in @keep stay down as they were, unreported ones lift */
++static void himax_sync_frame(struct himax_ts_data *ts, unsigned long keep)
++{
++	int i;
++
++	for_each_set_bit(i, &keep, HIMAX_MAX_POINTS) {
++		input_mt_slot(ts->input_dev, i);
++		input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, true);
++	}
++
++	input_mt_sync_frame(ts->input_dev);
++	input_sync(ts->input_dev);
++}
++
++static void himax_arm_lift_timer(struct himax_ts_data *ts)
++{
++	ktime_t next = KTIME_MAX;
++	int i;
++
++	for_each_set_bit(i, &ts->held, HIMAX_MAX_POINTS)
++		if (ktime_before(ts->lift_at[i], next))
++			next = ts->lift_at[i];
++
++	if (ts->held)
++		hrtimer_start(&ts->lift_timer, next, HRTIMER_MODE_ABS);
++}
++
++static enum hrtimer_restart himax_lift_timer_fn(struct hrtimer *timer)
++{
++	struct himax_ts_data *ts = container_of(timer, struct himax_ts_data,
++						lift_timer);
++	ktime_t now = ktime_get();
++	unsigned long expired = 0;
++	unsigned long flags;
++	int i;
++
++	spin_lock_irqsave(&ts->report_lock, flags);
++
++	for_each_set_bit(i, &ts->held, HIMAX_MAX_POINTS)
++		if (!ktime_after(ts->lift_at[i], now))
++			__set_bit(i, &expired);
++
++	if (expired) {
++		ts->held &= ~expired;
++		ts->down &= ~expired;
++		himax_sync_frame(ts, ts->down);
++	}
++
++	himax_arm_lift_timer(ts);
++
++	spin_unlock_irqrestore(&ts->report_lock, flags);
++
++	return HRTIMER_NORESTART;
++}
++
++static void himax_release_all(struct himax_ts_data *ts)
++{
++	unsigned long flags;
++
++	hrtimer_cancel(&ts->lift_timer);
++
++	spin_lock_irqsave(&ts->report_lock, flags);
++	ts->down = 0;
++	ts->held = 0;
++	himax_sync_frame(ts, 0);
++	spin_unlock_irqrestore(&ts->report_lock, flags);
+ }
+ 
+ static void himax_process_event(struct himax_ts_data *ts,
+ 				const struct himax_event *event)
+ {
+-	int i;
+ 	int num_points_left = himax_event_get_num_points(event);
++	unsigned long seen = 0, back = 0, fresh, ended;
++	ktime_t now = ktime_get();
++	unsigned long flags;
++	int i;
+ 
+ 	for (i = 0; i < HIMAX_MAX_POINTS && num_points_left > 0; i++) {
+-		if (himax_process_event_point(ts, event, i))
++		if (himax_event_point_valid(event, i)) {
++			__set_bit(i, &seen);
+ 			num_points_left--;
++		}
+ 	}
+ 
+-	input_mt_sync_frame(ts->input_dev);
+-	input_sync(ts->input_dev);
++	spin_lock_irqsave(&ts->report_lock, flags);
++
++	for_each_set_bit(i, &ts->held, HIMAX_MAX_POINTS)
++		if (test_bit(i, &seen) && himax_is_bounce(ts, event, i))
++			__set_bit(i, &back);
++
++	/*
++	 * A new finger: end the other held lifts first, so it never shows up
++	 * as a second contact beside a finger that has already left.
++	 */
++	fresh = seen & ~((ts->down & ~ts->held) | back);
++	ended = fresh ? ts->held & ~back : 0;
++	if (ended) {
++		ts->held &= ~ended;
++		ts->down &= ~ended;
++		himax_sync_frame(ts, ts->down);
++	}
++
++	ts->held &= ~seen;
++	for_each_set_bit(i, &seen, HIMAX_MAX_POINTS)
++		himax_report_point(ts, event, i);
++
++	for_each_set_bit(i, &ts->down, HIMAX_MAX_POINTS) {
++		if (!test_bit(i, &seen) && !test_bit(i, &ts->held)) {
++			__set_bit(i, &ts->held);
++			ts->lift_at[i] = ktime_add_ms(now, HIMAX_LIFT_HOLD_MS);
++		}
++	}
++	ts->down = seen | ts->held;
++
++	himax_sync_frame(ts, ts->held);
++	himax_arm_lift_timer(ts);
++
++	spin_unlock_irqrestore(&ts->report_lock, flags);
+ }
+ 
+ static bool himax_verify_checksum(struct himax_ts_data *ts,
+@@ -975,6 +1108,7 @@ static void himax_stop_work(void *data)
+ 	struct himax_ts_data *ts = data;
+ 
+ 	disable_irq(ts->spi->irq);
++	hrtimer_cancel(&ts->lift_timer);
+ 	WRITE_ONCE(ts->suspended, true);
+ 	cancel_work_sync(&ts->panel_on_work);
+ 	cancel_delayed_work_sync(&ts->watchdog_work);
+@@ -1017,6 +1151,9 @@ static int himax_probe(struct spi_device *spi)
+ 	INIT_WORK(&ts->idle_exit_work, himax_idle_exit_work_fn);
+ 	INIT_DELAYED_WORK(&ts->watchdog_work, himax_watchdog_work);
+ 	INIT_WORK(&ts->panel_on_work, himax_panel_on_work);
++	spin_lock_init(&ts->report_lock);
++	hrtimer_setup(&ts->lift_timer, himax_lift_timer_fn, CLOCK_MONOTONIC,
++		      HRTIMER_MODE_ABS);
+ 
+ 	error = devm_mutex_init(dev, &ts->panel_lock);
+ 	if (error)
+@@ -1100,6 +1237,7 @@ static int himax_suspend(struct device *dev)
+ 
+ 	WRITE_ONCE(ts->suspended, true);
+ 	disable_irq(ts->spi->irq);
++	himax_release_all(ts);
+ 	WRITE_ONCE(ts->fw_loaded, false);
+ 	cancel_delayed_work_sync(&ts->idle_work);
+ 	cancel_work_sync(&ts->idle_exit_work);
+@@ -1113,8 +1251,7 @@ static int himax_resume(struct device *dev)
+ 	struct himax_ts_data *ts = dev_get_drvdata(dev);
+ 
+ 	WRITE_ONCE(ts->suspended, false);
+-	input_mt_sync_frame(ts->input_dev);
+-	input_sync(ts->input_dev);
++	himax_release_all(ts);
+ 
+ 	enable_irq(ts->spi->irq);
+ 	if (!READ_ONCE(ts->panel_off))
