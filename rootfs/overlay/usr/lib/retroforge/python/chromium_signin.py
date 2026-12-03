@@ -21,6 +21,10 @@
 # list from before the keyboard target exists, and InputPlumber 0.82 never signals the change; Air X,
 # 2026-11-01). The plugin says each edit as a JSON line on our stdin, {"type": "text", "delete": n,
 # "insert": s} or {"type": "key", "key": "Enter"}, and type_in() types it into the focused field's page.
+# While the keyboard is up OGUI's window has the touches (the keys must not blur the field), so a tap on
+# the page above the keyboard reached OGUI instead, and the page's Continue could not be tapped: the
+# plugin says it as {"type": "tap", "x": fx, "y": fy}, fractions of the screen, and the page is clicked
+# there (its size read first, as the window spans the screen).
 #
 # THE WINDOW. App mode (one window, no address bar), fullscreen, at screen height / 720 (plan F3: 1.5 on
 # 1080p, a 1280x720 page). Its profile is a private temporary folder, deleted after: no cookie outlives
@@ -68,6 +72,7 @@ TYPING = {"expression": r"""(() => {
   const all = Array.from(e.getRootNode().querySelectorAll("input,textarea,[contenteditable]"));
   return [location.host, all.indexOf(e), e.name || e.id || e.type || ""].join("|");
 })()""", "returnByValue": True}
+VIEWPORT = {"expression": "[innerWidth, innerHeight]", "returnByValue": True}
 TYPING_POLL = 0.5  # s between two asks of every page for its focused text field
 MAX_DELETE = 256  # backspaces one edit may type; more is not the keyboard talking
 # The keys type_in() presses: DevTools key name -> Windows virtual key code, and the text a press types.
@@ -245,6 +250,7 @@ class _Typing:
         self.sessions = {}  # target id -> session
         self.keys = {}  # target id -> its focused text field's key, "" for none
         self.pending = {}  # message id -> ("attach" | "ask", target id)
+        self.taps = {}  # message id of a VIEWPORT read -> (session, x fraction, y fraction)
         self.shown = ""  # the key on_typing last heard of
         self.due = 0.0  # time.monotonic() of the next asks
 
@@ -261,6 +267,13 @@ class _Typing:
             self.sessions.pop(tid, None)
             self.keys.pop(tid, None)
             self._tell()
+            return
+        tap = self.taps.pop(m.get("id"), None)
+        if tap:
+            size = None if "error" in m else m.get("result", {}).get("result", {}).get("value")
+            if (isinstance(size, list) and len(size) == 2
+                    and all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in size)):
+                self._click(tap[0], round(tap[1] * size[0]), round(tap[2] * size[1]))
             return
         what, tid = self.pending.pop(m.get("id"), (None, None))
         if what == "attach" and "error" not in m and m.get("result", {}).get("sessionId"):
@@ -300,6 +313,17 @@ class _Typing:
                 self.pipe.send("Input.insertText", {"text": insert}, session)
         elif cmd.get("type") == "key" and cmd.get("key") in KEYS:
             self._press(session, cmd["key"])
+        elif cmd.get("type") == "tap":
+            x, y = cmd.get("x"), cmd.get("y")
+            if all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in (x, y)):
+                self.taps[self.pipe.send("Runtime.evaluate", VIEWPORT, session)] = (session, x, y)
+
+    def _click(self, session, x, y):
+        """A left click at the page's CSS pixel (x, y), as a mouse makes it."""
+        self.pipe.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y}, session)
+        for kind in ("mousePressed", "mouseReleased"):
+            self.pipe.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left",
+                                                        "clickCount": 1}, session)
 
     def _press(self, session, key):
         code, text = KEYS[key]

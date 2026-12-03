@@ -12,6 +12,7 @@ extends RefCounted
 ## state, back to Settings > Stores; release() does the same when the sign-in ends first.
 
 const SigninApp := preload("signin_app.gd")
+const SigninTaps := preload("signin_taps.gd")
 const NAME := "RetroForge store sign-in"
 ## Seconds between looks for Chromium's new windows (a popup, Google's sign-in).
 const POLL := 0.5
@@ -31,6 +32,7 @@ var _osk_ours := false  # the keyboard is up because a page's text field took th
 var _field: TextEdit  # what the keyboard types into: its edits go to the page's field (typing)
 var _sent := ""  # _field's text as the page's field last heard of it
 var _say := Callable()  # a line to the sign-in's helper
+var _taps: Node  # signin_taps.gd while the keyboard is up: taps on the page above it reach the page
 
 
 func setup(scene_tree: SceneTree) -> RefCounted:
@@ -113,6 +115,7 @@ func typing(on: bool, say: Callable) -> void:
 		context.exited.connect(func() -> void: _field.focus_mode = Control.FOCUS_NONE)
 		osk.open(context)
 		_osk_takes_touch()
+		_taps_on()
 		_osk_ours = true
 	elif not on and _osk_ours:
 		_close_osk()
@@ -132,6 +135,22 @@ func _osk_takes_touch() -> void:
 		logger.warn("no OGUI window: touches on the keyboard go to the sign-in window")
 		return
 	xwayland.set_input_focus(windows[0], 2)
+
+
+## OGUI's window takes every touch while the keyboard is up: signin_taps.gd passes the ones on the page
+## above it to the helper, which clicks the page there.
+func _taps_on() -> void:
+	_taps_off()
+	_taps = SigninTaps.new()
+	_taps.name = "RetroForgeSigninTaps"
+	_taps.say = _say
+	tree.root.add_child(_taps)
+
+
+func _taps_off() -> void:
+	if _taps != null and is_instance_valid(_taps):
+		_taps.queue_free()
+	_taps = null
 
 
 ## An empty _field, in the tree (the keyboard looks for the target's scroll containers) and hidden.
@@ -167,6 +186,7 @@ func _on_submitted() -> void:
 
 func _close_osk() -> void:
 	_osk_ours = false
+	_taps_off()
 	if popup_state_machine.current_state() == osk_state:
 		osk.close()
 		popup_state_machine.pop_state()
@@ -179,6 +199,7 @@ func release() -> void:
 		return
 	if _osk_ours:
 		_close_osk()
+	_taps_off()
 	_say = Callable()
 	if _field != null and is_instance_valid(_field):
 		_field.queue_free()

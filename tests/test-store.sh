@@ -440,6 +440,8 @@ while True:
             if mode == "type" and m["params"].get("key") == "Enter" and m["params"].get("type") == "keyUp":
                 time.sleep(0.3)
                 sys.exit(0)
+        elif m["method"] == "Runtime.evaluate" and "innerWidth" in m.get("params", {}).get("expression", ""):
+            send({"id": m["id"], "sessionId": "S1", "result": {"result": {"type": "object", "value": [1280, 720]}}})
         elif asks and mode == "type":  # one field keeps the focus until Enter is typed into it
             send({"id": m["id"], "sessionId": "S1", "result": {"result": {"type": "string", "value": "login.gog.com|0|username"}}})
         elif asks:
@@ -606,11 +608,21 @@ def type_in(proc):
         if not line or json.loads(line).get("event") == "typing":
             break
     for cmd in ({"type": "text", "delete": 0, "insert": "ab"}, {"type": "text", "delete": 1, "insert": "c\u00e9"},
-                {"type": "bogus"}, {"type": "key", "key": "Enter"}):
+                {"type": "bogus"}, {"type": "tap", "x": 0.5, "y": 0.25}, {"type": "tap", "x": 1.5, "y": 0.5}):
         proc.stdin.write(json.dumps(cmd) + "\n")
+    proc.stdin.flush()
+    time.sleep(0.5)  # the click follows the page's answer about its size; the fake stops reading at Enter
+    proc.stdin.write(json.dumps({"type": "key", "key": "Enter"}) + "\n")
     proc.stdin.flush()
 events, rc, err = sign_in("gog", "type", stop=type_in)
 typed = [x for x in chromium_log().get("methods", []) if x.startswith("Input.") and " " in x]
+clicks = [x for x in typed if x.startswith("Input.dispatchMouseEvent")]
+typed = [x for x in typed if not x.startswith("Input.dispatchMouseEvent")]
+mouse = lambda t, **kw: "Input.dispatchMouseEvent " + json.dumps(dict({"type": t, "x": 640, "y": 180}, **kw), sort_keys=True)
+ok(clicks == [mouse("mouseMoved"), mouse("mousePressed", button="left", clickCount=1),
+              mouse("mouseReleased", button="left", clickCount=1)],
+   "a tap on the page above the keyboard clicks it there (a quarter down the middle of 1280x720: 640,180); "
+   "a tap off the screen is dropped", str(clicks))
 key = lambda t, k, code, **kw: "Input.dispatchKeyEvent " + json.dumps(dict(
     {"type": t, "key": k, "code": k, "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code}, **kw), sort_keys=True)
 ok(typed == ['Input.insertText {"text": "ab"}', key("rawKeyDown", "Backspace", 8), key("keyUp", "Backspace", 8),
