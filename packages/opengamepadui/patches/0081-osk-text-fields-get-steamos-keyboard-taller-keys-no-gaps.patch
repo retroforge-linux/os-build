@@ -1,0 +1,1157 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 3 Dec 2026 18:30:00 -0800
+Subject: [PATCH] feat(OnScreenKeyboard): text fields get SteamOS's keyboard,
+ taller keys, no gaps
+
+In a text field the keyboard showed its full layout: six rows of keys
+3.7 mm tall on a MANGMI Air X, 27 of them (F-keys, Esc, Ctrl, Alt, Meta,
+PgUp...) doing nothing there. A tap between two keys hit the gap and
+typed nothing, and the bottom row let the bar under it show through.
+
+Text fields get text_layout.tres, SteamOS's English keyboard: its four
+rows (` 1-0 - = Backspace / Tab q-p [ ] \ / Caps a-' Enter / Shift z-/
+Shift) at Steam's widths, and a bottom row of Space, Left, Right and the
+hide key (Steam's emoji and layout keys have no counterpart here). Games
+and the gamepad mapper keep the full layout. L3 toggles Caps Lock, as on
+Steam, and the Caps key shows its glyph.
+
+The keyboard is 340 px tall (was 300) and opaque, and the menu moves up
+to match (OnScreenKeyboardDisplacement 265). Keys touch: rows have no
+separation and each key draws the 4 px gap inside itself, so a tap at
+any point lands on a key.
+
+Swapping layouts showed two old bugs: the up/down focus link could
+index one past the end of a much shorter row, and the keys' mode-shift
+callbacks were never disconnected, so a Shift after a swap set the text
+of freed buttons.
+---
+ assets/keyboard/layouts/text_layout.tres   | 873 +++++++++++++++++++++
+ core/ui/card_ui/card_ui.tscn               |   2 +-
+ core/ui/common/osk/on_screen_keyboard.gd   |  74 +-
+ core/ui/common/osk/on_screen_keyboard.tscn |   9 +-
+ 4 files changed, 949 insertions(+), 9 deletions(-)
+ create mode 100644 assets/keyboard/layouts/text_layout.tres
+
+diff --git a/assets/keyboard/layouts/text_layout.tres b/assets/keyboard/layouts/text_layout.tres
+new file mode 100644
+index 0000000..9a3bc52
+--- /dev/null
++++ b/assets/keyboard/layouts/text_layout.tres
+@@ -0,0 +1,873 @@
++[gd_resource type="Resource" script_class="KeyboardLayout" format=3 uid="uid://bcv6jevl6xwp7"]
++
++[ext_resource type="Script" uid="uid://dl3tdd7pmccg3" path="res://core/ui/common/osk/keyboard_key_config.gd" id="1_h6s00"]
++[ext_resource type="Script" uid="uid://dtgj1cr6s6g3b" path="res://core/ui/common/osk/keyboard_row.gd" id="2_yof6w"]
++[ext_resource type="Script" uid="uid://dg6tvcbberqgj" path="res://core/ui/common/osk/keyboard_layout.gd" id="3_f5dtc"]
++[ext_resource type="Texture2D" uid="uid://ba1c2cncomjjp" path="res://assets/ui/icons/keyboard-hide-rounded.svg" id="4_hide"]
++
++[sub_resource type="InputEventKey" id="InputEventKey_1o2u5"]
++device = -1
++keycode = 96
++unicode = 96
++
++[sub_resource type="InputEventKey" id="InputEventKey_5t6xo"]
++device = -1
++shift_pressed = true
++keycode = 96
++unicode = 126
++
++[sub_resource type="Resource" id="Resource_t4vmo"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_1o2u5")
++mode_shift_input = SubResource("InputEventKey_5t6xo")
++stretch_ratio = 0.462
++
++[sub_resource type="InputEventKey" id="InputEventKey_50884"]
++device = -1
++keycode = 49
++unicode = 49
++
++[sub_resource type="InputEventKey" id="InputEventKey_2qxgs"]
++device = -1
++shift_pressed = true
++keycode = 49
++unicode = 33
++
++[sub_resource type="Resource" id="Resource_wbw1r"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_50884")
++mode_shift_input = SubResource("InputEventKey_2qxgs")
++
++[sub_resource type="InputEventKey" id="InputEventKey_li0ya"]
++device = -1
++keycode = 50
++unicode = 50
++
++[sub_resource type="InputEventKey" id="InputEventKey_qvn4y"]
++device = -1
++shift_pressed = true
++keycode = 50
++unicode = 64
++
++[sub_resource type="Resource" id="Resource_1sjxk"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_li0ya")
++mode_shift_input = SubResource("InputEventKey_qvn4y")
++
++[sub_resource type="InputEventKey" id="InputEventKey_k80sq"]
++device = -1
++keycode = 51
++unicode = 51
++
++[sub_resource type="InputEventKey" id="InputEventKey_0q3od"]
++device = -1
++shift_pressed = true
++keycode = 51
++unicode = 35
++
++[sub_resource type="Resource" id="Resource_k6vqk"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_k80sq")
++mode_shift_input = SubResource("InputEventKey_0q3od")
++
++[sub_resource type="InputEventKey" id="InputEventKey_oft8y"]
++device = -1
++keycode = 52
++unicode = 52
++
++[sub_resource type="InputEventKey" id="InputEventKey_7n731"]
++device = -1
++shift_pressed = true
++keycode = 52
++unicode = 36
++
++[sub_resource type="Resource" id="Resource_8docp"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_oft8y")
++mode_shift_input = SubResource("InputEventKey_7n731")
++
++[sub_resource type="InputEventKey" id="InputEventKey_4qcrv"]
++device = -1
++keycode = 53
++unicode = 53
++
++[sub_resource type="InputEventKey" id="InputEventKey_6omvp"]
++device = -1
++shift_pressed = true
++keycode = 53
++unicode = 37
++
++[sub_resource type="Resource" id="Resource_7eqsd"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_4qcrv")
++mode_shift_input = SubResource("InputEventKey_6omvp")
++
++[sub_resource type="InputEventKey" id="InputEventKey_qdt3l"]
++device = -1
++keycode = 54
++unicode = 54
++
++[sub_resource type="InputEventKey" id="InputEventKey_wpto5"]
++device = -1
++shift_pressed = true
++keycode = 54
++unicode = 94
++
++[sub_resource type="Resource" id="Resource_b5xo3"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_qdt3l")
++mode_shift_input = SubResource("InputEventKey_wpto5")
++
++[sub_resource type="InputEventKey" id="InputEventKey_f67xy"]
++device = -1
++keycode = 55
++unicode = 55
++
++[sub_resource type="InputEventKey" id="InputEventKey_6mxdb"]
++device = -1
++shift_pressed = true
++keycode = 55
++unicode = 38
++
++[sub_resource type="Resource" id="Resource_t7jrj"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_f67xy")
++mode_shift_input = SubResource("InputEventKey_6mxdb")
++
++[sub_resource type="InputEventKey" id="InputEventKey_y8cpd"]
++device = -1
++keycode = 56
++unicode = 56
++
++[sub_resource type="InputEventKey" id="InputEventKey_utjyg"]
++device = -1
++shift_pressed = true
++keycode = 56
++unicode = 42
++
++[sub_resource type="Resource" id="Resource_a1hlb"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_y8cpd")
++mode_shift_input = SubResource("InputEventKey_utjyg")
++
++[sub_resource type="InputEventKey" id="InputEventKey_805lk"]
++device = -1
++keycode = 57
++unicode = 57
++
++[sub_resource type="InputEventKey" id="InputEventKey_nf0ji"]
++device = -1
++shift_pressed = true
++keycode = 57
++unicode = 40
++
++[sub_resource type="Resource" id="Resource_y0n7r"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_805lk")
++mode_shift_input = SubResource("InputEventKey_nf0ji")
++
++[sub_resource type="InputEventKey" id="InputEventKey_g5f8q"]
++device = -1
++keycode = 48
++unicode = 48
++
++[sub_resource type="InputEventKey" id="InputEventKey_anldr"]
++device = -1
++shift_pressed = true
++keycode = 48
++unicode = 41
++
++[sub_resource type="Resource" id="Resource_88pg8"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_g5f8q")
++mode_shift_input = SubResource("InputEventKey_anldr")
++
++[sub_resource type="InputEventKey" id="InputEventKey_e8xrn"]
++device = -1
++keycode = 45
++unicode = 45
++
++[sub_resource type="InputEventKey" id="InputEventKey_g0xof"]
++device = -1
++shift_pressed = true
++keycode = 45
++unicode = 95
++
++[sub_resource type="Resource" id="Resource_g2b03"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_e8xrn")
++mode_shift_input = SubResource("InputEventKey_g0xof")
++
++[sub_resource type="InputEventKey" id="InputEventKey_c0jcf"]
++device = -1
++keycode = 61
++unicode = 61
++
++[sub_resource type="InputEventKey" id="InputEventKey_8qd0b"]
++device = -1
++shift_pressed = true
++keycode = 61
++unicode = 43
++
++[sub_resource type="Resource" id="Resource_1mgme"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_c0jcf")
++mode_shift_input = SubResource("InputEventKey_8qd0b")
++
++[sub_resource type="InputEventKey" id="InputEventKey_ycana"]
++device = -1
++keycode = 4194308
++
++[sub_resource type="Resource" id="Resource_plh2w"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_ycana")
++stretch_ratio = 1.636
++
++[sub_resource type="Resource" id="Resource_261on"]
++script = ExtResource("2_yof6w")
++entries = Array[ExtResource("1_h6s00")]([SubResource("Resource_t4vmo"), SubResource("Resource_wbw1r"), SubResource("Resource_1sjxk"), SubResource("Resource_k6vqk"), SubResource("Resource_8docp"), SubResource("Resource_7eqsd"), SubResource("Resource_b5xo3"), SubResource("Resource_t7jrj"), SubResource("Resource_a1hlb"), SubResource("Resource_y0n7r"), SubResource("Resource_88pg8"), SubResource("Resource_g2b03"), SubResource("Resource_1mgme"), SubResource("Resource_plh2w")])
++
++[sub_resource type="InputEventKey" id="InputEventKey_qkp1u"]
++device = -1
++keycode = 4194306
++
++[sub_resource type="Resource" id="Resource_yt740"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_qkp1u")
++stretch_ratio = 0.979
++
++[sub_resource type="InputEventKey" id="InputEventKey_cu6u2"]
++device = -1
++keycode = 81
++unicode = 113
++
++[sub_resource type="InputEventKey" id="InputEventKey_uwx63"]
++device = -1
++shift_pressed = true
++keycode = 81
++unicode = 81
++
++[sub_resource type="Resource" id="Resource_a0q6r"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_cu6u2")
++mode_shift_input = SubResource("InputEventKey_uwx63")
++
++[sub_resource type="InputEventKey" id="InputEventKey_2ggld"]
++device = -1
++keycode = 87
++unicode = 119
++
++[sub_resource type="InputEventKey" id="InputEventKey_vqyel"]
++device = -1
++shift_pressed = true
++keycode = 87
++unicode = 87
++
++[sub_resource type="Resource" id="Resource_035td"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_2ggld")
++mode_shift_input = SubResource("InputEventKey_vqyel")
++
++[sub_resource type="InputEventKey" id="InputEventKey_fiee8"]
++device = -1
++keycode = 69
++unicode = 101
++
++[sub_resource type="InputEventKey" id="InputEventKey_ruyre"]
++device = -1
++shift_pressed = true
++keycode = 69
++unicode = 69
++
++[sub_resource type="Resource" id="Resource_pb3oc"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_fiee8")
++mode_shift_input = SubResource("InputEventKey_ruyre")
++
++[sub_resource type="InputEventKey" id="InputEventKey_rvm62"]
++device = -1
++keycode = 82
++unicode = 114
++
++[sub_resource type="InputEventKey" id="InputEventKey_reshg"]
++device = -1
++shift_pressed = true
++keycode = 82
++unicode = 82
++
++[sub_resource type="Resource" id="Resource_1f7ue"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_rvm62")
++mode_shift_input = SubResource("InputEventKey_reshg")
++
++[sub_resource type="InputEventKey" id="InputEventKey_lg2yv"]
++device = -1
++keycode = 84
++unicode = 116
++
++[sub_resource type="InputEventKey" id="InputEventKey_xx305"]
++device = -1
++shift_pressed = true
++keycode = 84
++unicode = 84
++
++[sub_resource type="Resource" id="Resource_r2y76"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_lg2yv")
++mode_shift_input = SubResource("InputEventKey_xx305")
++
++[sub_resource type="InputEventKey" id="InputEventKey_1t47d"]
++device = -1
++keycode = 89
++unicode = 121
++
++[sub_resource type="InputEventKey" id="InputEventKey_njurq"]
++device = -1
++shift_pressed = true
++keycode = 89
++unicode = 89
++
++[sub_resource type="Resource" id="Resource_yw2bi"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_1t47d")
++mode_shift_input = SubResource("InputEventKey_njurq")
++
++[sub_resource type="InputEventKey" id="InputEventKey_1ytfc"]
++device = -1
++keycode = 85
++unicode = 117
++
++[sub_resource type="InputEventKey" id="InputEventKey_ptg0b"]
++device = -1
++shift_pressed = true
++keycode = 85
++unicode = 85
++
++[sub_resource type="Resource" id="Resource_r68pu"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_1ytfc")
++mode_shift_input = SubResource("InputEventKey_ptg0b")
++
++[sub_resource type="InputEventKey" id="InputEventKey_d0p1e"]
++device = -1
++keycode = 73
++unicode = 105
++
++[sub_resource type="InputEventKey" id="InputEventKey_yum4u"]
++device = -1
++shift_pressed = true
++keycode = 73
++unicode = 73
++
++[sub_resource type="Resource" id="Resource_yaqmc"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_d0p1e")
++mode_shift_input = SubResource("InputEventKey_yum4u")
++
++[sub_resource type="InputEventKey" id="InputEventKey_ahp1p"]
++device = -1
++keycode = 79
++unicode = 111
++
++[sub_resource type="InputEventKey" id="InputEventKey_dia4x"]
++device = -1
++shift_pressed = true
++keycode = 79
++unicode = 79
++
++[sub_resource type="Resource" id="Resource_3unbc"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_ahp1p")
++mode_shift_input = SubResource("InputEventKey_dia4x")
++
++[sub_resource type="InputEventKey" id="InputEventKey_365a8"]
++device = -1
++keycode = 80
++unicode = 112
++
++[sub_resource type="InputEventKey" id="InputEventKey_h5h2w"]
++device = -1
++shift_pressed = true
++keycode = 80
++unicode = 80
++
++[sub_resource type="Resource" id="Resource_rxbs6"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_365a8")
++mode_shift_input = SubResource("InputEventKey_h5h2w")
++
++[sub_resource type="InputEventKey" id="InputEventKey_quijs"]
++device = -1
++keycode = 91
++unicode = 91
++
++[sub_resource type="InputEventKey" id="InputEventKey_up1kh"]
++device = -1
++shift_pressed = true
++keycode = 91
++unicode = 123
++
++[sub_resource type="Resource" id="Resource_xv8qp"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_quijs")
++mode_shift_input = SubResource("InputEventKey_up1kh")
++
++[sub_resource type="InputEventKey" id="InputEventKey_k4vky"]
++device = -1
++keycode = 93
++unicode = 93
++
++[sub_resource type="InputEventKey" id="InputEventKey_mgtor"]
++device = -1
++shift_pressed = true
++keycode = 93
++unicode = 125
++
++[sub_resource type="Resource" id="Resource_04w8m"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_k4vky")
++mode_shift_input = SubResource("InputEventKey_mgtor")
++
++[sub_resource type="InputEventKey" id="InputEventKey_nng5p"]
++device = -1
++keycode = 92
++unicode = 92
++
++[sub_resource type="InputEventKey" id="InputEventKey_2kw7u"]
++device = -1
++shift_pressed = true
++keycode = 92
++unicode = 124
++
++[sub_resource type="Resource" id="Resource_vj6e0"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_nng5p")
++mode_shift_input = SubResource("InputEventKey_2kw7u")
++
++[sub_resource type="Resource" id="Resource_ufoa7"]
++script = ExtResource("2_yof6w")
++entries = Array[ExtResource("1_h6s00")]([SubResource("Resource_yt740"), SubResource("Resource_a0q6r"), SubResource("Resource_035td"), SubResource("Resource_pb3oc"), SubResource("Resource_1f7ue"), SubResource("Resource_r2y76"), SubResource("Resource_yw2bi"), SubResource("Resource_r68pu"), SubResource("Resource_yaqmc"), SubResource("Resource_3unbc"), SubResource("Resource_rxbs6"), SubResource("Resource_xv8qp"), SubResource("Resource_04w8m"), SubResource("Resource_vj6e0")])
++
++[sub_resource type="InputEventKey" id="InputEventKey_nlqr8"]
++device = -1
++keycode = 4194329
++
++[sub_resource type="Resource" id="Resource_h50je"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_nlqr8")
++stretch_ratio = 1.315
++
++[sub_resource type="InputEventKey" id="InputEventKey_dygq7"]
++device = -1
++keycode = 65
++unicode = 97
++
++[sub_resource type="InputEventKey" id="InputEventKey_bcwa3"]
++device = -1
++shift_pressed = true
++keycode = 65
++unicode = 65
++
++[sub_resource type="Resource" id="Resource_aa05x"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_dygq7")
++mode_shift_input = SubResource("InputEventKey_bcwa3")
++
++[sub_resource type="InputEventKey" id="InputEventKey_diia8"]
++device = -1
++keycode = 83
++unicode = 115
++
++[sub_resource type="InputEventKey" id="InputEventKey_ctux8"]
++device = -1
++shift_pressed = true
++keycode = 83
++unicode = 83
++
++[sub_resource type="Resource" id="Resource_0a8ty"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_diia8")
++mode_shift_input = SubResource("InputEventKey_ctux8")
++
++[sub_resource type="InputEventKey" id="InputEventKey_lors7"]
++device = -1
++keycode = 68
++unicode = 100
++
++[sub_resource type="InputEventKey" id="InputEventKey_8cps0"]
++device = -1
++shift_pressed = true
++keycode = 68
++unicode = 68
++
++[sub_resource type="Resource" id="Resource_n3jcv"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_lors7")
++mode_shift_input = SubResource("InputEventKey_8cps0")
++
++[sub_resource type="InputEventKey" id="InputEventKey_5yqmh"]
++device = -1
++keycode = 70
++unicode = 102
++
++[sub_resource type="InputEventKey" id="InputEventKey_txmp4"]
++device = -1
++shift_pressed = true
++keycode = 70
++unicode = 70
++
++[sub_resource type="Resource" id="Resource_eir2n"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_5yqmh")
++mode_shift_input = SubResource("InputEventKey_txmp4")
++
++[sub_resource type="InputEventKey" id="InputEventKey_25you"]
++device = -1
++keycode = 71
++unicode = 103
++
++[sub_resource type="InputEventKey" id="InputEventKey_c3j26"]
++device = -1
++shift_pressed = true
++keycode = 71
++unicode = 71
++
++[sub_resource type="Resource" id="Resource_6v2fg"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_25you")
++mode_shift_input = SubResource("InputEventKey_c3j26")
++
++[sub_resource type="InputEventKey" id="InputEventKey_ns10a"]
++device = -1
++keycode = 72
++unicode = 104
++
++[sub_resource type="InputEventKey" id="InputEventKey_claq7"]
++device = -1
++shift_pressed = true
++keycode = 72
++unicode = 72
++
++[sub_resource type="Resource" id="Resource_v06hx"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_ns10a")
++mode_shift_input = SubResource("InputEventKey_claq7")
++
++[sub_resource type="InputEventKey" id="InputEventKey_y255p"]
++device = -1
++keycode = 74
++unicode = 106
++
++[sub_resource type="InputEventKey" id="InputEventKey_1hxa8"]
++device = -1
++shift_pressed = true
++keycode = 74
++unicode = 74
++
++[sub_resource type="Resource" id="Resource_ut3vq"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_y255p")
++mode_shift_input = SubResource("InputEventKey_1hxa8")
++
++[sub_resource type="InputEventKey" id="InputEventKey_4137n"]
++device = -1
++keycode = 75
++unicode = 107
++
++[sub_resource type="InputEventKey" id="InputEventKey_wjncp"]
++device = -1
++shift_pressed = true
++keycode = 75
++unicode = 75
++
++[sub_resource type="Resource" id="Resource_y13ws"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_4137n")
++mode_shift_input = SubResource("InputEventKey_wjncp")
++
++[sub_resource type="InputEventKey" id="InputEventKey_kp668"]
++device = -1
++keycode = 76
++unicode = 108
++
++[sub_resource type="InputEventKey" id="InputEventKey_rstc6"]
++device = -1
++shift_pressed = true
++keycode = 76
++unicode = 76
++
++[sub_resource type="Resource" id="Resource_efxjg"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_kp668")
++mode_shift_input = SubResource("InputEventKey_rstc6")
++
++[sub_resource type="InputEventKey" id="InputEventKey_8avyu"]
++device = -1
++keycode = 59
++unicode = 59
++
++[sub_resource type="InputEventKey" id="InputEventKey_28b3b"]
++device = -1
++shift_pressed = true
++keycode = 59
++unicode = 58
++
++[sub_resource type="Resource" id="Resource_2t403"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_8avyu")
++mode_shift_input = SubResource("InputEventKey_28b3b")
++
++[sub_resource type="InputEventKey" id="InputEventKey_udaco"]
++device = -1
++keycode = 39
++unicode = 39
++
++[sub_resource type="InputEventKey" id="InputEventKey_m54to"]
++device = -1
++shift_pressed = true
++keycode = 39
++unicode = 34
++
++[sub_resource type="Resource" id="Resource_nbiex"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_udaco")
++mode_shift_input = SubResource("InputEventKey_m54to")
++
++[sub_resource type="InputEventKey" id="InputEventKey_418lc"]
++device = -1
++keycode = 4194309
++
++[sub_resource type="Resource" id="Resource_2dti2"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_418lc")
++stretch_ratio = 1.636
++
++[sub_resource type="Resource" id="Resource_g78mf"]
++script = ExtResource("2_yof6w")
++entries = Array[ExtResource("1_h6s00")]([SubResource("Resource_h50je"), SubResource("Resource_aa05x"), SubResource("Resource_0a8ty"), SubResource("Resource_n3jcv"), SubResource("Resource_eir2n"), SubResource("Resource_6v2fg"), SubResource("Resource_v06hx"), SubResource("Resource_ut3vq"), SubResource("Resource_y13ws"), SubResource("Resource_efxjg"), SubResource("Resource_2t403"), SubResource("Resource_nbiex"), SubResource("Resource_2dti2")])
++
++[sub_resource type="InputEventKey" id="InputEventKey_q6p70"]
++device = -1
++keycode = 4194325
++
++[sub_resource type="Resource" id="Resource_wtw65"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_q6p70")
++stretch_ratio = 1.958
++
++[sub_resource type="InputEventKey" id="InputEventKey_xh213"]
++device = -1
++keycode = 90
++unicode = 122
++
++[sub_resource type="InputEventKey" id="InputEventKey_5lbj5"]
++device = -1
++shift_pressed = true
++keycode = 90
++unicode = 90
++
++[sub_resource type="Resource" id="Resource_l3w0e"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_xh213")
++mode_shift_input = SubResource("InputEventKey_5lbj5")
++
++[sub_resource type="InputEventKey" id="InputEventKey_mun60"]
++device = -1
++keycode = 88
++unicode = 120
++
++[sub_resource type="InputEventKey" id="InputEventKey_aqia5"]
++device = -1
++shift_pressed = true
++keycode = 88
++unicode = 88
++
++[sub_resource type="Resource" id="Resource_dils7"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_mun60")
++mode_shift_input = SubResource("InputEventKey_aqia5")
++
++[sub_resource type="InputEventKey" id="InputEventKey_i3yqg"]
++device = -1
++keycode = 67
++unicode = 99
++
++[sub_resource type="InputEventKey" id="InputEventKey_84ypj"]
++device = -1
++shift_pressed = true
++keycode = 67
++unicode = 67
++
++[sub_resource type="Resource" id="Resource_1r3ss"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_i3yqg")
++mode_shift_input = SubResource("InputEventKey_84ypj")
++
++[sub_resource type="InputEventKey" id="InputEventKey_16rru"]
++device = -1
++keycode = 86
++unicode = 118
++
++[sub_resource type="InputEventKey" id="InputEventKey_38e1x"]
++device = -1
++shift_pressed = true
++keycode = 86
++unicode = 86
++
++[sub_resource type="Resource" id="Resource_j63iv"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_16rru")
++mode_shift_input = SubResource("InputEventKey_38e1x")
++
++[sub_resource type="InputEventKey" id="InputEventKey_tptto"]
++device = -1
++keycode = 66
++unicode = 98
++
++[sub_resource type="InputEventKey" id="InputEventKey_w7654"]
++device = -1
++shift_pressed = true
++keycode = 66
++unicode = 66
++
++[sub_resource type="Resource" id="Resource_6vyup"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_tptto")
++mode_shift_input = SubResource("InputEventKey_w7654")
++
++[sub_resource type="InputEventKey" id="InputEventKey_bgq8k"]
++device = -1
++keycode = 78
++unicode = 110
++
++[sub_resource type="InputEventKey" id="InputEventKey_pcew1"]
++device = -1
++shift_pressed = true
++keycode = 78
++unicode = 78
++
++[sub_resource type="Resource" id="Resource_dntiq"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_bgq8k")
++mode_shift_input = SubResource("InputEventKey_pcew1")
++
++[sub_resource type="InputEventKey" id="InputEventKey_6g28a"]
++device = -1
++keycode = 77
++unicode = 109
++
++[sub_resource type="InputEventKey" id="InputEventKey_gm4ng"]
++device = -1
++shift_pressed = true
++keycode = 77
++unicode = 77
++
++[sub_resource type="Resource" id="Resource_qmu5r"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_6g28a")
++mode_shift_input = SubResource("InputEventKey_gm4ng")
++
++[sub_resource type="InputEventKey" id="InputEventKey_msl4q"]
++device = -1
++keycode = 44
++unicode = 44
++
++[sub_resource type="InputEventKey" id="InputEventKey_13mfv"]
++device = -1
++shift_pressed = true
++keycode = 44
++unicode = 60
++
++[sub_resource type="Resource" id="Resource_6x5lo"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_msl4q")
++mode_shift_input = SubResource("InputEventKey_13mfv")
++
++[sub_resource type="InputEventKey" id="InputEventKey_7ea01"]
++device = -1
++keycode = 46
++unicode = 46
++
++[sub_resource type="InputEventKey" id="InputEventKey_mjaas"]
++device = -1
++shift_pressed = true
++keycode = 46
++unicode = 62
++
++[sub_resource type="Resource" id="Resource_2f7tt"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_7ea01")
++mode_shift_input = SubResource("InputEventKey_mjaas")
++
++[sub_resource type="InputEventKey" id="InputEventKey_guejv"]
++device = -1
++keycode = 47
++unicode = 47
++
++[sub_resource type="InputEventKey" id="InputEventKey_02r5h"]
++device = -1
++shift_pressed = true
++keycode = 47
++unicode = 63
++
++[sub_resource type="Resource" id="Resource_sjwi1"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_guejv")
++mode_shift_input = SubResource("InputEventKey_02r5h")
++
++[sub_resource type="InputEventKey" id="InputEventKey_pyvdl"]
++device = -1
++keycode = 4194325
++
++[sub_resource type="Resource" id="Resource_ui2gc"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_pyvdl")
++stretch_ratio = 1.958
++
++[sub_resource type="Resource" id="Resource_42dwg"]
++script = ExtResource("2_yof6w")
++entries = Array[ExtResource("1_h6s00")]([SubResource("Resource_wtw65"), SubResource("Resource_l3w0e"), SubResource("Resource_dils7"), SubResource("Resource_1r3ss"), SubResource("Resource_j63iv"), SubResource("Resource_6vyup"), SubResource("Resource_dntiq"), SubResource("Resource_qmu5r"), SubResource("Resource_6x5lo"), SubResource("Resource_2f7tt"), SubResource("Resource_sjwi1"), SubResource("Resource_ui2gc")])
++
++[sub_resource type="InputEventKey" id="InputEventKey_qms4d"]
++device = -1
++keycode = 32
++unicode = 32
++
++[sub_resource type="Resource" id="Resource_siwvh"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_qms4d")
++stretch_ratio = 10.545
++
++[sub_resource type="InputEventKey" id="InputEventKey_tm4mk"]
++device = -1
++keycode = 4194319
++
++[sub_resource type="Resource" id="Resource_hpvmn"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_tm4mk")
++stretch_ratio = 1.147
++
++[sub_resource type="InputEventKey" id="InputEventKey_ub85h"]
++device = -1
++keycode = 4194321
++
++[sub_resource type="Resource" id="Resource_v2b8g"]
++script = ExtResource("1_h6s00")
++input = SubResource("InputEventKey_ub85h")
++stretch_ratio = 1.147
++
++[sub_resource type="Resource" id="Resource_hide1"]
++script = ExtResource("1_h6s00")
++type = 1
++icon = ExtResource("4_hide")
++stretch_ratio = 1.147
++action = 1
++
++[sub_resource type="Resource" id="Resource_6wgcu"]
++script = ExtResource("2_yof6w")
++entries = Array[ExtResource("1_h6s00")]([SubResource("Resource_siwvh"), SubResource("Resource_hpvmn"), SubResource("Resource_v2b8g"), SubResource("Resource_hide1")])
++
++[resource]
++script = ExtResource("3_f5dtc")
++name = "Text"
++rows = Array[ExtResource("2_yof6w")]([SubResource("Resource_261on"), SubResource("Resource_ufoa7"), SubResource("Resource_g78mf"), SubResource("Resource_42dwg"), SubResource("Resource_6wgcu")])
+diff --git a/core/ui/card_ui/card_ui.tscn b/core/ui/card_ui/card_ui.tscn
+index 82343e2..2b19fb9 100644
+--- a/core/ui/card_ui/card_ui.tscn
++++ b/core/ui/card_ui/card_ui.tscn
+@@ -324,7 +324,7 @@ on_signal = "opened"
+ 
+ [node name="OnScreenKeyboardDisplacement" type="Control" parent="."]
+ editor_description = "This is a dummy node with a custom minimum size used for the \"SpacerGrowerEffect\" when the OSK is opened."
+-custom_minimum_size = Vector2(0, 225)
++custom_minimum_size = Vector2(0, 265)
+ layout_mode = 1
+ anchors_preset = 12
+ anchor_top = 1.0
+diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
+index 342bcd5..b8f4649 100644
+--- a/core/ui/common/osk/on_screen_keyboard.gd
++++ b/core/ui/common/osk/on_screen_keyboard.gd
+@@ -37,6 +37,15 @@ enum MODE_SHIFT {
+ }
+ 
+ @export var layout: KeyboardLayout
++## The layout for text fields (a GODOT context): SteamOS's English keyboard. Games and the gamepad
++## mapper keep the full layout, which has the F-keys, Esc, Ctrl and Alt they can use.
++@export var text_layout: KeyboardLayout
++var _full_layout: KeyboardLayout
++## Keys touch, so a tap between two keys still lands on one: the rows have no separation, and the
++## gap is drawn inside each key instead (its styles inset by KEY_GAP / 2 on every side).
++const KEY_GAP := 4.0
++var _key_styles := {}
++var _mode_shift_callbacks: Array[Callable] = []
+ @export var instance: KeyboardInstance = preload("res://core/global/keyboard_instance.tres")
+ ## Whether a key press clicks. Moving the focus between keys is silent either way.
+ @export var key_sounds := true
+@@ -52,6 +61,8 @@ var _caps_buttons: Array[Button] = []
+ var _lit_style: StyleBoxFlat
+ ## The last key that typed (not Enter or a special key), focused when the keyboard opens again.
+ var _last_key: Button
++## Its label, to find the same key after the layout changed (text field <-> game).
++var _last_key_text := ""
+ var _last_input_focus: int
+ ## Between open() and close(). Another open() meanwhile (a tap on the field it types into) only
+ ## retargets: "opened" again grew the menu's keyboard spacer by the keyboard's height each time.
+@@ -82,6 +93,7 @@ const GLYPHS := {
+ 	KEY_LEFT: "joypad/lb",
+ 	KEY_RIGHT: "joypad/rb",
+ 	KEY_SHIFT: "joypad/lt",
++	KEY_CAPSLOCK: "joypad/l_stick_click",
+ 	KEY_ENTER: "joypad/rt",
+ }
+ var _repeat_timer: Timer
+@@ -112,6 +124,7 @@ func _ready() -> void:
+ 		return
+ 	instance.keyboard_opened.connect(open)
+ 	instance.keyboard_closed.connect(close)
++	_full_layout = layout
+ 	_repeat_timer = Timer.new()
+ 	_repeat_timer.one_shot = true
+ 	_repeat_timer.timeout.connect(_on_repeat_timeout)
+@@ -126,6 +139,12 @@ func _ready() -> void:
+ 
+ # Populate the keyboard based on the selected layout
+ func populate_keyboard() -> void:
++	rows_container.add_theme_constant_override("separation", 0)
++	# The previous keys' mode-shift callbacks: they would set the text of freed buttons.
++	for callback in _mode_shift_callbacks:
++		if mode_shifted.is_connected(callback):
++			mode_shifted.disconnect(callback)
++	_mode_shift_callbacks.clear()
+ 	_shift_buttons.clear()
+ 	_caps_buttons.clear()
+ 	# Clear the current layout
+@@ -143,6 +162,7 @@ func populate_keyboard() -> void:
+ 		# Create an HBox Container for the row
+ 		var container := HBoxContainer.new()
+ 		container.size_flags_vertical = HBoxContainer.SIZE_EXPAND_FILL
++		container.add_theme_constant_override("separation", 0)
+ 		rows_container.add_child(container)
+ 		
+ 		# Loop through the layout and create key buttons for each key
+@@ -190,6 +210,7 @@ func populate_keyboard() -> void:
+ 					return
+ 				button.text = key.get_text()
+ 			mode_shifted.connect(on_mode_shift)
++			_mode_shift_callbacks.append(on_mode_shift)
+ 			
+ 			# Keys click as they go down (key_down) instead of the button's own sounds: a "toss"
+ 			# on every focus move and a "contact" on release. Set before add_child: the button
+@@ -197,6 +218,7 @@ func populate_keyboard() -> void:
+ 			button.set("focus_audio_stream", null)
+ 			button.set("select_audio_stream", null)
+ 			container.add_child(button)
++			_apply_key_style(button)
+ 			button_rows[idx].append(button)
+ 		idx += 1
+ 		
+@@ -245,12 +267,20 @@ func populate_keyboard() -> void:
+ # Returns index in 'b' array: 4
+ func _nearest_neighbor(idx: int, from_size: int, to_size: int) -> int:
+ 	var factor := float(to_size) / float(from_size)
+-	return int(roundf(idx * factor))
++	# Rounding can land one past the end of a much shorter row (the text layout's bottom row has 4).
++	return mini(int(roundf(idx * factor)), to_size - 1)
+ 
+ 
+ # Opens the OSK with the given context. The keyboard context determines where
+ # keyboard inputs should go, and how to handle submits.
+ func open() -> void:
++	# Text fields get the text layout, games and the gamepad mapper the full one.
++	var wanted := _full_layout
++	if text_layout != null and instance.context != null and instance.context.type == KeyboardContext.TYPE.GODOT:
++		wanted = text_layout
++	if wanted != null and wanted != layout:
++		set_layout(wanted)
++
+ 	var start := _start_key()
+ 	if start != null:
+ 		start.grab_focus.call_deferred()
+@@ -343,12 +373,16 @@ func _show_shift_state() -> void:
+ ## its accent color along the bottom.
+ func _light(button: Button, on: bool) -> void:
+ 	if not on:
+-		button.remove_theme_stylebox_override("normal")
+-		button.remove_theme_stylebox_override("hover")
++		for state in ["normal", "hover"]:
++			if _key_styles.has(state):
++				button.add_theme_stylebox_override(state, _key_styles[state])
++			else:
++				button.remove_theme_stylebox_override(state)
+ 		return
+ 	if _lit_style == null:
+-		var base := button.get_theme_stylebox("normal")
++		var base: StyleBox = _key_styles.get("normal", button.get_theme_stylebox("normal"))
+ 		_lit_style = StyleBoxFlat.new()
++		_inset(_lit_style)
+ 		_lit_style.bg_color = button.get_theme_color("current_line", "General")
+ 		_lit_style.border_color = button.get_theme_color("purple", "General")
+ 		_lit_style.border_width_bottom = 4
+@@ -359,6 +393,23 @@ func _light(button: Button, on: bool) -> void:
+ 	button.add_theme_stylebox_override("hover", _lit_style)
+ 
+ 
++## The key's styles, inset by KEY_GAP / 2 (made once from the theme's, shared by every key).
++func _apply_key_style(button: Button) -> void:
++	for state in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
++		if not _key_styles.has(state):
++			var base := button.get_theme_stylebox(state)
++			var style: StyleBox = base.duplicate() if base != null else StyleBoxEmpty.new()
++			_inset(style)
++			_key_styles[state] = style
++		button.add_theme_stylebox_override(state, _key_styles[state])
++
++
++func _inset(style: StyleBox) -> void:
++	if style is StyleBoxFlat or style is StyleBoxTexture:
++		for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
++			style.set_expand_margin(side, style.get_expand_margin(side) - KEY_GAP / 2.0)
++
++
+ # Handle gamepad keyboard shortcuts
+ func _input(event: InputEvent) -> void:
+ 	if not is_visible_in_tree():
+@@ -366,6 +417,15 @@ func _input(event: InputEvent) -> void:
+ 	# Block propagation of any input if guide is held, avoids conflicts.
+ 	if Input.is_action_pressed("ogui_guide"):
+ 		return
++	# L3 is Caps Lock, as on SteamOS's keyboard. OGUI passes InputPlumber's "ui_l3" on as an action
++	# with no InputMap entry, so the name is compared rather than asked of is_action().
++	if event is InputEventAction and (event as InputEventAction).action == &"ui_l3":
++		if event.is_pressed():
++			var caps := _shortcut_key(KEY_CAPSLOCK)
++			key_down.emit(caps)
++			_on_key_pressed(caps)
++		get_viewport().set_input_as_handled()
++		return
+ 	if event.is_action_released("ogui_east"):
+ 		instance.close()
+ 		get_viewport().set_input_as_handled()
+@@ -427,6 +487,7 @@ func _on_button_down(button: Button, key: KeyboardKeyConfig) -> void:
+ 	key_down.emit(key)
+ 	if key.type == KeyboardKeyConfig.TYPE.NORMAL and key.input and key.input.keycode != KEY_ENTER:
+ 		_last_key = button
++		_last_key_text = key.get_text()
+ 	if _repeats(key):
+ 		_acted_on_down[button] = true
+ 		_on_key_pressed(key)
+@@ -449,6 +510,11 @@ func _on_button_down(button: Button, key: KeyboardKeyConfig) -> void:
+ func _start_key() -> Button:
+ 	if is_instance_valid(_last_key) and rows_container.is_ancestor_of(_last_key):
+ 		return _last_key
++	if _last_key_text != "":
++		for r in rows_container.get_children():
++			for k in r.get_children():
++				if k is Button and not k.is_queued_for_deletion() and (k as Button).text == _last_key_text:
++					return k as Button
+ 	var rows := rows_container.get_children().filter(func(r): return r.get_child_count() > 0)
+ 	if rows.is_empty():
+ 		return null
+diff --git a/core/ui/common/osk/on_screen_keyboard.tscn b/core/ui/common/osk/on_screen_keyboard.tscn
+index 06e7d30..bd16bee 100644
+--- a/core/ui/common/osk/on_screen_keyboard.tscn
++++ b/core/ui/common/osk/on_screen_keyboard.tscn
+@@ -1,8 +1,9 @@
+-[gd_scene load_steps=4 format=3 uid="uid://vf4sij64f82b"]
++[gd_scene load_steps=5 format=3 uid="uid://vf4sij64f82b"]
+ 
+ [ext_resource type="Script" uid="uid://de6emlg8ua0bb" path="res://core/ui/common/osk/on_screen_keyboard.gd" id="1_3r64j"]
+ [ext_resource type="Resource" uid="uid://bhkeiyrw5uwed" path="res://assets/keyboard/layouts/full_layout.tres" id="2_0han2"]
+ [ext_resource type="Theme" uid="uid://bko0q7gp1hwjp" path="res://assets/themes/dracula.tres" id="3_crr8i"]
++[ext_resource type="Resource" uid="uid://bcv6jevl6xwp7" path="res://assets/keyboard/layouts/text_layout.tres" id="4_text"]
+ 
+ [node name="OnScreenKeyboard" type="Control" groups=["osk"]]
+ z_index = 21
+@@ -16,6 +17,7 @@ grow_vertical = 0
+ mouse_filter = 2
+ script = ExtResource("1_3r64j")
+ layout = ExtResource("2_0han2")
++text_layout = ExtResource("4_text")
+ 
+ [node name="MarginContainer" type="MarginContainer" parent="."]
+ layout_mode = 1
+@@ -23,17 +25,16 @@ anchors_preset = 12
+ anchor_top = 1.0
+ anchor_right = 1.0
+ anchor_bottom = 1.0
+-offset_top = -300.0
++offset_top = -340.0
+ grow_horizontal = 2
+ grow_vertical = 0
+ 
+ [node name="PanelContainer" type="PanelContainer" parent="MarginContainer"]
+-modulate = Color(1, 1, 1, 0.92549)
+ layout_mode = 2
+ theme = ExtResource("3_crr8i")
+ 
+ [node name="MarginContainer" type="MarginContainer" parent="MarginContainer/PanelContainer"]
+-custom_minimum_size = Vector2(0, 300)
++custom_minimum_size = Vector2(0, 340)
+ layout_mode = 2
+ theme_override_constants/margin_left = 10
+ theme_override_constants/margin_top = 10
+-- 
+2.47.0
+
