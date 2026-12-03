@@ -1,0 +1,232 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 3 Dec 2026 10:00:00 -0800
+Subject: [PATCH] feat(OnScreenKeyboard): keys type on release inside, A on
+ press, editing keys repeat
+
+Keys typed on button_up, which Godot emits on any release, so a finger
+that slid off a key still typed it. Nothing repeated: holding Backspace,
+an arrow or the D-pad acted once.
+
+A key now types when it is released over itself ("pressed"), so sliding
+off cancels it. A on the focused key types as it goes down, which feels
+quicker; Enter and the special keys still act on release, because they
+close the keyboard and A's release would then reach the text field, which
+opens the keyboard again on release.
+
+Backspace, Delete, Space and the arrow keys act as they go down and
+repeat while held: by touch after 0.6 s, by A after 0.45 s, then every
+50 ms. X (Backspace) does the same, and the D-pad repeats focus moves
+between the keys. A repeat stops when the input is no longer held, the
+finger leaves the key, or the keyboard closes.
+---
+ core/ui/common/osk/on_screen_keyboard.gd | 147 ++++++++++++++++++++---
+ 1 file changed, 129 insertions(+), 18 deletions(-)
+
+diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
+index 50ce83f..1e72f8c 100644
+--- a/core/ui/common/osk/on_screen_keyboard.gd
++++ b/core/ui/common/osk/on_screen_keyboard.gd
+@@ -39,6 +39,23 @@ var _last_input_focus: int
+ ## Between open() and close(). Another open() meanwhile (a tap on the field it types into) only
+ ## retargets: "opened" again grew the menu's keyboard spacer by the keyboard's height each time.
+ var _is_open := false
++## Keys that act as they go down and repeat while held. The others type when released over the key,
++## so a finger that slides off types nothing, or as A goes down.
++const REPEAT_KEYS := [KEY_BACKSPACE, KEY_DELETE, KEY_SPACE, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]
++## Hold time before the first repeat (a finger rests on a key longer than a thumb on a button), and
++## between repeats.
++const REPEAT_DELAY_PAD := 0.45
++const REPEAT_DELAY_TOUCH := 0.6
++const REPEAT_INTERVAL := 0.05
++## The D-pad repeats focus moves between the keys.
++const DPAD := [["ui_left", SIDE_LEFT], ["ui_right", SIDE_RIGHT], ["ui_up", SIDE_TOP], ["ui_down", SIDE_BOTTOM]]
++## Gamepad shortcuts that type a key, repeating while held: [action, keycode, unicode].
++const SHORTCUTS := [["ogui_north", KEY_BACKSPACE, 0]]
++var _repeat_timer: Timer
++var _repeat_action := Callable()
++var _repeat_held := Callable()
++## Keys that acted as they went down: their release must not act again.
++var _acted_on_down := {}
+ var logger := Log.get_logger("OSK", Log.LEVEL.INFO)
+ 
+ @onready var rows_container := $%KeyboardRowsContainer as VBoxContainer
+@@ -53,6 +70,10 @@ func _ready() -> void:
+ 		return
+ 	instance.keyboard_opened.connect(open)
+ 	instance.keyboard_closed.connect(close)
++	_repeat_timer = Timer.new()
++	_repeat_timer.one_shot = true
++	_repeat_timer.timeout.connect(_on_repeat_timeout)
++	add_child(_repeat_timer)
+ 	populate_keyboard()
+ 
+ 
+@@ -118,8 +139,9 @@ func populate_keyboard() -> void:
+ 					button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+ 			
+ 			# Connect the keyboard key to a method to handle key presses
+-			button.button_down.connect(_on_key_down.bind(key))
+-			button.button_up.connect(_on_key_pressed.bind(key))
++			button.button_down.connect(_on_button_down.bind(button, key))
++			button.pressed.connect(_on_button_pressed.bind(button, key))
++			button.button_up.connect(_on_button_up.bind(button))
+ 			
+ 			# Create a callback when the keyboard mode changes (i.e. shift is pressed)
+ 			var on_mode_shift := func _on_mode_shift(mode: MODE_SHIFT) -> void:
+@@ -229,6 +251,8 @@ func open() -> void:
+ # Closes the OSK
+ func close() -> void:
+ 	_is_open = false
++	_stop_repeat()
++	_acted_on_down.clear()
+ 	# Remove the OSK state
+ 	popup_state_machine.remove_state(osk_state)
+ 
+@@ -271,21 +295,25 @@ func _input(event: InputEvent) -> void:
+ 		instance.close()
+ 		get_viewport().set_input_as_handled()
+ 		return 
+-	if event.is_action_released("ogui_north"):
+-		var key := KeyboardKeyConfig.new()
+-		key.input = InputEventKey.new()
+-		key.input.keycode = KEY_BACKSPACE
+-		key_down.emit(key)
+-		_on_key_pressed(key)
+-		get_viewport().set_input_as_handled()
+-		return
++	for shortcut in SHORTCUTS:
++		if event.is_action_pressed(shortcut[0]):
++			var key := _shortcut_key(shortcut[1], shortcut[2])
++			key_down.emit(key)
++			_on_key_pressed(key)
++			_start_repeat(_on_key_pressed.bind(key), Input.is_action_pressed.bind(shortcut[0]), REPEAT_DELAY_PAD)
++			get_viewport().set_input_as_handled()
++			return
++		if event.is_action_released(shortcut[0]):
++			get_viewport().set_input_as_handled()
++			return
++	# The first step is Godot's focus navigation; held, it repeats.
++	for dir in DPAD:
++		if event.is_action_pressed(dir[0]) and _focused_key() != null:
++			_start_repeat(_move_focus.bind(dir[1]), Input.is_action_pressed.bind(dir[0]), REPEAT_DELAY_PAD)
+ 	if event.is_action("ogui_left_trigger"):
+ 		if event.get_action_strength("ogui_left_trigger") > 0.5:
+ 			if _mode_shift != MODE_SHIFT.ON:
+-				var key := KeyboardKeyConfig.new()
+-				key.input = InputEventKey.new()
+-				key.input.keycode = KEY_SHIFT
+-				key_down.emit(key)
++				key_down.emit(_shortcut_key(KEY_SHIFT))
+ 				set_mode_shift(MODE_SHIFT.ON)
+ 		else:
+ 			if _mode_shift != MODE_SHIFT.OFF:
+@@ -294,9 +322,7 @@ func _input(event: InputEvent) -> void:
+ 	if event.is_action("ogui_right_trigger"):
+ 		if event.get_action_strength("ogui_right_trigger") < 0.5:
+ 			return
+-		var key := KeyboardKeyConfig.new()
+-		key.input = InputEventKey.new()
+-		key.input.keycode = KEY_ENTER
++		var key := _shortcut_key(KEY_ENTER)
+ 		key_down.emit(key)
+ 		_on_key_pressed(key)
+ 		return
+@@ -309,8 +335,93 @@ func _gui_input(event: InputEvent) -> void:
+ 		get_viewport().set_input_as_handled()
+ 
+ 
+-func _on_key_down(key: KeyboardKeyConfig) -> void:
++## A key went down: a touch, or A on the focused key.
++func _on_button_down(button: Button, key: KeyboardKeyConfig) -> void:
+ 	key_down.emit(key)
++	var by_touch := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
++	if _repeats(key):
++		_acted_on_down[button] = true
++		_on_key_pressed(key)
++		var held := func() -> bool:
++			if not is_instance_valid(button) or not _is_held_inside(button):
++				return false
++			return Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) if by_touch else Input.is_action_pressed("ui_accept")
++		_start_repeat(_on_key_pressed.bind(key), held, REPEAT_DELAY_TOUCH if by_touch else REPEAT_DELAY_PAD)
++		return
++	# A types as it goes down. Enter and the special keys still act on release: they close the
++	# keyboard, and A's release would reach the text field, which opens it again on release.
++	if not by_touch and key.type == KeyboardKeyConfig.TYPE.NORMAL and key.input and key.input.keycode != KEY_ENTER:
++		_acted_on_down[button] = true
++		_on_key_pressed(key)
++
++
++## A key was released over itself.
++func _on_button_pressed(button: Button, key: KeyboardKeyConfig) -> void:
++	if not _acted_on_down.has(button):
++		_on_key_pressed(key)
++
++
++## A key was released, over it or not ("pressed" comes first when it was over it).
++func _on_button_up(button: Button) -> void:
++	_acted_on_down.erase(button)
++	_stop_repeat()
++
++
++func _repeats(key: KeyboardKeyConfig) -> bool:
++	return key.type == KeyboardKeyConfig.TYPE.NORMAL and key.input != null and key.input.keycode in REPEAT_KEYS
++
++
++## Whether a key is still down, with the finger (if a finger) still on it.
++func _is_held_inside(button: Button) -> bool:
++	var mode := button.get_draw_mode()
++	return mode == BaseButton.DRAW_PRESSED or mode == BaseButton.DRAW_HOVER_PRESSED
++
++
++func _shortcut_key(keycode: Key, unicode: int = 0) -> KeyboardKeyConfig:
++	var key := KeyboardKeyConfig.new()
++	key.input = InputEventKey.new()
++	key.input.keycode = keycode
++	key.input.unicode = unicode
++	return key
++
++
++## Runs action after delay, then every REPEAT_INTERVAL, while held returns true and the keyboard shows.
++func _start_repeat(action: Callable, held: Callable, delay: float) -> void:
++	_repeat_action = action
++	_repeat_held = held
++	_repeat_timer.start(delay)
++
++
++func _stop_repeat() -> void:
++	if _repeat_timer:
++		_repeat_timer.stop()
++	_repeat_action = Callable()
++	_repeat_held = Callable()
++
++
++func _on_repeat_timeout() -> void:
++	if not _repeat_action.is_valid() or not is_visible_in_tree() or not _repeat_held.call():
++		_stop_repeat()
++		return
++	_repeat_action.call()
++	_repeat_timer.start(REPEAT_INTERVAL)
++
++
++## The key that has the focus, if a key of this keyboard has it.
++func _focused_key() -> Button:
++	var owner := get_viewport().gui_get_focus_owner()
++	if owner != null and rows_container.is_ancestor_of(owner):
++		return owner as Button
++	return null
++
++
++func _move_focus(side: Side) -> void:
++	var key := _focused_key()
++	if key == null:
++		return
++	var next := key.get_node_or_null(key.get_focus_neighbor(side)) as Control
++	if next != null:
++		next.grab_focus()
+ 
+ 
+ # Handle all kinds of key presses. Key inputs get processed depending on the
+-- 
+2.47.0
+

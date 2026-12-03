@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 3 Dec 2026 10:40:00 -0800
+Subject: [PATCH] feat(OnScreenKeyboard): opens on the last key used
+
+The keyboard always opened with its first key focused, Esc in the full
+layout, a corner the D-pad had to travel from to reach any letter.
+
+It opens on the last key that typed (not Enter or a special key), else
+on the key in the middle of the middle row, the home row of the full
+layout.
+---
+ core/ui/common/osk/on_screen_keyboard.gd | 36 ++++++++++++++++++------
+ 1 file changed, 28 insertions(+), 8 deletions(-)
+
+diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
+index 76deefd..ab2ee05 100644
+--- a/core/ui/common/osk/on_screen_keyboard.gd
++++ b/core/ui/common/osk/on_screen_keyboard.gd
+@@ -43,6 +43,8 @@ var _shift_held := false
+ var _shift_buttons: Array[Button] = []
+ var _caps_buttons: Array[Button] = []
+ var _lit_style: StyleBoxFlat
++## The last key that typed (not Enter or a special key), focused when the keyboard opens again.
++var _last_key: Button
+ var _last_input_focus: int
+ ## Between open() and close(). Another open() meanwhile (a tap on the field it types into) only
+ ## retargets: "opened" again grew the menu's keyboard spacer by the keyboard's height each time.
+@@ -223,14 +225,9 @@ func _nearest_neighbor(idx: int, from_size: int, to_size: int) -> int:
+ # Opens the OSK with the given context. The keyboard context determines where
+ # keyboard inputs should go, and how to handle submits.
+ func open() -> void:
+-	# Grab focus on the first key in the first row
+-	for r in rows_container.get_children():
+-		var row := r as HBoxContainer
+-		for k in row.get_children():
+-			var key := k as Button
+-			key.grab_focus.call_deferred()
+-			break
+-		break
++	var start := _start_key()
++	if start != null:
++		start.grab_focus.call_deferred()
+ 
+ 	# Try to scroll any scroll containers to the target node
+ 	var target := instance.context.target
+@@ -389,6 +386,8 @@ func _gui_input(event: InputEvent) -> void:
+ ## A key went down: a touch, or A on the focused key.
+ func _on_button_down(button: Button, key: KeyboardKeyConfig) -> void:
+ 	key_down.emit(key)
++	if key.type == KeyboardKeyConfig.TYPE.NORMAL and key.input and key.input.keycode != KEY_ENTER:
++		_last_key = button
+ 	var by_touch := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+ 	if _repeats(key):
+ 		_acted_on_down[button] = true
+@@ -406,6 +405,27 @@ func _on_button_down(button: Button, key: KeyboardKeyConfig) -> void:
+ 		_on_key_pressed(key)
+ 
+ 
++## The key focused when the keyboard opens: the last one used, else the one in the middle of the
++## middle row (the home row of the full layout), from where the D-pad reaches any key quickly. It
++## was the first key, Esc.
++func _start_key() -> Button:
++	if is_instance_valid(_last_key) and rows_container.is_ancestor_of(_last_key):
++		return _last_key
++	var rows := rows_container.get_children().filter(func(r): return r.get_child_count() > 0)
++	if rows.is_empty():
++		return null
++	var row: Node = rows[int(rows.size() / 2.0)]
++	var total := 0.0
++	for k in row.get_children():
++		total += (k as Control).size_flags_stretch_ratio
++	var at := 0.0
++	for k in row.get_children():
++		at += (k as Control).size_flags_stretch_ratio
++		if at >= total / 2.0:
++			return k as Button
++	return row.get_child(0) as Button
++
++
+ ## A key was released over itself.
+ func _on_button_pressed(button: Button, key: KeyboardKeyConfig) -> void:
+ 	if not _acted_on_down.has(button):
+-- 
+2.47.0
+

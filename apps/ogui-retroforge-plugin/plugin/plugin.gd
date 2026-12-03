@@ -59,6 +59,7 @@ var _overlay: RefCounted  # overlay_hiding.gd
 var _osk_nav: RefCounted  # osk_navigation.gd
 var _touch_keyboard: RefCounted  # touch_keyboard.gd
 var _osk_haptics: RefCounted  # osk_haptics.gd: Settings > Controllers > Keyboard vibration
+var _osk_sounds: RefCounted  # osk_sounds.gd: Settings > Controllers > Keyboard sounds
 var _buttons: RefCounted  # button_layout.gd
 var _pause: RefCounted  # pause_on_menu.gd: Settings > Games > Pause game in menus
 var _fast_cores: RefCounted  # fast_cores_setting.gd: Settings > Games > Fast cores only
@@ -137,6 +138,9 @@ func _ready() -> void:
 	_osk_haptics = load(plugin_base.path_join("osk_haptics.gd")).new().setup(get_tree())
 	if not _osk_haptics.attach():
 		logger.warn("OGUI controller settings layout not found; no Keyboard vibration row (it buzzes at the stored level)")
+	_osk_sounds = load(plugin_base.path_join("osk_sounds.gd")).new().setup(get_tree())
+	if not _osk_sounds.attach():
+		logger.warn("no keyboard key_sounds or OGUI controller settings layout not found; no Keyboard sounds row")
 	# Settings > Games and Developer (settings_layout.gd); without them the rows stay in General.
 	_layout = load(plugin_base.path_join("settings_layout.gd")).new().setup(get_tree())
 	_games_page = load(plugin_base.path_join("steam_settings.gd")).new().setup(get_tree(), "Games")
@@ -248,6 +252,8 @@ func unload() -> void:
 		_buttons.detach()
 	if _osk_haptics:
 		_osk_haptics.detach()
+	if _osk_sounds:
+		_osk_sounds.detach()
 	if _pause:
 		_pause.detach()
 	if _fast_cores:

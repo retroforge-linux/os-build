@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 3 Dec 2026 10:30:00 -0800
+Subject: [PATCH] feat(OnScreenKeyboard): Shift and Caps Lock show when they
+ are on
+
+Nothing showed whether Shift or Caps Lock was on until a letter came out
+in the wrong case. Releasing L2 also turned Caps Lock off, any left
+trigger event cancelled a one-shot Shift, and a second tap on Shift did
+not turn it off: the one-shot ended before the Shift key's own action,
+which turned it straight back on.
+
+The Shift keys light up while a one-shot Shift or L2 is on, and the Caps
+Lock key while Caps Lock is on: the theme's current-line background with
+a bar in its accent color along the bottom, the key's own margins kept.
+A one-shot Shift lasts until a character is typed, so tapping Shift
+again turns it off. Caps Lock is a lock of its own: L2 held and released
+returns to it, and only its key (or Shift) turns it off.
+---
+ core/ui/common/osk/on_screen_keyboard.gd | 69 +++++++++++++++++++++---
+ 1 file changed, 61 insertions(+), 8 deletions(-)
+
+diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
+index a7a045f..76deefd 100644
+--- a/core/ui/common/osk/on_screen_keyboard.gd
++++ b/core/ui/common/osk/on_screen_keyboard.gd
+@@ -35,6 +35,14 @@ enum MODE_SHIFT {
+ @export var layout: KeyboardLayout
+ @export var instance: KeyboardInstance = preload("res://core/global/keyboard_instance.tres")
+ var _mode_shift: MODE_SHIFT = MODE_SHIFT.OFF
++## Caps Lock is on (MODE_SHIFT.ON). L2 held and released goes back to it rather than to OFF.
++var _caps_lock := false
++## L2 is held (MODE_SHIFT.ON while it is).
++var _shift_held := false
++## The Shift and Caps Lock keys, lit while their mode is on.
++var _shift_buttons: Array[Button] = []
++var _caps_buttons: Array[Button] = []
++var _lit_style: StyleBoxFlat
+ var _last_input_focus: int
+ ## Between open() and close(). Another open() meanwhile (a tap on the field it types into) only
+ ## retargets: "opened" again grew the menu's keyboard spacer by the keyboard's height each time.
+@@ -95,6 +103,8 @@ func _ready() -> void:
+ 
+ # Populate the keyboard based on the selected layout
+ func populate_keyboard() -> void:
++	_shift_buttons.clear()
++	_caps_buttons.clear()
+ 	# Clear the current layout
+ 	for child in rows_container.get_children():
+ 		rows_container.remove_child(child)
+@@ -140,6 +150,11 @@ func populate_keyboard() -> void:
+ 				button.expand_icon = true
+ 				button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+ 			
++			if key.input and key.input.keycode == KEY_SHIFT:
++				_shift_buttons.append(button)
++			if key.input and key.input.keycode == KEY_CAPSLOCK:
++				_caps_buttons.append(button)
++
+ 			# Connect the keyboard key to a method to handle key presses
+ 			button.button_down.connect(_on_button_down.bind(button, key))
+ 			button.pressed.connect(_on_button_pressed.bind(button, key))
+@@ -188,6 +203,7 @@ func populate_keyboard() -> void:
+ 			button.focus_next = button.focus_neighbor_right
+ 			button.focus_previous = button.focus_neighbor_left
+ 
++	_show_shift_state()
+ 	instance.keyboard_populated.emit()
+ 
+ 
+@@ -283,7 +299,39 @@ func set_layout(key_layout: KeyboardLayout) -> void:
+ # Sets the keyboard mode shift (i.e. pressing the "shift" key)
+ func set_mode_shift(mode: MODE_SHIFT) -> void:
+ 	_mode_shift = mode
++	if mode == MODE_SHIFT.OFF:
++		_caps_lock = false
+ 	mode_shifted.emit(mode)
++	_show_shift_state()
++
++
++## Lights the Shift keys while a one-shot Shift or L2 is on, the Caps Lock key while it is locked.
++func _show_shift_state() -> void:
++	var shift_on := _mode_shift == MODE_SHIFT.ONE_SHOT or _shift_held
++	for button in _shift_buttons:
++		_light(button, shift_on)
++	for button in _caps_buttons:
++		_light(button, _caps_lock)
++
++
++## A lit key keeps its own content margins, with the theme's current-line background and a bar in
++## its accent color along the bottom.
++func _light(button: Button, on: bool) -> void:
++	if not on:
++		button.remove_theme_stylebox_override("normal")
++		button.remove_theme_stylebox_override("hover")
++		return
++	if _lit_style == null:
++		var base := button.get_theme_stylebox("normal")
++		_lit_style = StyleBoxFlat.new()
++		_lit_style.bg_color = button.get_theme_color("current_line", "General")
++		_lit_style.border_color = button.get_theme_color("purple", "General")
++		_lit_style.border_width_bottom = 4
++		_lit_style.set_corner_radius_all(4)
++		for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
++			_lit_style.set_content_margin(side, base.get_content_margin(side) if base else 4.0)
++	button.add_theme_stylebox_override("normal", _lit_style)
++	button.add_theme_stylebox_override("hover", _lit_style)
+ 
+ 
+ # Handle gamepad keyboard shortcuts
+@@ -314,12 +362,13 @@ func _input(event: InputEvent) -> void:
+ 			_start_repeat(_move_focus.bind(dir[1]), Input.is_action_pressed.bind(dir[0]), REPEAT_DELAY_PAD)
+ 	if event.is_action("ogui_left_trigger"):
+ 		if event.get_action_strength("ogui_left_trigger") > 0.5:
+-			if _mode_shift != MODE_SHIFT.ON:
++			if not _shift_held:
++				_shift_held = true
+ 				key_down.emit(_shortcut_key(KEY_SHIFT))
+ 				set_mode_shift(MODE_SHIFT.ON)
+-		else:
+-			if _mode_shift != MODE_SHIFT.OFF:
+-				set_mode_shift(MODE_SHIFT.OFF)
++		elif _shift_held:
++			_shift_held = false
++			set_mode_shift(MODE_SHIFT.ON if _caps_lock else MODE_SHIFT.OFF)
+ 		return
+ 	if event.is_action("ogui_right_trigger"):
+ 		if event.get_action_strength("ogui_right_trigger") < 0.5:
+@@ -524,15 +573,18 @@ func _handle_native(key: KeyboardKeyConfig) -> void:
+ 	# Get the character to send to the target
+ 	var character := String.chr(event.unicode)
+ 	logger.debug("Found character to send:", character)
+-	if _mode_shift == MODE_SHIFT.ONE_SHOT:
+-		set_mode_shift(MODE_SHIFT.OFF)
+-	
++
+ 	# If no character was found for the key, then it is a special character
+ 	# like shift, alt, etc.
+ 	if event.unicode == 0 or character == "":
+ 		_handle_native_action(key)
+ 		return
+ 
++	# A one-shot Shift lasts until a character is typed. Ended before the Shift key's own action,
++	# it came straight back on, so a second tap on Shift never turned it off.
++	if _mode_shift == MODE_SHIFT.ONE_SHOT:
++		set_mode_shift(MODE_SHIFT.OFF)
++
+ 	# Update the target text with the given character
+ 	if target is TextEdit:
+ 		var text_edit := instance.context.target as TextEdit
+@@ -565,9 +617,10 @@ func _handle_native_action(key: KeyboardKeyConfig) -> void:
+ 			set_mode_shift(MODE_SHIFT.ONE_SHOT)
+ 			return
+ 		KEY_CAPSLOCK:
+-			if _mode_shift > MODE_SHIFT.OFF:
++			if _caps_lock:
+ 				set_mode_shift(MODE_SHIFT.OFF)
+ 				return
++			_caps_lock = true
+ 			set_mode_shift(MODE_SHIFT.ON)
+ 			return
+ 		KEY_BACKSPACE:
+-- 
+2.47.0
+

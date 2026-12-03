@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 3 Dec 2026 10:50:00 -0800
+Subject: [PATCH] feat(OnScreenKeyboard): a key press clicks, focus moves are
+ silent
+
+Each key is OGUI's generic button, which plays a "toss" sound on every
+focus change and a "contact" sound on release: every D-pad step across
+the keyboard tossed, and a key sounded only once it was let go.
+
+Keys play neither. The keyboard clicks as a key goes down, by touch, A
+or a gamepad shortcut, and not on repeats: click_002, 10 ms, at -14 dB,
+about the level of the old contact sound. key_sounds turns the click
+off. Button._play_sound() skips a null stream, which is how the keys
+drop the button's own sounds.
+---
+ core/ui/common/osk/on_screen_keyboard.gd | 22 ++++++++++++++++++++++
+ core/ui/components/button.gd             |  2 ++
+ 2 files changed, 24 insertions(+)
+
+diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
+index ab2ee05..edf3144 100644
+--- a/core/ui/common/osk/on_screen_keyboard.gd
++++ b/core/ui/common/osk/on_screen_keyboard.gd
+@@ -13,6 +13,10 @@ signal closed
+ signal key_down(key: KeyboardKeyConfig)
+ 
+ const key_scene := preload("res://core/ui/components/button.tscn")
++## Played as a key goes down (key_down), by touch, A or a shortcut; not on repeats. click_002 is
++## 10 ms and peaks near full scale: -14 dB brings it to the level of OGUI's own button sound.
++const CLICK := preload("res://assets/audio/interface/click_002.ogg")
++const CLICK_VOLUME_DB := -14.0
+ 
+ var gamescope := load("res://core/systems/gamescope/gamescope.tres") as GamescopeInstance
+ var inputplumber := load("res://core/systems/input/input_plumber.tres") as InputPlumberInstance
+@@ -34,6 +38,9 @@ enum MODE_SHIFT {
+ 
+ @export var layout: KeyboardLayout
+ @export var instance: KeyboardInstance = preload("res://core/global/keyboard_instance.tres")
++## Whether a key press clicks. Moving the focus between keys is silent either way.
++@export var key_sounds := true
++var _click_player: AudioStreamPlayer
+ var _mode_shift: MODE_SHIFT = MODE_SHIFT.OFF
+ ## Caps Lock is on (MODE_SHIFT.ON). L2 held and released goes back to it rather than to OFF.
+ var _caps_lock := false
+@@ -100,6 +107,11 @@ func _ready() -> void:
+ 	_repeat_timer.one_shot = true
+ 	_repeat_timer.timeout.connect(_on_repeat_timeout)
+ 	add_child(_repeat_timer)
++	_click_player = AudioStreamPlayer.new()
++	_click_player.stream = CLICK
++	_click_player.volume_db = CLICK_VOLUME_DB
++	add_child(_click_player)
++	key_down.connect(_on_key_down_click)
+ 	populate_keyboard()
+ 
+ 
+@@ -170,6 +182,11 @@ func populate_keyboard() -> void:
+ 				button.text = key.get_text()
+ 			mode_shifted.connect(on_mode_shift)
+ 			
++			# Keys click as they go down (key_down) instead of the button's own sounds: a "toss"
++			# on every focus move and a "contact" on release. Set before add_child: the button
++			# binds its streams in _ready.
++			button.set("focus_audio_stream", null)
++			button.set("select_audio_stream", null)
+ 			container.add_child(button)
+ 			button_rows[idx].append(button)
+ 		idx += 1
+@@ -383,6 +400,11 @@ func _gui_input(event: InputEvent) -> void:
+ 		get_viewport().set_input_as_handled()
+ 
+ 
++func _on_key_down_click(_key: KeyboardKeyConfig) -> void:
++	if key_sounds and _click_player != null:
++		_click_player.play()
++
++
+ ## A key went down: a touch, or A on the focused key.
+ func _on_button_down(button: Button, key: KeyboardKeyConfig) -> void:
+ 	key_down.emit(key)
+diff --git a/core/ui/components/button.gd b/core/ui/components/button.gd
+index 49f811b..95927dd 100644
+--- a/core/ui/components/button.gd
++++ b/core/ui/components/button.gd
+@@ -11,6 +11,8 @@ func _ready() -> void:
+ 	pressed.connect(_play_sound.bind(select_audio_stream))
+ 
+ func _play_sound(stream: AudioStream) -> void:
++	if stream == null:
++		return
+ 	var audio_player: AudioStreamPlayer = $AudioStreamPlayer
+ 	audio_player.stream = stream
+ 	audio_player.play()
+-- 
+2.47.0
+

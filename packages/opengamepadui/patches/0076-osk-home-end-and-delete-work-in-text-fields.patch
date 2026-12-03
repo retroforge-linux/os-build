@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 3 Dec 2026 10:20:00 -0800
+Subject: [PATCH] feat(OnScreenKeyboard): Home, End and Delete work in text
+ fields
+
+In a text field the Home, End and Delete keys did nothing, and the arrow
+keys moved the cursor of a LineEdit only.
+
+Home and End move the cursor to the start and end of the line, Delete
+removes the character after the cursor, and in a TextEdit the arrows
+move the cursor too (Left and Right across line ends, Up and Down
+between lines).
+---
+ core/ui/common/osk/on_screen_keyboard.gd | 74 ++++++++++++++++++++----
+ 1 file changed, 64 insertions(+), 10 deletions(-)
+
+diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
+index 00c3bf8..a7a045f 100644
+--- a/core/ui/common/osk/on_screen_keyboard.gd
++++ b/core/ui/common/osk/on_screen_keyboard.gd
+@@ -554,16 +554,10 @@ func _handle_native_action(key: KeyboardKeyConfig) -> void:
+ 		return
+ 	var target = instance.context.target
+ 	match key.input.keycode:
+-		KEY_LEFT:
+-			if target != null and target is LineEdit:
+-				var line_edit := target as LineEdit
+-				if line_edit.caret_column > 0:
+-					line_edit.caret_column -= 1
+-		KEY_RIGHT:
+-			if target != null and target is LineEdit:
+-				var line_edit := target as LineEdit
+-				if line_edit.caret_column < line_edit.text.length():
+-					line_edit.caret_column += 1
++		KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END:
++			_move_caret(target, key.input.keycode)
++		KEY_DELETE:
++			_delete_forward(target)
+ 		KEY_SHIFT:
+ 			if _mode_shift > MODE_SHIFT.OFF:
+ 				set_mode_shift(MODE_SHIFT.OFF)
+@@ -592,6 +586,66 @@ func _handle_native_action(key: KeyboardKeyConfig) -> void:
+ 			return
+ 
+ 
++## Moves the caret of a LineEdit or TextEdit as the key does on a physical keyboard.
++func _move_caret(target, keycode: Key) -> void:
++	if target is LineEdit:
++		var line_edit := target as LineEdit
++		match keycode:
++			KEY_LEFT:
++				line_edit.caret_column = maxi(line_edit.caret_column - 1, 0)
++			KEY_RIGHT:
++				line_edit.caret_column = mini(line_edit.caret_column + 1, line_edit.text.length())
++			KEY_HOME:
++				line_edit.caret_column = 0
++			KEY_END:
++				line_edit.caret_column = line_edit.text.length()
++		return
++	if target is TextEdit:
++		var text_edit := target as TextEdit
++		var line := text_edit.get_caret_line()
++		var column := text_edit.get_caret_column()
++		match keycode:
++			KEY_LEFT:
++				if column > 0:
++					text_edit.set_caret_column(column - 1)
++				elif line > 0:
++					text_edit.set_caret_line(line - 1)
++					text_edit.set_caret_column(text_edit.get_line(line - 1).length())
++			KEY_RIGHT:
++				if column < text_edit.get_line(line).length():
++					text_edit.set_caret_column(column + 1)
++				elif line < text_edit.get_line_count() - 1:
++					text_edit.set_caret_line(line + 1)
++					text_edit.set_caret_column(0)
++			KEY_UP:
++				text_edit.set_caret_line(maxi(line - 1, 0))
++			KEY_DOWN:
++				text_edit.set_caret_line(mini(line + 1, text_edit.get_line_count() - 1))
++			KEY_HOME:
++				text_edit.set_caret_column(0)
++			KEY_END:
++				text_edit.set_caret_column(text_edit.get_line(line).length())
++
++
++## Deletes the character after the caret (the line break at the end of a TextEdit line).
++func _delete_forward(target) -> void:
++	if target is LineEdit:
++		var line_edit := target as LineEdit
++		var column := line_edit.caret_column
++		if column < line_edit.text.length():
++			line_edit.delete_text(column, column + 1)
++			line_edit.caret_column = column
++		return
++	if target is TextEdit:
++		var text_edit := target as TextEdit
++		var line := text_edit.get_caret_line()
++		var column := text_edit.get_caret_column()
++		if column < text_edit.get_line(line).length():
++			text_edit.remove_text(line, column, line, column + 1)
++		elif line < text_edit.get_line_count() - 1:
++			text_edit.remove_text(line, column, line + 1, 0)
++
++
+ # Handle special keys that are not part of a real keyboard
+ func _handle_special(key: KeyboardKeyConfig) -> void:
+ 	if key.action == key.ACTION.CLOSE_KEYBOARD:
+-- 
+2.47.0
+

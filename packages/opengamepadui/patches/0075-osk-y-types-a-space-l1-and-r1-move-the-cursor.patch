@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 3 Dec 2026 10:10:00 -0800
+Subject: [PATCH] feat(OnScreenKeyboard): Y types a space, L1 and R1 move the
+ cursor
+
+The keyboard used X (Backspace), the triggers (Shift, Enter) and B, and
+left Y, L1 and R1 to the menu behind it: L1/R1 switched the library's
+tabs while the keyboard was up.
+
+Y types a space, and L1/R1 move the cursor left and right in a text
+field (in a game they send Left and Right). Like X, they act as they go
+down and repeat while held. The keyboard handles them, so they no longer
+reach the menu behind it. Space and the Left/Right keys show their
+glyphs, as Backspace, Shift and Enter do.
+---
+ core/ui/common/osk/on_screen_keyboard.gd | 48 ++++++++++++------------
+ 1 file changed, 25 insertions(+), 23 deletions(-)
+
+diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
+index 1e72f8c..00c3bf8 100644
+--- a/core/ui/common/osk/on_screen_keyboard.gd
++++ b/core/ui/common/osk/on_screen_keyboard.gd
+@@ -49,8 +49,24 @@ const REPEAT_DELAY_TOUCH := 0.6
+ const REPEAT_INTERVAL := 0.05
+ ## The D-pad repeats focus moves between the keys.
+ const DPAD := [["ui_left", SIDE_LEFT], ["ui_right", SIDE_RIGHT], ["ui_up", SIDE_TOP], ["ui_down", SIDE_BOTTOM]]
+-## Gamepad shortcuts that type a key, repeating while held: [action, keycode, unicode].
+-const SHORTCUTS := [["ogui_north", KEY_BACKSPACE, 0]]
++## Gamepad shortcuts that type a key, repeating while held: [action, keycode, unicode]. X is
++## Backspace, Y Space, L1/R1 move the cursor (Left/Right to a game). Handled here, they no longer
++## reach the menu behind the keyboard: L1/R1 switched its tabs.
++const SHORTCUTS := [
++	["ogui_north", KEY_BACKSPACE, 0],
++	["ogui_west", KEY_SPACE, 32],
++	["ogui_tab_left", KEY_LEFT, 0],
++	["ogui_tab_right", KEY_RIGHT, 0],
++]
++## The glyph each key with a shortcut shows.
++const GLYPHS := {
++	KEY_BACKSPACE: "joypad/x",
++	KEY_SPACE: "joypad/y",
++	KEY_LEFT: "joypad/lb",
++	KEY_RIGHT: "joypad/rb",
++	KEY_SHIFT: "joypad/lt",
++	KEY_ENTER: "joypad/rt",
++}
+ var _repeat_timer: Timer
+ var _repeat_action := Callable()
+ var _repeat_held := Callable()
+@@ -116,27 +132,13 @@ func populate_keyboard() -> void:
+ 				button.expand_icon = true
+ 				button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+ 			
+-			# Display the joypad icon if this key has controller shortcuts.
+-			if key.input:
+-				var is_shortcut_key := false
+-				if key.input.keycode == KEY_BACKSPACE:
+-					var textures := input_icons.parse_path("joypad/x", "", InputIconManager.InputType.GAMEPAD)
+-					if textures.size() > 0:
+-						button.icon = textures[0]
+-					is_shortcut_key = true
+-				if key.input.keycode == KEY_SHIFT:
+-					var textures := input_icons.parse_path("joypad/lt", "", InputIconManager.InputType.GAMEPAD)
+-					if textures.size() > 0:
+-						button.icon = textures[0]
+-					is_shortcut_key = true
+-				if key.input.keycode == KEY_ENTER:
+-					var textures := input_icons.parse_path("joypad/rt", "", InputIconManager.InputType.GAMEPAD)
+-					if textures.size() > 0:
+-						button.icon = textures[0]
+-					is_shortcut_key = true
+-				if is_shortcut_key:
+-					button.expand_icon = true
+-					button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
++			# Display the joypad icon if this key has a controller shortcut.
++			if key.input and GLYPHS.has(key.input.keycode):
++				var textures := input_icons.parse_path(GLYPHS[key.input.keycode], "", InputIconManager.InputType.GAMEPAD)
++				if textures.size() > 0:
++					button.icon = textures[0]
++				button.expand_icon = true
++				button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+ 			
+ 			# Connect the keyboard key to a method to handle key presses
+ 			button.button_down.connect(_on_button_down.bind(button, key))
+-- 
+2.47.0
+
