@@ -16,6 +16,8 @@
 #                             the shape Valve ships it in on the Steam Frame. retroforge-session
 #                             turns it on for the shell and the Steam and store games it starts,
 #                             retroforge-launch for emulators (their own report).
+#   * layer manifests name their library by full path (/usr/lib/...), not a bare file name, so a
+#                             program with its own copy of a layer (a sharun AppImage) runs ours.
 # Everything else (arch-meson invocation, --auto-features=enabled behaviour, the rest of the meson
 # options, the kept makedepends, and the package split for the components we DO build) mirrors
 # upstream. LLVM/clang stay ON, exactly as upstream ships mesa.
@@ -302,6 +304,29 @@ package_mesa() {
     local libdir=usr/lib icddir=usr/share/vulkan/icd.d
 
     cd "$pkgdir"
+
+    # retroforge: every layer manifest names its library by full path, as gamescope's and
+    # MangoHud's do. Mesa writes a bare file name, which the loader hands to dlopen as is, and a
+    # program carrying its own libraries finds its own copy first: a sharun AppImage (Azahar,
+    # Dolphin, ...) ran its bundled upstream vram-report-limit and device-select under our
+    # manifests, without our patches (/proc/<pid>/maps on the Thor Lite, 2026-12-04).
+    python - "$libdir" usr/share/vulkan/{implicit,explicit}_layer.d/*.json <<'PYEOF' || exit 1
+import json, os, sys
+libdir, manifests = "/" + sys.argv[1], sys.argv[2:]
+for path in manifests:
+    with open(path) as f:
+        m = json.load(f)
+    layers = m["layers"] if "layers" in m else [m["layer"]]
+    for layer in layers:
+        lib = layer["library_path"]
+        if "/" not in lib:
+            layer["library_path"] = os.path.join(libdir, lib)
+        if not os.path.isfile("." + layer["library_path"]):
+            sys.exit(f"{path}: {layer['library_path']} is not in the package")
+    with open(path, "w") as f:
+        json.dump(m, f, indent=3)
+        f.write("\n")
+PYEOF
 
     # Split out only the components we build (freedreno Vulkan + the Vulkan layers); everything
     # else stays in `mesa`. (Upstream also splits radeon/intel/nouveau/etc. — not built here.)
