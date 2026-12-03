@@ -17,10 +17,13 @@ const KEY := "keyboard_vibration"
 const DEFAULT := "medium"
 const LEVELS := ["off", "light", "medium", "strong"]
 const LABELS := ["Off", "Light", "Medium", "Strong"]
-## [strength, seconds]. An ERM motor needs ~20 ms to spin up, so shorter reads as nothing; under 0.4
-## the Air X's motor (40% duty floor) feels the same. Weak = strong: pwm-vibrator plays the strong
-## magnitude, the weak one only when strong is 0.
-const PULSE := {"light": [0.45, 0.020], "medium": [0.65, 0.028], "strong": [0.9, 0.035]}
+## [strength, seconds]. The buzz lasts a few ms longer than asked (it stops on a main-loop pass), more
+## after a pause, when OGUI idles slower. At 28 ms on Medium (~33 ms on the Air X's motor) some keys
+## felt weak and others fine: the motor stops before it is up to speed, so those few ms showed. At 45
+## (45-51 ms measured) every key felt the same (HW 2026-12-03). The Air X's duty: Light 67%, Medium 79%,
+## Strong 94% (40% floor). Weak = strong: pwm-vibrator plays the strong magnitude, the weak one only
+## when strong is 0.
+const PULSE := {"light": [0.45, 0.035], "medium": [0.65, 0.045], "strong": [0.9, 0.055]}
 const ENTER_SCALE := 1.5
 const SHIFT_SCALE := 0.75
 ## InputPlumber's xbox-elite target (045e:0b00), as Godot's SDL driver reports it: decimal strings.
