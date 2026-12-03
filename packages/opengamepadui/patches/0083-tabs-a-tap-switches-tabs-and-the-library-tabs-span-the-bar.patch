@@ -1,0 +1,143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 3 Dec 2026 20:30:00 -0800
+Subject: [PATCH] feat(TabsHeader): a tap switches tabs, and the library's tabs
+ span the bar
+
+Only L1 and R1 switched the library's tabs. A tap on "All Games" or a
+system's tab did nothing: the tab label took the click (mouse_filter
+STOP) and ignored it. The tabs also sat in a strip capped at 550 px,
+so with four or more of them some scrolled out of view, with a scroll
+bar under them.
+
+A tab label emits pressed when a tap or click is released over it, and
+the header switches to that tab. In the library the search bar menu
+fills the top bar's width, the tab strip takes all of it between the
+LB and RB glyphs, and its scroll bar is hidden (it still scrolls to the
+selected tab when there are more tabs than fit). The menu goes back to
+its own width once the tabs have faded out, beside Home's buttons.
+---
+ core/ui/card_ui/navigation/search_bar_menu.gd |  4 ++++
+ core/ui/components/tab_label.gd               | 20 +++++++++++++++++++
+ core/ui/components/tabs_header.gd             | 11 ++++++++++
+ core/ui/components/tabs_header.tscn           |  3 +++
+ 4 files changed, 38 insertions(+)
+
+diff --git a/core/ui/card_ui/navigation/search_bar_menu.gd b/core/ui/card_ui/navigation/search_bar_menu.gd
+index 820eca7..05a6bb1 100644
+--- a/core/ui/card_ui/navigation/search_bar_menu.gd
++++ b/core/ui/card_ui/navigation/search_bar_menu.gd
+@@ -30,6 +30,8 @@ func _ready() -> void:
+ 
+ func _on_library_entered(_from: State) -> void:
+ 	tabs_container.set_process_input(true)
++	# In the library the bar spans the screen, so every tab shows without scrolling.
++	size_flags_horizontal = Control.SIZE_FILL
+ 	_show_library_tabs()
+ 	#_hide_search_bar()
+ 
+@@ -75,6 +77,8 @@ func _hide_library_tabs() -> void:
+ 	library_tween = get_tree().create_tween()
+ 	library_tween.tween_property(tabs_container, "modulate", Color(1, 1, 1, 0), animate_time)
+ 	library_tween.tween_property(tabs_container, "visible", false, 0)
++	# Back to the search bar's own width once the tabs are gone (Home puts its buttons beside it).
++	library_tween.tween_callback(func(): size_flags_horizontal = Control.SIZE_SHRINK_BEGIN)
+ 	library_tween.tween_property(self, "custom_minimum_size", Vector2(default_size.x - tabs_container.size.x, default_size.y), animate_time)
+ 
+ 
+diff --git a/core/ui/components/tab_label.gd b/core/ui/components/tab_label.gd
+index f566642..c6b6096 100644
+--- a/core/ui/components/tab_label.gd
++++ b/core/ui/components/tab_label.gd
+@@ -2,6 +2,9 @@
+ extends VBoxContainer
+ class_name TabLabel
+ 
++## A tap or click on the tab, released over it.
++signal pressed
++
+ @export var text := "Tab":
+ 	set(v):
+ 		text = v
+@@ -15,9 +18,26 @@ class_name TabLabel
+ 
+ @onready var label := $%SubsectionLabel
+ @onready var separator := $%HSeparator
++var _pressing := false
+ 
+ 
+ # Called when the node enters the scene tree for the first time.
+ func _ready() -> void:
+ 	label.text = text
+ 	separator.visible = selected
++
++
++# The tab takes mouse input (mouse_filter STOP), so a tap on it never reached the menu either.
++func _gui_input(event: InputEvent) -> void:
++	if Engine.is_editor_hint():
++		return
++	var mouse_button := event as InputEventMouseButton
++	if mouse_button == null or mouse_button.button_index != MOUSE_BUTTON_LEFT:
++		return
++	if mouse_button.pressed:
++		_pressing = true
++	elif _pressing:
++		_pressing = false
++		if Rect2(Vector2.ZERO, size).has_point(mouse_button.position):
++			pressed.emit()
++	accept_event()
+diff --git a/core/ui/components/tabs_header.gd b/core/ui/components/tabs_header.gd
+index 2047f18..eeb0ab0 100644
+--- a/core/ui/components/tabs_header.gd
++++ b/core/ui/components/tabs_header.gd
+@@ -28,6 +28,7 @@ func _ready() -> void:
+ 	for tab_text in tabs_state.tabs_text:
+ 		var tab := tab_label_scene.instantiate()
+ 		tab.text = tab_text
++		tab.pressed.connect(_on_tab_pressed.bind(tab))
+ 		container.add_child(tab)
+ 
+ 	# Don't run in the editor
+@@ -60,9 +61,19 @@ func _on_tab_changed(tab: int) -> void:
+ func _on_tab_added(tab_text: String, _node: ScrollContainer) -> void:
+ 	var tab := tab_label_scene.instantiate()
+ 	tab.text = tab_text
++	tab.pressed.connect(_on_tab_pressed.bind(tab))
+ 	container.add_child(tab)
+ 
+ 
++## A tap on a tab shows it; L1 and R1 step through them.
++func _on_tab_pressed(tab: TabLabel) -> void:
++	if not tabs_state or not is_instance_valid(tab):
++		return
++	var idx := tab.get_index()
++	if idx >= 0 and idx != tabs_state.current_tab:
++		tabs_state.current_tab = idx
++
++
+ func _on_tab_removed(tab_text: String) -> void:
+ 	for child in container.get_children():
+ 		if child.get("text") == null:
+diff --git a/core/ui/components/tabs_header.tscn b/core/ui/components/tabs_header.tscn
+index e6b7c76..ce195ad 100644
+--- a/core/ui/components/tabs_header.tscn
++++ b/core/ui/components/tabs_header.tscn
+@@ -29,12 +29,15 @@ path = "ogui_tab_left"
+ 
+ [node name="MarginContainer" type="MarginContainer" parent="." unique_id=1339779112]
+ layout_mode = 2
++size_flags_horizontal = 3
+ theme_override_constants/margin_top = 5
+ theme_override_constants/margin_bottom = 5
+ 
+ [node name="EnhancedScrollContainer" type="ScrollContainer" parent="MarginContainer" unique_id=278475943]
+ unique_name_in_owner = true
+ layout_mode = 2
++size_flags_horizontal = 3
++horizontal_scroll_mode = 3
+ vertical_scroll_mode = 0
+ script = ExtResource("3_2l5lr")
+ maximum_size = Vector2i(550, 0)
+-- 
+2.47.0
+
