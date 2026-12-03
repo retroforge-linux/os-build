@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 3 Dec 2026 21:30:00 -0800
+Subject: [PATCH] fix(OnScreenKeyboard): key glyphs and icons a little smaller
+
+A key's gamepad glyph or icon was expanded to the key's whole height:
+56 px on the 340 px keyboard, crowding the label beside it. They are
+drawn at most 44 px wide (icon_max_width), keeping their aspect.
+---
+ core/ui/common/osk/on_screen_keyboard.gd | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
+index 92b5b73..71fa359 100644
+--- a/core/ui/common/osk/on_screen_keyboard.gd
++++ b/core/ui/common/osk/on_screen_keyboard.gd
+@@ -48,6 +48,9 @@ var _button_keys := {}
+ ## Keys touch, so a tap between two keys still lands on one: the rows have no separation, and the
+ ## gap is drawn inside each key instead (its styles inset by KEY_GAP / 2 on every side).
+ const KEY_GAP := 4.0
++## The widest a key's glyph or icon is drawn. Expanded to the key's height they filled it (56 px on the
++## text layout's 340 px keyboard) and crowded the labels.
++const KEY_ICON_SIZE := 44
+ var _key_styles := {}
+ var _mode_shift_callbacks: Array[Callable] = []
+ @export var instance: KeyboardInstance = preload("res://core/global/keyboard_instance.tres")
+@@ -213,6 +216,9 @@ func populate_keyboard() -> void:
+ 			if key.input and key.input.keycode == KEY_CAPSLOCK:
+ 				_caps_buttons.append(button)
+ 
++			if button.icon != null:
++				button.add_theme_constant_override("icon_max_width", KEY_ICON_SIZE)
++
+ 			# Connect the keyboard key to a method to handle key presses
+ 			button.button_down.connect(_on_button_down.bind(button, key))
+ 			button.pressed.connect(_on_button_pressed.bind(button, key))
+-- 
+2.47.0
+
