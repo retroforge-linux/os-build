@@ -9,7 +9,7 @@ Players want RetroAchievements. None of today's emulators for the older systems 
 
 | Systems | Today (`launch.conf`) | Achievements today |
 |---|---|---|
-| gb, gbc, gba | armGBA 1.0 standalone (catalog `Jacob-Matthew-Cook/armGBA`, now redirects to `MagnominusGit/armGBA`) | no (1.5 has them, needs libcurl) |
+| gb, gbc, gba | armGBA 1.0 standalone (catalog `Jacob-Matthew-Cook/armGBA`, now redirects to `MagnominusGit/armGBA`, since 2026-12 `Armulation/armGBA`) | no (1.5 has them, needs libcurl) |
 | snes | Snes9x 1.63 GTK + `retroforge-sigdefer` shim | no |
 | md, segacd | ClownMDEmu 1.6.12 | no |
 | n64 | RMG + GLideN64 | no (upstream feature request still open) |
@@ -21,10 +21,10 @@ system, and one RetroAchievements sign-in.
 
 | System(s) | Core | Source | Achievements |
 |---|---|---|---|
-| gb, gbc, gba | **armGBA** (`armgba_libretro.so` + `.info`) | `MagnominusGit/armGBA` release zip `armGBA-<v>-aarch64.zip`, GitHub sha256 digest | yes (memory described as mGBA's / gambatte-libretro's) |
+| gb, gbc, gba | **armGBA** (`armgba_libretro.so` + `.info`) | `Armulation/armGBA` (was `MagnominusGit/armGBA`) release zip `armGBA-<v>-aarch64.zip`, GitHub sha256 digest | yes (memory described as mGBA's / gambatte-libretro's) |
 | snes | Snes9x (`snes9x_libretro`) | libretro buildbot nightly linux/aarch64 | yes |
 | md, segacd | Genesis Plus GX (`genesis_plus_gx_libretro`) | buildbot | yes |
-| n64 (Phase 6) | armN64 (`armn64_libretro`, MagnominusGit v1.4.1; was Mupen64Plus-Next, D7b/D7c/D7d) | GitHub release | yes |
+| n64 (Phase 6) | armN64 (`armn64_libretro`, Armulation (was MagnominusGit) v1.4.1; was Mupen64Plus-Next, D7b/D7c/D7d) | GitHub release | yes |
 
 RetroArch itself: `pkgforge-dev/RetroArch-AppImage-Enhanced`, `RetroArch-<v>-anylinux-aarch64.AppImage`
 (1.22.2, 35 MB, sharun, GitHub digests), format `appimage-sharun`.
@@ -184,7 +184,7 @@ PHASE 0 DONE 2026-11-09: gate passed (steps 1-3 OK). Next: Phase 1.
 
 - `catalog.json`: new `retroarch` entry (pkgforge AppImage, tag_pattern `^[0-9][0-9.]*@...$` as
   Azahar's) with:
-  - `cores`: `{"armgba": {github MagnominusGit/armGBA, tag, tag_pattern, asset ^armGBA-[0-9.]+-aarch64\.zip$,
+  - `cores`: `{"armgba": {github Armulation/armGBA, tag, tag_pattern, asset ^armGBA-[0-9.]+-aarch64\.zip$,
     sha256, size, files: [armgba_libretro.so, armgba_libretro.info]}, "snes9x": {"buildbot":
     "snes9x_libretro.so.zip"}, "genesis_plus_gx": {...}}` (mupen64plus_next added in Phase 6).
   - Only the cores `launch.conf` maps to `retroarch` are listed (D1b).
@@ -198,7 +198,7 @@ PHASE 0 DONE 2026-11-09: gate passed (steps 1-3 OK). Next: Phase 1.
   - Entries no longer in the catalog (armgba, snes9x, clownmdemu, later rmg): NOT handled, no cleanup
     of old installs on devices (user 2026-11-09).
 - `.github/emu-sources.json`: retroarch (libretro/RetroArch, tag -> v<ver>), armgba core
-  (MagnominusGit/armGBA); buildbot cores point at their libretro repos (master).
+  (Armulation/armGBA); buildbot cores point at their libretro repos (master).
 - Validate: `tests/test-emu.sh` new cases (core install, CRC mismatch -> exit 4 and nothing changed,
   missing index row -> exit 3, per-core rollback, zip with extra/evil members refused),
   `tests/test-catalog.sh` (schema + live with `RETROFORGE_NET_TEST=1`).
@@ -350,7 +350,7 @@ DONE 2026-11-09 on the Pocket ACE (SM8550, dev card fea75717, plugin 0.1.110):
 
 ## Phase 6 — N64 (D7, D7b)
 
-- Catalog: add `armn64` (GitHub `MagnominusGit/armN64`, asset `armn64_libretro-<ver>-aarch64.zip`, pin
+- Catalog: add `armn64` (GitHub `Armulation/armN64`, asset `armn64_libretro-<ver>-aarch64.zip`, pin
   v1.3). No options file: armN64's defaults; armN64.cfg per-core override for the GL driver (D7c). (First cut 4ca16cb1 used Mupen64Plus-Next from the buildbot
   with a seeded GLideN64/HLE/dynarec .opt and RetroArch's GL driver switch; replaced before any HW run.)
 - Pad: RetroArch autoconfig + core layout (C buttons on the right stick, Z on L2; R2 + face buttons = C
