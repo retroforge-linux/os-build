@@ -25,6 +25,10 @@
 # the page above the keyboard reached OGUI instead, and the page's Continue could not be tapped: the
 # plugin says it as {"type": "tap", "x": fx, "y": fy}, fractions of the screen, and the page is clicked
 # there (its size read first, as the window spans the screen).
+# Gamescope gives Chromium a touch as the mouse, and a mouse drag selects text: a finger could not scroll
+# a page (Epic's sign-in runs past the screen; only its scroll bar moved it). Each page is told to make
+# touches of the mouse (Emulation.setEmitTouchEventsForMouse, as DevTools' device mode does), so a drag
+# scrolls it and a tap still clicks.
 #
 # THE WINDOW. App mode (one window, no address bar), fullscreen, at screen height / 720 (plan F3: 1.5 on
 # 1080p, a 1280x720 page). Its profile is a private temporary folder, deleted after: no cookie outlives
@@ -278,6 +282,8 @@ class _Typing:
         what, tid = self.pending.pop(m.get("id"), (None, None))
         if what == "attach" and "error" not in m and m.get("result", {}).get("sessionId"):
             self.sessions[tid] = m["result"]["sessionId"]
+            self.pipe.send("Emulation.setEmitTouchEventsForMouse", {"enabled": True, "configuration": "desktop"},
+                           self.sessions[tid])
         elif what == "ask" and tid in self.sessions:
             value = None if "error" in m else m.get("result", {}).get("result", {}).get("value")
             self.keys[tid] = value if isinstance(value, str) else ""

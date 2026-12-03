@@ -591,6 +591,8 @@ ok("typing" in log.get("methods", []) and not {"Runtime.enable", "Page.addScript
                                                "Runtime.addBinding"} & set(log.get("methods", [])),
    "the page is asked by evaluation alone: no Runtime domain, no binding, nothing injected", str(log.get("methods")))
 ok("--enable-spatial-navigation" in log.get("argv", []), "spatial navigation: the D-pad's arrow keys move between fields")
+ok("Emulation.setEmitTouchEventsForMouse" in log.get("methods", []),
+   "each page makes touches of the mouse (gamescope's touches): a finger's drag scrolls it", str(log.get("methods")))
 decl = (log.get("declared") or "").split("\n")
 ok(decl[:1] == [os.path.join(PINS, "signin-gamepad.yaml")] and decl[1:2] and decl[1].isdigit()
    and int(decl[1]) != log.get("pid"), "the sign-in's gamepad profile is declared to OGUI while the window is up, as the helper's",
