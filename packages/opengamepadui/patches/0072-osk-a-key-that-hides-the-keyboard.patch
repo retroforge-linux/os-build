@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Wed, 2 Dec 2026 12:00:00 -0800
+Subject: [PATCH] feat(OnScreenKeyboard): a key that hides the keyboard
+
+On a touchscreen there was no way to put the keyboard away: B closes it
+from the gamepad, and nothing on the screen did. KeyboardKeyConfig already
+had a SPECIAL type with a CLOSE_KEYBOARD action and an icon, and the
+keyboard a _handle_special() that closes it, but nothing called it and no
+layout had such a key.
+
+The full layout ends its last row with one, showing a keyboard-hide icon
+(Material Symbols keyboard-hide-rounded, as keyboard-rounded.svg). A key
+press goes to _handle_special() for a special key before anything else,
+since closing needs no keyboard context. A key with an icon shows it, and
+get_text() returns "" for a key with no input instead of failing.
+---
+ assets/keyboard/layouts/full_layout.tres      | 10 ++++-
+ assets/ui/icons/keyboard-hide-rounded.svg     |  1 +
+ .../ui/icons/keyboard-hide-rounded.svg.import | 43 +++++++++++++++++++
+ core/ui/common/osk/keyboard_key_config.gd     |  3 ++
+ core/ui/common/osk/on_screen_keyboard.gd      | 10 +++++
+ 5 files changed, 66 insertions(+), 1 deletion(-)
+ create mode 100644 assets/ui/icons/keyboard-hide-rounded.svg
+ create mode 100644 assets/ui/icons/keyboard-hide-rounded.svg.import
+
+diff --git a/assets/keyboard/layouts/full_layout.tres b/assets/keyboard/layouts/full_layout.tres
+index 5dfd5e3..51939d3 100644
+--- a/assets/keyboard/layouts/full_layout.tres
++++ b/assets/keyboard/layouts/full_layout.tres
+@@ -3,6 +3,7 @@
+ [ext_resource type="Script" uid="uid://dl3tdd7pmccg3" path="res://core/ui/common/osk/keyboard_key_config.gd" id="1_rfxpq"]
+ [ext_resource type="Script" uid="uid://dg6tvcbberqgj" path="res://core/ui/common/osk/keyboard_layout.gd" id="1_w83wf"]
+ [ext_resource type="Script" uid="uid://dtgj1cr6s6g3b" path="res://core/ui/common/osk/keyboard_row.gd" id="1_ynee8"]
++[ext_resource type="Texture2D" uid="uid://ba1c2cncomjjp" path="res://assets/ui/icons/keyboard-hide-rounded.svg" id="2_hide"]
+ 
+ [sub_resource type="InputEventKey" id="InputEventKey_chrla"]
+ device = -1
+@@ -1064,9 +1065,16 @@ keycode = 4194321
+ script = ExtResource("1_rfxpq")
+ input = SubResource("InputEventKey_ub85h")
+ 
++[sub_resource type="Resource" id="Resource_hide1"]
++script = ExtResource("1_rfxpq")
++type = 1
++icon = ExtResource("2_hide")
++stretch_ratio = 1.5
++action = 1
++
+ [sub_resource type="Resource" id="Resource_6wgcu"]
+ script = ExtResource("1_ynee8")
+-entries = Array[ExtResource("1_rfxpq")]([SubResource("Resource_lv8mc"), SubResource("Resource_88ens"), SubResource("Resource_luh5q"), SubResource("Resource_siwvh"), SubResource("Resource_ptpig"), SubResource("Resource_7084f"), SubResource("Resource_hpvmn"), SubResource("Resource_vajqn"), SubResource("Resource_v2b8g")])
++entries = Array[ExtResource("1_rfxpq")]([SubResource("Resource_lv8mc"), SubResource("Resource_88ens"), SubResource("Resource_luh5q"), SubResource("Resource_siwvh"), SubResource("Resource_ptpig"), SubResource("Resource_7084f"), SubResource("Resource_hpvmn"), SubResource("Resource_vajqn"), SubResource("Resource_v2b8g"), SubResource("Resource_hide1")])
+ 
+ [resource]
+ script = ExtResource("1_w83wf")
+diff --git a/assets/ui/icons/keyboard-hide-rounded.svg b/assets/ui/icons/keyboard-hide-rounded.svg
+new file mode 100644
+index 0000000..6070dd0
+--- /dev/null
++++ b/assets/ui/icons/keyboard-hide-rounded.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><path fill="white" d="m11.65 22.65l-2.8-2.8q-.25-.25-.125-.55T9.2 19h5.6q.35 0 .475.3t-.125.55l-2.8 2.8q-.15.15-.35.15t-.35-.15M4 17q-.825 0-1.412-.587T2 15V5q0-.825.588-1.412T4 3h16q.825 0 1.413.588T22 5v10q0 .825-.587 1.413T20 17zm5-3h6q.425 0 .713-.288T16 13t-.288-.712T15 12H9q-.425 0-.712.288T8 13t.288.713T9 14M6.713 7.712Q7 7.426 7 7t-.288-.712T6 6t-.712.288T5 7t.288.713T6 8t.713-.288m3 0Q10 7.426 10 7t-.288-.712T9 6t-.712.288T8 7t.288.713T9 8t.713-.288m3 0Q13 7.426 13 7t-.288-.712T12 6t-.712.288T11 7t.288.713T12 8t.713-.288m3 0Q16 7.426 16 7t-.288-.712T15 6t-.712.288T14 7t.288.713T15 8t.713-.288m3 0Q19 7.426 19 7t-.288-.712T18 6t-.712.288T17 7t.288.713T18 8t.713-.288m-12 3Q7 10.426 7 10t-.288-.712T6 9t-.712.288T5 10t.288.713T6 11t.713-.288m3 0Q10 10.426 10 10t-.288-.712T9 9t-.712.288T8 10t.288.713T9 11t.713-.288m3 0Q13 10.426 13 10t-.288-.712T12 9t-.712.288T11 10t.288.713T12 11t.713-.288m3 0Q16 10.426 16 10t-.288-.712T15 9t-.712.288T14 10t.288.713T15 11t.713-.288m3 0Q19 10.426 19 10t-.288-.712T18 9t-.712.288T17 10t.288.713T18 11t.713-.288"/></svg>
+\ No newline at end of file
+diff --git a/assets/ui/icons/keyboard-hide-rounded.svg.import b/assets/ui/icons/keyboard-hide-rounded.svg.import
+new file mode 100644
+index 0000000..6cd3b9d
+--- /dev/null
++++ b/assets/ui/icons/keyboard-hide-rounded.svg.import
+@@ -0,0 +1,43 @@
++[remap]
++
++importer="texture"
++type="CompressedTexture2D"
++uid="uid://ba1c2cncomjjp"
++path="res://.godot/imported/keyboard-hide-rounded.svg-1cb5ad6f4d28f44bebb86f94a53b370f.ctex"
++metadata={
++"vram_texture": false
++}
++
++[deps]
++
++source_file="res://assets/ui/icons/keyboard-hide-rounded.svg"
++dest_files=["res://.godot/imported/keyboard-hide-rounded.svg-1cb5ad6f4d28f44bebb86f94a53b370f.ctex"]
++
++[params]
++
++compress/mode=0
++compress/high_quality=false
++compress/lossy_quality=0.7
++compress/uastc_level=0
++compress/rdo_quality_loss=0.0
++compress/hdr_compression=1
++compress/normal_map=0
++compress/channel_pack=0
++mipmaps/generate=false
++mipmaps/limit=-1
++roughness/mode=0
++roughness/src_normal=""
++process/channel_remap/red=0
++process/channel_remap/green=1
++process/channel_remap/blue=2
++process/channel_remap/alpha=3
++process/fix_alpha_border=true
++process/premult_alpha=false
++process/normal_map_invert_y=false
++process/hdr_as_srgb=false
++process/hdr_clamp_exposure=false
++process/size_limit=0
++detect_3d/compress_to=1
++svg/scale=30.0
++editor/scale_with_editor_scale=false
++editor/convert_colors_with_editor_theme=false
+diff --git a/core/ui/common/osk/keyboard_key_config.gd b/core/ui/common/osk/keyboard_key_config.gd
+index 105d1b2..410d529 100644
+--- a/core/ui/common/osk/keyboard_key_config.gd
++++ b/core/ui/common/osk/keyboard_key_config.gd
+@@ -37,6 +37,9 @@ func get_text(mode_shifted: bool = false) -> String:
+ 	var event := input
+ 	if mode_shifted and mode_shift_input:
+ 		event = mode_shift_input
++	# A special key has no input; it shows its icon instead
++	if not event:
++		return ""
+ 
+ 	var display: String
+ 	display = String.chr(event.unicode)
+diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
+index cfa2ba3..50636b7 100644
+--- a/core/ui/common/osk/on_screen_keyboard.gd
++++ b/core/ui/common/osk/on_screen_keyboard.gd
+@@ -84,6 +84,12 @@ func populate_keyboard() -> void:
+ 			# Get the text to display for this key
+ 			var display := key.get_text()
+ 			button.text = display
++
++			# A key with an icon (a special key) shows it instead of text
++			if key.icon:
++				button.icon = key.icon
++				button.expand_icon = true
++				button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+ 			
+ 			# Display the joypad icon if this key has controller shortcuts.
+ 			if key.input:
+@@ -295,6 +301,10 @@ func _gui_input(event: InputEvent) -> void:
+ # Handle all kinds of key presses. Key inputs get processed depending on the
+ # currently set keyboard context.
+ func _on_key_pressed(key: KeyboardKeyConfig) -> void:
++	# Special keys act on the keyboard itself, whatever the context
++	if key.type == KeyboardKeyConfig.TYPE.SPECIAL:
++		_handle_special(key)
++		return
+ 	if not instance.context:
+ 		logger.warn("Keyboard context not set, nowhere to send key input.")
+ 		return
+-- 
+2.47.0
+

@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Wed, 2 Dec 2026 12:05:00 -0800
+Subject: [PATCH] feat(OnScreenKeyboard): a key_down signal for key feedback
+
+Something that wants to give feedback on a key press, such as a short
+vibration, had no way to know one happened: keys act on button_up, and
+the gamepad shortcuts (North for Backspace, the left trigger for Shift,
+the right trigger for Enter) call _on_key_pressed() directly.
+
+The keyboard emits key_down(key) when a key goes down, by touch or by
+accept on the focused key, and when a shortcut acts. Moving the focus
+between keys emits nothing.
+---
+ core/ui/common/osk/on_screen_keyboard.gd | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
+index 50636b7..50ce83f 100644
+--- a/core/ui/common/osk/on_screen_keyboard.gd
++++ b/core/ui/common/osk/on_screen_keyboard.gd
+@@ -7,6 +7,10 @@ signal layout_changed
+ signal mode_shifted(mode: MODE_SHIFT)
+ signal opened
+ signal closed
++## A key went down: on the screen (a touch, or accept on the focused key) or
++## through its gamepad shortcut. For feedback such as sound or vibration; the
++## key itself acts when it is released.
++signal key_down(key: KeyboardKeyConfig)
+ 
+ const key_scene := preload("res://core/ui/components/button.tscn")
+ 
+@@ -114,6 +118,7 @@ func populate_keyboard() -> void:
+ 					button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+ 			
+ 			# Connect the keyboard key to a method to handle key presses
++			button.button_down.connect(_on_key_down.bind(key))
+ 			button.button_up.connect(_on_key_pressed.bind(key))
+ 			
+ 			# Create a callback when the keyboard mode changes (i.e. shift is pressed)
+@@ -270,12 +275,17 @@ func _input(event: InputEvent) -> void:
+ 		var key := KeyboardKeyConfig.new()
+ 		key.input = InputEventKey.new()
+ 		key.input.keycode = KEY_BACKSPACE
++		key_down.emit(key)
+ 		_on_key_pressed(key)
+ 		get_viewport().set_input_as_handled()
+ 		return
+ 	if event.is_action("ogui_left_trigger"):
+ 		if event.get_action_strength("ogui_left_trigger") > 0.5:
+ 			if _mode_shift != MODE_SHIFT.ON:
++				var key := KeyboardKeyConfig.new()
++				key.input = InputEventKey.new()
++				key.input.keycode = KEY_SHIFT
++				key_down.emit(key)
+ 				set_mode_shift(MODE_SHIFT.ON)
+ 		else:
+ 			if _mode_shift != MODE_SHIFT.OFF:
+@@ -287,6 +297,7 @@ func _input(event: InputEvent) -> void:
+ 		var key := KeyboardKeyConfig.new()
+ 		key.input = InputEventKey.new()
+ 		key.input.keycode = KEY_ENTER
++		key_down.emit(key)
+ 		_on_key_pressed(key)
+ 		return
+ 
+@@ -298,6 +309,10 @@ func _gui_input(event: InputEvent) -> void:
+ 		get_viewport().set_input_as_handled()
+ 
+ 
++func _on_key_down(key: KeyboardKeyConfig) -> void:
++	key_down.emit(key)
++
++
+ # Handle all kinds of key presses. Key inputs get processed depending on the
+ # currently set keyboard context.
+ func _on_key_pressed(key: KeyboardKeyConfig) -> void:
+-- 
+2.47.0
+
