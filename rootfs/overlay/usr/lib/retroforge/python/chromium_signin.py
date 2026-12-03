@@ -29,6 +29,10 @@
 # a page (Epic's sign-in runs past the screen; only its scroll bar moved it). Each page is told to make
 # touches of the mouse (Emulation.setEmitTouchEventsForMouse, as DevTools' device mode does), so a drag
 # scrolls it and a tap still clicks.
+# Every page is asked for as a phone's (user decision 2026-12-03, after trying both on the Air X): an
+# Android user agent and client hints built from this Chromium's own (Browser.getVersion, so they always
+# name its real version), touch, and a mobile viewport of the window's own size, then one reload so the
+# page is served as a phone's. Epic's and GOG's pages, Cloudflare's check included, take it.
 #
 # THE WINDOW. App mode (one window, no address bar), fullscreen, at screen height / 720 (plan F3: 1.5 on
 # 1080p, a 1280x720 page). Its profile is a private temporary folder, deleted after: no cookie outlives
@@ -77,6 +81,26 @@ TYPING = {"expression": r"""(() => {
   return [location.host, all.indexOf(e), e.name || e.id || e.type || ""].join("|");
 })()""", "returnByValue": True}
 VIEWPORT = {"expression": "[innerWidth, innerHeight]", "returnByValue": True}
+PHONE = "Linux; Android 14; Pixel 8"  # the platform part of the phone's user agent
+PHONE_MODEL = "Pixel 8"
+
+
+def phone_agent(version):
+    """Browser.getVersion's result -> (user agent, client hints) of a phone running this Chromium, or None."""
+    agent, product = version.get("userAgent"), version.get("product", "")
+    full = product.split("/", 1)[1] if product.startswith("Chrome/") else ""
+    if not isinstance(agent, str) or "(" not in agent or ")" not in agent or not full:
+        return None
+    agent = agent[:agent.index("(") + 1] + PHONE + agent[agent.index(")"):]
+    agent = agent.replace("HeadlessChrome/", "Chrome/")
+    if " Mobile Safari/" not in agent:
+        agent = agent.replace(" Safari/", " Mobile Safari/")
+    major = full.split(".", 1)[0]
+    hints = {"brands": [{"brand": "Chromium", "version": major}, {"brand": "Not.A/Brand", "version": "99"}],
+             "fullVersionList": [{"brand": "Chromium", "version": full}, {"brand": "Not.A/Brand", "version": "99.0.0.0"}],
+             "platform": "Android", "platformVersion": "14.0.0", "architecture": "", "model": PHONE_MODEL,
+             "mobile": True}
+    return agent, hints
 TYPING_POLL = 0.5  # s between two asks of every page for its focused text field
 MAX_DELETE = 256  # backspaces one edit may type; more is not the keyboard talking
 # The keys type_in() presses: DevTools key name -> Windows virtual key code, and the text a press types.
@@ -255,6 +279,9 @@ class _Typing:
         self.keys = {}  # target id -> its focused text field's key, "" for none
         self.pending = {}  # message id -> ("attach" | "ask", target id)
         self.taps = {}  # message id of a VIEWPORT read -> (session, x fraction, y fraction)
+        self.version_id = pipe.send("Browser.getVersion")
+        self.phone = None  # (user agent, client hints) once Browser.getVersion answers
+        self.waiting = []  # sessions attached before that: made phones when it does
         self.shown = ""  # the key on_typing last heard of
         self.due = 0.0  # time.monotonic() of the next asks
 
@@ -272,6 +299,13 @@ class _Typing:
             self.keys.pop(tid, None)
             self._tell()
             return
+        if m.get("id") == self.version_id and self.version_id is not None:
+            self.version_id = None
+            self.phone = phone_agent(m.get("result", {})) if "error" not in m else None
+            for session in self.waiting:
+                self._phone(session)
+            self.waiting = []
+            return
         tap = self.taps.pop(m.get("id"), None)
         if tap:
             size = None if "error" in m else m.get("result", {}).get("result", {}).get("value")
@@ -282,8 +316,12 @@ class _Typing:
         what, tid = self.pending.pop(m.get("id"), (None, None))
         if what == "attach" and "error" not in m and m.get("result", {}).get("sessionId"):
             self.sessions[tid] = m["result"]["sessionId"]
-            self.pipe.send("Emulation.setEmitTouchEventsForMouse", {"enabled": True, "configuration": "desktop"},
+            self.pipe.send("Emulation.setEmitTouchEventsForMouse", {"enabled": True, "configuration": "mobile"},
                            self.sessions[tid])
+            if self.version_id is not None:
+                self.waiting.append(self.sessions[tid])
+            else:
+                self._phone(self.sessions[tid])
         elif what == "ask" and tid in self.sessions:
             value = None if "error" in m else m.get("result", {}).get("result", {}).get("value")
             self.keys[tid] = value if isinstance(value, str) else ""
@@ -323,6 +361,19 @@ class _Typing:
             x, y = cmd.get("x"), cmd.get("y")
             if all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in (x, y)):
                 self.taps[self.pipe.send("Runtime.evaluate", VIEWPORT, session)] = (session, x, y)
+
+    def _phone(self, session):
+        """The page as a phone's (THE KEYBOARD above), reloaded so it is served as one. Without this
+        Chromium's version (no answer) it stays as it is."""
+        if not self.phone:
+            return
+        agent, hints = self.phone
+        self.pipe.send("Emulation.setUserAgentOverride", {"userAgent": agent, "platform": "Linux armv8l",
+                                                          "userAgentMetadata": hints}, session)
+        self.pipe.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}, session)
+        self.pipe.send("Emulation.setDeviceMetricsOverride",
+                       {"width": 0, "height": 0, "deviceScaleFactor": 0, "mobile": True}, session)
+        self.pipe.send("Page.reload", {}, session)
 
     def _click(self, session, x, y):
         """A left click at the page's CSS pixel (x, y), as a mouse makes it."""

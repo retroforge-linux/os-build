@@ -410,7 +410,7 @@ while True:
         m = json.loads(raw)
         asks = m["method"] == "Runtime.evaluate" and "activeElement" in m.get("params", {}).get("expression", "")
         methods.append("typing" if asks else m["method"])
-        if m["method"].startswith("Input."):  # what the helper typed, in order
+        if m["method"].startswith("Input.") or m["method"] == "Emulation.setUserAgentOverride":  # what the helper typed, in order
             methods.append(m["method"] + " " + json.dumps(m.get("params", {}), sort_keys=True))
         log = json.load(open(sys.argv[0] + ".json"))
         log["methods"] = methods
@@ -466,6 +466,9 @@ while True:
             text = ["", json.dumps({"authorizationCode": None}), page][min(reads, 3) - 1]
             send({"id": m["id"], "sessionId": "S1", "result": {"result": {"type": "string", "value": json.dumps(
                 ["https://www.epicgames.com/id/api/redirect?clientId=x&responseType=code", text])}}})
+        elif m["method"] == "Browser.getVersion":
+            send({"id": m["id"], "result": {"product": "Chrome/150.0.7871.46", "userAgent":
+                  "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"}})
         elif m["method"] == "Browser.close" and mode != "stubborn":
             sys.exit(0)
 ''')
@@ -593,6 +596,16 @@ ok("typing" in log.get("methods", []) and not {"Runtime.enable", "Page.addScript
 ok("--enable-spatial-navigation" in log.get("argv", []), "spatial navigation: the D-pad's arrow keys move between fields")
 ok("Emulation.setEmitTouchEventsForMouse" in log.get("methods", []),
    "each page makes touches of the mouse (gamescope's touches): a finger's drag scrolls it", str(log.get("methods")))
+agents = [json.loads(x.split(" ", 1)[1]) for x in log.get("methods", []) if x.startswith("Emulation.setUserAgentOverride ")]
+ua = agents[0] if agents else {}
+ok(ua.get("userAgent") == "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) "
+   "Chrome/150.0.0.0 Mobile Safari/537.36" and ua.get("userAgentMetadata", {}).get("mobile") is True
+   and ua["userAgentMetadata"]["fullVersionList"][0] == {"brand": "Chromium", "version": "150.0.7871.46"},
+   "each page is asked for as a phone's: an Android user agent and client hints of this Chromium's own version",
+   str(agents))
+methods = log.get("methods", [])
+ok("Page.reload" in methods and methods.index("Page.reload") > methods.index("Emulation.setDeviceMetricsOverride"),
+   "then reloaded once, so it is served as a phone's", str(methods))
 decl = (log.get("declared") or "").split("\n")
 ok(decl[:1] == [os.path.join(PINS, "signin-gamepad.yaml")] and decl[1:2] and decl[1].isdigit()
    and int(decl[1]) != log.get("pid"), "the sign-in's gamepad profile is declared to OGUI while the window is up, as the helper's",
