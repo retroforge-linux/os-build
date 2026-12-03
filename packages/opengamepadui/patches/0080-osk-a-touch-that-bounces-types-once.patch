@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 3 Dec 2026 17:20:00 -0800
+Subject: [PATCH] fix(OnScreenKeyboard): a touch that bounces types once
+
+Some taps typed their key twice. The touchscreen itself reported two
+touches: on the MANGMI Air X, a 47 ms touch, the lift, then 9 ms later a
+9 ms touch at the same point, which the keyboard took as a second tap.
+
+A touch that lands on the key it just left less than 40 ms after the lift
+is ignored, with its release: no character, buzz or click. A finger
+tapping the same key again takes far longer to come back, and another
+key right after a lift is never ignored.
+---
+ core/ui/common/osk/on_screen_keyboard.gd | 25 ++++++++++++++++++++++--
+ 1 file changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
+index edf3144..342bcd5 100644
+--- a/core/ui/common/osk/on_screen_keyboard.gd
++++ b/core/ui/common/osk/on_screen_keyboard.gd
+@@ -89,6 +89,15 @@ var _repeat_action := Callable()
+ var _repeat_held := Callable()
+ ## Keys that acted as they went down: their release must not act again.
+ var _acted_on_down := {}
++## A touch that lands on the key it just left within BOUNCE_MS is the screen bouncing, not a second
++## tap: the Air X's touchscreen reported a 9 ms touch 9 ms after a lift, at the same point, and the
++## key typed twice (HW). A finger tapping a key again takes far longer to come back.
++const BOUNCE_MS := 40
++var _touch_up_key: Button
++var _touch_up_msec := 0
++## Keys pressed by touch, and the presses taken as a bounce (ignored through their release).
++var _by_touch := {}
++var _bounced := {}
+ var logger := Log.get_logger("OSK", Log.LEVEL.INFO)
+ 
+ @onready var rows_container := $%KeyboardRowsContainer as VBoxContainer
+@@ -285,6 +294,8 @@ func close() -> void:
+ 	_is_open = false
+ 	_stop_repeat()
+ 	_acted_on_down.clear()
++	_by_touch.clear()
++	_bounced.clear()
+ 	# Remove the OSK state
+ 	popup_state_machine.remove_state(osk_state)
+ 
+@@ -407,10 +418,15 @@ func _on_key_down_click(_key: KeyboardKeyConfig) -> void:
+ 
+ ## A key went down: a touch, or A on the focused key.
+ func _on_button_down(button: Button, key: KeyboardKeyConfig) -> void:
++	var by_touch := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
++	if by_touch:
++		_by_touch[button] = true
++		if button == _touch_up_key and Time.get_ticks_msec() - _touch_up_msec < BOUNCE_MS:
++			_bounced[button] = true
++			return
+ 	key_down.emit(key)
+ 	if key.type == KeyboardKeyConfig.TYPE.NORMAL and key.input and key.input.keycode != KEY_ENTER:
+ 		_last_key = button
+-	var by_touch := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+ 	if _repeats(key):
+ 		_acted_on_down[button] = true
+ 		_on_key_pressed(key)
+@@ -450,13 +466,18 @@ func _start_key() -> Button:
+ 
+ ## A key was released over itself.
+ func _on_button_pressed(button: Button, key: KeyboardKeyConfig) -> void:
+-	if not _acted_on_down.has(button):
++	if not _acted_on_down.has(button) and not _bounced.has(button):
+ 		_on_key_pressed(key)
+ 
+ 
+ ## A key was released, over it or not ("pressed" comes first when it was over it).
+ func _on_button_up(button: Button) -> void:
+ 	_acted_on_down.erase(button)
++	_bounced.erase(button)
++	if _by_touch.has(button):
++		_by_touch.erase(button)
++		_touch_up_key = button
++		_touch_up_msec = Time.get_ticks_msec()
+ 	_stop_repeat()
+ 
+ 
+-- 
+2.47.0
+
