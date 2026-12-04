@@ -2,9 +2,11 @@
 # hand-edit. Debian's arm64 Chromium (VA-API and V4L2 built in) and the libraries it links that the image
 # lacks; /usr/lib/retroforge/store downloads them at the first Sign in, from the first copy that answers,
 # checks each against its sha256 and unpacks them into the player's home.
-# Fields: file, sha256, size in bytes, then its copies in the order they are tried.
+# Fields: file, sha256, size in bytes, then its copies in the order they are tried. needs: the image's
+# packages it uses, at least these versions (rootfs/chromium-pin.py --check; tests/test-store-browser.sh).
 # 6 packages, 117 MB to download.
 source: debian sid arm64 chromium 156.0.8078.114-1
+needs: alsa-lib>=1.0.17 at-spi2-core>=2.32.0 cairo>=1.14.0 dav1d>=0.1.0 dbus>=1.10 double-conversion>=2.0.0 expat>=2.1 flac>=1.5.0 fontconfig>=2.12.6 freetype2>=2.11.1 glib2>=2.50.0 glibc>=2.43 harfbuzz>=10.0.1 lcms2>=2.2 libcups>=1.7.0 libgcc>=14 libpulse>=0.99.1 libstdc++>=5 libva>=2.24.1 libx11>=1.4.99.1 libxcb>=1.9.2 libxcomposite>=0.4.6 libxdamage>=1.1 libxext libxfixes libxkbcommon>=0.5.0 libxrandr mesa>=21.1.0 nspr>=4.9 nss>=3.30 openjpeg2>=2.5.0 opus>=1.1 pango>=1.14.0 systemd-libs>=183 zlib-ng-compat>=1.2.11 zstd>=1.5.5
 package: chromium_156.0.8078.114-1_arm64.deb 1dc636980fd36d2bc238f0b2a9ff812ba57220afee929f24c4f34e4b6a48ce45 79669112 https://github.com/retroforge-linux/source-mirror/releases/download/chromium/chromium_156.0.8078.114-1_arm64.deb https://deb.debian.org/debian/pool/main/c/chromium/chromium_156.0.8078.114-1_arm64.deb https://snapshot.debian.org/archive/debian/20261128T024056Z/pool/main/c/chromium/chromium_156.0.8078.114-1_arm64.deb
 package: chromium-common_156.0.8078.114-1_arm64.deb d2d8aa7e67d8ccad323ac0eeae23d2ef898eebe8fca1ca444ab6e0cbe03ebdd8 36666352 https://github.com/retroforge-linux/source-mirror/releases/download/chromium/chromium-common_156.0.8078.114-1_arm64.deb https://deb.debian.org/debian/pool/main/c/chromium/chromium-common_156.0.8078.114-1_arm64.deb https://snapshot.debian.org/archive/debian/20261128T024056Z/pool/main/c/chromium/chromium-common_156.0.8078.114-1_arm64.deb
 package: libjpeg62-turbo_3.1.3-4_arm64.deb e494cbc89f909d3f65c8f7013bcaba92456d2e9f9f09abecebba306a1bad0e16 217496 https://github.com/retroforge-linux/source-mirror/releases/download/chromium/libjpeg62-turbo_3.1.3-4_arm64.deb https://deb.debian.org/debian/pool/main/libj/libjpeg-turbo/libjpeg62-turbo_3.1.3-4_arm64.deb https://snapshot.debian.org/archive/debian/20260416T023147Z/pool/main/libj/libjpeg-turbo/libjpeg62-turbo_3.1.3-4_arm64.deb

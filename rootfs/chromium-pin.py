@@ -3,6 +3,7 @@
 #
 #   rootfs/chromium-pin.py [--lock rootfs/manifest.lock] [--packages FILE] [--snapshot-api URL | --no-snapshot]
 #                          [--out PIN]
+#   rootfs/chromium-pin.py --check [--lock rootfs/manifest.lock] [--out PIN]
 #
 # The store sign-in and the Xbox Cloud streams run Chromium (.claude/plans/store-signin-window.plan.md D1,
 # .claude/plans/xbox-cloud.plan.md F19). It is too big for the root, so the image ships only this pin and
@@ -21,6 +22,9 @@
 # or deliberately left out (SKIP, with why). A dependency in none of them fails the relock: someone has to
 # decide. Debian's libva is the VA-API Chromium was built against and refuses older ones at run time
 # ("Installed VAAPI version is too old"): the image's libva must be at least as new, or the relock fails.
+# The pin's `needs:` line keeps what was resolved: every image package Chromium uses, with the version it
+# needs. --check compares it with a lock, offline (tests/test-store-browser.sh runs it on the committed
+# pair): a relock that drops, strips or downgrades one of them fails `make test`, not a player's sign-in.
 #
 # WHERE FROM: each package lists its copies, tried in order by the store helper, each checked against
 # the sha256 here: retroforge-linux/source-mirror (tools/source-mirror/lock.py adds the rows, its sync
@@ -135,8 +139,16 @@ def relations(fields):
 
 
 def resolve(pkgs, lock):
-    """The packages to pin (names), or exit with what has to be decided."""
-    need, todo, problems = [], list(ROOTS) + sorted(EXTRA), []
+    """(the packages to pin, {image package: the version Chromium needs at least, or None}), or exit with
+    what has to be decided."""
+    need, todo, problems, uses = [], list(ROOTS) + sorted(EXTRA), [], {}
+
+    def note(image, version=None):
+        version = ".".join(map(str, upstream(version))) if version else None
+        if version and (not uses.get(image) or not at_least(uses[image], version)):
+            uses[image] = version
+        else:
+            uses.setdefault(image, None)
     for name in ROOTS + tuple(EXTRA):
         if name not in pkgs:
             sys.exit(f"chromium-pin: Debian {SUITE} has no {name} for arm64")
@@ -156,6 +168,7 @@ def resolve(pkgs, lock):
                     break
                 image = next((p for p in IMAGE.get(dep, ()) if p in lock), None)
                 if image:
+                    note(image, version if op == ">=" else None)
                     if op == ">=" and not at_least(lock[image], version):
                         problems.append(f"{name} wants {dep} >= {version}; the image's {image} is {lock[image]}")
                     break
@@ -164,12 +177,29 @@ def resolve(pkgs, lock):
                 problems.append(f"{name} depends on {wanted}: map it to the image's package (IMAGE), pin it (EXTRA) "
                                 "or leave it out with a reason (SKIP)")
     for deb, image in DLOPENED.items():
+        if deb in pkgs:
+            note(image, pkgs[deb]["Version"])
         if deb in pkgs and (image not in lock or not at_least(lock[image], pkgs[deb]["Version"])):
             problems.append(f"Chromium uses VA-API {deb} {pkgs[deb]['Version']} and refuses an older one; the image's "
                             f"{image} is {lock.get(image, 'missing')}")
     if problems:
         sys.exit("chromium-pin: " + "\nchromium-pin: ".join(problems))
-    return need
+    return need, uses
+
+
+def check(pin_text, lock):
+    """What the pin's `needs:` line asks of the image that the lock does not give: missing, stripped or older."""
+    needs = [w for line in pin_text.splitlines() if line.startswith("needs:") for w in line.split(":", 1)[1].split()]
+    if not needs:
+        return ["the pin has no `needs:` line (rootfs/chromium-pin.py writes it)"]
+    problems = []
+    for item in needs:
+        name, _, version = item.partition(">=")
+        if name not in lock:
+            problems.append(f"Chromium needs {name}, which the image no longer keeps")
+        elif version and not at_least(lock[name], version):
+            problems.append(f"Chromium needs {name} >= {version}; the image's is {lock[name]}")
+    return problems
 
 
 def mirror_asset(filename):
@@ -204,9 +234,18 @@ def main():
     ap.add_argument("--snapshot-api", default=SNAPSHOT)
     ap.add_argument("--no-snapshot", action="store_true")
     ap.add_argument("--out", default=OUT)
+    ap.add_argument("--check", action="store_true", help="check the pin's needs against the lock, offline")
     args = ap.parse_args()
 
     lock = read_lock(args.lock)
+    if args.check:
+        with open(args.out, encoding="utf-8") as f:
+            problems = check(f.read(), lock)
+        for p in problems:
+            print(f"chromium-pin: {p}", file=sys.stderr)
+        if not problems:
+            print(f"chromium-pin: every package the pinned Chromium needs is in {os.path.relpath(args.lock)}")
+        sys.exit(1 if problems else 0)
     if args.packages:
         with open(args.packages, encoding="utf-8") as f:
             text = f.read()
@@ -215,7 +254,7 @@ def main():
         with urllib.request.urlopen(req, timeout=300) as r:
             text = lzma.decompress(r.read()).decode("utf-8")
     pkgs = read_packages(text)
-    need = resolve(pkgs, lock)
+    need, uses = resolve(pkgs, lock)
 
     total = sum(int(pkgs[n]["Size"]) for n in need)
     lines = [
@@ -223,9 +262,11 @@ def main():
         "# hand-edit. Debian's arm64 Chromium (VA-API and V4L2 built in) and the libraries it links that the image",
         "# lacks; /usr/lib/retroforge/store downloads them at the first Sign in, from the first copy that answers,",
         "# checks each against its sha256 and unpacks them into the player's home.",
-        "# Fields: file, sha256, size in bytes, then its copies in the order they are tried.",
+        "# Fields: file, sha256, size in bytes, then its copies in the order they are tried. needs: the image's",
+        "# packages it uses, at least these versions (rootfs/chromium-pin.py --check; tests/test-store-browser.sh).",
         f"# {len(need)} packages, {total / 1e6:.0f} MB to download.",
         f"source: debian {SUITE} arm64 chromium {pkgs['chromium']['Version']}",
+        "needs: " + " ".join(f"{n}>={v}" if v else n for n, v in sorted(uses.items())),
     ]
     for name in need:
         f = pkgs[name]

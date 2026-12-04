@@ -11,7 +11,9 @@
 # (EXTRA), each dependency otherwise the image's (manifest.lock snapshot/retroforge rows) at Debian's
 # minimum version, or left out on purpose; anything else fails the relock, so does an image libva older than
 # Debian's; each package lists source-mirror, Debian's pool, then snapshot.debian.org when it knows the file;
-# the committed pin and mirror/sources.lock agree. Set-up takes the first copy that comes (a 404 or a dead host:
+# the committed pin and mirror/sources.lock agree. The pin's `needs:` line names every image package the
+# pinned Chromium uses, with its minimum version, and the committed lock still keeps each one (--check: one gone,
+# stripped or too old fails). Set-up takes the first copy that comes (a 404 or a dead host:
 # the next one), tries a reset connection again, refuses a package whose sha256 is not the pin's, a file that is
 # not a .deb, one that would write outside its folder, and too little free space, each leaving nothing set up;
 # it unpacks only Chromium's folder (not Vulkan's validation layer, test driver or .TOC files) and top-level
@@ -175,6 +177,9 @@ ok(row[:3] == ["libminizip1t64_1.3.dfsg+really1.3.2-4_arm64.deb", hashlib.sha256
                    "libminizip1t64_1.3.dfsg_really1.3.2-4_arm64.deb",
                    "https://deb.debian.org/debian/pool/main/x/libminizip1t64/libminizip1t64_1.3.dfsg+really1.3.2-4_arm64.deb"],
    "each row: file, Debian's sha256, size, then source-mirror's copy (its asset name), then Debian's pool", str(row))
+needs = next((l for l in pin.splitlines() if l.startswith("needs:")), "")
+ok(needs == "needs: glibc>=2.43 libstdc++>=5 libva>=2.24.1 libx11>=1.4.99.1 libxext nss>=3.30 zlib-ng-compat>=1.2.11",
+   "needs: every image package it uses, at the highest version any package asks (libva as Debian's)", needs)
 
 ROUTES["/mr/binary/chromium/156.0-1/binfiles?fileinfo=1"] = json.dumps(
     {"result": [{"architecture": "arm64", "hash": "ab"}],
@@ -208,6 +213,34 @@ ok(re.search(r"^source: debian \S+ arm64 chromium \S+$", committed, re.M) and cr
        "https://github.com/retroforge-linux/source-mirror/releases/download/chromium/")
        and c[4].startswith("https://deb.debian.org/debian/pool/") for c in crow),
    "the committed pin: Debian's, each package on source-mirror first, Debian's pool second", committed)
+
+CASE = "needs"
+real_pin = os.path.join(ROOT, "rootfs/overlay/usr/share/retroforge/stores/chromium.pin")
+real_lock = os.path.join(ROOT, "rootfs/manifest.lock")
+
+
+def check(lock_text, pin_path=real_pin):
+    path = os.path.join(T, "check.lock")
+    open(path, "w").write(lock_text)
+    return subprocess.run([sys.executable, GEN, "--check", "--lock", path, "--out", pin_path],
+                          capture_output=True, text=True, timeout=60)
+
+
+lock_text = open(real_lock).read()
+r = check(lock_text)
+ok(r.returncode == 0, "the committed lock keeps every package the committed Chromium needs, new enough", r.stderr)
+r = check("".join(l for l in lock_text.splitlines(True) if not l.startswith("libva ")))
+ok(r.returncode == 1 and "Chromium needs libva, which the image no longer keeps" in r.stderr, "a package gone: fails", r.stderr)
+r = check(re.sub(r"(?m)^(nss \S+ \S+) snapshot", r"\1 stripped", lock_text))
+ok(r.returncode == 1 and "Chromium needs nss, which the image no longer keeps" in r.stderr, "a package stripped: fails", r.stderr)
+r = check(re.sub(r"(?m)^libva \S+", "libva 2.23.0-1", lock_text))
+ok(r.returncode == 1 and "Chromium needs libva >= 2.24.1; the image's is 2.23.0-1" in r.stderr, "a package too old: fails", r.stderr)
+nameless = os.path.join(T, "noneeds.pin")
+open(nameless, "w").write("".join(l for l in open(real_pin) if not l.startswith("needs:")))
+r = check(lock_text, nameless)
+ok(r.returncode == 1 and "no `needs:` line" in r.stderr, "a pin without its needs: fails", r.stderr)
+
+CASE = "pin"
 mirror = {}
 for line in open(os.path.join(ROOT, "mirror/sources.lock")):
     cols = line.split()
