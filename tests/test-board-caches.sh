@@ -145,11 +145,11 @@ there "${KEPT[@]}" && ok "Steam's own caches, emulator caches, the shell's, save
 [ "$(field SOC)" = SM8750 ] && [ "$(field GPU)" = 0x5143:0x44050001 ] && [ "$(field MODEL)" = "KONKR Pocket FIT Elite" ] \
   && ok "the record now names the new board" || bad "record: $(tr '\n' '|' <"$RECORD")"
 grep -q "moved from Retroid Pocket 5 (SM8250, GPU 0x5143:0x06050002) to KONKR Pocket FIT Elite (SM8750, GPU 0x5143:0x44050001): clearing the old board's GPU and CPU caches" <<<"$ERR" \
-  && grep -q "removed ~/.cache/mesa_shader_cache_db (4 KiB)" <<<"$ERR" \
-  && grep -q "removed ~/.local/share/Steam/steamapps/shadercache/3405340/fex-emu/DiskCache (4 KiB)" <<<"$ERR" \
+  && grep -qE "removed ~/.cache/mesa_shader_cache_db \([0-9]+ KiB\)$" <<<"$ERR" \
+  && grep -qE "removed ~/.local/share/Steam/steamapps/shadercache/3405340/fex-emu/DiskCache \([0-9]+ KiB\)$" <<<"$ERR" \
   && grep -q "removed 2 RPCS3 LLVM objects under ~/.cache/rpcs3/cache" <<<"$ERR" \
   && grep -q "freed " <<<"$ERR" \
-  && ok "the journal names the move, each removal with its size, and the total" || bad "log: $ERR"
+  && ok "the journal names the move, each removal with its size (disk use: 4 KiB on tmpfs, 8-12 on the runner's ext4), and the total" || bad "log: $ERR"
 ! grep -q "warning" <<<"$ERR" && ok "no warnings" || bad "warnings: $ERR"
 before="$(cat "$RECORD")"; run
 [ -z "$ERR" ] && [ "$(cat "$RECORD")" = "$before" ] && ok "the next boot on the new board does nothing" || bad "second run: $ERR"
