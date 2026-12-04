@@ -1,0 +1,198 @@
+# shader_cache.py — Fossilize recordings of a game's Vulkan pipelines, and one database per engine
+# identity to replay them from (/usr/lib/retroforge/shader-replay). retroforge-steam-direct and the
+# store turn the recording on for their launches (recording_env).
+#
+# WHERE THINGS ARE, in a game's shader folder (Steam: <library>/steamapps/shadercache/<appid>; the
+# store: <data>/retroforge/stores/shadercache/<store>-<game>):
+#   fozpipelinesv6/steamapprun_pipeline_cache.<bucket>/   what Steam's Fossilize layer recorded of the
+#       game on this device: steamapp_pipeline_cache.foz (merged by the client) and
+#       steamapprun_pipeline_cache.<uuid>.<n>.foz (one per run, before a merge)
+#   fozpipelinesv6/steam_pipeline_cache.foz               Steam's download for the game: every
+#       player's recordings of it, every engine mixed
+#   fozpipelinesv6/steamapprun_pipeline_cache.<bucket>/steam_pipeline_cache.foz   Steam's download for
+#       one engine bucket (bucket.json names it: DXVK and its major version). Its pipelines refer to set
+#       layouts and samplers that only the mixed download holds
+#   mesa_shader_cache_sf/   Mesa's cache the game runs with (Proton points MESA_SHADER_CACHE_DIR here)
+#
+# WHY ONE IDENTITY. fossilize_replay makes one Vulkan device, from the first application entry in its
+# database, and Mesa keys its cache by that application's engine too (drirc), so a pipeline replayed
+# under another engine is a cache entry the game never asks for. Steam's own replay ran under the
+# mixed download's first entry, Wine's explorer.exe through zink: 11 of the 323 shaders Megabonk
+# compiled in a cold run (3%); the same downloads merged and kept to Megabonk's DXVK entry: 143 (44%)
+# (KONKR Pocket FIT Elite, 2026-12-04). So each identity in the game's own recordings gets a database
+# of its own with only that application entry.
+import json
+import os
+import struct
+import zlib
+
+MAGIC = b"\x81FOSSILIZEDB"
+APP_INFO = 0
+SHARED = (1, 2, 3, 4, 5)  # samplers, set layouts, pipeline layouts, shader modules, render passes
+PIPELINES = (6, 7, 9)  # graphics, compute, ray tracing
+FOZ_DIR = "fozpipelinesv6"
+RECORDING = "steamapprun_pipeline_cache"
+DOWNLOAD = "steam_pipeline_cache.foz"
+LAYER = os.path.join("vulkan", "implicit_layer.d", "steamfossilize_arm64.json")
+FILTER = "fossilize_engine_filters.json"
+
+
+def recording_env(shader_path, steam_root, data_home):
+    """The variables with which Steam's client has its Fossilize layer record a game, for a launch
+    without the client: {} when Steam's layer (registered in data_home) or its engine filter (in
+    steam_root) is not installed. The layer writes into <shader path>/fozpipelinesv6, made here."""
+    filt = os.path.join(steam_root, FILTER)
+    if not (os.path.isfile(os.path.join(data_home, LAYER)) and os.path.isfile(filt)):
+        return {}
+    try:
+        os.makedirs(os.path.join(shader_path, FOZ_DIR), exist_ok=True)
+    except OSError:
+        return {}
+    return {"ENABLE_VK_LAYER_VALVE_steam_fossilize_1": "1",
+            "STEAM_FOSSILIZE_DUMP_PATH": os.path.join(shader_path, FOZ_DIR, RECORDING),
+            "FOSSILIZE_APPLICATION_INFO_FILTER_PATH": filt}
+
+
+def read(path):
+    """(header, [(tag, name, raw entry, payload, format)]) of a Fossilize stream database; (None, [])
+    for anything else. A last entry still being written is left out."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None, []
+    if not data.startswith(MAGIC) or len(data) < 16:
+        return None, []
+    out, i = [], 16
+    while i + 56 <= len(data):
+        name = data[i:i + 40]
+        size, fmt = struct.unpack_from("<II", data, i + 40)
+        end = i + 56 + size
+        try:
+            tag = int(name[:24], 16)
+        except ValueError:
+            break
+        if end > len(data):
+            break
+        out.append((tag, name, data[i:end], data[i + 56:end], fmt))
+        i = end
+    return data[:16], out
+
+
+def app_info(payload, fmt):
+    """The applicationInfo of an application entry ({} when it does not read)."""
+    raw = payload
+    if fmt == 2:
+        for wbits in (-15, 15):
+            try:
+                raw = zlib.decompress(payload, wbits)
+                break
+            except zlib.error:
+                pass
+    try:
+        info = json.loads(raw).get("applicationInfo")
+    except (ValueError, AttributeError):
+        return {}
+    return info if isinstance(info, dict) else {}
+
+
+def identity(info):
+    """(engine name, engine version) of an application, None for one without an engine name."""
+    name = info.get("engineName")
+    return (name, info.get("engineVersion", 0)) if name else None
+
+
+def major(version):
+    return (version or 0) >> 22  # VK_MAKE_VERSION's major
+
+
+def folder_files(folder):
+    """(recordings, [(download, its engine bucket or None for the mixed one)]) under a shader folder."""
+    foz = os.path.join(folder, FOZ_DIR)
+    recordings, downloads = [], []
+    if os.path.isfile(os.path.join(foz, DOWNLOAD)):
+        downloads.append((os.path.join(foz, DOWNLOAD), None))
+    try:
+        subs = sorted(os.listdir(foz))
+    except OSError:
+        return [], []
+    for sub in subs:
+        d = os.path.join(foz, sub)
+        if not (sub.startswith(RECORDING + ".") and os.path.isdir(d)):
+            continue
+        bucket = None
+        try:
+            with open(os.path.join(d, "bucket.json")) as f:
+                bucket = json.load(f).get("bucket")
+        except (OSError, ValueError, AttributeError):
+            pass
+        for name in sorted(os.listdir(d)):
+            path = os.path.join(d, name)
+            if not name.endswith(".foz"):
+                continue
+            if name == DOWNLOAD:
+                downloads.append((path, bucket if isinstance(bucket, dict) else {}))
+            elif name.startswith("steamapp_pipeline_cache") or name.startswith(RECORDING + "."):
+                recordings.append(path)
+    return recordings, downloads
+
+
+def identities(recordings):
+    """Every engine identity in the recordings, in the order first seen."""
+    out = []
+    for path in recordings:
+        for tag, _name, _raw, payload, fmt in read(path)[1]:
+            if tag == APP_INFO:
+                ident = identity(app_info(payload, fmt))
+                if ident and ident not in out:
+                    out.append(ident)
+    return out
+
+
+def matches(ident, bucket, entries):
+    """Whether a download's pipelines are ident's engine: an engine bucket by its name and major version,
+    the mixed download when it holds an application of that engine and major version."""
+    name, version = ident
+    if bucket is not None:
+        return bucket.get("EngineName") == name and bucket.get("EngineVersionMajor") == major(version)
+    for tag, _name, _raw, payload, fmt in entries:
+        if tag == APP_INFO:
+            other = identity(app_info(payload, fmt))
+            if other and other[0] == name and major(other[1]) == major(version):
+                return True
+    return False
+
+
+def build(ident, recordings, downloads):
+    """(header, entries) of one database for ident: every object of the recordings and of the downloads
+    of ident's engine, the shared objects (no pipelines) of the other downloads, and no application
+    entry but ident's. (None, []) when nothing reads."""
+    header, seen, out = None, set(), []
+
+    def take(entries, pipelines):
+        for tag, name, raw, payload, fmt in entries:
+            if name in seen:
+                continue
+            if tag == APP_INFO and identity(app_info(payload, fmt)) != ident:
+                continue
+            if tag in PIPELINES and not pipelines:
+                continue
+            seen.add(name)
+            out.append(raw)
+
+    for path in recordings:
+        hdr, entries = read(path)
+        header = header or hdr
+        take(entries, True)
+    for path, bucket in downloads:
+        hdr, entries = read(path)
+        header = header or hdr
+        take(entries, matches(ident, bucket, entries))
+    return header, out
+
+
+def write(path, header, entries):
+    with open(path, "wb") as f:
+        f.write(header)
+        for raw in entries:
+            f.write(raw)

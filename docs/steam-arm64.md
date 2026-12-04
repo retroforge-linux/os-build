@@ -1230,36 +1230,69 @@ CPUs native x86 Linux games are not supported; a game with a Windows build runs 
 ARMv8.0 (Steam's default there, or Properties > Compatibility). Proton's own FEX, inside Wine for x86
 Windows code, is part of the Proton build and unaffected (the per-game FEX TSO row, above).
 
-## Steam's shader pre-caching (Adreno 7xx and newer)
+## Shader replay after a Mesa change or a card move
 
-Steam downloads a pipeline database per game, recorded on other players' devices
-(`shadercache/<appid>/fozpipelinesv6/steam_pipeline_cache.foz`), and compiles it with its own
-`steamrtarm64/fossilize_replay` into the game's Mesa cache. It does that just before a launch through the client, or
-while the client is idle when Settings > Downloads > "Allow background processing of Vulkan shaders" is
-on. On the MANGMI Air X (2026-12-04) neither happened: the setting is off on our client
-(`enable_shader_background_processing` 0), and our games start without the client, so after a Mesa update
-three games waited in Steam's queue for three days. Turned on, the idle client took them at once, and
-compiled nothing: each replay ended within a second (0 of 2465 pipelines), and Steam cleared its queue as if
-done. `fossilize_replay` makes one Vulkan device, from the first application in the database, and the
-databases of Hades, Hollow Knight and Megabonk all start with Wine's `explorer.exe` through zink, at
-Vulkan 1.4. Two things refuse that:
+After an update that changes Mesa, or with the card in another board, every game's Mesa cache is cold
+and the game compiles each pipeline the first time it needs it, a stutter each.
+`/usr/lib/retroforge/shader-replay` compiles them again beforehand, from Fossilize recordings of the
+game, into the cache the game runs with.
 
-- the loader: `fossilize_replay` loads `libvulkan.so.1` from `steamrtarm64` (its RUNPATH is `$ORIGIN`, and
-  that folder is first on the client's `LD_LIBRARY_PATH`), Valve's loader 1.3.296: "Database is targeting
-  an API version which is unsupported by this Vulkan loader";
-- the GPU: Turnip reports Vulkan 1.4 on Adreno 7xx and newer only (`tu_device.cc`). With the image's
-  loader (1.4.350) the A610 still fails: "Selected GPU does not support desired Vulkan API version".
+**Steam's own pre-caching does not do it here (2026-12-03/04).** Steam downloads a pipeline database
+per game, recorded on other players' devices (`shadercache/<appid>/fozpipelinesv6/steam_pipeline_cache.foz`,
+every engine mixed), plus one per engine bucket (`steamapprun_pipeline_cache.<bucket>/`, `bucket.json`
+names the engine and its major version), and replays them with its own `fossilize_replay`. It falls
+short in four ways:
+- `fossilize_replay` makes one Vulkan device, from the first application in its database. In the mixed
+  download of every Proton game looked at (Hades, Hollow Knight, Megabonk) that is Wine's `explorer.exe`
+  through zink, at Vulkan 1.4. With Steam's bundled loader (`steamrtarm64/libvulkan.so.1`, 1.3.296) the
+  Steam Deck beta client's replayer stops there ("Database is targeting an API version which is
+  unsupported by this Vulkan loader"); with the image's loader, Turnip on Adreno 6xx (Vulkan 1.3) still
+  refuses it. The stable client's older replayer cannot parse that entry, skips it, and replays at the
+  next one's version (1.1 for Megabonk), which leaves out DXVK's pipelines.
+- Mesa keys its cache by the application's engine too, so what compiles under zink's identity is not what
+  a DXVK game asks for: on the Pocket FIT Elite (Adreno 830, beta client, the image's loader) Steam's
+  replay of Megabonk's mixed download produced 11 of the 323 shaders the game compiled in a cold run (3%).
+- The engine-bucket download holds the DXVK pipelines but not their set layouts or samplers, which only
+  the mixed one has, and Steam replays the two apart: on its own it replays almost nothing (3 of the
+  first 3,000 graphics pipelines, Retroid Pocket 5).
+- Steam serves nothing for DXVK 1.x, so nothing for DXVK-Sarek games.
 
-So on the Adreno 610, 613 and 650 Steam's pre-caching compiles nothing, whatever is set. On the SM8550,
-SM8650 and SM8750 classes (Adreno 740, 750, 830) `/usr/lib/retroforge/steam-shader-precache apply`, run
-by `/usr/bin/steam` before the client starts, turns the setting on (`config.vdf`,
-`ShaderCacheManager/EnableShaderBackgroundProcessing "1"`, only when the key is not there, never under
-a running client: a player who changes it keeps their choice). It also prints
-`/usr/lib/retroforge/steam-vulkan`, a folder holding only a link to the image's `libvulkan.so.1`, which
-`/usr/bin/steam` puts first on the client's `LD_LIBRARY_PATH`. `LD_LIBRARY_PATH` comes before RUNPATH,
-so `fossilize_replay`, and every other program the client starts outside a runtime container, gets the
-image's loader. Valve's files are unchanged. A replay that worked, 611 pipelines in 17 s, ran on an
-Adreno 830 board on 2026-11-27, before the client's switch to the Steam Deck beta that day.
+The same downloads merged, with Megabonk's own DXVK entry the only application in them, produced 143 of
+the 323 (44%), 2,605 graphics and 565 compute pipelines in 15 s. Steam's background processing (Settings
+> Downloads) stays off, as it is by default on our client.
+
+**What shader-replay does.** For every game shader folder with a recording of its own (Steam's
+libraries' `steamapps/shadercache/<appid>`, the stores' `shadercache/<store>-<game>`), and for each engine
+identity in its recordings (DXVK at its version, DXVK-Sarek included): one database of the recordings,
+plus Steam's downloads of that engine (`python/shader_cache.py`), with only that application entry,
+replayed with Steam's own `fossilize_replay` into the folder's `mesa_shader_cache_sf`. The recordings
+bring back everything the player has already seen; Steam's downloads add what other players saw. A
+download of another engine lends only its shared objects (set layouts, samplers, modules), never its
+pipelines. Steam's `fossilize_replay` loads its own 1.3.296 loader through its RUNPATH; a temporary
+folder holding only a link to the image's `libvulkan.so.1`, first on `LD_LIBRARY_PATH`, gives it the
+image's. The replays Megabonk's cache got this way were byte for byte what the game wrote itself, so
+the game finds them.
+
+**Recording.** Steam's client turns its Fossilize layer on for the games it launches
+(`ENABLE_VK_LAYER_VALVE_steam_fossilize_1=1`, `STEAM_FOSSILIZE_DUMP_PATH=<shader
+path>/fozpipelinesv6/steamapprun_pipeline_cache`, `FOSSILIZE_APPLICATION_INFO_FILTER_PATH=<Steam>/fossilize_engine_filters.json`,
+which picks the engines worth recording; DXVK from 1.7.3, so DXVK-Sarek too). Our launches without the
+client (`retroforge-steam-direct`) and the stores' launches set the same three, once Steam's layer and
+filter are installed, so every game is recorded wherever it is started from.
+
+**When: at launch, before the game starts.** `/usr/bin/steam` asks `shader-replay steam <appid>` before
+it starts a Steam game, with the client or without it (not for the kept client's own start or the
+prestart), and the store asks `shader-replay folder <shader path>` before a GOG or Epic game's Windows
+build. The record (`~/.cache/retroforge/shader-replay.json`) holds one GPU (device-env's chip id, else its
+SoC class) and one Vulkan driver (the sha256 of `libvulkan_freedreno.so`) with the folders done for
+them. Either changing (a Mesa update, the card in another board) makes every game due again; a game done
+for this pair, one with no recording of its own, or one Steam already runs starts at once. A due game is
+replayed with every core, cut off after 60 s (the game then starts as it would have, and is due again at
+its next launch). Nothing runs in the background, and only games that are played are compiled: Megabonk
+took 21 s on the Pocket FIT Elite at half its cores and idle priority. Without Steam installed there is
+no `fossilize_replay`, and nothing happens. Earlier, from 2026-12-03 to 12-04, Steam's background
+processing was turned on for the Adreno 7xx with the image's loader given to the whole client
+(53d7cc76): reverted, since that replay compiled under zink's identity.
 
 ### A card moved to another board (2026-12-04)
 

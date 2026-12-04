@@ -22,8 +22,8 @@
 #   wrapper:
 #   - runs steamrtarm64/steam raw on the host (no runtime container: games' pressure-vessel cannot
 #     start nested in it) with the plugin's arguments, from steamrtarm64 with its own libraries first
-#     on LD_LIBRARY_PATH (after the folder steam-shader-precache prints, where it prints one), and starts
-#     it again on exit 42 (after an update);
+#     on LD_LIBRARY_PATH, and starts it again on exit 42 (after an update); a game's launch asks
+#     shader-replay about the game first (not the kept client's own start);
 #   - points ~/.steam/steam and ~/.steam/root at the client, and the links Valve's steam.sh makes;
 #   - drops a D-Bus address that is not ours, and the STEAM_RUNTIME variables;
 #   - a failed bootstrap is exit 1 without running anything.
@@ -333,14 +333,14 @@ gone() { rm -rf "${P:?}/${1:?}"; }
 until_true() { local _; for _ in $(seq 60); do eval "$1" && return 0; sleep 0.1; done; return 1; }
 WENV=(env -u RETROFORGE_STEAM_ROOT -u XDG_DATA_HOME -u LD_LIBRARY_PATH HOME="$W/home" RETROFORGE_STEAM_BOOTSTRAP="$W/bootstrap"
       RETROFORGE_CPUINFO="$W/cpuinfo" RETROFORGE_STEAM_X86_GUEST=0 RETROFORGE_STEAM_DIRECT_CLI="$W/no-direct-cli"
-      RETROFORGE_STEAM_SHADER_CLI="$W/no-shader-cli"
+      RETROFORGE_SHADER_REPLAY_CLI="$W/no-shader-cli"
       PATH="$W/bin:$PATH" RETROFORGE_STEAM_KEEP_CLI="$KEEP" RETROFORGE_PROC="$P" RETROFORGE_STEAM_KEEP_KILL="$W/bin/fakekill"
       RETROFORGE_STEAM_KEEP=off XDG_RUNTIME_DIR="$W/run" RETROFORGE_SHM="$SHMD")
 KENV=(env HOME="$W/home" PATH="$W/bin:$PATH" RETROFORGE_PROC="$P" RETROFORGE_STEAM_KEEP_KILL="$W/bin/fakekill" XDG_RUNTIME_DIR="$W/run"
       RETROFORGE_SHM="$SHMD")
 wrap() {  # wrap <exit codes of successive runs> [args...]
   echo "$1" >"$W/codes"; shift; rm -f "$W/count" "$W"/call*
-  WOUT="$("${WENV[@]}" RETROFORGE_STEAM_KEEP="${RETROFORGE_STEAM_KEEP:-off}" RETROFORGE_STEAM_SHADER_CLI="${SHADER_CLI:-$W/no-shader-cli}" \
+  WOUT="$("${WENV[@]}" RETROFORGE_STEAM_KEEP="${RETROFORGE_STEAM_KEEP:-off}" RETROFORGE_SHADER_REPLAY_CLI="${SHADER_CLI:-$W/no-shader-cli}" \
          bash "$WRAP" "$@" 2>"$W/err")"; WRC=$?
   WERR="$(cat "$W/err")"
 }
@@ -388,19 +388,15 @@ echo 0 >"$W/codes"; rm -f "$W/count" "$W"/call*
 grep -qx "ld: $WROOT/steamrtarm64:$WROOT/steamrtarm64/video:/opt/x" "$W/call1" \
   && ok "the client's libraries come first, the caller's stay after them" || bad "$(grep ld: "$W/call1")"
 
-CASE="wrapper: shader pre-caching"
-printf '#!/usr/bin/env bash\necho "$*" >>"%s/shader.log"; echo /opt/vk\n' "$W" >"$W/bin/shader-on"
-printf '#!/usr/bin/env bash\necho "$*" >>"%s/shader.log"\n' "$W" >"$W/bin/shader-off"
-chmod +x "$W/bin/shader-on" "$W/bin/shader-off"
-rm -f "$W/shader.log"; SHADER_CLI="$W/bin/shader-on" wrap 0 -gamepadui -silent steam://rungameid/42
-grep -qx "ld: /opt/vk:$WROOT/steamrtarm64:$WROOT/steamrtarm64/video" "$W/call1" \
-  && ok "where steam-shader-precache prints a folder (Turnip at Vulkan 1.4), it comes first: fossilize_replay gets the image's loader" \
-  || bad "$(grep ld: "$W/call1")"
-[ "$(cat "$W/shader.log" 2>/dev/null)" = apply ] && ok "steam-shader-precache apply runs once, before the client starts" \
-  || bad "calls: $(cat "$W/shader.log" 2>&1)"
-rm -f "$W/shader.log"; SHADER_CLI="$W/bin/shader-off" wrap 0 -gamepadui -silent steam://rungameid/42
-grep -qx "ld: $WROOT/steamrtarm64:$WROOT/steamrtarm64/video" "$W/call1" \
-  && ok "where it prints nothing, LD_LIBRARY_PATH is as before" || bad "$(grep ld: "$W/call1")"
+CASE="wrapper: shader replay before a game"
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/shader.log"\n' "$W" >"$W/bin/shader-replay"; chmod +x "$W/bin/shader-replay"
+rm -f "$W/shader.log"; SHADER_CLI="$W/bin/shader-replay" wrap 0 -gamepadui -silent steam://rungameid/42
+[ "$(cat "$W/shader.log" 2>/dev/null)" = "steam 42" ] && grep -q "steam://rungameid/42" "$W/call1" \
+  && ok "a game's launch asks shader-replay about it first, then starts as before" || bad "log: $(cat "$W/shader.log" 2>&1)"
+rm -f "$W/shader.log"; SHADER_CLI="$W/bin/shader-replay" wrap 0 -gamepadui -silent
+[ ! -e "$W/shader.log" ] && ok "no game in the launch: not asked" || bad "log: $(cat "$W/shader.log")"
+rm -f "$W/shader.log"; RETROFORGE_STEAM_KEPT=1 SHADER_CLI="$W/bin/shader-replay" wrap 0 -gamepadui -silent steam://rungameid/42
+[ ! -e "$W/shader.log" ] && ok "the kept client's own start (the launch that started it already asked): not asked again" || bad "log: $(cat "$W/shader.log")"
 
 CASE="wrapper: foreign D-Bus"
 DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/0/bus" wrap 0

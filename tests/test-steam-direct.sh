@@ -296,6 +296,15 @@ want="$(printf '%s\n' --oom-score-adjust 900 -- "$S/steamrtarm64/reaper" SteamLa
 [ "$(ran_env STEAM_COMPAT_CLIENT_INSTALL_PATH)" = "$S" ] && [ "$(ran_env STEAM_COMPAT_DATA_PATH)" = "$S/steamapps/compatdata/1145360" ] \
   && [ "$(ran_env STEAM_COMPAT_INSTALL_PATH)" = "$GAME" ] && [ "$(ran_env STEAM_COMPAT_SHADER_PATH)" = "$S/steamapps/shadercache/1145360" ] \
   && ok "Proton's prefix, the game, the client and the shader cache" || bad "env: $(grep STEAM_COMPAT "$T/ran.env")"
+[ -z "$(ran_env ENABLE_VK_LAYER_VALVE_steam_fossilize_1)" ] && [ -z "$(ran_env STEAM_FOSSILIZE_DUMP_PATH)" ] \
+  && ok "no Fossilize recording while Steam's layer is not installed" || bad "env: $(grep -i fossilize "$T/ran.env")"
+mkdir -p "$H/.local/share/vulkan/implicit_layer.d"; : >"$H/.local/share/vulkan/implicit_layer.d/steamfossilize_arm64.json"; : >"$S/fossilize_engine_filters.json"
+fresh_log; reset_run; direct DISPLAY=:1 OGUI_ID=Hades -- run 1145360
+[ "$(ran_env ENABLE_VK_LAYER_VALVE_steam_fossilize_1)" = 1 ] \
+  && [ "$(ran_env STEAM_FOSSILIZE_DUMP_PATH)" = "$S/steamapps/shadercache/1145360/fozpipelinesv6/steamapprun_pipeline_cache" ] \
+  && [ "$(ran_env FOSSILIZE_APPLICATION_INFO_FILTER_PATH)" = "$S/fossilize_engine_filters.json" ] \
+  && ok "with Steam's layer and filter installed: the game is recorded as the client has it (shader-replay)" || bad "env: $(grep -i fossilize "$T/ran.env")"
+rm -f "$H/.local/share/vulkan/implicit_layer.d/steamfossilize_arm64.json" "$S/fossilize_engine_filters.json"
 [ "$(ran_env STEAM_COMPAT_TOOL_PATHS)" = "$PROTON:$SLR" ] && [ "$(ran_env STEAM_COMPAT_LIBRARY_PATHS)" = "$S/steamapps" ] \
   && ok "the compat tools, Proton then its runtime, and the library (what pressure-vessel shares)" || bad "tools=$(ran_env STEAM_COMPAT_TOOL_PATHS) libs=$(ran_env STEAM_COMPAT_LIBRARY_PATHS)"
 [ "$(ran_env STEAM_COMPAT_CONFIG)" = "gamedrive,heapdelayfree" ] && [ "$(ran_env SteamDeck)" = 1 ] \

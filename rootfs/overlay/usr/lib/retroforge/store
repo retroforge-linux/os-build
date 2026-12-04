@@ -164,6 +164,7 @@ import crash_dumps  # noqa: E402
 import fastcores  # noqa: E402
 import graphics_api  # noqa: E402
 import steam_tool  # noqa: E402  (needs_sarek, sarek_default, dxvk_choices: DXVK below)
+import shader_cache  # noqa: E402  (Steam's Fossilize recording, for shader-replay)
 import window_size  # noqa: E402
 import x11_root  # noqa: E402
 
@@ -177,6 +178,7 @@ GAME_PROFILE_DECL = os.environ.get("RETROFORGE_GAME_PROFILE",
                                    os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "opengamepadui", "game_profile"))
 STEAM_ROOT = os.environ.get("RETROFORGE_STEAM_ROOT") or os.path.join(DATA_HOME, "Steam")
 COMPAT_TOOLS = os.environ.get("RETROFORGE_STEAM_COMPAT_TOOLS", "/usr/lib/retroforge/steam-compat-tools")
+SHADER_REPLAY = os.environ.get("RETROFORGE_SHADER_REPLAY_CLI", "/usr/lib/retroforge/shader-replay")
 # A Linux build's FEX and x86 guest (LINUX BUILDS), where /usr/bin/steam has them.
 FEX_TOOL = os.environ.get("RETROFORGE_STEAM_FEX") or os.path.join(STEAM_ROOT, "steamapps", "common", "FEX-Emu")
 X86_GUEST_HELPER = os.environ.get("RETROFORGE_STEAM_X86_GUEST_HELPER", "/usr/lib/retroforge/steam-x86-guest")
@@ -796,6 +798,16 @@ def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None):
         "STEAM_FEX_TSOENABLED": fex_tso(store, gid),
         "PROTON_DXVK_SAREK": "1" if dxvk_sarek(store, gid) else "0",
     })
+    # Steam's Fossilize layer records the game as it does Steam's (python/shader_cache.py), into the game's
+    # own shader folder: /usr/lib/retroforge/shader-replay compiles those pipelines again after a Mesa
+    # change or a card move. Nothing when Steam (its layer, its engine filter) is not installed.
+    env.update(shader_cache.recording_env(env["STEAM_COMPAT_SHADER_PATH"], STEAM_ROOT, DATA_HOME))
+    # Its shaders compiled into its Mesa cache before it starts, when the GPU or Mesa changed since that
+    # was last done (shader-replay: at most 60 s). Nothing it does keeps the game from starting.
+    try:
+        subprocess.run([SHADER_REPLAY, "folder", env["STEAM_COMPAT_SHADER_PATH"]], timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
     if game_choice(store, gid, "protonfixes") != "off":
         apply_own_fixes(store, gid)
     env.update(protonfixes_env(store, gid))

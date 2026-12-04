@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+# shader-replay — compile every game's Vulkan pipelines into its Mesa cache again after the GPU or its
+# driver changed (an update that changed Mesa, a card moved to another board), before the game asks.
+#
+#   shader-replay steam APPID   /usr/bin/steam runs it before it starts a Steam game: replays the game's
+#                               shader folder (any Steam library) when it is due, at most CAP seconds
+#   shader-replay folder PATH   the same for a shader folder by path (the store, before a GOG or Epic game)
+#   shader-replay status        the GPU and driver the record is for, and the folders done for them
+#
+# WHY. After such a change every game's Mesa cache is cold, and the game compiles each pipeline the
+# first time it needs it: a stutter each. Steam's own pre-caching does not fill it here: Steam's replay
+# makes its device from its download's first application, Wine's explorer.exe through zink, and Mesa
+# keys its cache by the application's engine, so it produced 11 of the 323 shaders Megabonk needed
+# (3%), and on the Adreno 6xx and with Steam's own loader it stops before compiling anything
+# (KONKR Pocket FIT Elite, Retroid Pocket 5, MANGMI Air X, 2026-12-03/04). docs/steam-arm64.md has the
+# measurements.
+#
+# WHAT. Every game shader folder with a recording of its own (python/shader_cache.py: Steam's libraries'
+# steamapps/shadercache/<appid>, the stores' shadercache/<store>-<game>): for each engine identity in
+# its recordings (DXVK at its version, DXVK-Sarek included), one database of the recordings plus
+# Steam's downloads of that engine, only that application entry, replayed with Steam's own
+# fossilize_replay into the folder's mesa_shader_cache_sf, the cache the game runs with. Its recordings
+# bring back what the player has already seen (DXVK-Sarek's only source: Steam serves nothing for
+# DXVK 1.x); Steam's downloads add what other players saw, 44% of Megabonk's first minute.
+#
+# WHEN. Just before the game starts, from its launch, and only when it is due: the record
+# (~/.cache/retroforge/shader-replay.json) holds one GPU (device-env's RETROFORGE_GPU_CHIP_ID, else its
+# SoC class) and one Vulkan driver (the sha256 of /usr/lib/libvulkan_freedreno.so) with the folders done
+# for them. Either changing (a Mesa update, a card in another board) makes every folder due again; a
+# folder done for this pair, or with no recording of its own, starts at once. The replay uses every core
+# and is cut off after CAP seconds (60): the game then starts as it would have, and its folder is due
+# again at its next launch. Only games that are played are compiled, and nothing runs in the
+# background. A game that already runs (started from Steam's UI) is not replayed for.
+
+# THE LOADER. Steam's fossilize_replay loads libvulkan.so.1 from its own folder (RUNPATH $ORIGIN), a
+# 1.3.296 loader that refuses a database asking for Vulkan 1.4. LD_LIBRARY_PATH comes first, so a
+# temporary folder holding only a link to the image's loader gives it that one.
+#
+# TEST SEAMS (tests/test-shader-replay.sh): RETROFORGE_STEAM_ROOT, XDG_DATA_HOME, XDG_CACHE_HOME,
+# RETROFORGE_DEVICE_ENV, RETROFORGE_VULKAN_DRIVER, RETROFORGE_VULKAN_LOADER, RETROFORGE_FOSSILIZE_REPLAY
+# (instead of Steam's), RETROFORGE_PROC, RETROFORGE_SHADER_REPLAY_CAP (seconds, 60).
+import hashlib
+import json
+import os
+import shlex
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "python"))
+import shader_cache  # noqa: E402  (the recordings, the identities, the databases)
+import steam_tool  # noqa: E402  (config.vdf-style text: libraryfolders.vdf)
+
+HOME = os.path.expanduser("~")
+DATA = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share")
+CACHE = os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache")
+STEAM_ROOT = os.environ.get("RETROFORGE_STEAM_ROOT") or os.path.join(DATA, "Steam")
+STORE_SHADERS = os.path.join(DATA, "retroforge", "stores", "shadercache")
+RECORD = os.path.join(CACHE, "retroforge", "shader-replay.json")
+DEVICE_ENV = os.environ.get("RETROFORGE_DEVICE_ENV", "/usr/lib/retroforge/device-env")
+DRIVER = os.environ.get("RETROFORGE_VULKAN_DRIVER", "/usr/lib/libvulkan_freedreno.so")
+LOADER = os.environ.get("RETROFORGE_VULKAN_LOADER", "/usr/lib/libvulkan.so.1")
+REPLAY = os.environ.get("RETROFORGE_FOSSILIZE_REPLAY") or os.path.join(STEAM_ROOT, "steamrtarm64", "fossilize_replay")
+PROC = os.environ.get("RETROFORGE_PROC", "/proc")
+CAP = float(os.environ.get("RETROFORGE_SHADER_REPLAY_CAP", "60"))
+THREADS = os.cpu_count() or 1
+
+
+def log(msg):
+    print(f"shader-replay: {msg}", file=sys.stderr, flush=True)
+
+
+def gpu():
+    """device-env's GPU chip id, else its SoC class ("" when it says neither)."""
+    try:
+        out = subprocess.run([DEVICE_ENV], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    found = {}
+    for line in out.splitlines():
+        key, _, value = line.partition("=")
+        if key in ("RETROFORGE_GPU_CHIP_ID", "RETROFORGE_SOC_CLASS"):
+            found[key] = (shlex.split(value) or [""])[0]
+    return found.get("RETROFORGE_GPU_CHIP_ID") or found.get("RETROFORGE_SOC_CLASS") or ""
+
+
+def driver(record):
+    """(sha256 of the Vulkan driver, its size:mtime); the record's hash while the file is unchanged."""
+    try:
+        st = os.stat(DRIVER)
+    except OSError:
+        return "", ""
+    stamp = f"{st.st_size}:{st.st_mtime_ns}"
+    if record.get("driver_stat") == stamp and record.get("driver"):
+        return record["driver"], stamp
+    h = hashlib.sha256()
+    with open(DRIVER, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest(), stamp
+
+
+def load():
+    try:
+        with open(RECORD) as f:
+            record = json.load(f)
+        return record if isinstance(record, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save(record):
+    os.makedirs(os.path.dirname(RECORD), exist_ok=True)
+    with open(RECORD + ".tmp", "w") as f:
+        json.dump(record, f, indent=1, sort_keys=True)
+    os.replace(RECORD + ".tmp", RECORD)
+
+
+def libraries():
+    """Steam's root, then each library of steamapps/libraryfolders.vdf."""
+    dirs = [STEAM_ROOT]
+    text = steam_tool.read(os.path.join(STEAM_ROOT, "steamapps", "libraryfolders.vdf"))
+    try:
+        node = steam_tool.child(steam_tool.tree(text), "libraryfolders") if text else {}
+    except ValueError:
+        node = {}
+    for entry in node.values() if isinstance(node, dict) else ():
+        path = steam_tool.child(entry, "path") if isinstance(entry, dict) else ""
+        if isinstance(path, str) and path and path.rstrip("/") not in dirs:
+            dirs.append(path.rstrip("/"))
+    return dirs
+
+
+def steam_folder(appid):
+    """The shader folder of a Steam game, in whichever library has one ("" for none)."""
+    for lib in libraries():
+        folder = os.path.join(lib, "steamapps", "shadercache", str(appid))
+        if os.path.isdir(folder):
+            return folder
+    return ""
+
+
+def running(appid):
+    """True while Steam runs the game (its `reaper SteamLaunch AppId=<appid>`): started from Steam's UI."""
+    want = f"AppId={appid}".encode()
+    try:
+        pids = [p for p in os.listdir(PROC) if p.isdigit()]
+    except OSError:
+        return False
+    for pid in pids:
+        try:
+            with open(os.path.join(PROC, pid, "cmdline"), "rb") as f:
+                argv = f.read().split(b"\0")
+        except OSError:
+            continue
+        if len(argv) > 2 and argv[1] == b"SteamLaunch" and want in argv[2:4] and b"opengamepadui" not in argv[0]:
+            return True
+    return False
+
+
+def replay(db, folder, linkdir, deadline):
+    """Replay db into folder's Mesa cache: True when it finished, False when the cap ended it."""
+    env = {"HOME": HOME, "PATH": os.environ.get("PATH", "/usr/bin"), "LD_LIBRARY_PATH": linkdir,
+           "MESA_SHADER_CACHE_DIR": folder, "MESA_DISK_CACHE_SINGLE_FILE": "1"}
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        env["XDG_RUNTIME_DIR"] = os.environ["XDG_RUNTIME_DIR"]
+    with tempfile.TemporaryFile("w+") as out:
+        proc = subprocess.Popen([REPLAY, "--num-threads", str(THREADS), db], env=env, stdout=out,
+                                stderr=subprocess.STDOUT, cwd=os.path.dirname(REPLAY) or "/", start_new_session=True)
+        try:
+            proc.wait(max(1.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(proc.pid, sig)
+                    proc.wait(5)
+                    break
+                except ProcessLookupError:
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            return False
+        out.seek(0)
+        lines = [line.strip() for line in out if "Replayed" in line or "ERROR: Database" in line or "ERROR: Selected" in line]
+    log(f"{folder}: {lines[-1] if lines else 'replay exited ' + str(proc.returncode)}")
+    return True
+
+
+def do_folder(folder, linkdir, tmp, deadline):
+    """Replay every identity of folder's recordings; False when the cap ended one."""
+    recordings, downloads = shader_cache.folder_files(folder)
+    for n, ident in enumerate(shader_cache.identities(recordings)):
+        header, entries = shader_cache.build(ident, recordings, downloads)
+        if not header:
+            continue
+        db = os.path.join(tmp, f"replay-{n}.foz")
+        shader_cache.write(db, header, entries)
+        log(f"{folder}: {ident[0]} {ident[1]}, {len(entries)} objects")
+        if not replay(db, folder, linkdir, deadline):
+            return False
+    return True
+
+
+def one(folder):
+    """Replay folder before its game starts when it is due for this GPU and driver; always 0."""
+    if not folder or not (os.path.isfile(REPLAY) and os.access(REPLAY, os.X_OK)):
+        return 0  # no shader folder, or no Steam to replay with
+    if not shader_cache.folder_files(folder)[0]:
+        return 0  # nothing recorded of this game yet
+    record = load()
+    board = gpu()
+    drv, stamp = driver(record)
+    if not drv:
+        return 0
+    if record.get("gpu") != board or record.get("driver") != drv:
+        if record:
+            log(f"the GPU or its driver changed ({record.get('gpu')} -> {board}): every game is due again")
+        record = {"gpu": board, "driver": drv, "driver_stat": stamp, "done": []}
+        save(record)
+    elif record.get("driver_stat") != stamp:
+        record["driver_stat"] = stamp
+        save(record)
+    if folder in record.get("done", []):
+        return 0
+    start = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="shader-replay.") as tmp:
+        linkdir = os.path.join(tmp, "loader")
+        os.mkdir(linkdir)
+        os.symlink(LOADER, os.path.join(linkdir, "libvulkan.so.1"))
+        if not do_folder(folder, linkdir, tmp, start + CAP):
+            log(f"{folder}: cut off after {CAP:.0f} s: the game starts now, the rest at its next launch")
+            return 0
+    record = load()
+    if record.get("gpu") == board and record.get("driver") == drv and folder not in record.get("done", []):
+        record["done"] = record.get("done", []) + [folder]
+        save(record)
+    log(f"{folder}: done in {time.monotonic() - start:.1f} s")
+    return 0
+
+
+def status():
+    record = load()
+    print(json.dumps({"gpu": record.get("gpu"), "driver": record.get("driver"),
+                      "done": record.get("done", [])}, indent=1))
+    return 0
+
+
+def main(argv):
+    if len(argv) == 3 and argv[1] == "steam" and argv[2].isdigit():
+        return 0 if running(argv[2]) else one(steam_folder(argv[2]))
+    if len(argv) == 3 and argv[1] == "folder":
+        return one(argv[2].rstrip("/"))
+    if argv[1:] == ["status"]:
+        return status()
+    log("usage: shader-replay steam APPID|folder PATH|status")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

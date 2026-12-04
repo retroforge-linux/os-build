@@ -1289,6 +1289,13 @@ store("gog", "launch", "1", env=LOW)
 ok(g and g["dxvk"]["choices"] == [] and dxvk_env() == "1" and game("set", "dxvk", "dxvk", env=LOW)[0].returncode == 2,
    "the Adreno 610/613: no choice (upstream DXVK finds no adapter), Sarek whatever was saved, DXVK refused", str(g))
 game("set", "dxvk", "default", env=OTHER)
+# Before a Windows build starts: shader-replay for the game's shader folder (it decides whether a replay is due).
+REPLAY = script("shader-replay", "call()\n")
+before = len(calls())
+store("gog", "launch", "1", env=dict(OTHER, RETROFORGE_SHADER_REPLAY_CLI=REPLAY))
+sr = [c for c in calls()[before:] if c[0] == "shader-replay"]
+ok(sr == [["shader-replay", "folder", os.path.join(HOME, ".local/share", "retroforge", "stores", "shadercache", "gog-1")]],
+   "a GOG game's launch asks shader-replay about its own shader folder first", str(sr))
 
 # ---- GOG Linux builds (the store's LINUX BUILDS) -------------------------------------------------
 CASE = "gog linux builds"

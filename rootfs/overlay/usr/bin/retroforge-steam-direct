@@ -131,6 +131,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 import fastcores  # noqa: E402
 import graphics_api  # noqa: E402
 import steam_tool  # noqa: E402
+import shader_cache  # noqa: E402  (Steam's Fossilize recording, for shader-replay)
 
 HOME = os.path.expanduser("~")
 DATA = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share")
@@ -1031,6 +1032,10 @@ def plan(appid):
     }
     if config:
         env["STEAM_COMPAT_CONFIG"] = config
+    # Steam's Fossilize layer records the game's pipelines, as the client has it do for its own launches
+    # (python/shader_cache.py), so /usr/lib/retroforge/shader-replay can compile them again after a Mesa
+    # change or a card move. Nothing when Steam's layer or its engine filter is not installed.
+    env.update(shader_cache.recording_env(env["STEAM_COMPAT_SHADER_PATH"], STEAM_ROOT, DATA))
     # Proton's FEX config for the game (proton-fex-config.json): the player's choice, else Valve's hint, as
     # Valve's client sets it on the Steam Frame. Hades (hint off), Air X, 2026-11-24: its menu 181-185% of
     # a core against 188-189% with TSO on, the same 59-60 frames a second.

@@ -131,6 +131,18 @@ if [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -x "$direct_cli" ]; then
   case "$direct" in *[!0-9]*) direct="" ;; esac
   if [ -n "$direct" ] && ! "$direct_cli" check "$direct"; then direct=""; fi
 fi
+# Before a game starts, with the client or without it: its shaders are compiled into its Mesa cache from
+# Fossilize recordings when the GPU or Mesa changed since that was last done (/usr/lib/retroforge/
+# shader-replay: at most 60 s, then the game starts anyway). Not for the kept client's own start or the
+# prestart, which start no game. TEST SEAM: RETROFORGE_SHADER_REPLAY_CLI.
+shader_cli="${RETROFORGE_SHADER_REPLAY_CLI:-/usr/lib/retroforge/shader-replay}"
+if [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -z "${RETROFORGE_STEAM_PRESTART:-}" ] && [ -x "$shader_cli" ]; then
+  game_id=""
+  for arg in "$@"; do
+    case "$arg" in steam://rungameid/*) game_id="${arg#steam://rungameid/}" ;; esac
+  done
+  case "$game_id" in ''|*[!0-9]*) ;; *) "$shader_cli" steam "$game_id" ;; esac
+fi
 # A game that already runs (started from Steam's UI, say) is not started again in its prefix: this
 # launch follows it, as a launch through the kept client does (AppError_16); OGUI's Exit ends it.
 direct_follow() {  # APPID
@@ -678,16 +690,8 @@ unset STEAM_RUNTIME STEAM_RUNTIME_LIBRARY_PATH
 # Only when the client starts: what it sets is the client's, and it also starts an update in the
 # background, which a launch without the client would have competing with the game's start.
 # (proton_cli is set with the kept client's seams above.)
-#
-# Steam's shader pre-caching, where Turnip reports Vulkan 1.4 (Adreno 7xx and newer): background
-# processing on unless the player set it, and the folder that gives Steam's fossilize_replay the image's
-# Vulkan loader, first on the client's LD_LIBRARY_PATH below (steam-shader-precache says why; it prints
-# nothing on other boards). TEST SEAM: RETROFORGE_STEAM_SHADER_CLI.
-shader_cli="${RETROFORGE_STEAM_SHADER_CLI:-/usr/lib/retroforge/steam-shader-precache}"
-vulkan_dir=""
 if [ -z "$direct" ]; then
   [ -x "$proton_cli" ] && "$proton_cli" apply >/dev/null
-  [ -x "$shader_cli" ] && vulkan_dir="$("$shader_cli" apply)"
 fi
 
 # Without the client (above): the game, as Steam last started it, beside the kept client. Else the
@@ -701,7 +705,7 @@ fi
 # No STEAM_MULTIPLE_XWAYLANDS, unlike SteamOS and Nova-Deck where Steam is the shell on :0: it makes
 # the client put games on the Xwayland after its own, and OGUI already starts it on :1 (games' own
 # display), so games got DISPLAY=:2, which gamescope does not run ("nodrv_CreateWindow", HW 2026-10-17).
-export LD_LIBRARY_PATH="${vulkan_dir:+$vulkan_dir:}$RETROFORGE_STEAM_ROOT/steamrtarm64:$RETROFORGE_STEAM_ROOT/steamrtarm64/video${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$RETROFORGE_STEAM_ROOT/steamrtarm64:$RETROFORGE_STEAM_ROOT/steamrtarm64/video${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # Nova-Deck starts it from steamrtarm64, and that is what has run on hardware.
 cd "$RETROFORGE_STEAM_ROOT/steamrtarm64" || exit 1
 # Valve's steamwebhelper.sh pins the client's UI with `taskset 0x7c`, the Steam Frame's middle cores;

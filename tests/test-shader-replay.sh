@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# Offline test for /usr/lib/retroforge/shader-replay and python/shader_cache.py: replaying each game's
+# recorded Vulkan pipelines into its Mesa cache after the GPU or its driver changed.
+#
+#   tests/test-shader-replay.sh
+#
+# Rules: Steam's Fossilize recording is turned on for a launch only when Steam's layer and its engine
+# filter are installed. Each engine identity in a game's own recordings gets one database: only that
+# application entry, every object of the recordings, the pipelines of Steam's downloads of the same
+# engine and major version (an engine bucket by its bucket.json, the mixed download when it holds such an
+# application), and only the shared objects (set layouts, samplers, modules...) of the others; a record
+# being written is read up to its last whole entry. Before a launch (`steam APPID`, `folder PATH`) a
+# game's folder is replayed once per GPU and driver: a change of either makes every folder due again;
+# a folder without a recording, or a game Steam already runs, is left alone. A replay past the cap is
+# ended, the launch goes on, and the folder is due again. Nothing runs in the background.
+# The replay runs Steam's fossilize_replay with the image's loader first on LD_LIBRARY_PATH, into the
+# folder's Mesa cache (MESA_SHADER_CACHE_DIR = the folder, single file). Without Steam nothing happens.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CLI="$ROOT/rootfs/overlay/usr/lib/retroforge/shader-replay"
+LIB="$ROOT/rootfs/overlay/usr/lib/retroforge/python"
+[ -x "$CLI" ] && [ -f "$LIB/shader_cache.py" ] || { echo "missing: $CLI or $LIB/shader_cache.py" >&2; exit 1; }
+
+PASS=0; FAIL=0; CASE=""
+ok()  { PASS=$((PASS+1)); printf '  ok   %s -- %s\n' "$CASE" "$1"; }
+bad() { FAIL=$((FAIL+1)); printf '  FAIL %s -- %s\n' "$CASE" "$1"; }
+
+T="$(mktemp -d)" && [ -d "$T" ] || { echo "mktemp -d failed" >&2; exit 1; }
+BG=""
+trap '[ -n "$BG" ] && kill "$BG" 2>/dev/null; rm -rf "$T"' EXIT
+
+H="$T/home"; DATA="$H/.local/share"; S="$DATA/Steam"; P="$T/proc"
+mkdir -p "$S/steamrtarm64" "$S/steamapps" "$P" "$H/.cache"
+printf 'driver one\n' >"$T/libvulkan_freedreno.so"
+: >"$T/libvulkan.so.1"
+printf '#!/bin/sh\necho RETROFORGE_SOC_CLASS=SM8750\necho RETROFORGE_GPU_CHIP_ID=0x44050a31\n' >"$T/device-env"; chmod +x "$T/device-env"
+
+# A fake fossilize_replay: logs its arguments and the variables it was given, copies the database it
+# replays into the Mesa cache folder, and waits while $T/hold exists.
+cat >"$S/steamrtarm64/fossilize_replay" <<EOF
+#!/bin/sh
+db=""; for a in "\$@"; do db="\$a"; done
+n=\$(ls "$T"/calls.* 2>/dev/null | wc -l)
+{ echo "args: \$*"; echo "ld: \$LD_LIBRARY_PATH"; echo "link: \$(readlink "\$LD_LIBRARY_PATH/libvulkan.so.1")";
+  echo "cache: \$MESA_SHADER_CACHE_DIR"; echo "single: \$MESA_DISK_CACHE_SINGLE_FILE"; } >"$T/calls.\$n"
+cp "\$db" "$T/db.\$n"
+while [ -e "$T/hold" ]; do sleep 0.1; done
+echo "Fossilize INFO: Replayed 3 objects in 1 ms:"
+EOF
+chmod +x "$S/steamrtarm64/fossilize_replay"
+
+# Fossilize databases for the tests: mkfoz OUT JSON, where JSON lists [tag, hash, payload-or-app].
+mkfoz() { python3 - "$1" "$2" <<'PY'
+import json, struct, sys, zlib
+out, spec = sys.argv[1], json.loads(sys.argv[2])
+with open(out, "wb") as f:
+    f.write(b"\x81FOSSILIZEDB\x00\x00\x00\x06")
+    for tag, h, body in spec:
+        if isinstance(body, dict):
+            body = json.dumps({"applicationInfo": body}).encode()
+            payload, fmt = zlib.compress(body)[2:-4], 2
+        else:
+            payload, fmt = body.encode(), 1
+        name = ("%024x%016x" % (tag, h)).encode()
+        f.write(name + struct.pack("<IIII", len(payload), fmt, 0, len(payload)) + payload)
+PY
+}
+DXVK3='{"engineName": "DXVK", "engineVersion": 12591104, "apiVersion": 4206592, "applicationName": "Game.exe"}'
+DXVK3B='{"engineName": "DXVK", "engineVersion": 12587009, "apiVersion": 4206592}'
+SAREK='{"engineName": "DXVK", "engineVersion": 4251649, "apiVersion": 4198400}'
+ZINK='{"engineName": "mesa zink", "engineVersion": 0, "apiVersion": 4210688}'
+
+G="$S/steamapps/shadercache/100"; F="$G/fozpipelinesv6"; B="$F/steamapprun_pipeline_cache.eb3c3503f5dca012"
+mkdir -p "$B"
+printf '{"bucket": {"EngineName": "DXVK", "EngineVersionMajor": 3}}' >"$B/bucket.json"
+# the game's own recording (merged) and a fragment of a later run, cut off mid-entry
+mkfoz "$B/steamapp_pipeline_cache.foz" "[[0,1,$DXVK3],[4,11,\"rec-module\"],[6,12,\"rec-pipeline\"]]"
+mkfoz "$B/steamapprun_pipeline_cache.aa.1.foz" "[[0,1,$DXVK3],[6,13,\"frag-pipeline\"]]"
+printf '0000000000000000000000060000000000000ffff' >>"$B/steamapprun_pipeline_cache.aa.1.foz"
+# Steam's engine-bucket download (its pipelines need the mixed one's set layout 21)
+mkfoz "$B/steam_pipeline_cache.foz" "[[0,2,$DXVK3B],[6,14,\"bucket-pipeline\"],[3,15,\"bucket-layout\"]]"
+# Steam's mixed download: zink first, a DXVK 3 app, a set layout, a zink pipeline
+mkfoz "$F/steam_pipeline_cache.foz" "[[0,3,$ZINK],[0,2,$DXVK3B],[2,21,\"mixed-setlayout\"],[7,22,\"mixed-pipeline\"]]"
+# a Sarek game: its own recording only
+G2="$S/steamapps/shadercache/200"; B2="$G2/fozpipelinesv6/steamapprun_pipeline_cache.904f69d2b1b44b66"
+mkdir -p "$B2"; printf '{"bucket": {"EngineName": "DXVK", "EngineVersionMajor": 1}}' >"$B2/bucket.json"
+mkfoz "$B2/steamapp_pipeline_cache.foz" "[[0,5,$SAREK],[6,51,\"sarek-pipeline\"]]"
+cp "$F/steam_pipeline_cache.foz" "$G2/fozpipelinesv6/steam_pipeline_cache.foz"
+# a game Steam only downloaded for: no recording, left alone
+mkdir -p "$S/steamapps/shadercache/300/fozpipelinesv6"; cp "$F/steam_pipeline_cache.foz" "$S/steamapps/shadercache/300/fozpipelinesv6/"
+# a store game, in a second Steam library too
+LIB2="$T/sdcard/SteamLibrary"; mkdir -p "$LIB2/steamapps/shadercache"
+printf '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n}\n' "$S" "$LIB2" >"$S/steamapps/libraryfolders.vdf"
+cp -r "$G2" "$LIB2/steamapps/shadercache/400"
+GS="$DATA/retroforge/stores/shadercache/gog-77"; mkdir -p "$(dirname "$GS")"; cp -r "$G2" "$GS"
+
+run() {  # run <args...>: RC, ERR (RETROFORGE_SHADER_REPLAY_CAP passes through)
+  env -u XDG_RUNTIME_DIR RETROFORGE_SHADER_REPLAY_CAP="${RETROFORGE_SHADER_REPLAY_CAP:-60}" HOME="$H" XDG_DATA_HOME="$DATA" XDG_CACHE_HOME="$H/.cache" RETROFORGE_STEAM_ROOT="$S" \
+    RETROFORGE_DEVICE_ENV="$T/device-env" RETROFORGE_VULKAN_DRIVER="$T/libvulkan_freedreno.so" \
+    RETROFORGE_VULKAN_LOADER="$T/libvulkan.so.1" RETROFORGE_PROC="$P" \
+    python3 "$CLI" "$@" >"$T/out" 2>"$T/err"; RC=$?
+  ERR="$(cat "$T/err")"
+}
+calls() { ls "$T"/calls.* 2>/dev/null | wc -l | tr -d ' '; }
+dbinfo() {  # dbinfo N: the app entries' engine versions and the object hashes of the N-th replayed database
+  PYTHONPATH="$LIB" python3 - "$T/db.$1" <<'PY'
+import sys, shader_cache as s
+hdr, e = s.read(sys.argv[1])
+apps = sorted(str(s.app_info(p, f).get("engineVersion")) for t, n, r, p, f in e if t == 0)
+objs = sorted(int(n[24:], 16) for t, n, r, p, f in e if t != 0)
+print("apps", ",".join(apps), "objs", ",".join(map(str, objs)))
+PY
+}
+
+CASE="recording_env"
+out="$(PYTHONPATH="$LIB" python3 -c '
+import sys, shader_cache as s
+print(s.recording_env(sys.argv[1], sys.argv[2], sys.argv[3]))' "$T/g1" "$S" "$DATA")"
+[ "$out" = "{}" ] && [ ! -d "$T/g1/fozpipelinesv6" ] && ok "without Steam's layer or filter: nothing" || bad "$out"
+mkdir -p "$DATA/vulkan/implicit_layer.d"; : >"$DATA/vulkan/implicit_layer.d/steamfossilize_arm64.json"; : >"$S/fossilize_engine_filters.json"
+out="$(PYTHONPATH="$LIB" python3 -c '
+import json, sys, shader_cache as s
+print(json.dumps(s.recording_env(sys.argv[1], sys.argv[2], sys.argv[3]), sort_keys=True))' "$T/g1" "$S" "$DATA")"
+want="{\"ENABLE_VK_LAYER_VALVE_steam_fossilize_1\": \"1\", \"FOSSILIZE_APPLICATION_INFO_FILTER_PATH\": \"$S/fossilize_engine_filters.json\", \"STEAM_FOSSILIZE_DUMP_PATH\": \"$T/g1/fozpipelinesv6/steamapprun_pipeline_cache\"}"
+[ "$out" = "$want" ] && [ -d "$T/g1/fozpipelinesv6" ] && ok "with both: Steam's three variables, and the folder the layer writes into" || bad "$out"
+
+CASE="no Steam"
+mv "$S/steamrtarm64/fossilize_replay" "$T/fz.away"; run steam 100
+[ "$RC" = 0 ] && [ "$(calls)" = 0 ] && [ ! -e "$H/.cache/retroforge/shader-replay.json" ] && ok "no fossilize_replay: nothing done, nothing recorded, exit 0" || bad "rc=$RC calls=$(calls) $ERR"
+mv "$T/fz.away" "$S/steamrtarm64/fossilize_replay"
+
+CASE="a game started from Steam's UI"
+mkdir -p "$P/900"; printf '%s\0' "$S/steamrtarm64/reaper" SteamLaunch AppId=100 -- game >"$P/900/cmdline"; run steam 100
+[ "$RC" = 0 ] && [ "$(calls)" = 0 ] && ok "it already runs: no replay beside it" || bad "calls=$(calls) $ERR"
+rm -rf "$P/900"
+
+CASE="before a launch"
+run steam 100
+[ "$RC" = 0 ] && [ "$(calls)" = 1 ] && grep -q "done in" <<<"$ERR" && ok "a Steam game's folder is replayed, once, and said so" || bad "rc=$RC calls=$(calls) $ERR"
+[ "$(dbinfo 0)" = "apps 12591104 objs 11,12,13,14,15,21,22" ] \
+  && ok "the DXVK 3 game: only its own DXVK entry; its recording and fragment, the bucket download, the mixed one's DXVK 3 pipeline and set layout" \
+  || bad "$(dbinfo 0)"
+grep -qx "args: --num-threads [0-9]* .*replay-0.foz" "$T/calls.0" && grep -qx "cache: $G" "$T/calls.0" && grep -qx "single: 1" "$T/calls.0" \
+  && grep -qx "link: $T/libvulkan.so.1" "$T/calls.0" \
+  && ok "Steam's fossilize_replay with the image's loader first, into the game's own Mesa cache (single file)" || bad "$(cat "$T/calls.0")"
+run steam 200
+[ "$(calls)" = 2 ] && [ "$(dbinfo 1)" = "apps 4251649 objs 21,51" ] \
+  && ok "a DXVK-Sarek game: its own recording, the mixed download's shared objects only (no DXVK 3 pipeline)" || bad "$(dbinfo 1)"
+run steam 400
+[ "$(calls)" = 3 ] && grep -qx "cache: $LIB2/steamapps/shadercache/400" "$T/calls.2" && ok "a game in another Steam library is found there" || bad "calls=$(calls)"
+run folder "$GS"
+[ "$(calls)" = 4 ] && grep -qx "cache: $GS" "$T/calls.3" && ok "a store game's folder, by path" || bad "calls=$(calls)"
+run steam 300; run steam 999
+[ "$(calls)" = 4 ] && [ "$RC" = 0 ] && ok "a game with no recording of its own, or no shader folder: nothing to do" || bad "calls=$(calls)"
+
+CASE="the same GPU and driver"
+run steam 100; run steam 200
+[ "$(calls)" = 4 ] && ok "a folder done for this GPU and driver starts at once" || bad "calls=$(calls)"
+
+CASE="a Mesa change"
+printf 'driver two\n' >"$T/libvulkan_freedreno.so"; run steam 100
+[ "$(calls)" = 5 ] && grep -q "changed" <<<"$ERR" && ok "a new driver: the game is replayed again, and said why" || bad "calls=$(calls) $ERR"
+run steam 200; [ "$(calls)" = 6 ] && ok "and every other game is due again at its launch" || bad "calls=$(calls)"
+
+CASE="a card move"
+printf '#!/bin/sh\necho RETROFORGE_SOC_CLASS=SM8250\necho RETROFORGE_GPU_CHIP_ID=0x06050001\n' >"$T/device-env"; run steam 100
+[ "$(calls)" = 7 ] && ok "another GPU: due again" || bad "calls=$(calls)"
+
+CASE="the cap"
+printf '#!/bin/sh\necho RETROFORGE_SOC_CLASS=SM6115\n' >"$T/device-env"
+: >"$T/hold"; t0=$(date +%s)
+RETROFORGE_SHADER_REPLAY_CAP=1 run steam 100; took=$(( $(date +%s) - t0 ))
+[ "$RC" = 0 ] && [ "$took" -lt 8 ] && grep -q "cut off" <<<"$ERR" && ok "a replay past the cap is ended and the launch goes on (${took} s)" || bad "rc=$RC took=$took $ERR"
+pgrep -f "$S/steamrtarm64/fossilize_replay" >/dev/null && bad "the replay still runs" || ok "no replay left running"
+rm -f "$T/hold"; n=$(calls); run steam 100
+[ "$(calls)" = $((n+1)) ] && grep -q "done in" <<<"$ERR" && ok "the game is due again at its next launch, and done then" || bad "calls=$(calls) $ERR"
+
+CASE="status and usage"
+run status; grep -q "$G" "$T/out" && grep -q '"gpu": "SM6115"' "$T/out" && ok "status: the GPU and the folders done for it" || bad "$(cat "$T/out")"
+run bogus; [ "$RC" = 2 ] && ok "a bad command is exit 2" || bad "rc=$RC"
+run steam notanumber; [ "$RC" = 2 ] && ok "a Steam app id is a number" || bad "rc=$RC"
+
+CASE="no timer"
+[ ! -e "$ROOT/rootfs/overlay/usr/lib/systemd/system/retroforge-shader-replay.timer" ] \
+  && [ ! -e "$ROOT/rootfs/overlay/etc/systemd/system/timers.target.wants/retroforge-shader-replay.timer" ] \
+  && ok "nothing in the background: it runs at launch only" || bad "a timer is still shipped"
+
+echo "shader-replay: $PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]
