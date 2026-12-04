@@ -735,6 +735,19 @@ external overlay, which the second build looked at alone and so still froze.
 HW 2026-11-30, Pocket FIT (third build): RetroArch quit, OGUI back on the panel at once, one plane
 left (OGUI's 1920x1080 AR24); the stale 597x448 frame is gone.
 
+`0063` — **a cursor surface's commit released at once** (ours, 2026-12-04). `xwayland_surface_commit`
+locks the buffer of every commit and keeps a commit on a surface that is neither an X11 nor an xdg
+window in `g_PendingCommits`, which is emptied only when that surface is matched to a window or
+destroyed. Xwayland's cursor surface (`wl_pointer.set_cursor`, role `wl_pointer-cursor`) is never a
+window and lives as long as the Xwayland, and gamescope takes the cursor image from XFixes, never
+from that surface. Xwayland 24.1 attaches a new shm pixmap for every cursor change and frees it only on
+`wl_buffer.release` (`xwl_cursor_buffer_release_callback`), so every change kept a 4 KiB
+`/memfd:xwayland-shared` open in both Xwayland and gamescope until the session ended. MANGMI Air X
+2026-12-04, one session: gamescope held 1 such memfd at the home screen, 9 after one Hades run, 17 after
+a second (all 9 earlier ones still held), every one still mapped by Xwayland `:1` (11) or `:0` (6).
+Upstream master (2026-12-02) still queues them; no issue or PR. The commit is now released, and its
+presentation feedback and timing discarded, when the surface has the cursor role.
+
 Drop the patch files here with those exact names (or rename and update `source.pin`'s
 `patches:` line). **Until a declared patch is present, `make overlay` / `make base` fail fast**
 with a clear "missing patch" message from `build-overlay.sh`.
