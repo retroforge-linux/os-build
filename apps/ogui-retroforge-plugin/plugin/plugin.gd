@@ -53,6 +53,8 @@ var _hardware_card: Control
 ## Input boost (see _input): how long the UI renders every frame after the last input.
 const INPUT_BOOST_SECS := 1.5
 var _boost_timer: Timer
+var _quiet_timer: Timer  # QUIET_AFTER_SECS after the last input: the idle shell slows to IDLE_SLEEP_QUIET_USEC
+var _quiet := false
 var _in_game := false
 var _loading_screen: CanvasItem  # OGUI's GameLoading, once found
 var _display: RefCounted  # display_settings.gd
@@ -691,6 +693,15 @@ func _setup_input_boost() -> void:
 	_boost_timer.wait_time = INPUT_BOOST_SECS
 	_boost_timer.timeout.connect(func(): OS.low_processor_usage_mode = true)
 	add_child(_boost_timer)
+	# After QUIET_AFTER_SECS without input the menus slow to IDLE_SLEEP_QUIET_USEC (_set_idle_pacing).
+	_quiet_timer = Timer.new()
+	_quiet_timer.one_shot = true
+	_quiet_timer.wait_time = QUIET_AFTER_SECS
+	_quiet_timer.timeout.connect(func() -> void:
+		_quiet = true
+		_set_idle_pacing(_in_game))
+	add_child(_quiet_timer)
+	_quiet_timer.start()
 	# Idle main-loop pacing. In low-processor mode Godot still wakes every
 	# low_processor_usage_mode_sleep_usec (6.9 ms by default, ~145 times a second) and runs every
 	# node's _process -- OGUI's main thread cost ~13% of a core on the Air X doing nothing. 16.7 ms
@@ -740,6 +751,12 @@ func _set_in_game(in_game: bool) -> void:
 
 const IDLE_SLEEP_MENU_USEC := 16666
 const IDLE_SLEEP_IN_GAME_USEC := 50000
+## The menus untouched for QUIET_AFTER_SECS: every main-loop pass runs every node's _process (the Rust
+## core's managers among them, each entered through a lock), ~1.9 ms a pass on the Air X, so the idle
+## home screen cost ~115 ms of CPU a second at 60 passes (2026-12-04). At 30 the first press after a
+## quiet spell waits at most 33 ms more; that press (_boost) brings the menu pace straight back.
+const IDLE_SLEEP_QUIET_USEC := 33333
+const QUIET_AFTER_SECS := 5.0
 
 ## A launch enters the in-game state at once, but the game covers the shell only once OGUI's loading
 ## screen is down (patch 0055): until then it is on screen with its spinner turning, which the
@@ -750,7 +767,10 @@ func _set_idle_pacing(in_game: bool) -> void:
 		if _loading_screen:
 			_loading_screen.visibility_changed.connect(func() -> void: _set_idle_pacing(_in_game))
 	var loading := _loading_screen != null and _loading_screen.is_visible_in_tree()
-	OS.low_processor_usage_mode_sleep_usec = IDLE_SLEEP_IN_GAME_USEC if in_game and not loading else IDLE_SLEEP_MENU_USEC
+	var usec := IDLE_SLEEP_IN_GAME_USEC if in_game and not loading else IDLE_SLEEP_MENU_USEC
+	if _quiet and not in_game and not loading:
+		usec = IDLE_SLEEP_QUIET_USEC
+	OS.low_processor_usage_mode_sleep_usec = usec
 
 
 func _input(event: InputEvent) -> void:
@@ -770,3 +790,8 @@ func _boost() -> void:
 		return
 	OS.low_processor_usage_mode = false
 	_boost_timer.start()
+	if _quiet_timer:
+		_quiet_timer.start()
+	if _quiet:
+		_quiet = false
+		_set_idle_pacing(_in_game)

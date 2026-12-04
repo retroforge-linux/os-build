@@ -164,6 +164,20 @@ grep -q '"missing-files":' "$SRC/library_roms.gd" && grep -q 'needs %s and %s' "
 grep -q 'IDLE_SLEEP_IN_GAME_USEC if in_game and not loading else IDLE_SLEEP_MENU_USEC' "$SRC/plugin.gd" \
   && grep -q 'find_child("GameLoading", true, false)' "$SRC/plugin.gd" \
   && ok "plugin.gd keeps the menu pace while OGUI's loading screen shows" || bad "plugin.gd paces the loading screen as a game"
+# The menus untouched for QUIET_AFTER_SECS slow to IDLE_SLEEP_QUIET_USEC (30 passes a second; 60 cost ~115 ms of
+# CPU a second on the idle Air X, 2026-12-04), never in game or while loading; any input brings 60 back.
+python3 - "$SRC/plugin.gd" <<'PYQ' && ok "plugin.gd slows the untouched menus to 30 passes a second, and input brings 60 back" \
+  || bad "plugin.gd has no quiet pace, or it applies in game or while loading, or input does not end it"
+import sys
+s = open(sys.argv[1]).read()
+assert "const IDLE_SLEEP_QUIET_USEC := 33333" in s and "const QUIET_AFTER_SECS := 5.0" in s
+pace = s[s.index("func _set_idle_pacing("):s.index("func _input(")]
+assert "if _quiet and not in_game and not loading:" in pace and "usec = IDLE_SLEEP_QUIET_USEC" in pace
+boost = s[s.index("func _boost() -> void:"):]
+assert "_quiet_timer.start()" in boost and "_quiet = false" in boost and "_set_idle_pacing(_in_game)" in boost
+setup = s[s.index("func _setup_input_boost()"):s.index("func _watch_input_plumber(")]
+assert "_quiet_timer.wait_time = QUIET_AFTER_SECS" in setup and "_quiet = true" in setup
+PYQ
 # OGUI's loading screen (patch 0055) shows the icon of the emulator a launch runs in when the game has no
 # art: a game's from launch.conf, an emulator's Open (apps_page.gd: `--gui <id>`) by its id.
 grep -q '^func get_launcher_icon(item: LibraryLaunchItem) -> String:' "$SRC/library_roms.gd" \
