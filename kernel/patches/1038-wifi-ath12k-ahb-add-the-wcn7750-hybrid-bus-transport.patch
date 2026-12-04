@@ -1,15 +1,17 @@
 From: Teguh Sobirin <teguh@sobir.in>
 Subject: [PATCH] wifi: ath12k: ahb: add the WCN7750 hybrid-bus transport
 
-retroforge: community, armada-os/armada 1b91794 1159-1161 squashed (Teguh Sobirin),
-rewritten onto 7.3's ahb.c (descriptor table, multi-UserPD, the
+retroforge: community, Teguh Sobirin's RetroidPocket/linux (branch
+retroidpocket/v7.3) plus armada's own 1160 and 1161, squashed, via
+armada-os/armada 1b91794 1159-1161 (armada's backport to 7.2), rewritten
+onto 7.3's ahb.c (descriptor table, multi-UserPD, the
 ath12k_rproc_info_lock): the WCN7750 entry probes through the hybrid
 bus branch (vregs, PDC, MSI, rproc subdev, PCI-style IRQs); the
 existing IPQ path is unchanged.
 
-  1159 ahb: add the WCN7750 hybrid-bus transport
-  1160 unwind WCN7750 probe failures
-  1161 dt-bindings: net: wireless: describe WCN7750 resources
+  69b93ff4671e (1159) ahb: add the WCN7750 hybrid-bus transport
+  armada 1160 (Armada) unwind WCN7750 probe failures
+  armada 1161 (Armada) dt-bindings: net: wireless: describe WCN7750 resources
 ---
  .../bindings/net/wireless/qcom,wcn7750-wifi.yaml   | 117 +++
  drivers/net/wireless/ath/ath12k/ahb.c              | 804 ++++++++++++++++++++-

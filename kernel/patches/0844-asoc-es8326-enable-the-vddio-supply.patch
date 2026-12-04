@@ -1,9 +1,9 @@
 From: Armada contributors <noreply@armada-os.org>
 Subject: [PATCH] ASoC: es8326: enable the vddio supply
 
-retroforge: community, armada-os/armada 1b91794 1176 + 1177 (driver and binding), reduced
-to the optional vddio supply the Retroid Pocket Duo wires to a switched
-rail; -ENODEV is tolerated, so other boards are unchanged.
+retroforge: community, armada-os/armada 1b91794 1176 + 1177 (adapted from RetroidPocket/linux
+f8dfc9104b7c and e192bf797bdb), reduced to an optional vddio supply. The Duo wires vddio to a
+switched rail; other boards are unchanged.
 ---
  Documentation/devicetree/bindings/sound/everest,es8326.yaml | 6 ++++++
  sound/soc/codecs/es8326.c                                   | 6 ++++++

@@ -1,7 +1,10 @@
 From: Armada <armada@armada.dev>
 Subject: [PATCH] remoteproc: qcom: add Eliza WPSS using existing PAS support
 
-retroforge: community, armada-os/armada 1b91794 1114.
+retroforge: community, armada-os/armada 1b91794 1114. The Eliza WPSS (the
+WCN7750's Wi-Fi core) reuses sc7280_wpss_resource, as Milos does, and
+eliza.dtsi gets its smp2p-wpss and remoteproc_wpss nodes (disabled), with the
+Duo Android DT's address and watchdog interrupt.
 ---
  .../bindings/remoteproc/qcom,milos-pas.yaml        |  2 +
  arch/arm64/boot/dts/qcom/eliza.dtsi                | 70 ++++++++++++++++++++++

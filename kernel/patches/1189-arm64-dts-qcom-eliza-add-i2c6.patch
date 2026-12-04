@@ -1,7 +1,8 @@
 From: Teguh Sobirin <teguh@sobir.in>
 Subject: [PATCH] arm64: dts: qcom: eliza: add I2C6 on QUP1 SE6
 
-retroforge: community, armada-os/armada 1b91794 1164.
+retroforge: community, Teguh Sobirin's RetroidPocket/linux aaa9c19f21f7, via
+armada-os/armada 1b91794 1164.
 ---
  arch/arm64/boot/dts/qcom/eliza.dtsi | 47 +++++++++++++++++++++++++++++++++++++
  1 file changed, 47 insertions(+)

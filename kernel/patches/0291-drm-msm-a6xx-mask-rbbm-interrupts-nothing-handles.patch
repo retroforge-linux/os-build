@@ -1,7 +1,9 @@
 From: Armada <no-reply@armadaos.dev>
 Subject: [PATCH] drm/msm/a6xx: mask RBBM interrupts that nothing handles
 
-retroforge: community, armada-os/armada 1b91794 1115. Needed for the Adreno 722 (SM7750).
+retroforge: community, armada-os/armada 1b91794 1115. On the Duo a hung GPU re-raised
+GPC_ERROR as fast as it was cleared and froze the device, so an unhandled bit is masked
+the first time it fires.
 ---
  drivers/gpu/drm/msm/adreno/a6xx_gpu.c | 25 +++++++++++++++++++++++++
  1 file changed, 25 insertions(+)

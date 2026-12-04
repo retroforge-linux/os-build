@@ -1,8 +1,8 @@
 From: Armada <armada@armada.dev>
 Subject: [PATCH] serial: qcom-geni: allow a shorter RX DMA transfer per port
 
-retroforge: community, armada-os/armada 1b91794 1303. qcom,rx-dma-len sets a smaller RX
-DMA length on non-console ports (the Duo's rsinput UART).
+retroforge: community, armada-os/armada 1b91794 1303, reworked for 7.3. qcom,rx-dma-len sets
+a smaller RX DMA length on non-console ports, for the Duo's rsinput UART.
 ---
  drivers/tty/serial/qcom_geni_serial.c | 30 ++++++++++++++++++++++++++++--
  1 file changed, 28 insertions(+), 2 deletions(-)

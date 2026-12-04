@@ -1,7 +1,9 @@
 From: Armada contributors <noreply@armada-os.org>
 Subject: [PATCH] ASoC: qcom: q6apm-dai: allow 32-bit PCM playback
 
-retroforge: community, armada-os/armada 1b91794 1180. The Duo's speaker path runs S32_LE.
+retroforge: community, armada-os/armada 1b91794 1180. The Duo's speaker path runs S32_LE
+(its topology matches the AW88166 slots), and ALSA refused an S32_LE playback
+front end at open. Capture is unchanged.
 ---
  sound/soc/qcom/qdsp6/q6apm-dai.c | 6 +++++-
  1 file changed, 5 insertions(+), 1 deletion(-)

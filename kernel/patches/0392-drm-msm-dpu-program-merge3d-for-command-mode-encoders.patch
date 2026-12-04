@@ -3,7 +3,10 @@ Subject: [PATCH] drm/msm/dpu: program MERGE_3D for command mode encoders
 
 retroforge: community, armada-os/armada 1b91794 0078a, from
 https://github.com/RetroidPocket/linux/commit/b547718c91dbaf8fe27745afced8de00d1f7415b
-Needed for the Retroid Pocket Duo's command-mode top panel.
+Needed for the Retroid Pocket Duo's bottom panel (1280x960, command mode,
+no DSC): wider than one mixer, so two mixers joined by MERGE_3D. It
+reaches every command-mode encoder; those without a 3D merge now write
+MERGE_3D mode 0, as the video encoder already does.
 ---
  drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c | 13 +++++++++++++
  1 file changed, 13 insertions(+)

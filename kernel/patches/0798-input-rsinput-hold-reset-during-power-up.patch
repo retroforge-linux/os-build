@@ -1,90 +1,107 @@
 From: Armada <armada@armada.dev>
 Subject: [PATCH] input: rsinput: hold the MCU in reset during power-up
 
-retroforge: reduced from armada-os/armada 1b91794 1302. Request enable/reset low, enable
-the supply after them, wait 20 ms before releasing reset, and power
-down again on init failure; the Duo's MCU otherwise misses its first
-frames. armada's ADC reference and axis changes (1300-1302) are not
-taken: the Duo's ranges are joypad calibration properties in its DT.
+retroforge: community, reduced from armada-os/armada 1b91794 1302 and limited to the
+Duo's pad, whose MCU misses its first frames otherwise: power it once enable and reset
+are low, wait 20 ms before releasing reset, and power down if init fails.
 ---
- drivers/input/joystick/rsinput.c | 47 ++++++++++++++++++++++------------------
- 1 file changed, 26 insertions(+), 21 deletions(-)
-
 diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
-index 83ffa912b..31af68c74 100644
 --- a/drivers/input/joystick/rsinput.c
 +++ b/drivers/input/joystick/rsinput.c
-@@ -168,8 +168,11 @@ static int rsinput_init_commands(struct rsinput_driver *drv) {
+@@ -95,6 +95,7 @@ struct rsinput_driver {
+     struct gpio_desc *boot_gpio;
+     struct gpio_desc *enable_gpio;
+     struct gpio_desc *reset_gpio;
++    bool power_after_lines_low;
+     bool invert_x;
+     bool invert_y;
+     bool invert_rx;
+@@ -168,8 +169,12 @@ static int rsinput_init_commands(struct rsinput_driver
      if (drv->enable_gpio)
          gpiod_set_value_cansleep(drv->enable_gpio, 1);
  
 -    if (drv->reset_gpio)
 +    if (drv->reset_gpio) {
-+        /* let the MCU see enable before reset is released */
-+        msleep(20);
++        /* Pocket Duo: let the MCU see enable before reset is released */
++        if (drv->power_after_lines_low)
++            msleep(20);
          gpiod_set_value_cansleep(drv->reset_gpio, 1);
 +    }
  
      msleep(100);
      uint8_t version_request[] = {DATA_COMMOD_VERSION};
-@@ -467,31 +470,28 @@ static int rsinput_probe(struct serdev_device *serdev) {
+@@ -467,32 +472,51 @@ static int rsinput_probe(struct serdev_device *serdev)
          return error;
      }
  
 -    error = regulator_enable(drv->vdd);
 -        if (error < 0) {
 -        return error;
--    }
--
-     drv->boot_gpio =
++    /*
++     * The Pocket Duo's MCU is powered only once its control lines are held
++     * low. Other boards keep powering it first, with the lines high.
++     */
++    drv->power_after_lines_low = of_device_is_compatible(serdev->dev.of_node,
++                                                         "retroidpocket,duo-gamepad");
++    if (!drv->power_after_lines_low) {
++        error = regulator_enable(drv->vdd);
++        if (error < 0)
++            return error;
+     }
+ 
+-    drv->boot_gpio =
 -        devm_gpiod_get_optional(&serdev->dev, "boot", GPIOD_OUT_HIGH);
--    if (IS_ERR(drv->boot_gpio)) {
--        error = PTR_ERR(drv->boot_gpio);
--        dev_warn(&serdev->dev, "Unable to get boot gpio: %d\n", error);
--    }
-+        devm_gpiod_get_optional(&serdev->dev, "boot", GPIOD_OUT_LOW);
-+    if (IS_ERR(drv->boot_gpio))
-+        return dev_err_probe(&serdev->dev, PTR_ERR(drv->boot_gpio),
-+                             "Unable to get boot gpio\n");
++    drv->boot_gpio = devm_gpiod_get_optional(&serdev->dev, "boot",
++            drv->power_after_lines_low ? GPIOD_OUT_LOW : GPIOD_OUT_HIGH);
+     if (IS_ERR(drv->boot_gpio)) {
+         error = PTR_ERR(drv->boot_gpio);
++        if (drv->power_after_lines_low)
++            return dev_err_probe(&serdev->dev, error, "Unable to get boot gpio\n");
+         dev_warn(&serdev->dev, "Unable to get boot gpio: %d\n", error);
+     }
  
-     drv->enable_gpio =
+-    drv->enable_gpio =
 -        devm_gpiod_get_optional(&serdev->dev, "enable", GPIOD_OUT_HIGH);
--    if (IS_ERR(drv->enable_gpio)) {
--        error = PTR_ERR(drv->enable_gpio);
--        dev_warn(&serdev->dev, "Unable to get enable gpio: %d\n", error);
--    }
-+        devm_gpiod_get_optional(&serdev->dev, "enable", GPIOD_OUT_LOW);
-+    if (IS_ERR(drv->enable_gpio))
-+        return dev_err_probe(&serdev->dev, PTR_ERR(drv->enable_gpio),
-+                             "Unable to get enable gpio\n");
++    drv->enable_gpio = devm_gpiod_get_optional(&serdev->dev, "enable",
++            drv->power_after_lines_low ? GPIOD_OUT_LOW : GPIOD_OUT_HIGH);
+     if (IS_ERR(drv->enable_gpio)) {
+         error = PTR_ERR(drv->enable_gpio);
++        if (drv->power_after_lines_low)
++            return dev_err_probe(&serdev->dev, error, "Unable to get enable gpio\n");
+         dev_warn(&serdev->dev, "Unable to get enable gpio: %d\n", error);
+     }
  
-     drv->reset_gpio =
+-    drv->reset_gpio =
 -        devm_gpiod_get_optional(&serdev->dev, "reset", GPIOD_OUT_HIGH);
--    if (IS_ERR(drv->reset_gpio)) {
--        error = PTR_ERR(drv->reset_gpio);
--        dev_warn(&serdev->dev, "Unable to get reset gpio: %d\n", error);
--    }
-+        devm_gpiod_get_optional(&serdev->dev, "reset", GPIOD_OUT_LOW);
-+    if (IS_ERR(drv->reset_gpio))
-+        return dev_err_probe(&serdev->dev, PTR_ERR(drv->reset_gpio),
-+                             "Unable to get reset gpio\n");
-+
-+    /* Power the MCU only once its control lines are held low (Pocket Duo). */
-+    error = regulator_enable(drv->vdd);
-+    if (error < 0)
-+        return error;
++    drv->reset_gpio = devm_gpiod_get_optional(&serdev->dev, "reset",
++            drv->power_after_lines_low ? GPIOD_OUT_LOW : GPIOD_OUT_HIGH);
+     if (IS_ERR(drv->reset_gpio)) {
+         error = PTR_ERR(drv->reset_gpio);
++        if (drv->power_after_lines_low)
++            return dev_err_probe(&serdev->dev, error, "Unable to get reset gpio\n");
+         dev_warn(&serdev->dev, "Unable to get reset gpio: %d\n", error);
+     }
  
++    if (drv->power_after_lines_low) {
++        error = regulator_enable(drv->vdd);
++        if (error < 0)
++            return error;
++    }
++
      drv->serdev = serdev;
      drv->sequence_number = 0;
-@@ -567,6 +567,11 @@ static int rsinput_probe(struct serdev_device *serdev) {
+ 
+@@ -567,6 +591,13 @@ static int rsinput_probe(struct serdev_device *serdev)
      error = rsinput_init_commands(drv);
      if (error < 0) {
          serdev_device_close(serdev);
-+        if (drv->enable_gpio)
-+            gpiod_set_value_cansleep(drv->enable_gpio, 0);
-+        if (drv->reset_gpio)
-+            gpiod_set_value_cansleep(drv->reset_gpio, 0);
-+        regulator_disable(drv->vdd);
++        if (drv->power_after_lines_low) {
++            if (drv->enable_gpio)
++                gpiod_set_value_cansleep(drv->enable_gpio, 0);
++            if (drv->reset_gpio)
++                gpiod_set_value_cansleep(drv->reset_gpio, 0);
++            regulator_disable(drv->vdd);
++        }
          return error;
      }
  

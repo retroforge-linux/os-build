@@ -2,6 +2,9 @@ From: Armada <armada@armada.dev>
 Subject: [PATCH] input: pm8941-pwrkey: ignore presses while the lid is closed
 
 retroforge: community, armada-os/armada 1b91794 1307. Needs 0716.
+The lid sensor wakes on open only, so a power key press with the lid
+closed still woke the device. With a lid-switch phandle the key IRQ stays
+live in suspend and drops presses while the lid is closed.
 ---
  drivers/input/misc/pm8941-pwrkey.c | 55 ++++++++++++++++++++++++++++++++++++--
  1 file changed, 53 insertions(+), 2 deletions(-)

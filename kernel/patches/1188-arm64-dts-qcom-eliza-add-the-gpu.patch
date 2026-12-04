@@ -1,7 +1,9 @@
 From: Puranam V G Tejaswi <puranam.tejaswi@oss.qualcomm.com>
 Subject: [PATCH] arm64: dts: qcom: eliza: add the GPU clock controller, SMMU, GPU and cooling
 
-retroforge: posted, via armada-os/armada 1b91794 1107-1110, squashed.
+retroforge: mainline (v7.4), byte-identical to v7.4-rc; via armada-os/armada
+1b91794 1107-1110, squashed. Main author Puranam V G Tejaswi (GPU nodes);
+other authors: Taniya Das, Abel Vesa, Gaurav Kohli. Posted as:
 
   1107 Taniya Das, GPU clock controller
        <20260806-eliza-mm-cc-v9-v10-10-6ba52dd14343@oss.qualcomm.com>

@@ -1,14 +1,15 @@
 From: Teguh Sobirin <teguh@sobir.in>
 Subject: [PATCH] wifi: ath12k: QMI device info, cold boot calibration and recovery tracking
 
-retroforge: community, armada-os/armada 1b91794 1149-1153 squashed (Teguh Sobirin), ported
-to 7.3.5.
+retroforge: community, Teguh Sobirin's RetroidPocket/linux (branch
+retroidpocket/v7.3), squashed, via armada-os/armada 1b91794 1149-1153
+(armada's backport to 7.2), ported to 7.3.5.
 
-  1149 add the QMI device info request
-  1150 send ddr_range and gpio_info in host_cap
-  1151 support cold boot calibration
-  1152 track the firmware generation across recovery
-  1153 add ath12k_core_firmware_crashed()
+  c8d5b4abbc9a (1149) add the QMI device info request
+  814e706988b9 (1150) send ddr_range and gpio_info in host_cap
+  2f10dd06904a (1151) support cold boot calibration
+  f23d44355701 (1152) track the firmware generation across recovery
+  ef330ed2a7cd (1153) add ath12k_core_firmware_crashed()
 ---
  drivers/net/wireless/ath/ath12k/ahb.c  |   3 +
  drivers/net/wireless/ath/ath12k/core.c | 112 +++++++++++-

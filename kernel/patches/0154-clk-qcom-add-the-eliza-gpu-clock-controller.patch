@@ -1,8 +1,9 @@
 From: Taniya Das <taniya.das@oss.qualcomm.com>
 Subject: [PATCH] clk: qcom: gpucc: Add GPU Clock Controller driver for Eliza
 
-retroforge: posted, via armada-os/armada 1b91794 1105 + 1106 (binding and driver),
-squashed. Posted as eliza-mm-cc v10 5/N and 8/N:
+retroforge: mainline (v7.4), code byte-identical to v7.4-rc; via
+armada-os/armada 1b91794 1105 + 1106 (binding and driver), squashed.
+Posted as eliza-mm-cc v10 5/N and 8/N:
 <20260806-eliza-mm-cc-v9-v10-5-6ba52dd14343@oss.qualcomm.com>
 <20260806-eliza-mm-cc-v9-v10-8-6ba52dd14343@oss.qualcomm.com>
 The Makefile line is placed by hand against 7.3.5.

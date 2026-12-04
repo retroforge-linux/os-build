@@ -15,7 +15,8 @@
 # Patches (see each header): 0001 finds the active slot (from the GPT when OpenABL passes no slot
 # suffix) and maps that slot's dynamic partitions; 0002 links the partitions' blobs by file name,
 # vendor's first as Android does, and serves them only under qcom/ (GPU microcode), the SoC's
-# folder (zap shaders, SM8250 DSPs), the DT device folders and qca/ (Bluetooth), with the A722's
+# folder (zap shaders, SM8250 DSPs), the DT device folders (one named like a modem image/ subfolder
+# gets its files) and qca/ (Bluetooth), with the A722's
 # SQE also under the msm driver's name and files under /usr/lib/msm-firmware-loader/override (laid
 # out as /lib/firmware) winning for their paths; 0003 moves dsp, persist (noload) and the
 # hexagonrpc tree to that second run, with a per-boot copy of persist's sensors directory that

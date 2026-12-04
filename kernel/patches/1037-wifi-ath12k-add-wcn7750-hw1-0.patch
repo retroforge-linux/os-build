@@ -1,12 +1,14 @@
 From: Teguh Sobirin <teguh@sobir.in>
 Subject: [PATCH] wifi: ath12k: add WCN7750 hw1.0
 
-retroforge: community, armada-os/armada 1b91794 1157, 1158 and 1183 squashed (Teguh
-Sobirin), ported to 7.3.5.
+retroforge: community, Teguh Sobirin's RetroidPocket/linux (branch
+retroidpocket/v7.3) plus armada's own 1183, squashed, via armada-os/armada
+1b91794 1157, 1158, 1183 (armada's backport to 7.2), ported to 7.3.5.
 
-  1157 add the WCN7750 copy engine configuration
-  1158 add WCN7750 hw1.0
-  1183 associate WCN7750 as HE on 6 GHz
+  c560f2017733 (1157) add the WCN7750 copy engine configuration
+  a432a615be04 (1158) add WCN7750 hw1.0
+  armada 1183 (Armada) associate WCN7750 as HE on 6 GHz (an EHT link there
+                       stopped transmitting)
 ---
  drivers/net/wireless/ath/ath12k/core.h      |   1 +
  drivers/net/wireless/ath/ath12k/hw.h        |   3 +

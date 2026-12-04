@@ -15,11 +15,13 @@ rather than linked as a dangling '*'.
 Expose those blobs only where the kernel asks for this device's firmware:
 qcom/ for the GPU microcode, the SoC's qcom/<soc> from the devicetree's
 qcom,<soc> compatibles for zap shaders and DSPs, and the device folders its
-firmware-names use. Bare names and other folders such as qcom/venus-* keep
-resolving to /lib/firmware, so the partitions' venus or touch firmware no
-longer shadow the image's; the sns.reg, venus, WCNSS and firmware-prefix
-fixups go. The bluetooth partition is served only under qca/, where btqca
-asks for it.
+firmware-names use. A device folder named like one of the modem's image/
+subfolders gets that subfolder's files, since the Retroid Pocket Duo has a
+wpss.mdt in both image/qca6750/ and image/wcn7750/. Bare names and other
+folders such as qcom/venus-* keep resolving to /lib/firmware, so the
+partitions' venus or touch firmware no longer shadow the image's; the
+sns.reg, venus, WCNSS and firmware-prefix fixups go. The bluetooth
+partition is served only under qca/, where btqca asks for it.
 
 Android names the A722's SQE gen70e00_sqe.fw and the msm driver asks for
 gen71700_sqe.fw: link it under the driver's name too, unless the partitions
@@ -29,11 +31,11 @@ Files under /usr/lib/msm-firmware-loader/override, laid out as under
 /lib/firmware, win over the partitions for their paths, so one board can be
 given a known-good blob without changing the rule for every board.
 ---
- msm-firmware-loader.sh | 187 ++++++++++++++++++++---------------------
- 1 file changed, 89 insertions(+), 98 deletions(-)
+ msm-firmware-loader.sh | 205 +++++++++++++++++++++--------------------
+ 1 file changed, 107 insertions(+), 98 deletions(-)
 
 diff --git a/msm-firmware-loader.sh b/msm-firmware-loader.sh
-index fd10b81..afb856a 100644
+index fd10b81..2dddd1a 100644
 --- a/msm-firmware-loader.sh
 +++ b/msm-firmware-loader.sh
 @@ -90,18 +90,25 @@ gpt_get_slot() {
@@ -155,7 +157,7 @@ index fd10b81..afb856a 100644
  
  # Mount hexagonrpc paths, see
  # https://github.com/linux-msm/hexagonrpc#hexagonfs
-@@ -279,85 +285,70 @@ link_path "$BASEDIR/mnt/vendor$AB_SLOT/etc/sensors/sns_reg_config" "$BASEDIR/hex
+@@ -279,85 +285,85 @@ link_path "$BASEDIR/mnt/vendor$AB_SLOT/etc/sensors/sns_reg_config" "$BASEDIR/hex
  # runtime-specific, the closest we have is socinfo from runtime kernel.
  link_path "/sys/devices/soc0" "$BASEDIR/hexagonrpc/socinfo"
  
@@ -244,10 +246,25 @@ index fd10b81..afb856a 100644
 +	while read -r dir
  	do
 -		link_path "$btblob" "$BASEDIR"/target/qca/"$(basename "$btblob")"
++		# A device folder named like a modem image/ subfolder gets that subfolder's
++		# files, since the Duo has a wpss.mdt in both image/qca6750/ and image/wcn7750/.
 +		set -- "$BASEDIR"/blobs/*
++		case "$dir" in
++		qcom/*/*/*)
++			set -- "$BASEDIR"/mnt/*/image/"${dir##*/}"/*
++			glob_matched "$1" || set -- "$BASEDIR"/blobs/*
++			;;
++		esac
 +		glob_matched "$1" || continue
 +		mkdir -p "$BASEDIR/target/$dir"
-+		ln -s "$@" "$BASEDIR/target/$dir/"
++		ln -s "$@" "$BASEDIR/target/$dir/" 2>/dev/null || :
++		for mdt in "$BASEDIR/target/$dir"/*.mdt
++		do
++			if [ -e "$mdt" ] && ! [ -e "${mdt%.mdt}.mbn" ]
++			then
++				ln -s "$mdt" "${mdt%.mdt}.mbn"
++			fi
++		done
  	done
 -fi
  

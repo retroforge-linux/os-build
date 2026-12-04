@@ -1,8 +1,9 @@
 From: Teguh Sobirin <teguh@sobir.in>
 Subject: [PATCH] Bluetooth: hci_qca: add WCN7750 with host-managed supplies
 
-retroforge: community, armada-os/armada 1b91794 1166 (Teguh Sobirin); WCN7750 also joins
-the bt_en_available = false list.
+retroforge: community, RetroidPocket/linux 762bc03f0c48 (Teguh Sobirin), via
+armada-os/armada 1b91794 1166; WCN7750 also joins the bt_en_available =
+false list.
 ---
  drivers/bluetooth/btqca.c   | 10 ++++++++++
  drivers/bluetooth/btqca.h   |  1 +

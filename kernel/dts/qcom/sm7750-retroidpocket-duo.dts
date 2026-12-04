@@ -87,7 +87,7 @@
 			label = "Volume Up";
 			linux,code = <KEY_VOLUMEUP>;
 			gpios = <&pm7550_gpios 6 GPIO_ACTIVE_LOW>;
-			debounce-interval = <10>;
+			debounce-interval = <15>;
 			linux,can-disable;
 			wakeup-source;
 		};
@@ -298,6 +298,8 @@
 		regulator-max-microvolt = <5000000>;
 		gpio = <&tlmm 55 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
+		/* Android waits 20 ms after the 5 V before driving the PWM. */
+		startup-delay-us = <20000>;
 		pinctrl-0 = <&fan_pwr_default>;
 		pinctrl-names = "default";
 
@@ -571,6 +573,8 @@
 			regulator-min-microvolt = <1200000>;
 			regulator-max-microvolt = <1304000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			/* UFS reference clock rail (Android: vddp-ref-clk); mainline has no consumer for it. */
+			regulator-always-on;
 		};
 	};
 
@@ -707,7 +711,8 @@
 	status = "okay";
 
 	touchscreen@38 {
-		compatible = "focaltech,ft5452";
+		/* FT3519 (10 points) per Android's focaltech config; FT3518 map */
+		compatible = "focaltech,ft3518";
 		reg = <0x38>;
 		label = "bottom_touchscreen";
 
@@ -732,7 +737,8 @@
 	status = "okay";
 
 	touchscreen@38 {
-		compatible = "focaltech,ft5452";
+		/* FT3519 (10 points) per Android's focaltech config; FT3518 map */
+		compatible = "focaltech,ft3518";
 		reg = <0x38>;
 		label = "top_touchscreen";
 
@@ -973,7 +979,8 @@
 		status = "okay";
 
 		gamepad {
-			compatible = "gamepad,rsinput";
+			/* duo-gamepad: rsinput powers this MCU after its control lines (0798) */
+			compatible = "retroidpocket,duo-gamepad", "gamepad,rsinput";
 			vdd-supply = <&vdd_gamepad>;
 			boot-gpios = <&tlmm 9 GPIO_ACTIVE_HIGH>;
 			enable-gpios = <&tlmm 54 GPIO_ACTIVE_HIGH>;
@@ -1028,7 +1035,8 @@
 };
 
 &remoteproc_wpss {
-	firmware-name = "qcom/sm7750/retroidpocket/duo/wpss.mdt";
+	/* Android's subfolder: the modem image also has a qca6750/wpss.mdt. */
+	firmware-name = "qcom/sm7750/retroidpocket/duo/wcn7750/wpss.mdt";
 	status = "okay";
 };
 
@@ -1442,19 +1450,21 @@
 		 <&gcc GCC_UFS_PHY_RX_SYMBOL_0_CLK>,
 		 <&gcc GCC_UFS_PHY_RX_SYMBOL_1_CLK>;
 
-	/* UFS stays off for now (host and PHY). */
-	status = "disabled";
+	/* Read-only for msm-firmware-loader: the Duo's firmware partitions are on UFS. */
+	status = "okay";
 };
 
 &ufs_mem_phy {
 	vdda-phy-supply = <&vreg_l6b>;
 	vdda-pll-supply = <&vreg_l4b>;
-	status = "disabled";
+	status = "okay";
 };
 
 &usb {
 	dr_mode = "otg";
 	usb-role-switch;
+	/* Host until UCSI reports a role: UCSI starts from the root filesystem, so a USB root needs a host port. */
+	role-switch-default-mode = "host";
 	status = "okay";
 };
 

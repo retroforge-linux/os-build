@@ -2,6 +2,9 @@ From: Armada <armada@armada.dev>
 Subject: [PATCH] input: gpio-keys: let other drivers read a button's state
 
 retroforge: community, armada-os/armada 1b91794 1306. Used by 0717 for the Duo lid.
+gpio_keys_get_gpiod() lets another driver read a gpio-keys button or switch
+by its DT node; gpio-keys keeps the GPIO, and sleeping GPIOs are refused so
+the read is safe in hard IRQ context.
 ---
  drivers/input/keyboard/gpio_keys.c | 47 ++++++++++++++++++++++++++++++++++++++
  include/linux/gpio_keys.h          | 12 ++++++++++

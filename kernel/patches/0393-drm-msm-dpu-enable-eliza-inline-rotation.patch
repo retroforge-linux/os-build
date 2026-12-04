@@ -1,7 +1,8 @@
 From: Armada <noreply@armada>
 Subject: [PATCH] drm/msm/dpu: enable true inline rotation on Eliza
 
-retroforge: community, armada-os/armada 1b91794 1167.
+retroforge: community, armada-os/armada 1b91794 1167. Eliza's two VIG pipes
+get the SM8550 inline rotator; needs 0340 and 0342.
 ---
  drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_4_eliza.h | 8 ++++----
  1 file changed, 4 insertions(+), 4 deletions(-)

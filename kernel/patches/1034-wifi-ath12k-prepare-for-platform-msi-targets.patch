@@ -1,20 +1,21 @@
 From: Teguh Sobirin <teguh@sobir.in>
 Subject: [PATCH] wifi: ath12k: prepare the core for platform MSI targets
 
-retroforge: community, armada-os/armada 1b91794 1140-1148 squashed (Teguh Sobirin),
-ported to 7.3.5 by hand where 7.3 moved code (MULTI_MSI, the
-cfg_static_window op, hal shadow base also set for QCC2072, fixed
-firmware memory loading the BDF after host_cap).
+retroforge: community, Teguh Sobirin's RetroidPocket/linux (branch
+retroidpocket/v7.3), squashed, via armada-os/armada 1b91794 1140-1148
+(armada's backport to 7.2), ported to 7.3.5 by hand where 7.3 moved code
+(MULTI_MSI, the cfg_static_window op, hal shadow base also set for
+QCC2072, fixed firmware memory loading the BDF after host_cap).
 
-  1140 move MSI state from ath12k_pci to ath12k_base
-  1141 share the register window geometry with the core
-  1142 let the MSI CE/DP IRQ setup serve platform devices
-  1143 allow receive-only services in map_service_to_pipe
-  1144 keep the CE interrupt mask balanced across restarts
-  1145 add an optional cfg_static_window hif op
-  1146 take the shadow register base from hw_params
-  1147 support targets with fixed firmware memory
-  1148 cap the shadow register configuration at 38 entries
+  be7f234a62cd (1140) move MSI state from ath12k_pci to ath12k_base
+  d1ef16ccc3d1 (1141) share the register window geometry with the core
+  f2c4631acf1e (1142) let the MSI CE/DP IRQ setup serve platform devices
+  7dae8198ef21 (1143) allow receive-only services in map_service_to_pipe
+  ca800f8cd0e2 (1144) keep the CE interrupt mask balanced across restarts
+  bdbf8cc0bb5a (1145) add an optional cfg_static_window hif op
+  7d9b6f268895 (1146) take the shadow register base from hw_params
+  444bb9b35290 (1147) support targets with fixed firmware memory
+  364880382bfa (1148) cap the shadow register configuration at 38 entries
 ---
  drivers/net/wireless/ath/ath12k/core.h      | 13 +++++
  drivers/net/wireless/ath/ath12k/hif.h       |  9 ++++

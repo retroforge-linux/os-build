@@ -1,11 +1,13 @@
 From: Teguh Sobirin <teguh@sobir.in>
 Subject: [PATCH] wifi: ath12k: teardown fixes
 
-retroforge: community, armada-os/armada 1b91794 1154-1156 squashed (Teguh Sobirin).
+retroforge: community, Teguh Sobirin's RetroidPocket/linux (branch
+retroidpocket/v7.3), squashed, via armada-os/armada 1b91794 1154-1156
+(armada's backport to 7.2).
 
-  1154 stop touching srngs after the HAL is torn down
-  1155 tolerate a missing hwmon device on thermal cleanup
-  1156 guard the link peer table against concurrent teardown
+  5c301a42fc1d (1154) stop touching srngs after the HAL is torn down
+  ecda60ed15f6 (1155) tolerate a missing hwmon device on thermal cleanup
+  1877d7230554 (1156) guard the link peer table against concurrent teardown
 ---
  drivers/net/wireless/ath/ath12k/ce.c      | 21 +++++++++++++++++++++
  drivers/net/wireless/ath/ath12k/dp_peer.c | 25 +++++++++++++++++++++----

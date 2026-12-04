@@ -1,8 +1,9 @@
 From: Armada contributors <noreply@armadaos.dev>
 Subject: [PATCH] arm64: dts: qcom: eliza: add CPU OPPs for L3 scaling
 
-retroforge: community, armada-os/armada 1b91794 1182; the thermal.h include it needs is
-added after q6dsp-lpass-ports.h.
+retroforge: community, armada-os/armada 1b91794 1182. Without CPU votes L3
+drops to its lowest level once the boot votes are released; L3 now follows
+the CPU clock. The bandwidths are the stock DT's L3 memlat ceilings.
 ---
  arch/arm64/boot/dts/qcom/eliza.dtsi | 283 ++++++++++++++++++++++++++++++++++++
  1 file changed, 283 insertions(+)
