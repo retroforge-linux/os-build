@@ -2533,19 +2533,39 @@ class FakeDialog extends Node:
 		message = text
 		(func(): choice_selected.emit(answer)).call_deferred()
 
-# Factory reset (issue #40): two rows, just above Appearance; each confirms, then starts its level's unit.
-func test_factory_reset(box: Node) -> void:
-	var soft: Node = box.get_node_or_null("RetroForgeResetSoft")
-	var hard: Node = box.get_node_or_null("RetroForgeResetHard")
-	check("both factory reset rows are there", [soft != null, hard != null], [true, true])
+# Factory reset (issue #40): two rows at the very bottom of General, in OGUI's System Information box under its
+# version rows (moved there 2026-12-04, 80a8fac9); each confirms, then starts its level's unit.
+func test_factory_reset(os, menu: Node, box: Node) -> void:
+	var info: Node = menu.get_node_or_null("MarginContainer/VBoxContainer/VBoxContainer3")
+	var soft: Node = info.get_node_or_null("RetroForgeResetSoft") if info else null
+	var hard: Node = info.get_node_or_null("RetroForgeResetHard") if info else null
+	check("both factory reset rows are there, in System Information", [soft != null, hard != null], [true, true])
 	if soft == null or hard == null:
 		return
-	# Appended, the section landed between OGUI's Theme title and its buttons (HW, Pocket S2, 2026-11-15).
-	var appearance: Node = box.get_node_or_null("Appearance")
-	check("just above Appearance: keep games, then erase everything",
-		[appearance != null and hard.get_index() == appearance.get_index() - 1, soft.get_index() == hard.get_index() - 1],
-		[true, true])
-	check("below Remote access", soft.get_index() > box.get_node("RetroForgePairing").get_index(), true)
+	check("the page's end: under the version rows, keep games, then erase everything",
+		[soft.get_index() > info.get_node("SystemLabel").get_index(), hard.get_index() == info.get_child_count() - 1,
+			soft.get_index() == hard.get_index() - 1], [true, true, true])
+	check("not among the rows above Appearance any more", [box.has_node("RetroForgeResetSoft"), box.has_node("RetroForgeResetHard")],
+		[false, false])
+	# A General page without that box (OGUI's layout differs): just above Appearance, as before. Appended, the
+	# section landed between OGUI's Theme title and its buttons (HW, Pocket S2, 2026-11-15).
+	var bare_menu := Control.new()
+	var bare := VBoxContainer.new()
+	for n in ["RetroForgePairing", "Appearance", "ThemeButtons"]:
+		var child := Control.new()
+		child.name = n
+		bare.add_child(child)
+	bare_menu.add_child(bare)
+	root.add_child(bare_menu)
+	os._add_factory_reset(bare_menu, bare)
+	await wait(0.2)
+	var fsoft: Node = bare.get_node_or_null("RetroForgeResetSoft")
+	var fhard: Node = bare.get_node_or_null("RetroForgeResetHard")
+	var fappearance: Node = bare.get_node("Appearance")
+	check("no System Information box: just above Appearance, keep games, then erase everything",
+		[fsoft != null and fhard != null and fhard.get_index() == fappearance.get_index() - 1
+			and fsoft.get_index() == fhard.get_index() - 1], [true])
+	bare_menu.queue_free()
 	check("labels", [soft.text, soft.button_text, hard.text, hard.button_text],
 		["Reset settings, keep games", "Reset", "Erase everything", "Erase"])
 	var calls := D.path_join("systemctl-calls")
@@ -2630,7 +2650,7 @@ func run() -> void:
 	check("dropdown: Stable, Beta; Stable selected", [channel.option_button.item_count, channel.option_button.get_item_text(0), channel.option_button.get_item_text(1), channel.selected], [2, "Stable", "Beta", 0])
 	await test_pairing(box, channel)
 	await test_internal_install(os, box, channel)
-	await test_factory_reset(box)
+	await test_factory_reset(os, menu, box)
 	button.button_up.emit()
 	await wait(0.5)
 	check("stable is up to date: still Check, says so", [button.button_text, button.description], ["Check for updates", "No update found on the Stable channel."])
