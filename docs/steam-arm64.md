@@ -1220,6 +1220,37 @@ CPUs native x86 Linux games are not supported; a game with a Windows build runs 
 ARMv8.0 (Steam's default there, or Properties > Compatibility). Proton's own FEX, inside Wine for x86
 Windows code, is part of the Proton build and unaffected (the per-game FEX TSO row, above).
 
+## Steam's shader pre-caching (Adreno 7xx and newer)
+
+Steam downloads a pipeline database per game, recorded on other players' devices
+(`shadercache/<appid>/fozpipelinesv6/steam_pipeline_cache.foz`), and compiles it with its own
+`steamrtarm64/fossilize_replay` into the game's Mesa cache. It does that just before a launch through the client, or
+while the client is idle when Settings > Downloads > "Allow background processing of Vulkan shaders" is
+on. On the MANGMI Air X (2026-12-04) neither happened: the setting is off on our client
+(`enable_shader_background_processing` 0), and our games start without the client, so after a Mesa update
+three games waited in Steam's queue for three days. Turned on, the idle client took them at once, and
+compiled nothing: each replay ended within a second (0 of 2465 pipelines), and Steam cleared its queue as if
+done. `fossilize_replay` makes one Vulkan device, from the first application in the database, and the
+databases of Hades, Hollow Knight and Megabonk all start with Wine's `explorer.exe` through zink, at
+Vulkan 1.4. Two things refuse that:
+
+- the loader: `fossilize_replay` loads `libvulkan.so.1` from `steamrtarm64` (its RUNPATH is `$ORIGIN`, and
+  that folder is first on the client's `LD_LIBRARY_PATH`), Valve's loader 1.3.296: "Database is targeting
+  an API version which is unsupported by this Vulkan loader";
+- the GPU: Turnip reports Vulkan 1.4 on Adreno 7xx and newer only (`tu_device.cc`). With the image's
+  loader (1.4.350) the A610 still fails: "Selected GPU does not support desired Vulkan API version".
+
+So on the Adreno 610, 613 and 650 Steam's pre-caching compiles nothing, whatever is set. On the SM8550,
+SM8650 and SM8750 classes (Adreno 740, 750, 830) `/usr/lib/retroforge/steam-shader-precache apply`, run
+by `/usr/bin/steam` before the client starts, turns the setting on (`config.vdf`,
+`ShaderCacheManager/EnableShaderBackgroundProcessing "1"`, only when the key is not there, never under
+a running client: a player who changes it keeps their choice). It also prints
+`/usr/lib/retroforge/steam-vulkan`, a folder holding only a link to the image's `libvulkan.so.1`, which
+`/usr/bin/steam` puts first on the client's `LD_LIBRARY_PATH`. `LD_LIBRARY_PATH` comes before RUNPATH,
+so `fossilize_replay`, and every other program the client starts outside a runtime container, gets the
+image's loader. Valve's files are unchanged. A replay that worked, 611 pipelines in 17 s, ran on an
+Adreno 830 board on 2026-11-27, before the client's switch to the Steam Deck beta that day.
+
 ## Remote Play (the handheld as a client)
 
 Valve's arm64 client has the whole Remote Play client (`steamrtarm64/streaming_client`): a PC's

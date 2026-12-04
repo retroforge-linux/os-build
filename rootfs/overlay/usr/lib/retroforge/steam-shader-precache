@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+# steam-shader-precache — Steam's shader pre-caching, on the boards where it can work: the GPUs Turnip
+# reports Vulkan 1.4 for (Adreno 7xx and newer: the SM8550, SM8650 and SM8750 classes).
+#
+#   steam-shader-precache apply    /usr/bin/steam runs this before the client starts. Here it turns on
+#                                  Steam's background processing when it is not set, and prints the folder
+#                                  to put first on the client's LD_LIBRARY_PATH. Elsewhere: nothing
+#   steam-shader-precache status   on or off: whether this board gets it
+#
+# WHAT STEAM DOES. Steam downloads a pipeline database per game, recorded by other players' devices
+# (shadercache/<appid>/fozpipelinesv6/steam_pipeline_cache.foz), and compiles it with fossilize_replay
+# into the game's Mesa cache: before a launch through the client, or while the client is idle when
+# Settings > Downloads > "Allow background processing of Vulkan shaders" is on. That setting is off on
+# our client, and our games start without the client (retroforge-steam-direct), so after a Mesa update
+# the queue only waited (MANGMI Air X, 2026-12-01 to 12-04).
+#
+# WHY ONLY THESE BOARDS. fossilize_replay makes one Vulkan device, from the first application in the
+# database, and the databases start with Wine's explorer.exe through zink, which asks for Vulkan 1.4
+# (Hades, Hollow Knight, Megabonk, 2026-12-04). Turnip reports 1.4 on Adreno 7xx and newer only
+# (tu_device.cc). On the A610, A613 and A650 every replay ends at once ("Selected GPU does not support
+# desired Vulkan API version"), and Steam clears its queue as if the work were done.
+#
+# THE LOADER. fossilize_replay loads libvulkan.so.1 from steamrtarm64 (its RUNPATH, $ORIGIN, and the
+# first folder on the client's LD_LIBRARY_PATH: /usr/bin/steam). That is loader 1.3.296, which refuses a
+# 1.4 database ("Database is targeting an API version which is unsupported by this Vulkan loader"). The
+# folder printed holds only a link to the image's loader (1.4.350). LD_LIBRARY_PATH comes before
+# RUNPATH, so with the folder first, fossilize_replay gets the image's loader, and so does every program
+# the client starts outside a runtime container. Valve's files stay as they are.
+#
+# THE SETTING. config.vdf's InstallConfigStore/Software/Valve/Steam/ShaderCacheManager/
+# EnableShaderBackgroundProcessing, which the client reads when it starts and writes when the player
+# changes the setting. It is written "1" only when it is not there, and never under a running client
+# (config.vdf is the client's then): the player's own choice stays.
+#
+# TEST SEAMS (tests/test-steam-shader-precache.sh): RETROFORGE_STEAM_ROOT, RETROFORGE_STEAM_SHADER_PRECACHE
+# (on|off instead of the SoC class), RETROFORGE_STEAM_VULKAN_DIR (the folder), RETROFORGE_PROC, HOME
+# (~/.steam/steam.pid), and steam_tool.soc_class's RETROFORGE_DEVICE_ENV.
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "python"))
+import steam_tool  # noqa: E402  (config.vdf's editor, the SoC class, the running client)
+
+DATA = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+STEAM_ROOT = os.environ.get("RETROFORGE_STEAM_ROOT") or os.path.join(DATA, "Steam")
+VDF = os.path.join(STEAM_ROOT, "config", "config.vdf")
+VULKAN_DIR = os.environ.get("RETROFORGE_STEAM_VULKAN_DIR", "/usr/lib/retroforge/steam-vulkan")
+SECTION = ["InstallConfigStore", "Software", "Valve", "Steam", "ShaderCacheManager"]
+KEY = "EnableShaderBackgroundProcessing"
+# Turnip reports Vulkan 1.4 from Adreno 7xx on: the SM8550's 740, the SM8650's 750, the SM8750's 830.
+VK14_SOCS = ("SM8550", "SM8650", "SM8750")
+
+
+def log(msg):
+    print(f"steam-shader-precache: {msg}", file=sys.stderr, flush=True)
+
+
+def here():
+    forced = os.environ.get("RETROFORGE_STEAM_SHADER_PRECACHE")
+    if forced in ("on", "off"):
+        return forced == "on"
+    return steam_tool.soc_class() in VK14_SOCS
+
+
+def is_set(text):
+    node = steam_tool.tree(text)
+    for key in SECTION:
+        node = steam_tool.child(node, key)
+    return isinstance(node, dict) and isinstance(steam_tool.child(node, KEY), str)
+
+
+def turn_on():
+    """Background processing on in config.vdf, unless the client runs or the key is there."""
+    if steam_tool.client_pid():
+        log("the Steam client is running; background shader processing is set at its next start")
+        return
+    try:
+        text = steam_tool.read(VDF) or steam_tool.EMPTY_VDF
+        if is_set(text):
+            return
+        new = steam_tool.set_entry(text, SECTION, {KEY: "1"})
+        os.makedirs(os.path.dirname(VDF), exist_ok=True)
+        with open(VDF + ".retroforge-tmp", "w", encoding="utf-8") as f:
+            f.write(new)
+        os.replace(VDF + ".retroforge-tmp", VDF)
+        log("Steam's background shader processing is on")
+    except (OSError, ValueError) as err:
+        log(f"could not turn on background shader processing in {VDF}: {err}")
+
+
+def apply():
+    if not here():
+        return ""
+    turn_on()
+    if not os.path.exists(os.path.join(VULKAN_DIR, "libvulkan.so.1")):
+        log(f"no Vulkan loader in {VULKAN_DIR}: Steam's shader replays keep its own")
+        return ""
+    return VULKAN_DIR
+
+
+def main(argv):
+    if argv[1:] == ["status"]:
+        print("on" if here() else "off")
+        return 0
+    if argv[1:] == ["apply"]:
+        folder = apply()
+        if folder:
+            print(folder)
+        return 0
+    log("usage: steam-shader-precache status|apply")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
