@@ -1,5 +1,6 @@
-# Once-per-boot anonymous device report, and its start when its switch changes. Enabled everywhere:
-# whether it sends is the user's switch (the unit's ExecCondition), not the unit's enablement, so the
-# choice survives preset-all and every OTA (it lives on /home).
-enable retroforge-insights.service
+# Anonymous device report, about two minutes after boot (the timer), and its start when its switch
+# changes. Enabled everywhere: whether it sends is the player's switch (the unit's ExecCondition, off
+# until turned on), not the units' enablement, so the choice survives preset-all and every OTA (it
+# lives on /home).
+enable retroforge-insights.timer
 enable retroforge-insights.path
