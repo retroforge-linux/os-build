@@ -55,6 +55,9 @@ while IFS= read -r line; do
                 grep -q "^const TOOL := \"$launcher\"" "$file" || launcher="" ;;
     library_playtogether.gd:tool_path) launcher=/usr/lib/retroforge/playtogether; suite=test-playtogether.sh
                 grep -q "^const TOOL := \"$launcher\"" "$PLUGIN/playtogether_cli.gd" || launcher="" ;;
+    library_playstation.gd:launcher_path) launcher=/usr/bin/retroforge-launch; suite=test-launch.sh  # --gui
+                { grep -q "^var launcher := LibraryRoms.LAUNCHER" "$file" \
+                  && grep -q "^const LAUNCHER := \"$launcher\"" "$PLUGIN/library_roms.gd"; } || launcher="" ;;
     *) launcher="" ;;
   esac
   if [ -n "$launcher" ] && grep -q "oom_score_adj 900" "$ROOT/tests/$suite"; then

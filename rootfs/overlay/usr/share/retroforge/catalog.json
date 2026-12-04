@@ -266,6 +266,22 @@
         "name": "MIT",
         "url": "https://github.com/PortsMaster/PortMaster-GUI/blob/main/LICENSE"
       }
+    },
+    "chiaki-ng": {
+      "name": "chiaki-ng",
+      "author": "The chiaki-ng team (based on Chiaki by Florian Märkl)",
+      "systems": [],
+      "github": "chiaki-ng/chiaki-ng",
+      "tag": "v1.10.1",
+      "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
+      "asset": "^chiaki-ng\\.AppImage_arm64$",
+      "sha256": "e5d50f615f286e5ef8d6351ecc3710712a80d84bde6b7aacbe9941b87e5d9674",
+      "size": 157522440,
+      "homepage": "https://chiaki-ng.github.io/chiaki-ng/",
+      "licence": {
+        "name": "AGPL-3.0",
+        "url": "https://github.com/chiaki-ng/chiaki-ng/blob/main/COPYING"
+      }
     }
   }
 }

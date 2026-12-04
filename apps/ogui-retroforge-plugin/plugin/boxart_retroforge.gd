@@ -32,6 +32,10 @@ const STEAM_LIBRARY_ID := "retroforge-steam"
 ## GOG, Epic and Xbox Cloud games (library_store.gd) get the art their store lists, fetched on a worker thread
 ## into ~/.cache/retroforge/store-art, and a card image as a Steam game's (cards/<store>/<id>.jpg).
 const STORES := ["gog", "epic", "xbox"]
+## PlayStation Remote Play's card (library_playstation.gd): the art the image ships
+## (image/store-art/playstation-remoteplay.sh), one PNG per layout.
+const PLAYSTATION_LIBRARY_ID := "retroforge-playstation"
+static var playstation_art_dir := "/usr/share/retroforge/stores/art/playstation-remoteplay"  # tests: the repo's copy
 
 var fetcher: RefCounted  # art_fetch.gd, set by plugin.gd; none: no fetching
 var _art := SharedArt.new()
@@ -48,6 +52,9 @@ func _ready() -> void:
 func get_boxart(item: LibraryItem, kind: LAYOUT) -> Texture2D:
 	var launch: LibraryLaunchItem = item.get_launch_item(LIBRARY_ID)
 	if not launch:
+		if item.get_launch_item(PLAYSTATION_LIBRARY_ID):
+			var shipped := playstation_art(kind)
+			return await _texture(shipped, kind, ArtPaths.cards_dir().path_join("playstation").path_join("remoteplay.jpg")) if shipped != "" else null
 		for store in STORES:
 			var store_launch: LibraryLaunchItem = item.get_launch_item("retroforge-" + store)
 			if store_launch:
@@ -69,6 +76,14 @@ func get_boxart(item: LibraryItem, kind: LAYOUT) -> Texture2D:
 	if not texture:
 		logger.warn("Unreadable art: " + path)
 	return texture
+
+
+## A PlayStation card's art file for a layout, or "" (art_paths.gd's layout order, as desktop_art).
+static func playstation_art(kind: int) -> String:
+	if kind < 0 or kind >= ArtPaths.DESKTOP_ART_FILES.size():
+		return ""
+	var path := playstation_art_dir.path_join(ArtPaths.DESKTOP_ART_FILES[kind] + ".png")
+	return path if FileAccess.file_exists(path) else ""
 
 
 ## A Steam game's art, or null: any card that launches a Steam game, ours or another library's.

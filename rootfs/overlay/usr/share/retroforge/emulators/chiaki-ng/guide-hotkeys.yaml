@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
+#
+# Guide-modifier hotkeys for chiaki-ng (PlayStation Remote Play; .claude/plans/chiaki-ng.plan.md), same
+# shape as the emulators' (azahar/guide-hotkeys.yaml has the history). retroforge-launch declares it to
+# OpenGamepadUI for a console card and for Open (with the mouse added there: gui_mouse).
+#
+# Guide is OpenGamepadUI's menu, but chiaki-ng sends the pad's Guide (SDL_CONTROLLER_BUTTON_GUIDE,
+# controllermanager.cpp) to the console as its PS button: the console's home screen, and the only way
+# to reach it from the pad. So hold Guide and press Y for the PS button: the layer emits the virtual
+# pad's own Guide, which reaches chiaki-ng as the plain button. Guide released alone still opens
+# OpenGamepadUI's menu (on_deactivation, only_when_unused); used with Y, it does not. Not B: Open adds
+# Guide+B = Escape (gamepad/gui-mouse.yaml). InputPlumber names face buttons by evdev code: Y (the top
+# button on an Xbox layout) is West, X is North.
+# Share is View/Select and Options is Menu/Start, as chiaki-ng maps them; nothing to add.
+#
+# TARGET_DEVICES IS EXPLICIT (azahar/guide-hotkeys.yaml says why: the Pocket Max).
+version: 1
+kind: DeviceProfile
+name: RetroForge Guide hotkeys (chiaki-ng)
+description: Hold Guide for the PS button and the shell's combos; plain pad otherwise
+target_devices:
+  - xbox-elite
+  - keyboard
+  - mouse
+
+mapping:
+  - name: Guide holds the hotkey layer (and goes to the shell's menu over DBus)
+    source_event:
+      gamepad:
+        button: Guide
+    target_events:
+      - layer:
+          name: guide
+          on_deactivation:
+            only_when_unused: true
+            emit_events:
+              - dbus: ui_guide
+
+layers:
+  - name: guide
+    mapping:
+      - name: Guide+Y -> Guide (the console's PS button in chiaki-ng)
+        source_event:
+          gamepad:
+            button: West
+        target_events:
+          - gamepad:
+              button: Guide
+
+      # OpenGamepadUI's own Guide combos (every gamepad_profile carries them; tests/test-launch.sh).
+      - name: Guide+A -> ui_quick (OpenGamepadUI quick bar)
+        source_event:
+          gamepad:
+            button: South
+        target_events:
+          - dbus: ui_quick
+
+      - name: Guide+X -> ui_osk (OpenGamepadUI on-screen keyboard)
+        source_event:
+          gamepad:
+            button: North
+        target_events:
+          - dbus: ui_osk

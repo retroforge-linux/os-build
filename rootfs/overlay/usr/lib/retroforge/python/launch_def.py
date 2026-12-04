@@ -14,7 +14,8 @@
 #                                                  unpacked the download into
 #    "binary": "usr/bin/x",                        the program inside it (relative, no '..')
 #    "args": ["-batch", "--", "{rom}"],            a game's command line; "{rom}" exactly once,
-#                                                  "{system}" (the card's system) anywhere in an arg
+#                                                  "{system}" (the card's system) anywhere in an arg;
+#                                                  none for an app no system runs (chiaki-ng)
 #    "gui_args": ["-bigpicture"],                  --gui's command line (no "{rom}")
 #    "system_args": {"md": ["--system", "Mega Drive"]},  put before args when the card's system has
 #                                                  an entry (one emulator, several systems it must
@@ -229,8 +230,11 @@ def load_definition(emulator):
         # name would pass that check and then fail to start.
         raise bad('a binary definition runs the download itself: binary must be "current"')
     args = d.get("args")
-    if not str_list(args) or args.count(ROM) != 1:
+    if args is not None and (not str_list(args) or args.count(ROM) != 1):
         raise bad(f'args must be a list of strings holding "{ROM}" exactly once')
+    if args is None and "gui_args" not in d:
+        raise bad(f'args (a game\'s command line, "{ROM}" once) is required, unless the definition is an '
+                  "app: gui_args and no game")
     gui_args = d.get("gui_args", [])
     if not str_list(gui_args) or ROM in gui_args or any(SYSTEM in a for a in gui_args):
         raise bad(f'gui_args must be a list of strings without "{ROM}" or "{SYSTEM}" (no game, no system)')

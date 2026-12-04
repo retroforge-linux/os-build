@@ -1,0 +1,26 @@
+{
+  "notes": [
+    "chiaki-ng (PlayStation Remote Play, PS4 and PS5; .claude/plans/chiaki-ng.plan.md): the upstream linuxdeploy arm64 AppImage, mounted; its real binary usr/bin/chiaki is run (Qt reads usr/bin/qt.conf beside it), never AppRun. An app, not an emulator: no system, no ROMs; its one card is PlayStation Remote Play on the PlayStation tab (library_playstation.gd), shown while it is installed.",
+    "gui_args: chiaki-ng's own UI, from its card or Apps > chiaki-ng > Open (the same run), pad-driven: find a console, pair it (its Remote Play PIN; a PS5 also wants the PSN account id, or chiaki-ng's PSN sign-in), pick it to stream; Guide > Exit ends it.",
+    "LIBVA_DRIVER_NAME=qcom: chiaki-ng's static ffmpeg decodes H.264/HEVC with VA-API through the system libva, and the image does not select the qcom-va-driver (Iris) system-wide (rootfs/customize-base.sh). On a board without Iris VA-API fails and chiaki-ng decodes in software.",
+    "LD_PRELOAD the system glib (libglib, libgobject, libgio, libgmodule): the AppImage bundles an older glib, already loaded when libva opens qcom_drv_video.so, whose system libgobject 2.88 then misses g_string_copy (\"Failed to initialise VAAPI connection\", software decode or no decoder; seen on the Pocket FIT 2026-12-04). Preloaded, the process has one glib, the newer one, which the bundled Qt and QtWebEngine run on as well.",
+    "SDL_NO_SIGNAL_HANDLERS=1: chiaki-ng reads pads through SDL2, whose SIGTERM handler would turn OpenGamepadUI's Exit into an SDL quit event a Qt app never reads (Azahar and RPCS3 hit that). With it SIGTERM ends chiaki-ng at once.",
+    "gamepad_profile guide-hotkeys.yaml: Guide is OpenGamepadUI's menu; hold Guide and press Y for the console's PS button (chiaki-ng's SDL Guide; Guide+B is Escape).",
+    "seed Chiaki.conf: add_steam_shortcut_ask=false, so chiaki-ng's first start does not offer to add itself to Steam as a non-Steam game (it runs from its own card); its PSN question is left to the player. version=2 (chiaki-ng's SETTINGS_VERSION): no migration runs over it. Copied only when the player has no Chiaki.conf; chiaki-ng adds its other settings to it."
+  ],
+  "format": "appimage",
+  "binary": "usr/bin/chiaki",
+  "gui_args": [],
+  "seed": [
+    {
+      "file": "Chiaki.conf",
+      "to": ".config/Chiaki/Chiaki.conf"
+    }
+  ],
+  "env": {
+    "LIBVA_DRIVER_NAME": "qcom",
+    "SDL_NO_SIGNAL_HANDLERS": "1",
+    "LD_PRELOAD": "/usr/lib/libglib-2.0.so.0:/usr/lib/libgobject-2.0.so.0:/usr/lib/libgio-2.0.so.0:/usr/lib/libgmodule-2.0.so.0"
+  },
+  "gamepad_profile": "guide-hotkeys.yaml"
+}

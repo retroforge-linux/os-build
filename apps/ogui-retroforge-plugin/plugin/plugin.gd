@@ -18,6 +18,9 @@ const STORE_TABS := {"gog": "GOG", "epic": "Epic Games", "xbox": "Xbox Cloud"}
 ## Play Together's tiles (library_playtogether.gd) and their tab, there while a host is joined.
 const PLAYTOGETHER_LIBRARY_ID := "retroforge-playtogether"
 const PLAYTOGETHER_TAB := "playtogether"
+## PlayStation Remote Play's card (library_playstation.gd, .claude/plans/chiaki-ng.plan.md): chiaki-ng's
+## UI, in OpenGamepadUI's own library (no tab of ours), there while chiaki-ng is installed.
+const PLAYSTATION_LIBRARY_ID := "retroforge-playstation"
 ## OGUI's own library of .desktop files (core/systems/library/library_desktop.tscn).
 const DESKTOP_LIBRARY_ID := "desktop"
 const SteamApps := preload("steam_apps.gd")
@@ -40,6 +43,7 @@ var roms  # our Library subclass; untyped so roms.SYSTEMS resolves at runtime
 var steam  # library_steam.gd
 var stores := {}  # store -> its library_store.gd
 var playtogether  # library_playtogether.gd: a tile per host this device joined
+var playstation  # library_playstation.gd: one card while chiaki-ng is installed
 ## system (or STEAM_TAB, or a store) -> {"tab": ScrollContainer, "grid": HFlowContainer}
 var _tabs := {}
 var _scroll_tween: Tween  # a library tab's scroll to its focused card (_scroll_to_card)
@@ -94,9 +98,11 @@ var _gamepad: RefCounted  # gamepad_settings.gd: Settings > Controllers > Calibr
 var _leds: RefCounted  # led_settings.gd: Settings > Controllers > Lighting
 var _watch: RefCounted  # rom_watch.gd
 var _steam_watch: RefCounted  # steam_watch.gd
+var _chiaki_watch: RefCounted  # chiaki_watch.gd: chiaki-ng's install, for the PlayStation card
 var _rescan_timer: Timer
 var _rescanning := false
 var _steam_rescanning := false
+var _chiaki_rescanning := false
 
 
 # No _init override: Plugin._init adds the node to the "plugin" group.
@@ -112,6 +118,8 @@ func _ready() -> void:
 		add_library(stores[store])
 	playtogether = load(plugin_base.path_join("library_playtogether.gd")).new()
 	add_library(playtogether)
+	playstation = load(plugin_base.path_join("library_playstation.gd")).new()
+	add_library(playstation)
 	library_manager.library_launch_item_added.connect(_drop_steam_shortcut)
 	for app in library_manager.get_library_items([]):
 		var shortcut := app.get_launch_item(DESKTOP_LIBRARY_ID)
@@ -126,6 +134,8 @@ func _ready() -> void:
 	logger.info("ROM library registered: %s" % library_manager.has_library(LIBRARY_ID))
 	_watch = load(plugin_base.path_join("rom_watch.gd")).new().setup(roms.roms_dir(), roms.SYSTEMS.keys(), roms.dir_markers(), roms.sd_card_dir())
 	_steam_watch = load(plugin_base.path_join("steam_watch.gd")).new().watch_steam(steam.steam_root())
+	var chiaki_watch = load(plugin_base.path_join("chiaki_watch.gd"))
+	_chiaki_watch = chiaki_watch.new().watch_chiaki(chiaki_watch.default_dir())
 	_rescan_timer = Timer.new()
 	_rescan_timer.wait_time = RESCAN_INTERVAL
 	_rescan_timer.timeout.connect(_on_rescan_timer)
@@ -477,6 +487,10 @@ func _on_rescan_timer() -> void:
 		logger.info("Installed Steam games changed: rescanning")
 		_steam_rescanning = true
 		library_manager.load_library(STEAM_LIBRARY_ID)
+	if _chiaki_watch.poll(_chiaki_rescanning or running):
+		logger.info("chiaki-ng installed or removed: listing its card again")
+		_chiaki_rescanning = true
+		library_manager.load_library(PLAYSTATION_LIBRARY_ID)
 
 
 func _on_library_loaded(library_id: String) -> void:
@@ -494,6 +508,10 @@ func _on_library_loaded(library_id: String) -> void:
 			return
 	if library_id == PLAYTOGETHER_LIBRARY_ID:
 		_refresh_system(PLAYTOGETHER_TAB)
+		return
+	if library_id == PLAYSTATION_LIBRARY_ID:
+		_chiaki_watch.mark_loaded()
+		_chiaki_rescanning = false
 		return
 	if library_id != LIBRARY_ID:
 		return

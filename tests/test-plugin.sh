@@ -337,6 +337,21 @@ grep -q 'set_block_signals(true)' "$PT" \
 ! grep -A6 'for host in _found:' "$PT" | grep -q 'disabled = joined' \
   && ok "Play Together: a host already joined can be joined again (after the host removed this guest)" \
   || bad "playtogether_page.gd disables Join on a joined host, so a removed guest cannot pair again"
+grep -q 'item.args = PackedStringArray(\["--gui", APP\])' "$SRC/library_playstation.gd" \
+  && grep -q 'const APP := "chiaki-ng"' "$SRC/library_playstation.gd" \
+  && grep -q 'return FileAccess.file_exists(emulators.path_join(APP).path_join("current"))' "$SRC/library_playstation.gd" \
+  && ok "PlayStation: one card while chiaki-ng is installed, running its UI (retroforge-launch --gui chiaki-ng)" \
+  || bad "library_playstation.gd: one card, \`retroforge-launch --gui chiaki-ng\`, while ~/emulators/chiaki-ng/current exists"
+grep -q 'LibraryRoms.LaunchFailure.new()' "$SRC/library_playstation.gd" \
+  && ok "PlayStation: the card's launch failure is a popup (not-installed...)" || bad "the PlayStation card has no launch failure popup"
+! grep -q 'PLAYSTATION_TAB' "$SRC/plugin.gd" && grep -q 'item.tags = PackedStringArray(\["retroforge"\])' "$SRC/library_playstation.gd" \
+  && grep -q 'library_manager.load_library(PLAYSTATION_LIBRARY_ID)' "$SRC/plugin.gd" \
+  && ok "PlayStation: no tab of ours (OGUI's Installed tab shows the card), listed again when chiaki-ng is installed or removed" \
+  || bad "PlayStation: the card must not get a tab (no PLAYSTATION_TAB, tags retroforge only), and be relisted"
+for f in portrait landscape hero logo; do
+  [ -f "$ROOT/rootfs/overlay/usr/share/retroforge/stores/art/playstation-remoteplay/$f.png" ] || bad "PlayStation art: no $f.png in the image"
+done
+grep -q 'stores/art/playstation-remoteplay"' "$SRC/boxart_retroforge.gd" && ok "PlayStation: its card shows the image's art (4 layouts)" || bad "boxart_retroforge.gd does not read the PlayStation art"
 grep -q 'PackedStringArray(\["join", "stream", str(host\["uuid"\])\])' "$SRC/library_playtogether.gd" \
   && ok "Play Together: a tile streams its host by id" || bad "library_playtogether.gd: a tile must run \`playtogether join stream <id>\`"
 grep -A2 'func _add_playtogether_screen' "$SRC/plugin.gd" | grep -q 'cli.available()' \
@@ -690,6 +705,7 @@ const UpdateStates := preload("$SRC/update_states.gd")
 const InternalInstall := preload("$SRC/internal_install.gd")
 const SteamApps := preload("$SRC/steam_apps.gd")
 const SteamWatch := preload("$SRC/steam_watch.gd")
+const ChiakiWatch := preload("$SRC/chiaki_watch.gd")
 const CheevosText := preload("$SRC/cheevos_text.gd")
 const EmuReset := preload("$SRC/emu_reset.gd")
 const SYSTEMS := {"psx": "PlayStation", "ps2": "PlayStation 2"}
@@ -1556,6 +1572,24 @@ func test_steam_apps() -> void:
 	DirAccess.remove_absolute(apps + "/appmanifest_1145360.acf")
 	check("steam rescan: never while a game (or Steam's UI) runs", [watch.poll(true), watch.poll(true)], [false, false])
 	check("steam rescan: an uninstall is due after it", [watch.poll(false), watch.poll(false)], [false, true])
+	# chiaki-ng's install (chiaki_watch.gd, plan chiaki-ng D1): downloaded or removed from Apps, the
+	# PlayStation tab shows or hides.
+	var chiaki := root + "/emulators/chiaki-ng"
+	var cw = ChiakiWatch.new().watch_chiaki(chiaki)
+	cw.mark_loaded()
+	check("chiaki rescan: not installed: nothing due", [cw.poll(false), cw.poll(false)], [false, false])
+	write(chiaki + "/v1.10.1.AppImage", "appimage")
+	check("chiaki rescan: a download not yet switched to (no current link): nothing due", [cw.poll(false), cw.poll(false)], [false, false])
+	OS.execute("ln", ["-s", "v1.10.1.AppImage", chiaki + "/current"])
+	check("chiaki rescan: installed (retroforge-emu's current link) is due once two polls agree",
+		[cw.poll(false), cw.poll(false)], [false, true])
+	cw.mark_loaded()
+	check("chiaki rescan: nothing more while it stays installed", [cw.poll(false), cw.poll(false)], [false, false])
+	DirAccess.remove_absolute(chiaki + "/v1.10.1.AppImage")
+	check("chiaki rescan: never while a game (chiaki-ng itself) runs; a removal (dangling link) is due after it",
+		[cw.poll(true), cw.poll(true), cw.poll(false), cw.poll(false)], [false, false, false, true])
+	check("chiaki rescan: chiaki-ng's folder is ~/emulators/chiaki-ng (retroforge-emu)",
+		ChiakiWatch.default_dir(), OS.get_environment("HOME").path_join("emulators/chiaki-ng"))
 
 func write(path: String, text: String) -> void:
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())

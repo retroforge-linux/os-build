@@ -2894,6 +2894,37 @@ rc="$(reset_run retroarch)"
 [ "$(HOME="$RH" "$LAUNCH" --reset ../retroarch >/dev/null 2>&1; echo $?)" = 2 ] && ok "a bad emulator name: exit 2" || bad "--reset ../retroarch was accepted"
 [ "$(HOME="$RH" "$LAUNCH" --reset nosuchemu >/dev/null 2>&1; echo $?)" = 2 ] && ok "an emulator with no definition: exit 2" || bad "--reset nosuchemu was accepted"
 
+# =================================================================================================
+CASE="apps (gui_args only: chiaki-ng)"
+# An app no system runs (chiaki-ng, .claude/plans/chiaki-ng.plan.md): no args, only gui_args. Its card
+# and Apps > Open are both --gui; a ROM card mapped to it by mistake is refused, never started.
+CD="$T/defs-app"; mkdir -p "$CD/fakeapp" "$CD/noargs"
+echo '{"format": "binary", "binary": "current", "gui_args": ["--gui-arg"]}' > "$CD/fakeapp/emulator.json"
+echo '{"format": "binary", "binary": "current"}' > "$CD/noargs/emulator.json"
+mkdir -p "$T/emus/fakeapp"; cp "$T/fake-emu" "$T/emus/fakeapp/v1.AppImage"; ln -s v1.AppImage "$T/emus/fakeapp/current"
+CH="$T/home-app"; mkdir -p "$CH"
+cl() { HOME="$CH" RETROFORGE_EMU_DATA_DIR="$CD" RETROFORGE_GAME_PROFILE="$T/ogui-app/game_profile" "$LAUNCH" "$@"; }
+ccode() { cl "$@" >/dev/null 2>&1; echo $?; }
+reset_logs
+cl --gui fakeapp 2>"$T/launch.err" & lpid=$!; echo "$lpid" >> "$T/pids"
+wait_for emu_up || bad "the app never started: $(cat "$T/launch.err")"
+[ "$(sed -n 's/^arg=//p' "$T/emu.log")" = "--gui-arg" ] && ok "--gui runs an app with gui_args" \
+  || bad "app args: $(sed -n 's/^arg=//p' "$T/emu.log")"
+touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null
+echo "ps4=fakeapp" > "$T/launch-app.conf"; : > "$T/roms/psx/game.ps4"
+[ "$(RETROFORGE_LAUNCH_CONF="$T/launch-app.conf" ccode ps4 "$T/roms/psx/game.ps4")" = 2 ] \
+  && ok "a ROM card on an app with no args: exit 2" || bad "a ROM launch of an app was accepted"
+[ "$(ccode --gui noargs)" = 2 ] && ok "neither args nor gui_args: the definition is refused (exit 2)" \
+  || bad "a definition with no command line was accepted"
+# The image's chiaki-ng: no game args, its UI, the system glib preloaded (VA-API, 0fe529f9).
+CN="$SEED_DIR/chiaki-ng/emulator.json"
+[ "$(jget "$CN" args)" = null ] && [ "$(jget "$CN" gui_args)" = '[]' ] && [ "$(jget "$CN" binary)" = '"usr/bin/chiaki"' ] \
+  && [ "$(jget "$CN" consoles)" = null ] \
+  && [ "$(jget "$CN" seed)" = '[{"file": "Chiaki.conf", "to": ".config/Chiaki/Chiaki.conf"}]' ] \
+  && grep -qx 'add_steam_shortcut_ask=false' "$SEED_DIR/chiaki-ng/Chiaki.conf" && grep -qx 'version=2' "$SEED_DIR/chiaki-ng/Chiaki.conf" \
+  && jget "$CN" env | grep -q '"LD_PRELOAD": "/usr/lib/libglib-2.0.so.0:/usr/lib/libgobject-2.0.so.0:/usr/lib/libgio-2.0.so.0:/usr/lib/libgmodule-2.0.so.0"' \
+  && ok "chiaki-ng: usr/bin/chiaki, its UI only, the system glib preloaded, no Steam-shortcut question (seed)" || bad "chiaki-ng definition: $(cat "$CN")"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

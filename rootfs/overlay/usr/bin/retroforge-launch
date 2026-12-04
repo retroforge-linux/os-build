@@ -458,6 +458,8 @@ def run(argv):
     if emulator is None:
         emulator = emulator_for(system)
     definition = load_definition(emulator)
+    if rom is not None and definition["args"] is None:
+        raise Exit(2, f"{emulator} runs no games (its emulator.json has no args)")
     if definition["root"] is not None:  # the scripts format: the unpacked folder itself
         image = os.path.join(HOME, definition["root"])
         installed = os.path.join(image, definition["binary"])
