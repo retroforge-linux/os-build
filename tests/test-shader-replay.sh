@@ -155,6 +155,9 @@ run steam 100
 [ "$(dbinfo 0)" = "apps 12591104 objs 11,12,13,14,15,21,22" ] \
   && ok "the DXVK 3 game: only its own DXVK entry; its recording and fragment, the bucket download, the mixed one's DXVK 3 pipeline and set layout" \
   || bad "$(dbinfo 0)"
+out="$(PYTHONPATH="$LIB" python3 -c 'import json, shader_cache as s; print(json.dumps(s.cache_env("/x"), sort_keys=True))')"
+[ "$out" = '{"MESA_DISK_CACHE_SINGLE_FILE": "1", "MESA_GLSL_CACHE_DIR": "/x", "MESA_SHADER_CACHE_DIR": "/x"}' ] \
+  && ok "cache_env: the shader folder as Mesa's cache, one file, as Steam's client sets it for a launch" || bad "$out"
 grep -qx "args: --num-threads [0-9]* .*replay-0.foz" "$T/calls.0" && grep -qx "cache: $G" "$T/calls.0" && grep -qx "single: 1" "$T/calls.0" \
   && grep -qx "link: $T/libvulkan.so.1" "$T/calls.0" \
   && ok "Steam's fossilize_replay with the image's loader first, into the game's own Mesa cache (single file)" || bad "$(cat "$T/calls.0")"

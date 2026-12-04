@@ -53,6 +53,19 @@ def recording_env(shader_path, steam_root, data_home):
             "FOSSILIZE_APPLICATION_INFO_FILTER_PATH": filt}
 
 
+def cache_env(shader_path):
+    """The game's Mesa cache in its own shader folder, one Fossilize file (<shader path>/mesa_shader_cache_sf),
+    as Steam's client sets it for its own launches (steamclient.so: MESA_SHADER_CACHE_DIR, MESA_GLSL_CACHE_DIR,
+    MESA_DISK_CACHE_SINGLE_FILE): the cache /usr/lib/retroforge/shader-replay fills, and the one Steam's own
+    pre-caching and pruning look at. The single file wins over the session's Mesa-DB (MESA_DISK_CACHE_DATABASE).
+    Without these a launch without the client compiled into ~/.cache/mesa_shader_cache_db and never read what
+    the replay had compiled (Megabonk, MANGMI Air X, 2026-12-04). Steam's read-only precompiled databases
+    (MESA_DISK_CACHE_READ_ONLY_FOZ_DBS) are its downloads for other GPUs, and its size limits do not apply
+    to a single file: neither is set."""
+    return {"MESA_SHADER_CACHE_DIR": shader_path, "MESA_GLSL_CACHE_DIR": shader_path,
+            "MESA_DISK_CACHE_SINGLE_FILE": "1"}
+
+
 def read(path):
     """(header, [(tag, name, raw entry, payload, format)]) of a Fossilize stream database; (None, [])
     for anything else. A last entry still being written is left out."""

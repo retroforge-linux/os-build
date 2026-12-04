@@ -321,6 +321,8 @@ with open(os.path.join(os.path.dirname(CALLS), "fexenv"), "w") as f:
     json.dump({k: os.environ.get(k) for k in ("FEX_ROOTFS", "FEX_TSOENABLED")}, f)
 with open(os.path.join(os.path.dirname(CALLS), "dxvk"), "w") as f:
     f.write(os.environ.get("PROTON_DXVK_SAREK", "-"))
+with open(os.path.join(os.path.dirname(CALLS), "mesacache"), "w") as f:
+    json.dump({k: os.environ.get(k) for k in ("MESA_SHADER_CACHE_DIR", "MESA_GLSL_CACHE_DIR", "MESA_DISK_CACHE_SINGLE_FILE")}, f)
 call({**{k: os.environ.get(k) for k in ("UMU_ID", "STORE", "PROTONFIXES_DISABLE")}, **({"watch": os.path.exists(w)} if w else {})}, os.environ.get("STEAM_FEX_TSOENABLED", ""), os.environ.get("STEAM_COMPAT_INSTALL_PATH", ""), os.environ.get("STEAM_COMPAT_LIBRARY_PATHS", ""),
      os.getcwd(), os.environ.get("STEAM_COMPAT_DATA_PATH", ""), os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", ""),
      os.environ.get("STEAM_COMPAT_TOOL_PATHS", ""))
@@ -1298,6 +1300,10 @@ sr = [c for c in calls()[before:] if c[0] == "shader-replay"]
 folder = os.path.join(HOME, ".local/share", "retroforge", "stores", "shadercache", "gog-1")
 ok(sr == [["shader-replay", "folder", folder, "dxvk"], ["shader-replay", "folder", folder, "sarek"]],
    "a GOG game's launch asks shader-replay about its own shader folder first, with the DXVK it starts with", str(sr))
+with open(os.path.join(os.path.dirname(CALLS), "mesacache")) as f:
+    mc = json.load(f)
+ok(mc == {"MESA_SHADER_CACHE_DIR": folder, "MESA_GLSL_CACHE_DIR": folder, "MESA_DISK_CACHE_SINGLE_FILE": "1"},
+   "and the game's Mesa cache is that folder, one file, as Steam's client sets it (what the replay fills)", str(mc))
 
 # ---- GOG Linux builds (the store's LINUX BUILDS) -------------------------------------------------
 CASE = "gog linux builds"

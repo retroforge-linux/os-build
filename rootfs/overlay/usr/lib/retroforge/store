@@ -802,6 +802,8 @@ def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None):
     # own shader folder: /usr/lib/retroforge/shader-replay compiles those pipelines again after a Mesa
     # change or a card move. Nothing when Steam (its layer, its engine filter) is not installed.
     env.update(shader_cache.recording_env(env["STEAM_COMPAT_SHADER_PATH"], STEAM_ROOT, DATA_HOME))
+    # Its Mesa cache in that shader folder, as Steam's client sets it (shader_cache.cache_env): what the replay fills.
+    env.update(shader_cache.cache_env(env["STEAM_COMPAT_SHADER_PATH"]))
     # Its shaders compiled into its Mesa cache before it starts, when the GPU or Mesa changed since that
     # was last done (shader-replay: at most 60 s), for the DXVK it starts with. Nothing it does keeps the
     # game from starting.

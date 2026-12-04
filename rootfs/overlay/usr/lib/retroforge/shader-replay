@@ -203,7 +203,7 @@ def running(appid):
 def replay(db, folder, linkdir, deadline):
     """Replay db into folder's Mesa cache: True when it finished, False when the cap ended it."""
     env = {"HOME": HOME, "PATH": os.environ.get("PATH", "/usr/bin"), "LD_LIBRARY_PATH": linkdir,
-           "MESA_SHADER_CACHE_DIR": folder, "MESA_DISK_CACHE_SINGLE_FILE": "1"}
+           **shader_cache.cache_env(folder)}  # the cache the game's launch gives it
     if os.environ.get("XDG_RUNTIME_DIR"):
         env["XDG_RUNTIME_DIR"] = os.environ["XDG_RUNTIME_DIR"]
     with tempfile.TemporaryFile("w+") as out:

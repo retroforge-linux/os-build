@@ -1337,6 +1337,22 @@ store passes the DXVK it starts the game with (`shader-replay folder PATH sarek|
 (`<folder>#sarek` in the record), so changing a game's DXVK makes it due again. Not read: a
 `PROTON_DXVK_SAREK` in the game's own launch options.
 
+### The game's Mesa cache in a launch without the client (2026-12-04)
+
+The replay compiles into `<shader folder>/mesa_shader_cache_sf`, the cache Steam's client gives its own
+launches: `MESA_SHADER_CACHE_DIR` (and `MESA_GLSL_CACHE_DIR`) set to the game's shader folder, with
+`MESA_DISK_CACHE_SINGLE_FILE` (steamclient.so; `logs/shader_log.txt`: "Setting MESA_GLSL_CACHE_DIR=..."
+at each start). A launch without the client (`retroforge-steam-direct`, the store) got that only while a
+client ran and handed it over: on the MANGMI Air X it did at 12:11, 12:18 and 12:23, so those Megabonk
+runs compiled into the folder, and after a reboot at 13:07 it did not, so `Megabonk.exe` had no
+`MESA_SHADER_CACHE_DIR`, compiled into the session's Mesa-DB (`~/.cache/mesa_shader_cache_db`, 3.1 MB)
+and read nothing the replay had compiled. Both now set the three variables themselves
+(`shader_cache.cache_env`, which `shader-replay` uses too), so the game, the replay and Steam's own
+pre-caching and pruning share one cache per game. The single file wins over the session's
+`MESA_DISK_CACHE_DATABASE` (Mesa checks it first). Not set: Steam's read-only precompiled databases
+(`MESA_DISK_CACHE_READ_ONLY_FOZ_DBS=steam_cache,steam_precompiled`, its downloads) and its size limits,
+which a single file does not use.
+
 ## Remote Play (the handheld as a client)
 
 Valve's arm64 client has the whole Remote Play client (`steamrtarm64/streaming_client`): a PC's

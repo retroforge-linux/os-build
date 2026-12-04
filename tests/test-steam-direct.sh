@@ -296,6 +296,9 @@ want="$(printf '%s\n' --oom-score-adjust 900 -- "$S/steamrtarm64/reaper" SteamLa
 [ "$(ran_env STEAM_COMPAT_CLIENT_INSTALL_PATH)" = "$S" ] && [ "$(ran_env STEAM_COMPAT_DATA_PATH)" = "$S/steamapps/compatdata/1145360" ] \
   && [ "$(ran_env STEAM_COMPAT_INSTALL_PATH)" = "$GAME" ] && [ "$(ran_env STEAM_COMPAT_SHADER_PATH)" = "$S/steamapps/shadercache/1145360" ] \
   && ok "Proton's prefix, the game, the client and the shader cache" || bad "env: $(grep STEAM_COMPAT "$T/ran.env")"
+[ "$(ran_env MESA_SHADER_CACHE_DIR)" = "$S/steamapps/shadercache/1145360" ] && [ "$(ran_env MESA_GLSL_CACHE_DIR)" = "$S/steamapps/shadercache/1145360" ] \
+  && [ "$(ran_env MESA_DISK_CACHE_SINGLE_FILE)" = 1 ] \
+  && ok "its Mesa cache in that shader folder, one file, as the client sets it (what shader-replay fills)" || bad "env: $(grep MESA_ "$T/ran.env")"
 [ -z "$(ran_env ENABLE_VK_LAYER_VALVE_steam_fossilize_1)" ] && [ -z "$(ran_env STEAM_FOSSILIZE_DUMP_PATH)" ] \
   && ok "no Fossilize recording while Steam's layer is not installed" || bad "env: $(grep -i fossilize "$T/ran.env")"
 mkdir -p "$H/.local/share/vulkan/implicit_layer.d"; : >"$H/.local/share/vulkan/implicit_layer.d/steamfossilize_arm64.json"; : >"$S/fossilize_engine_filters.json"

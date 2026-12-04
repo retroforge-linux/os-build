@@ -1036,6 +1036,8 @@ def plan(appid):
     # (python/shader_cache.py), so /usr/lib/retroforge/shader-replay can compile them again after a Mesa
     # change or a card move. Nothing when Steam's layer or its engine filter is not installed.
     env.update(shader_cache.recording_env(env["STEAM_COMPAT_SHADER_PATH"], STEAM_ROOT, DATA))
+    # Its Mesa cache in that shader folder, as the client sets it (shader_cache.cache_env): what the replay fills.
+    env.update(shader_cache.cache_env(env["STEAM_COMPAT_SHADER_PATH"]))
     # Proton's FEX config for the game (proton-fex-config.json): the player's choice, else Valve's hint, as
     # Valve's client sets it on the Steam Frame. Hades (hint off), Air X, 2026-11-24: its menu 181-185% of
     # a core against 188-189% with TSO on, the same 59-60 frames a second.
