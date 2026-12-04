@@ -125,8 +125,9 @@ fw_from_device() {
 
 # Firmware a board must run in place of its own partitions' copy. msm-firmware-loader links
 # /usr/lib/msm-firmware-loader/override (laid out as under /lib/firmware) over what it found on the
-# device. The Retroid Pocket Duo's ath12k WCN7750 port was brought up against armada's WPSS build
-# (CI_WLAN.ORN.1.0-02285.1); the device's own WPSS never answers the QMI target-cap request.
+# device. The Retroid Pocket Duo's modem partition has image/qca6750/wpss.* as well as
+# image/wcn7750/wpss.*, and the loader links image/*/ alphabetically, first name kept, so the QCA6750
+# build would win. The pinned files are byte-identical to the device's image/wcn7750/wpss.*.
 fw_override() {
   case "$1" in
     qcom/sm7750/retroidpocket/duo/wpss.*) return 0 ;;

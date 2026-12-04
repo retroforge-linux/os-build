@@ -80,6 +80,8 @@
 
 	gpio-keys {
 		compatible = "gpio-keys";
+		pinctrl-0 = <&key_vol_up_default>;
+		pinctrl-names = "default";
 
 		key-volume-up {
 			label = "Volume Up";
@@ -342,6 +344,7 @@
 		regulator-max-microvolt = <1800000>;
 		gpio = <&tlmm 71 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
+		startup-delay-us = <233>;
 		status = "okay";
 	};
 
@@ -352,6 +355,7 @@
 		regulator-max-microvolt = <3000000>;
 		gpio = <&tlmm 72 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
+		startup-delay-us = <233>;
 		status = "okay";
 	};
 
@@ -480,6 +484,8 @@
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1800000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			/* Always on in Android: WCN7750 IO and BT. */
+			regulator-always-on;
 		};
 
 		vreg_l12b: ldo12 {
@@ -595,6 +601,49 @@
 	status = "okay";
 };
 
+/* DDR votes from Android's LPDDR4X (ddr7) bus table; eliza.dtsi has the LPDDR5 ones. */
+&gpu_opp_table {
+	opp-259000000 {
+		opp-peak-kBps = <1761718>;
+	};
+
+	opp-345000000 {
+		opp-peak-kBps = <1761718>;
+	};
+
+	opp-515000000 {
+		opp-peak-kBps = <3972656>;
+	};
+
+	opp-645000000 {
+		opp-peak-kBps = <6074218>;
+	};
+
+	opp-724000000 {
+		opp-peak-kBps = <6671875>;
+	};
+
+	opp-796000000 {
+		opp-peak-kBps = <8171875>;
+	};
+
+	opp-900000000 {
+		opp-peak-kBps = <8171875>;
+	};
+
+	opp-975000000 {
+		opp-peak-kBps = <8171875>;
+	};
+
+	opp-1075000000 {
+		opp-peak-kBps = <8171875>;
+	};
+
+	opp-1150000000 {
+		opp-peak-kBps = <8171875>;
+	};
+};
+
 &gpu_zap_shader {
 	firmware-name = "qcom/sm7750/retroidpocket/duo/gen70e00_zap.mbn";
 };
@@ -663,7 +712,7 @@
 		label = "bottom_touchscreen";
 
 		interrupt-parent = <&tlmm>;
-		interrupts = <123 IRQ_TYPE_EDGE_FALLING>;
+		interrupts = <123 IRQ_TYPE_LEVEL_LOW>;
 		reset-gpios = <&tlmm 124 GPIO_ACTIVE_LOW>;
 
 		vcc-supply = <&avdd_touch_bottom>;
@@ -869,6 +918,14 @@
 };
 
 &pm7550_gpios {
+	key_vol_up_default: key-vol-up-default-state {
+		pins = "gpio6";
+		function = "normal";
+		input-enable;
+		bias-pull-up;
+		power-source = <1>;
+	};
+
 	fan_pwm_default: fan-pwm-default-state {
 		pins = "gpio8";
 		function = "func1";
@@ -1081,6 +1138,15 @@
 			#gpio-cells = <2>;
 			interrupt-controller;
 			#interrupt-cells = <2>;
+
+			bt_en_default: bt-en-default-state {
+				pins = "gpio4";
+				function = "normal";
+				input-disable;
+				output-enable;
+				bias-disable;
+				power-source = <2>;
+			};
 		};
 	};
 };
@@ -1108,6 +1174,14 @@
 		data0-pins {
 			pins = "gpio64";
 			function = "i2s0_data0";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		/* Android also muxes data1 while the speakers play. */
+		data1-pins {
+			pins = "gpio63";
+			function = "i2s0_data1";
 			drive-strength = <8>;
 			bias-disable;
 		};
@@ -1325,6 +1399,8 @@
 
 		enable-gpios = <&pm8550vs_g_gpios 4 GPIO_ACTIVE_HIGH>;
 		swctrl-gpios = <&tlmm 81 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&bt_en_default>;
+		pinctrl-names = "default";
 
 		vddio-supply = <&vreg_l7b>;
 		vddaon-supply = <&vreg_l11b>;
@@ -1366,13 +1442,14 @@
 		 <&gcc GCC_UFS_PHY_RX_SYMBOL_0_CLK>,
 		 <&gcc GCC_UFS_PHY_RX_SYMBOL_1_CLK>;
 
-	status = "okay";
+	/* UFS stays off for now (host and PHY). */
+	status = "disabled";
 };
 
 &ufs_mem_phy {
 	vdda-phy-supply = <&vreg_l6b>;
 	vdda-pll-supply = <&vreg_l4b>;
-	status = "okay";
+	status = "disabled";
 };
 
 &usb {
@@ -1383,7 +1460,8 @@
 
 &usb_dp_qmpphy {
 	vdda-phy-supply = <&vreg_l7k>;
-	vdda-pll-supply = <&vreg_l3g>;
+	/* Android: L4B; L3G is the UFS ref-clock rail on the Duo. */
+	vdda-pll-supply = <&vreg_l4b>;
 	status = "okay";
 };
 

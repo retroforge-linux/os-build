@@ -1,4 +1,6 @@
+From 80547bda5552db26bdced2e27308d4ebd1ee1bfe Mon Sep 17 00:00:00 2001
 From: Armada <no-reply@armadaos.dev>
+Date: Fri, 4 Dec 2026 05:21:16 -0800
 Subject: [PATCH] freedreno: don't register a BV bin preamble on A722
 
 Mark A722 as having no BV pipe and register only the BR preamble.
@@ -18,12 +20,12 @@ family, which has no BV pipe, and skips the BV pipe's setup for it:
 https://github.com/qualcomm-linux/kgsl/blob/2b2d762c0b843c560d2ae2203f6b3cfe1474fb3f/adreno.h#L1520
 ---
  src/freedreno/common/freedreno_dev_info.h |  5 +++++
- src/freedreno/common/freedreno_devices.py |  2 +-
+ src/freedreno/common/freedreno_devices.py |  3 ++-
  src/freedreno/vulkan/tu_cmd_buffer.cc     | 20 +++++++++++++-------
- 3 files changed, 19 insertions(+), 8 deletions(-)
+ 3 files changed, 20 insertions(+), 8 deletions(-)
 
 diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
-index 2adf36a..612f72c 100644
+index 2adf36aa81e..612f72c23ce 100644
 --- a/src/freedreno/common/freedreno_dev_info.h
 +++ b/src/freedreno/common/freedreno_dev_info.h
 @@ -452,6 +452,11 @@ struct fd_dev_info {
@@ -39,20 +41,21 @@ index 2adf36a..612f72c 100644
         * on every suspend/resume.
         */
 diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
-index 2af2bc9..4e957f6 100644
+index eb9d6c359e7..7f54b063aa6 100644
 --- a/src/freedreno/common/freedreno_devices.py
 +++ b/src/freedreno/common/freedreno_devices.py
-@@ -1250,7 +1250,7 @@ add_gpus([
-         GPUId(chip_id=0xffff43020100, name="Adreno (TM) 722"),
-     ], A6xxGPUInfo(
+@@ -1303,7 +1303,8 @@ add_gpus([
          CHIP.A7XX,
--        [a7xx_base, a7xx_gen1],
-+        [a7xx_base, a7xx_gen1, GPUProps(no_bv = True)],
+         # The stock driver turns on neither EOLM/EOGM nor the TP UBWC flag hint.
+         [a7xx_base, a7xx_gen1,
+-         GPUProps(has_eolm_eogm = False, enable_tp_ubwc_flag_hint = False)],
++         GPUProps(has_eolm_eogm = False, enable_tp_ubwc_flag_hint = False,
++                  no_bv = True)],
          num_ccu = 2,
          tile_align_w = 64,
          tile_align_h = 16,
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
-index 7031c0d..abde863 100644
+index 7031c0d98aa..abde8630e11 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
 @@ -2565,14 +2565,20 @@ tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)

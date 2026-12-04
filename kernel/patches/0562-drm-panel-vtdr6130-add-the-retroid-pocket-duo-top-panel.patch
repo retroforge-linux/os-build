@@ -2,16 +2,13 @@ From: spycat88 <spycat88@users.noreply.github.com>
 Subject: [PATCH] drm/panel: visionox-vtdr6130-cog: add the Retroid Pocket Duo top panel
 
 retroforge: community, armada-os/armada 1b91794 1111, rewritten onto our vtdr6130 driver.
-The panel_desc gains needs_d0, sleep-out, PPS and display-on delays and a
-default brightness; the RP6 init goes through the shared write helpers
-(panels without vendor_dcs_long are unchanged). The Duo top panel has
-its own supplies (vddio, vci, vdd) and loads.
+The Duo top panel gets its own supplies and its Android DT's timings; the RP6 is unchanged.
 ---
- .../gpu/drm/panel/panel-visionox-vtdr6130-cog.c    | 157 +++++++++++++++------
- 1 file changed, 116 insertions(+), 41 deletions(-)
+ .../gpu/drm/panel/panel-visionox-vtdr6130-cog.c    | 186 ++++++++++++++++-----
+ 1 file changed, 145 insertions(+), 41 deletions(-)
 
 diff --git a/drivers/gpu/drm/panel/panel-visionox-vtdr6130-cog.c b/drivers/gpu/drm/panel/panel-visionox-vtdr6130-cog.c
-index 053545643..6bdf6f2e2 100644
+index 053545643..f45529c47 100644
 --- a/drivers/gpu/drm/panel/panel-visionox-vtdr6130-cog.c
 +++ b/drivers/gpu/drm/panel/panel-visionox-vtdr6130-cog.c
 @@ -85,9 +85,19 @@ struct panel_desc {
@@ -181,15 +178,13 @@ index 053545643..6bdf6f2e2 100644
  
  	return dsi_ctx.accum_err;
  }
-@@ -406,6 +426,57 @@ static struct panel_desc vtdr6130_sm8250_desc = {
+@@ -406,6 +426,86 @@ static struct panel_desc vtdr6130_sm8250_desc = {
  	.num_supplies = ARRAY_SIZE(sm8250_panel_supplies),
  };
  
 +/*
-+ * Retroid Pocket Duo top panel: the RP6 command set and timings plus a 0xD0
-+ * write, sent as DCS long writes, with the supplies brought up in the
-+ * order and at the voltages and loads of the Duo's Android supply table.
-+ * From Retroid's Duo kernel via armada (1111). Width and height not measured.
++ * Retroid Pocket Duo top panel: the RP6 command set plus a 0xD0 write, with its
++ * own timings and its Android DT's supplies. Width and height not measured.
 + */
 +static const struct regulator_bulk_data rpduo_panel_supplies[] = {
 +	{ .supply = "vddio" },
@@ -203,9 +198,37 @@ index 053545643..6bdf6f2e2 100644
 +	{ 1200000, 1250000, 200000, 0, 0, 2 },
 +};
 +
++/* The Duo's Android timings: the RP6 modes have the front and back porches swapped. */
++static const struct drm_display_mode vtdr6130_rpduo_modes[] = {
++	{
++		/* 120Hz */
++		.clock = (1080 + 22 + 2 + 16) * (1920 + 16 + 2 + 20) * 120 / 1000,
++		.hdisplay = 1080,
++		.hsync_start = 1080 + 22,
++		.hsync_end = 1080 + 22 + 2,
++		.htotal = 1080 + 22 + 2 + 16,
++		.vdisplay = 1920,
++		.vsync_start = 1920 + 16,
++		.vsync_end = 1920 + 16 + 2,
++		.vtotal = 1920 + 16 + 2 + 20,
++	},
++	{
++		/* 60Hz */
++		.clock = (1080 + 22 + 2 + 16) * (1920 + 1972 + 4 + 16) * 60 / 1000,
++		.hdisplay = 1080,
++		.hsync_start = 1080 + 22,
++		.hsync_end = 1080 + 22 + 2,
++		.htotal = 1080 + 22 + 2 + 16,
++		.vdisplay = 1920,
++		.vsync_start = 1920 + 1972,
++		.vsync_end = 1920 + 1972 + 4,
++		.vtotal = 1920 + 1972 + 4 + 16,
++	}
++};
++
 +static struct panel_desc vtdr6130_rpduo_desc = {
-+	.modes = vtdr6130_rp6_modes,
-+	.num_modes = ARRAY_SIZE(vtdr6130_rp6_modes),
++	.modes = vtdr6130_rpduo_modes,
++	.num_modes = ARRAY_SIZE(vtdr6130_rpduo_modes),
 +	.bpc = 8,
 +	.lanes = 4,
 +	.format = MIPI_DSI_FMT_RGB888,
@@ -218,6 +241,7 @@ index 053545643..6bdf6f2e2 100644
 +	.display_on_delay_ms = 50,
 +	.display_off_delay_ms = 20,
 +	.bl_default = 2047,
++	.bl_min = 10,
 +	.set_frame_len = vtdr6130_rp6_set_frame_len,
 +	.frame_len_120 = 0x1C,
 +	.frame_len_60 = 0x7D0,
@@ -239,7 +263,7 @@ index 053545643..6bdf6f2e2 100644
  /*
   * AYN Odin 3 Portal: Android's on-command (120 and 60 Hz differ in 0x6c only),
   * with a generated 12-line PPS after display on. The frame lengths are on
-@@ -983,12 +1054,13 @@ static const struct backlight_ops vtdr6130_bl_ops = {
+@@ -983,12 +1083,13 @@ static const struct backlight_ops vtdr6130_bl_ops = {
  };
  
  static struct backlight_device *vtdr6130_create_backlight(struct mipi_dsi_device *dsi,
@@ -255,7 +279,7 @@ index 053545643..6bdf6f2e2 100644
  		.max_brightness = max,
  	};
  
-@@ -1133,6 +1205,8 @@ static int vtdr6130_probe(struct mipi_dsi_device *dsi)
+@@ -1133,6 +1234,8 @@ static int vtdr6130_probe(struct mipi_dsi_device *dsi)
  	pinfo->panel.prepare_prev_first = true;
  
      pinfo->panel.backlight = vtdr6130_create_backlight(dsi,
@@ -264,7 +288,7 @@ index 053545643..6bdf6f2e2 100644
  						       pinfo->desc->bl_max ?: 4095);
  	if (IS_ERR(pinfo->panel.backlight))
  		return dev_err_probe(dev, PTR_ERR(pinfo->panel.backlight),
-@@ -1159,6 +1233,7 @@ static const struct of_device_id vtdr6130_of_match[] = {
+@@ -1159,6 +1262,7 @@ static const struct of_device_id vtdr6130_of_match[] = {
  	{ .compatible = "vtdr6130,odin2portal", .data = &vtdr6130_odin2portal_desc },
  	{ .compatible = "vtdr6130,odin3portal", .data = &vtdr6130_odin3portal_desc },
  	{ .compatible = "vtdr6130,rp6", .data = &vtdr6130_rp6_desc },

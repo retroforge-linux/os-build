@@ -102,7 +102,7 @@ was ported by hand onto 7.3's reworked AHB driver. NOT taken because 7.3.5 or ou
 carries them: armada `1100`-`1104` (A722 GPU support and bindings), `1170` (ADSP GPR), `1171`
 (LPASS macros and SoundWire), `1172` (Eliza LPASS LPI pinctrl), `1173` (q6apm MI2S clocks),
 `1178` (q6prm MCLK ids). Replaced: `0105a`/`0105b` (armada's il97680a driver; ours, `0560`, gets
-a compatible in `0561`), `1300`/`1301` (rsinput axis deadzone and trigger reference; the Duo
+a Duo description in `0561`), `1300`/`1301` (rsinput axis deadzone and trigger reference; the Duo
 DT uses joypad calibration properties), `1302` (reduced to `0798`), `1174`/`1175`/`1179`
 (Quaternary jack, Eliza MI2S clocks, speaker slot width; folded into the per-DAI card `0879`).
 Not taken by policy: `0085` (SoundWire restart across suspend, not Duo-specific). Not booted.
@@ -460,10 +460,12 @@ Not taken by policy: `0085` (SoundWire restart across suspend, not Duo-specific)
 | `0154` | posted | Taniya Das, eliza-mm-cc v10 5/N and 8/N `<20260806-eliza-mm-cc-v9-v10-5-6ba52dd14343@oss.qualcomm.com>` `<...-v10-8-...>`, via armada `1b91794` `1105` + `1106`. Eliza GPU clock controller binding and driver. | when merged |
 | `0166` | community | armada `1b91794` `1181`: cpufreq-dt-platdev blocklists Eliza. | never |
 | `0291` `0292` | community | armada `1b91794` `1115` `1116`: A6xx RBBM interrupt mask; Adreno 722 without a BV pipe. | never |
+| `0293` | retroforge | Written here 2026-12-04. The Duo's cmd-db lists `gmxc.lvl` with only zeros, and mainline took it as the GX secondary rail: with `0284` the GX vote table failed and every GX vote went out as 0 (the error was ignored; the likely Duo GPU hang), without it every MX index was 0. gmxc now only on A8xx, as KGSL (gen8 only), and a failed vote build is logged. With it, `0266` `0275` `0284` `0287` `0288` `0289` (dropped for the hang test) are back: they match KGSL for gen7_17_0 or never reach the A722. v7.4 has the same gmxc code. Not booted. | when upstream fixes it |
+| `0294` | retroforge | Written here 2026-12-04. A722 ACV perf mode on every nonzero DDR vote, as KGSL for gen7_17_0; at 16.5 GB/s and up the Duo's LPDDR4X (8.17 GB/s at most) never got it. Not booted. | when upstream changes the A722 entry |
 | `0392` | community | armada `1b91794` `0078a` (Teguh Sobirin, RetroidPocket/linux `b547718c91db`): MERGE_3D for command-mode encoders, for the Duo top panel. | never |
 | `0393` `0394` | community | armada `1b91794` `1167` `1168`: Eliza DPU inline rotation and LUTDMA. | never |
-| `0561` | community | armada `1b91794` `0105` (binding, RetroidPocket/linux `9bfe85be2179`) + a `retroidpocket,rpduo-panel-bottom` compatible on our `0560` Nova description (the Duo bottom panel is the Nova's). | never |
-| `0562` | community | armada `1b91794` `1111`, rewritten onto our vtdr6130 driver: the Duo top panel (needs_d0, its delays, supplies and default brightness). | never |
+| `0561` | community | armada `1b91794` `0105` (binding, RetroidPocket/linux `9bfe85be2179`) + a `retroidpocket,rpduo-panel-bottom` description on our `0560` driver. 2026-12-04: it reused the Nova's video-mode description; it now follows the Duo's Android DT (`il97680a amoled panel without DSC`): command mode with TE, on and post-on commands as DCS long writes in LP mode (post-on: 50 ms, `29`, 50 ms, `FF 5A A5 22`, `E1 00`, `FF 5A A5 00`), off in LP mode, supplies vddio, 20 ms, vci, 1 ms, vdd (off: vdd, 2 ms, vci, 2 ms, vddio), bl-min 10. The Nova is unchanged. Not booted. | never |
+| `0562` | community | armada `1b91794` `1111`, rewritten onto our vtdr6130 driver: the Duo top panel (needs_d0, its delays, supplies and default brightness). 2026-12-04: its own modes with the Android DT's porches (the RP6 modes have front and back swapped, and a 4-line v-sync at 120 Hz where Android has 2), and bl-min 10 as Android. Not booted. | never |
 | `0716` `0717` | community | armada `1b91794` `1306` `1307`: gpio-keys state export; pm8941-pwrkey ignores presses while the lid is closed. | never |
 | `0798` | retroforge | Reduced from armada `1b91794` `1302`: rsinput holds the MCU in reset while its supply comes up. | when upstreamed |
 | `0844` | community | armada `1b91794` `1176` + `1177`, reduced to an optional `vddio` supply on es8326. | never |
