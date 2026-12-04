@@ -227,8 +227,8 @@ work in a frame. The patch is ours, not posted upstream.
 
 - **0028-tu-enable-16-bit-and-8-bit-storage-on-a610-and-a613.patch** — ours, not posted upstream. The
   A610 and A613 (a6xx gen1_low) offered neither 16- nor 8-bit storage buffer access, two of the features
-  DXVK 3 requires (it also needs multiViewport, which gen1_low still lacks, so DXVK 3 still finds no
-  adapter there). Same three descriptors as 0026, and one more quirk: their 16-bit descriptor
+  DXVK 3 requires (it also needs multiViewport, which gen1_low still lacks; 0043 fakes it for DXVK 2
+  and later). Same three descriptors as 0026, and one more quirk: their 16-bit descriptor
   works for typed 16-bit access alone (untyped 32-bit ldib/stib/atomics through it scale the offset by
   the 16-bit texel size). With `storage_16bit_typed_only`, Turnip sends every 32-bit access through the
   32-bit descriptor and ir3 makes 16-bit stores scalar and typed. The A613 gets its own entry in
@@ -431,3 +431,25 @@ four with 0026-0030 on hardware (the patches apply on them, and on 0031-0032, wi
   armPSX's Crash Team Racing attract mode at 2x on Vulkan, which has no such pass: 4.91 ms of GPU a
   frame and 185-188 fps before and after. Not run: the Vulkan CTS, the A613 and A650, other emulators
   that read their attachments (PPSSPP, DuckStation, Dolphin), and the x86 guest build (mesa-x86).
+
+## multiViewport for DXVK on the Adreno 610 and 613 (0043), added 2026-12-04
+
+- **0043-tu-optionally-fake-multiviewport-on-gpus-without-viewport-arrays.patch** — ours, not posted
+  upstream. Every upstream DXVK (1.10.3, 2.x, 3.x) refuses a device without `multiViewport`, and the
+  A610 and A613 (a6xx gen1_low) have no viewport arrays, so only DXVK-Sarek ran there. Until 26.3,
+  `TU_DEBUG=noconform` (then in `etc/retroforge/session.conf`) reported the feature anyway, and Hades
+  ran Proton 11's DXVK 2.7 on the Air X that way (2026-10); 82b868960e0 removed noconform. This adds a
+  `tu_fake_multi_viewport` drirc option. On GPUs without viewport arrays it reports `multiViewport` and
+  16 viewports, programs only viewport 0 and scissor 0, and drops the viewport index from vertex,
+  tessellation and geometry shaders, so a draw aimed at another viewport lands in viewport 0 (games
+  almost always use one; a fragment shader that reads the index gets 0).
+  `EXT_shader_viewport_index_layer` stays off, as do DXVK's optional `shaderOutputViewportIndex` and
+  D3D11's `VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`. Because it changes shader code, the option
+  is one of the compiler options that make up the cache UUID. GPUs with viewport arrays ignore it.
+  `rootfs/overlay/usr/share/drirc.d/01-retroforge-turnip.conf` turns it on for engine `DXVK` at
+  version 2.0 and later; DXVK-Sarek reports 1.x and is left as it was. Goes when Turnip offers
+  `multiViewport` on gen1_low itself, or DXVK stops requiring it. MANGMI Air X (2026-12-04): Megabonk
+  starts on Proton-CachyOS's DXVK 3.1.1 (before: `d3d11: failed to create factory`), and from the start
+  of a Forest run, standing still, 60 s each, interleaved, the GPU at 1050 MHz throughout, it ran 17.0
+  and 15.7 fps against DXVK-Sarek's 14.2 and 14.1 (median frame 60-65 ms against 75-77; 1% lows 14.6
+  and 12.6 against 12.9 and 12.7 fps). DXVK-Sarek stays the A610/A613's DXVK: one game measured.

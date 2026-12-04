@@ -14,7 +14,7 @@ two threads, 15 s per run).
 | Stock scheduler (EEVDF), no sched_ext | see LAVD below |
 | **Animated Effects off** (OGUI, patch 0006) | the idle shell otherwise pins the GPU at 1050 MHz |
 | `--composite-blit` + `--force-composition-rotation` (session.conf) | single layers and two layers (a HUD) scan out pre-rotated, UBWC, on the DPU planes; ~1.1 ms of GPU per layer per frame for the rotated copy |
-| `TU_DEBUG=noconform` | turnip only offers Vulkan 1.3 on the A610 with it |
+| `TU_DEBUG=noconform` (until Mesa 26.3) | turnip only offered Vulkan 1.3 on the A610 with it; 26.3 offers it on every a6xx and dropped noconform |
 | Mesa ISA floor `armv8-a+crc` + outline atomics | ARMv8.2 code SIGILLs here |
 
 ## Pitfalls found (and what now guards them)

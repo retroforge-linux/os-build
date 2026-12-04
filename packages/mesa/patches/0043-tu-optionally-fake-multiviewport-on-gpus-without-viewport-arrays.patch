@@ -1,0 +1,227 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Fri, 4 Dec 2026 12:00:00 -0800
+Subject: [PATCH] tu: optionally fake multiViewport on GPUs without viewport
+ arrays
+
+DXVK 2 and later refuse a device without multiViewport. The A610, A612
+and A613 (a6xx gen1_low) have no viewport arrays, so DXVK finds no
+adapter there, although games almost always draw with one viewport.
+
+Add a tu_fake_multi_viewport drirc option. On these GPUs it reports
+multiViewport with 16 viewports, programs only viewport 0 and scissor 0,
+and drops viewport index writes from pre-rasterization shaders, so a
+draw aimed at another viewport lands in viewport 0. It changes shader
+code, so it is one of the compiler options in the cache UUID. GPUs with
+viewport arrays ignore it.
+
+TU_DEBUG=noconform used to let DXVK run here the same way, until
+82b868960e0 removed it.
+---
+ src/freedreno/vulkan/tu_device.cc    | 13 ++++++++--
+ src/freedreno/vulkan/tu_device.h     |  3 ++-
+ src/freedreno/vulkan/tu_drirc_gen.py |  7 +++++
+ src/freedreno/vulkan/tu_pipeline.cc  | 38 ++++++++++++++++++++--------
+ src/freedreno/vulkan/tu_shader.cc    | 19 ++++++++++++++
+ 5 files changed, 66 insertions(+), 14 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 6dd511e..d7acaf5 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -97,6 +97,13 @@ tu_physical_device_compiler_options_init(struct tu_physical_device *device,
+    device->compiler_options.allow_oob_indirect_ubo_loads =
+       device->instance->drirc.misc.allow_oob_indirect_ubo_loads;
+ 
++   /* Part of the compiler options because it drops viewport index writes in
++    * tu_lower_nir, so it has to change the cache UUID.
++    */
++   device->compiler_options.fake_multi_viewport =
++      !device->info->props.has_hw_multiview &&
++      instance->drirc.misc.fake_multi_viewport;
++
+    /* Note: IR3_SHADER_DEBUG also affects compilation, but it's not
+     * initialized until after compiler creation so we have to add it to the
+     * shader hash instead, since the compiler is only created with the logical
+@@ -467,7 +474,8 @@ tu_get_features(struct tu_physical_device *pdevice,
+    features->wideLines = pdevice->info->props.line_width_max > 1.0;
+    features->largePoints = true;
+    features->alphaToOne = true;
+-   features->multiViewport = pdevice->info->props.has_hw_multiview;
++   features->multiViewport = pdevice->info->props.has_hw_multiview ||
++      pdevice->compiler_options.fake_multi_viewport;
+    features->samplerAnisotropy = true;
+    features->textureCompressionETC2 = true;
+    features->textureCompressionASTC_LDR = true;
+@@ -1268,7 +1276,8 @@ tu_get_properties(struct tu_physical_device *pdevice,
+    props->maxSamplerLodBias = 4095.0 / 256.0; /* [-16, 15.99609375] */
+    props->maxSamplerAnisotropy = 16;
+    props->maxViewports =
+-         pdevice->info->props.has_hw_multiview ? MAX_VIEWPORTS : 1;
++         pdevice->info->props.has_hw_multiview ||
++         pdevice->compiler_options.fake_multi_viewport ? MAX_VIEWPORTS : 1;
+    props->maxViewportDimensions[0] =
+       props->maxViewportDimensions[1] = MAX_VIEWPORT_SIZE;
+    props->viewportBoundsRange[0] = INT16_MIN;
+diff --git a/src/freedreno/vulkan/tu_device.h b/src/freedreno/vulkan/tu_device.h
+index 380f13e..1af96cd 100644
+--- a/src/freedreno/vulkan/tu_device.h
++++ b/src/freedreno/vulkan/tu_device.h
+@@ -165,7 +165,8 @@ struct tu_physical_device
+       bool allow_oob_indirect_ubo_loads : 1;
+       bool no_multi_pos : 1;
+       bool compute_round_robin : 1;
+-      uint32_t padding : 27;
++      bool fake_multi_viewport : 1;
++      uint32_t padding : 26;
+    } compiler_options;
+ 
+    struct {
+diff --git a/src/freedreno/vulkan/tu_drirc_gen.py b/src/freedreno/vulkan/tu_drirc_gen.py
+index 7d54617..6436d50 100644
+--- a/src/freedreno/vulkan/tu_drirc_gen.py
++++ b/src/freedreno/vulkan/tu_drirc_gen.py
+@@ -129,6 +129,13 @@ def declare_options():
+         B("tu_disable_conservative_fdm_binning", False,
+           "Don't enable conservative rasterization during binning of a renderpass with FDM, for non-identity FDM tiles may result in tiny see-through gaps in the geometry in places with dense geometry. Improves performance up to 4% on A7XX.",
+           c_name="disable_conservative_fdm_binning"),
++
++        # GPUs without viewport arrays (a6xx gen1_low: A610, A612, A613) have
++        # one viewport, but DXVK 2 and later refuse a device without
++        # multiViewport, even though games almost always use one viewport.
++        B("tu_fake_multi_viewport", False,
++          "On GPUs without viewport arrays, report multiViewport and draw everything through viewport 0: only viewport 0 and scissor 0 are programmed and shader writes of the viewport index are dropped",
++          c_name="fake_multi_viewport"),
+     ]
+ 
+     features_options = []
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index c21f230..0e7db14 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -2572,14 +2572,26 @@ static const enum mesa_vk_dynamic_graphics_state tu_viewport_state[] = {
+    MESA_VK_DYNAMIC_RS_DEPTH_CLAMP_ENABLE,
+ };
+ 
++/* With tu_fake_multi_viewport the GPU has a single viewport: only viewport 0
++ * and scissor 0 are programmed, and tu_lower_nir drops viewport index writes,
++ * so every primitive goes through them.
++ */
++static uint32_t
++tu6_hw_viewport_count(const struct tu_device *dev, uint32_t count)
++{
++   if (dev->physical_device->compiler_options.fake_multi_viewport)
++      return MIN2(count, 1);
++   return count;
++}
++
+ template <chip CHIP>
+ static unsigned
+-tu6_viewport_nregs(const struct vk_viewport_state *vp)
++tu6_viewport_nregs(uint32_t count)
+ {
+    if (CHIP >= A8XX) {
+-      return 12 * vp->viewport_count + 1;
++      return 12 * count + 1;
+    } else {
+-      return 10 * vp->viewport_count + 3;
++      return 10 * count + 3;
+    }
+ }
+ 
+@@ -2589,7 +2601,8 @@ tu6_viewport_size(struct tu_device *dev,
+                   const struct vk_viewport_state *vp,
+                   const struct vk_rasterization_state *rs)
+ {
+-   return 1 + 2 * tu6_viewport_nregs<CHIP>(vp);
++   return 1 + 2 * tu6_viewport_nregs<CHIP>(
++      tu6_hw_viewport_count(dev, vp->viewport_count));
+ }
+ 
+ template <chip CHIP>
+@@ -2599,9 +2612,10 @@ tu6_emit_viewport(struct tu_cs *cs,
+                   const struct vk_rasterization_state *rs)
+ {
+    VkExtent2D guardband = {511, 511};
+-   tu_crb crb = cs->crb(tu6_viewport_nregs<CHIP>(vp));
++   const uint32_t count = tu6_hw_viewport_count(cs->device, vp->viewport_count);
++   tu_crb crb = cs->crb(tu6_viewport_nregs<CHIP>(count));
+ 
+-   for (uint32_t i = 0; i < vp->viewport_count; i++) {
++   for (uint32_t i = 0; i < count; i++) {
+       const VkViewport *viewport = &vp->viewports[i];
+       float offsets[3];
+       float scales[3];
+@@ -2634,7 +2648,7 @@ tu6_emit_viewport(struct tu_cs *cs,
+          MIN2(guardband.height, fd_calc_guardband(offsets[1], scales[1], false));
+    }
+ 
+-   for (uint32_t i = 0; i < vp->viewport_count; i++) {
++   for (uint32_t i = 0; i < count; i++) {
+       const VkViewport *viewport = &vp->viewports[i];
+       VkOffset2D min;
+       VkOffset2D max;
+@@ -2672,7 +2686,7 @@ tu6_emit_viewport(struct tu_cs *cs,
+     */
+    bool zero_one_depth_clamp = CHIP >= A7XX && !rs->depth_clamp_enable;
+ 
+-   for (uint32_t i = 0; i < vp->viewport_count; i++) {
++   for (uint32_t i = 0; i < count; i++) {
+       const VkViewport *viewport = &vp->viewports[i];
+       float zmin, zmax;
+ 
+@@ -2874,16 +2888,18 @@ template <chip CHIP>
+ static unsigned
+ tu6_scissor_size(struct tu_device *dev, const struct vk_viewport_state *vp)
+ {
+-   return 1 + vp->scissor_count * 2;
++   return 1 + tu6_hw_viewport_count(dev, vp->scissor_count) * 2;
+ }
+ 
+ template <chip CHIP>
+ void
+ tu6_emit_scissor(struct tu_cs *cs, const struct vk_viewport_state *vp)
+ {
+-   tu_cs_emit_pkt4(cs, GRAS_SC_SCREEN_SCISSOR_TL(CHIP, 0).reg, vp->scissor_count * 2);
++   const uint32_t count = tu6_hw_viewport_count(cs->device, vp->scissor_count);
++
++   tu_cs_emit_pkt4(cs, GRAS_SC_SCREEN_SCISSOR_TL(CHIP, 0).reg, count * 2);
+ 
+-   for (uint32_t i = 0; i < vp->scissor_count; i++) {
++   for (uint32_t i = 0; i < count; i++) {
+       const VkRect2D *scissor = &vp->scissors[i];
+ 
+       uint32_t min_x = scissor->offset.x;
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index ab1a33f..c5537d2 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3534,6 +3534,25 @@ tu_lower_nir(struct tu_device *dev,
+       NIR_PASS(_, nir, nir_lower_sysvals_to_varyings, &sysval_options);
+    }
+ 
++   /* tu_fake_multi_viewport: there is one viewport, so drop the viewport
++    * index and every primitive goes through viewport 0. A fragment shader
++    * that reads it then gets 0, as for any shader that doesn't write it.
++    */
++   if (dev->physical_device->compiler_options.fake_multi_viewport &&
++       (nir->info.stage == MESA_SHADER_VERTEX ||
++        nir->info.stage == MESA_SHADER_TESS_EVAL ||
++        nir->info.stage == MESA_SHADER_GEOMETRY)) {
++      nir_variable *viewport =
++         nir_find_variable_with_location(nir, nir_var_shader_out,
++                                         VARYING_SLOT_VIEWPORT);
++      if (viewport) {
++         viewport->data.mode = nir_var_shader_temp;
++         viewport->data.location = 0;
++         nir->info.outputs_written &= ~VARYING_BIT_VIEWPORT;
++         nir_fixup_deref_modes(nir);
++      }
++   }
++
+    const struct lower_fdm_options fdm_options = {
+       .num_views = MAX2(key->multiview_mask ?
+                         util_last_bit(key->multiview_mask) :
+-- 
+2.56.1
+

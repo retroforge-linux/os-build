@@ -20,8 +20,8 @@
 #                               so).
 #
 # WHICH GPUS NEED SAREK. The a6xx_gen1_low Adreno 610 (SM6115) and 613 (SM4450): no hardware
-# multiview, so no multiViewport, which every upstream DXVK requires; Turnip fakes it only under
-# TU_DEBUG=noconform (etc/retroforge/session.conf), which Mesa 26.3 removes. There DXVK-Sarek is not a
+# multiview, so no multiViewport, which every upstream DXVK requires; Turnip fakes it there only for DXVK
+# 2 and later (Mesa 0043, drirc), measured on one game only. There DXVK-Sarek is not a
 # choice: it is on in every tool of ours, and nothing offers to turn it off. Every other GPU picks per
 # game (DXVK PER GAME). The SoC class comes from device-env; RETROFORGE_STEAM_SAREK=on|off overrides it,
 # for testing (python/steam_tool.py's needs_sarek and sarek_default, which Game settings asks too).
@@ -37,8 +37,8 @@
 # percentage (0-100), then `unpacking` while the tarball unpacks; it is removed when the run ends. The
 # plugin's row reads it.
 #
-# Every upstream DXVK needs multiViewport. Turnip gives the Adreno 610 (SM6115) that only under
-# TU_DEBUG=noconform (etc/retroforge/session.conf), and Mesa 26.3 removes noconform. DXVK-Sarek works
+# Every upstream DXVK needs multiViewport. Turnip gives the Adreno 610 (SM6115) none; Mesa 0043 fakes it
+# for DXVK 2 and later (one viewport), measured on one game only. DXVK-Sarek works
 # without it, and Proton-CachyOS ships it (as ARM64EC in its arm64 build), turned on by
 # PROTON_DXVK_SAREK=1. None of it is in the image (a ~470 MB download, ~2.1 GB unpacked), so `install`
 # downloads it into the player's home.

@@ -316,8 +316,9 @@ def sarek_default():
 
 
 def dxvk_choices():
-    """What a game's DXVK row offers besides Default: nothing where only DXVK-Sarek runs (needs_sarek: no
-    multiViewport, so upstream DXVK finds no adapter; user, 2026-12-01: hidden there), else both."""
+    """What a game's DXVK row offers besides Default: nothing where DXVK-Sarek is needed (needs_sarek: no
+    multiViewport; Mesa 0043 fakes it for DXVK 2+, one game measured; user, 2026-12-01: hidden there),
+    else both."""
     return [] if needs_sarek() else ["sarek", "dxvk"]
 
 

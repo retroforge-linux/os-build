@@ -15,9 +15,9 @@
 # Steam's default and it comes with Steam Client's install; elsewhere nothing selects it: the player
 # does, per game or as the Steam Play default (docs/steam-arm64.md).
 #
-# Why: every upstream DXVK (1.10.3, 2.x, 3.x) needs multiViewport, which Turnip does not give the A610.
-# Today it only gets it because session.conf sets TU_DEBUG=noconform there, which Mesa 26.3 removes
-# (and Mesa 82b86896 keeps multiViewport off on a6xx_gen1_low). Proton-CachyOS carries DXVK-Sarek, which
+# Why: every upstream DXVK (1.10.3, 2.x, 3.x) needs multiViewport, which Turnip does not give the A610
+# (Mesa 82b86896 keeps it off on a6xx_gen1_low; our Mesa 0043 fakes it for DXVK 2 and later, measured
+# on one game only). Proton-CachyOS carries DXVK-Sarek, which
 # works without it, and its arm64 build has Sarek as ARM64EC. PROTON_DXVK_SAREK=1 turns it on. Its
 # maintainers call the arm64 build untested.
 #

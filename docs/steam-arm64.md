@@ -944,7 +944,11 @@ same app config carries the game's FEX TSO either way.
 Vulkan 1.0. It reaches 1.3 because `etc/retroforge/session.conf` exports `TU_DEBUG=noconform` on the
 SM6115, and that also fakes `multiViewport`. Mesa 26.3 (final ~2026-11-04) removes noconform and keeps
 multiViewport off on a6xx_gen1_low (Mesa 82b86896). Every upstream DXVK (1.10.3, 2.x, 3.x) requires
-multiViewport, so after that bump DXVK-Sarek is the only DXVK that creates a device on the A610. The
+multiViewport, so after that bump DXVK-Sarek was the only DXVK that created a device on the A610, until
+Mesa patch 0043 (2026-12-04) faked it again for DXVK 2 and later alone (drirc `tu_fake_multi_viewport`:
+one viewport, see `packages/mesa/patches/README.md`). Megabonk ran 10-25% faster with it than with
+DXVK-Sarek (MANGMI Air X, 2026-12-04: 17.0 and 15.7 fps against 14.2 and 14.1, the GPU-bound start of
+a Forest run); DXVK-Sarek stays the A610's DXVK until more games have been measured. The
 A650 (SM8250) ran Valve's Proton 11 (DXVK 2.7) but not DXVK 3.x (Proton Experimental,
 Proton-CachyOS) until Mesa patch 0026 gave it `storageBuffer8BitAccess` (2026-11-28); it runs both
 now. The A740 and A750 run anything. The
@@ -956,7 +960,7 @@ aarch64-windows/`), turned on by `PROTON_DXVK_SAREK=1`. Its `toolmanifest.vdf` r
 build untested. A local ISA scan of `cachyos-11.0-20261005-slr` found nothing beyond ARMv8.0 except
 LSE atomics (covered by `0025`), apart from libraries that pick their code path at run time. Its
 `proton` also turns Sarek on by itself when the GPU lacks Vulkan 1.3 with `descriptorIndexing`, but
-under noconform the A610 reports 1.3, so that check does not pick Sarek today.
+Turnip reports 1.3 on every a6xx since Mesa 26.3, so that check does not pick Sarek.
 
 **DXVK-Sarek or DXVK, per game (2026-12-01).** On the Adreno 610 (SM6115) and 613 (SM4450)
 DXVK-Sarek is the only DXVK that will run, so it is not a choice: every Proton of ours installed there
@@ -1011,8 +1015,8 @@ copies Sarek's `dxgi.dll` too, and two things stood between a D3D12 game and its
   `IDXGIVkSwapChainFactory` (`e7d6c3ca-…`). Logged: vkd3d's `d3d12_command_queue_QueryInterface:
   {53cb4ff0-c25a-4164-a891-0e83db0a7aac} not implemented`, Sarek's `DXGI: CreateSwapChainForHwnd:
   Unsupported device type`, Unreal's `WindowsD3D12Viewport.cpp:224 … DXGI_ERROR_UNSUPPORTED`. Upstream
-  DXVK's DXGI is no way out: it lists only adapters with DXVK's required features, multiViewport among
-  them, so none on the A610, and it cannot sit beside Sarek's `d3d11.dll` (the two pass C++ objects). Our
+  DXVK's DXGI was no way out: it lists only adapters with DXVK's required features, multiViewport among
+  them, so none on the A610 before Mesa 0043, and it cannot sit beside Sarek's `d3d11.dll` (the two pass C++ objects). Our
   ARMv8.0 build patches Sarek's DXGI (retroforge-linux/proton-cachyos-armv8,
   `patches/extras/dxvk-sarek/0001`): vkd3d-proton's presenter goes behind Sarek's swap chain through a
   small adapter; D3D10/11 swap chains take the same path as before. Sarek keeps D3D12 out of its scope
