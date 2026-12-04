@@ -1,0 +1,150 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 3 Dec 2026 23:30:00 -0800
+Subject: [PATCH] feat(OnScreenKeyboard): a little shorter, and the field it
+ types into stays above it
+
+The keyboard is 320 px tall (was 340), and the menu moves up to match
+(OnScreenKeyboardDisplacement 245).
+
+A field could end up under the keyboard: its scroll containers scroll
+it into their own view, but a dialog's field, or one outside any scroll
+container, stayed where it was. Once the scroll containers have
+scrolled, a field still under the keyboard is lifted to sit 12 px above
+it: the outermost node holding it that does not also hold the keyboard
+(the menu, a dialog) moves up, never so far that the field's top leaves
+the screen, until the keyboard closes or opens for another field. A
+container that lays that node out again puts it back, so it is lifted
+again.
+---
+ core/ui/card_ui/card_ui.tscn               |  2 +-
+ core/ui/common/osk/on_screen_keyboard.gd   | 56 ++++++++++++++++++++++
+ core/ui/common/osk/on_screen_keyboard.tscn |  4 +-
+ 3 files changed, 59 insertions(+), 3 deletions(-)
+
+diff --git a/core/ui/card_ui/card_ui.tscn b/core/ui/card_ui/card_ui.tscn
+index 2b19fb9..e42a477 100644
+--- a/core/ui/card_ui/card_ui.tscn
++++ b/core/ui/card_ui/card_ui.tscn
+@@ -324,7 +324,7 @@ on_signal = "opened"
+ 
+ [node name="OnScreenKeyboardDisplacement" type="Control" parent="."]
+ editor_description = "This is a dummy node with a custom minimum size used for the \"SpacerGrowerEffect\" when the OSK is opened."
+-custom_minimum_size = Vector2(0, 265)
++custom_minimum_size = Vector2(0, 245)
+ layout_mode = 1
+ anchors_preset = 12
+ anchor_top = 1.0
+diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
+index 71fa359..5fe8845 100644
+--- a/core/ui/common/osk/on_screen_keyboard.gd
++++ b/core/ui/common/osk/on_screen_keyboard.gd
+@@ -51,6 +51,11 @@ const KEY_GAP := 4.0
+ ## The widest a key's glyph or icon is drawn. Expanded to the key's height they filled it (56 px on the
+ ## text layout's 340 px keyboard) and crowded the labels.
+ const KEY_ICON_SIZE := 44
++## A field the keyboard types into sits at least this far above it.
++const FIELD_MARGIN := 12.0
++var _lifted: Control
++var _lift := 0.0
++var _lift_base_y := 0.0
+ var _key_styles := {}
+ var _mode_shift_callbacks: Array[Callable] = []
+ @export var instance: KeyboardInstance = preload("res://core/global/keyboard_instance.tres")
+@@ -325,6 +330,9 @@ func open() -> void:
+ 			for container in scroll_containers:
+ 				container.ensure_control_visible(target)
+ 			timer.queue_free()
++			# The scroll containers place it on their next sort; then lift what they could not.
++			await get_tree().process_frame
++			_lift_above_keyboard(target)
+ 		timer.timeout.connect(on_timeout, CONNECT_ONE_SHOT)
+ 		timer.start()
+ 
+@@ -346,6 +354,7 @@ func open() -> void:
+ # Closes the OSK
+ func close() -> void:
+ 	_is_open = false
++	_drop_lift()
+ 	_stop_repeat()
+ 	_acted_on_down.clear()
+ 	_by_touch.clear()
+@@ -417,6 +426,53 @@ func _light(button: Button, on: bool) -> void:
+ 	button.add_theme_stylebox_override("hover", _lit_style)
+ 
+ 
++## A field still under the keyboard once its scroll containers have scrolled (a dialog's, one outside
++## any scroll container) is lifted to sit FIELD_MARGIN above the keyboard: what holds it moves up, the
++## outermost node above it that is not also above the keyboard (the menu, a dialog), until the keyboard
++## closes or types elsewhere. A container that lays that node out again puts it back: it is lifted again.
++func _lift_above_keyboard(target: Control) -> void:
++	_drop_lift()
++	if not is_instance_valid(target) or not target.is_visible_in_tree() or not _is_open:
++		return
++	var panel := get_node_or_null("MarginContainer/PanelContainer") as Control
++	if panel == null:
++		return
++	# Where the keyboard's top ends up (not where its slide-in has it now)
++	var keyboard_top := get_global_rect().end.y - panel.size.y
++	var over := target.get_global_rect().end.y + FIELD_MARGIN - keyboard_top
++	if over <= 0:
++		return
++	var node: Node = target
++	while node.get_parent() is Control and not node.get_parent().is_ancestor_of(self):
++		node = node.get_parent()
++	if not node is Control or node.is_ancestor_of(self):
++		return
++	# Never further than lets the field's top leave the screen
++	over = minf(over, target.get_global_rect().position.y)
++	if over <= 0:
++		return
++	_lifted = node
++	_lift = over
++	_lift_base_y = _lifted.position.y
++	_lifted.item_rect_changed.connect(_keep_lift)
++	_lifted.position.y = _lift_base_y - _lift
++
++
++func _keep_lift() -> void:
++	if is_instance_valid(_lifted) and absf(_lifted.position.y - _lift_base_y) < 0.5:
++		_lifted.position.y = _lift_base_y - _lift
++
++
++func _drop_lift() -> void:
++	if not is_instance_valid(_lifted):
++		_lifted = null
++		return
++	if _lifted.item_rect_changed.is_connected(_keep_lift):
++		_lifted.item_rect_changed.disconnect(_keep_lift)
++	_lifted.position.y = _lift_base_y
++	_lifted = null
++
++
+ ## The key's styles, inset by KEY_GAP / 2 (made once from the theme's, shared by every key).
+ func _apply_key_style(button: Button) -> void:
+ 	for state in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+diff --git a/core/ui/common/osk/on_screen_keyboard.tscn b/core/ui/common/osk/on_screen_keyboard.tscn
+index 1291855..7356ca9 100644
+--- a/core/ui/common/osk/on_screen_keyboard.tscn
++++ b/core/ui/common/osk/on_screen_keyboard.tscn
+@@ -27,7 +27,7 @@ anchors_preset = 12
+ anchor_top = 1.0
+ anchor_right = 1.0
+ anchor_bottom = 1.0
+-offset_top = -340.0
++offset_top = -320.0
+ grow_horizontal = 2
+ grow_vertical = 0
+ 
+@@ -36,7 +36,7 @@ layout_mode = 2
+ theme = ExtResource("3_crr8i")
+ 
+ [node name="MarginContainer" type="MarginContainer" parent="MarginContainer/PanelContainer"]
+-custom_minimum_size = Vector2(0, 340)
++custom_minimum_size = Vector2(0, 320)
+ layout_mode = 2
+ theme_override_constants/margin_left = 10
+ theme_override_constants/margin_top = 10
+-- 
+2.47.0
+
