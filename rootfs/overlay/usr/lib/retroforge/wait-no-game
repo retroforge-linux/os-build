@@ -1,0 +1,29 @@
+#!/bin/sh
+# wait-no-game — return once no game is running, for maintenance that should not run beside one. An
+# ExecStartPre of fstrim.service (its SD-card trim can hold the card's I/O for seconds) and of
+# retroforge-insights.service; with TimeoutStartSec=infinity they start the moment the game ends.
+#
+# A game is anything OpenGamepadUI or Steam started: both run it under a process named `reaper`
+# (/usr/share/opengamepadui/reaper, Steam's steamrtarm64/reaper SteamLaunch); gamescope's own is
+# `gamescopereaper`. Looked at every POLL seconds, with the shell's own read: a cat per process cost 1.9 s of
+# CPU a look on the MANGMI Air X (316 processes), read 32 ms.
+#
+# TEST SEAMS (tests/test-wait-no-game.sh): RETROFORGE_PROC (/proc), RETROFORGE_WAIT_POLL (60).
+PROC="${RETROFORGE_PROC:-/proc}"
+POLL="${RETROFORGE_WAIT_POLL:-60}"
+
+running() {
+  for comm in "$PROC"/[0-9]*/comm; do
+    read -r c 2>/dev/null <"$comm" || continue
+    [ "$c" = reaper ] && return 0
+  done
+  return 1
+}
+
+said=""
+while running; do
+  [ -n "$said" ] || { echo "wait-no-game: a game is running; waiting until it ends"; said=1; }
+  sleep "$POLL"
+done
+[ -z "$said" ] || echo "wait-no-game: no game running any more"
+exit 0

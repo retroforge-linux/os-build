@@ -28,6 +28,9 @@ After=home.mount
 [Service]
 Type=exec
 ExecCondition=/usr/bin/retroforge-insights enabled
+# Not beside a game: it waits until none runs (/usr/lib/retroforge/wait-no-game).
+ExecStartPre=/usr/lib/retroforge/wait-no-game
+TimeoutStartSec=infinity
 ExecStart=/usr/bin/retroforge-insights run
 Restart=no
 CPUSchedulingPolicy=idle

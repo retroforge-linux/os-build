@@ -18,7 +18,8 @@ and Settings > Developer > Anonymous insights changes it later. Unless it is on,
 ## When it runs
 
 About two minutes after boot (`retroforge-insights.timer`), and when the switch is written. Either
-way it first checks that it is on. Attempt 1 straight away; on failure it waits 5 minutes and tries
+way it first checks that it is on, then waits while a game runs (`/usr/lib/retroforge/wait-no-game`,
+which fstrim's weekly trim waits on too), and starts the moment none does. Attempt 1 straight away; on failure it waits 5 minutes and tries
 again, three attempts in all. It exits on the first success, or after the third failure until the next
 boot. `Restart=no`, so systemd never adds a fourth try. The last result is kept in
 `/var/lib/retroforge/insights.json` with the boot's ID, and a boot that has already reported sends
