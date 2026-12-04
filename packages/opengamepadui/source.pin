@@ -471,7 +471,8 @@
 #         stream staying behind the loading screen one launch in a few (Air X, 2026-12-04).
 #   0087  ours, for upstream: the keyboard is 320 px tall (was 340; displacement 245), and a field still
 #         under it once its scroll containers have scrolled (a dialog's, one outside any) is lifted to
-#         sit 12 px above it, the outermost node holding it moving up until the keyboard closes. User
+#         sit 12 px above it, with the window around it (nearest PanelContainer, e.g. the Wi-Fi password
+#         box) when that fits; the outermost node holding it moves up until the keyboard closes. User
 #         request 2026-12-03.
 #
 # 0020, 0028 and 0044 fixed the patch they follow and were folded into it (0017, 0026, 0019) on

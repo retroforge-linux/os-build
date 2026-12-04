@@ -11,16 +11,18 @@ A field could end up under the keyboard: its scroll containers scroll
 it into their own view, but a dialog's field, or one outside any scroll
 container, stayed where it was. Once the scroll containers have
 scrolled, a field still under the keyboard is lifted to sit 12 px above
-it: the outermost node holding it that does not also hold the keyboard
-(the menu, a dialog) moves up, never so far that the field's top leaves
-the screen, until the keyboard closes or opens for another field. A
-container that lays that node out again puts it back, so it is lifted
-again.
+it, together with the window around it (its nearest PanelContainer: a
+dialog, the Wi-Fi password box) when that fits, so the window's buttons
+show too. The outermost node holding it that does not also hold the
+keyboard (the menu, a dialog) moves up, never so far that the top
+leaves the screen, until the keyboard closes or opens for another
+field. A container that lays that node out again puts it back, so it
+is lifted again.
 ---
  core/ui/card_ui/card_ui.tscn               |  2 +-
- core/ui/common/osk/on_screen_keyboard.gd   | 56 ++++++++++++++++++++++
+ core/ui/common/osk/on_screen_keyboard.gd   | 72 ++++++++++++++++++++++
  core/ui/common/osk/on_screen_keyboard.tscn |  4 +-
- 3 files changed, 59 insertions(+), 3 deletions(-)
+ 3 files changed, 75 insertions(+), 3 deletions(-)
 
 diff --git a/core/ui/card_ui/card_ui.tscn b/core/ui/card_ui/card_ui.tscn
 index 2b19fb9..e42a477 100644
@@ -36,7 +38,7 @@ index 2b19fb9..e42a477 100644
  anchors_preset = 12
  anchor_top = 1.0
 diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
-index 71fa359..5fe8845 100644
+index 71fa359..6400322 100644
 --- a/core/ui/common/osk/on_screen_keyboard.gd
 +++ b/core/ui/common/osk/on_screen_keyboard.gd
 @@ -51,6 +51,11 @@ const KEY_GAP := 4.0
@@ -69,12 +71,13 @@ index 71fa359..5fe8845 100644
  	_stop_repeat()
  	_acted_on_down.clear()
  	_by_touch.clear()
-@@ -417,6 +426,53 @@ func _light(button: Button, on: bool) -> void:
+@@ -417,6 +426,69 @@ func _light(button: Button, on: bool) -> void:
  	button.add_theme_stylebox_override("hover", _lit_style)
  
  
 +## A field still under the keyboard once its scroll containers have scrolled (a dialog's, one outside
-+## any scroll container) is lifted to sit FIELD_MARGIN above the keyboard: what holds it moves up, the
++## any scroll container) is lifted, with the window around it when that fits, to sit FIELD_MARGIN above
++## the keyboard: what holds it moves up, the
 +## outermost node above it that is not also above the keyboard (the menu, a dialog), until the keyboard
 +## closes or types elsewhere. A container that lays that node out again puts it back: it is lifted again.
 +func _lift_above_keyboard(target: Control) -> void:
@@ -86,7 +89,8 @@ index 71fa359..5fe8845 100644
 +		return
 +	# Where the keyboard's top ends up (not where its slide-in has it now)
 +	var keyboard_top := get_global_rect().end.y - panel.size.y
-+	var over := target.get_global_rect().end.y + FIELD_MARGIN - keyboard_top
++	var shown := _shown_rect(target, keyboard_top)
++	var over := shown.end.y + FIELD_MARGIN - keyboard_top
 +	if over <= 0:
 +		return
 +	var node: Node = target
@@ -94,8 +98,8 @@ index 71fa359..5fe8845 100644
 +		node = node.get_parent()
 +	if not node is Control or node.is_ancestor_of(self):
 +		return
-+	# Never further than lets the field's top leave the screen
-+	over = minf(over, target.get_global_rect().position.y)
++	# Never further than lets the field's (or its window's) top leave the screen
++	over = minf(over, shown.position.y)
 +	if over <= 0:
 +		return
 +	_lifted = node
@@ -103,6 +107,20 @@ index 71fa359..5fe8845 100644
 +	_lift_base_y = _lifted.position.y
 +	_lifted.item_rect_changed.connect(_keep_lift)
 +	_lifted.position.y = _lift_base_y - _lift
++
++
++## What has to clear the keyboard: the window around the field (the nearest PanelContainer: a dialog,
++## the Wi-Fi password box), so its buttons show too, when it fits above the keyboard; else the field.
++func _shown_rect(target: Control, keyboard_top: float) -> Rect2:
++	var node := target.get_parent()
++	while node is Control and not node.is_ancestor_of(self):
++		if node is PanelContainer:
++			var rect := (node as Control).get_global_rect()
++			if rect.size.y + 2.0 * FIELD_MARGIN <= keyboard_top:
++				return rect
++			break
++		node = node.get_parent()
++	return target.get_global_rect()
 +
 +
 +func _keep_lift() -> void:
