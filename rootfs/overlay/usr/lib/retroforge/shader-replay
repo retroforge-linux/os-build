@@ -30,7 +30,7 @@
 # (shader_cache.runs_with). So a DXVK identity is replayed only when it is the DXVK the game starts with
 # on this board: a Steam game's tool (its own CompatToolMapping entry, else Steam's default "0") of
 # Valve's runs upstream DXVK; ours runs the game's DXVK row (steam-games.json), else this GPU's default
-# (steam_tool.sarek_default: DXVK-Sarek on the Adreno 610/613); any other tool, both. The store says
+# (steam_tool.sarek_default: upstream DXVK everywhere since 2026-12-04); any other tool, both. The store says
 # which it starts the game with. Megabonk carried from the RP5 to the MANGMI Air X spent its 60 s on
 # DXVK 3 pipelines at two launches in a row and its Sarek run used none of them (2026-12-04). A folder is
 # done for the DXVK it was replayed for, so changing a game's DXVK makes it due again. A game's own

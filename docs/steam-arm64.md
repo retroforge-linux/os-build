@@ -964,13 +964,17 @@ Turnip reports 1.3 on every a6xx since Mesa 26.3, so that check does not pick Sa
 
 **DXVK-Sarek or DXVK, per game (2026-12-01).** Game settings > RetroForge has a **DXVK** row for a game's
 Windows build (user's choice, 2026-12-01): Default, DXVK-Sarek, DXVK. Default is the GPU's
-(`steam_tool.sarek_default`): DXVK-Sarek on the Adreno 610 (SM6115) and 613 (SM4450), upstream DXVK
-elsewhere. Until 2026-12-04 those two had no row: DXVK-Sarek was the only DXVK that ran there, and every
-Proton of ours installed there (Proton-CachyOS, or its ARMv8.0 rebuild) got a `user_settings.py` holding
-`PROTON_DXVK_SAREK=1` for every game. Since Mesa 0043 upstream DXVK runs there too (Megabonk 10-25%
-faster), so they get the row and the per-game `user_settings.py` (`DXVK_LOW_SETTINGS`, which keeps their
-vkd3d-proton settings); the Sarek-for-every-game text is recognised as ours and rewritten at the next
-`install` (user, 2026-12-04). The SM8250's A650 had DXVK-Sarek as its Default
+(`steam_tool.sarek_default`): upstream DXVK on every GPU since 2026-12-04. Until then the Adreno 610
+(SM6115) and 613 (SM4450) had no row: DXVK-Sarek was the only DXVK that ran there, and every Proton of
+ours installed there (Proton-CachyOS, or its ARMv8.0 rebuild) got a `user_settings.py` holding
+`PROTON_DXVK_SAREK=1` for every game. Since Mesa 0043 upstream DXVK runs there too, and it was faster on
+the MANGMI Air X: Hades (D3D11) 37.8-39.8 fps against DXVK-Sarek's 23.7-25.1, Megabonk 15.7-17.0 against
+14.1-14.2 (interleaved, 60 s each, GPU-bound), and Megabonk's D3D12 renderer booted through upstream
+DXVK's DXGI and vkd3d-proton (19.6 fps, first run) once 0043's drirc rule covered vkd3d-proton too: Unity's
+D3D12 needs a D3D11-on-12 device, which DXVK builds on vkd3d-proton's VkDevice, and DXVK-Sarek has none.
+So they get the row, upstream DXVK their Default too, and the per-game `user_settings.py`
+(`DXVK_LOW_SETTINGS`, which keeps their vkd3d-proton settings); the Sarek-for-every-game text is
+recognised as ours and rewritten at the next `install` (user, 2026-12-04). The SM8250's A650 had DXVK-Sarek as its Default
 from 2026-12-01 to 12-04; since Mesa 0026 it runs DXVK 3, and upstream DXVK is its Default too (user,
 2026-12-04). The text of ours written there then is recognised and rewritten at the next `install` (a store
 launch, or Apps > Proton's Download/Update); Steam's own default tool there, Valve's Proton, never read it.
@@ -1337,7 +1341,7 @@ So a DXVK identity is replayed only when it is the DXVK the game starts with on 
 (`shader_cache.runs_with`; the rest is logged as left out). For a Steam game, `shader-replay` reads its
 tool from `config.vdf` (its own CompatToolMapping entry, else Steam's default `"0"`): one of Valve's
 Protons means upstream DXVK; ours means the game's DXVK row (`~/.config/retroforge/steam-games.json`),
-else the GPU's default (DXVK-Sarek on the Adreno 610/613); any other tool, every identity. The
+else the GPU's default (upstream DXVK); any other tool, every identity. The
 store passes the DXVK it starts the game with (`shader-replay folder PATH sarek|dxvk`). Other engines
 (vkd3d-proton, native Vulkan games) are always replayed. A folder is done for the DXVK it was replayed for
 (`<folder>#sarek` in the record), so changing a game's DXVK makes it due again. Not read: a

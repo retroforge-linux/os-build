@@ -7,7 +7,7 @@
 #            in 5, and the GL marker below also turns up from other libraries: Dispatch, an Unreal 5 game)
 #   Godot 4  --rendering-driver vulkan|d3d12; OpenGL is its Compatibility renderer, so that one is
 #            --rendering-method gl_compatibility --rendering-driver opengl3
-# Under Proton, DirectX goes through DXVK (Sarek on the Adreno 610/613) or vkd3d-proton, and Vulkan and
+# Under Proton, DirectX goes through DXVK (or DXVK-Sarek, a game's choice) or vkd3d-proton, and Vulkan and
 # OpenGL go to the device's own driver through Wine.
 #
 # WHAT A GAME OFFERS. A Unity build says which APIs it was made with: the BuildSettings object in

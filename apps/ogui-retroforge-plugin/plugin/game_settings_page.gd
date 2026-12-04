@@ -520,7 +520,7 @@ func _fill_store(data: Dictionary) -> void:
 
 
 ## DXVK-Sarek or upstream DXVK for a Windows build (steam_tool.dxvk_choices: both on every GPU, the Adreno
-## 610/613 too since Mesa 0043); Default names the GPU's (DXVK-Sarek on the A610/A613, else upstream DXVK).
+## 610/613 too since Mesa 0043); Default names the GPU's (upstream DXVK on every GPU since 2026-12-04).
 ## The row is hidden only where no choices come (a Linux build, an older backend).
 func _fill_dxvk(data: Dictionary, windows: bool) -> void:
 	var dxvk: Dictionary = data.get("dxvk", {}) if data.get("dxvk") is Dictionary else {}

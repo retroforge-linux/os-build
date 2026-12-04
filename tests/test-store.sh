@@ -1288,17 +1288,22 @@ ok(dxvk_env() == "1", "and DXVK-Sarek when the player picks it there")
 game("set", "dxvk", "dxvk", env=A650)  # saved upstream DXVK, which the A610/A613 below follow too
 r, g = game(env=LOW)
 store("gog", "launch", "1", env=LOW)
-ok(g and g["dxvk"]["choices"] == ["sarek", "dxvk"] and g["dxvk"]["default"] == "sarek" and dxvk_env() == "0",
-   "the Adreno 610/613: both offered, DXVK-Sarek the default, and the saved upstream DXVK runs (Mesa 0043)", str(g))
+ok(g and g["dxvk"]["choices"] == ["sarek", "dxvk"] and g["dxvk"]["default"] == "dxvk" and dxvk_env() == "0",
+   "the Adreno 610/613: both offered, upstream DXVK the default there too, and the saved choice runs (Mesa 0043)", str(g))
 game("set", "dxvk", "default", env=LOW)
 store("gog", "launch", "1", env=LOW)
-ok(dxvk_env() == "1", "and DXVK-Sarek there when nothing is chosen", dxvk_env())
+ok(dxvk_env() == "0", "and upstream DXVK there when nothing is chosen", dxvk_env())
+game("set", "dxvk", "sarek", env=LOW)
+store("gog", "launch", "1", env=LOW)
+ok(dxvk_env() == "1", "and DXVK-Sarek when the player picks it there", dxvk_env())
 game("set", "dxvk", "default", env=OTHER)
 # Before a Windows build starts: shader-replay for the game's shader folder (it decides whether a replay is due).
 REPLAY = script("shader-replay", "call()\n")
 before = len(calls())
 store("gog", "launch", "1", env=dict(OTHER, RETROFORGE_SHADER_REPLAY_CLI=REPLAY))
+game("set", "dxvk", "sarek", env=LOW)
 store("gog", "launch", "1", env=dict(LOW, RETROFORGE_SHADER_REPLAY_CLI=REPLAY))
+game("set", "dxvk", "default", env=OTHER)
 sr = [c for c in calls()[before:] if c[0] == "shader-replay"]
 folder = os.path.join(HOME, ".local/share", "retroforge", "stores", "shadercache", "gog-1")
 ok(sr == [["shader-replay", "folder", folder, "dxvk"], ["shader-replay", "folder", folder, "sarek"]],

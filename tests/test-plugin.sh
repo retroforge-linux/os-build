@@ -602,7 +602,7 @@ assert "var request := InstallManager.Request.new(provider, _store_item)" in ins
 assert install.index("request.completed.connect(") < install.index("_fill_game_rows()") < install.index("install_manager.install(request)")
 PY6
 # A Windows build's DXVK (user, 2026-12-01): a row after Compatibility tool for Steam and store games,
-# Default (the GPU's: Sarek on the Adreno 610/613, else upstream DXVK), DXVK-Sarek, DXVK; hidden for a
+# Default (the GPU's: upstream DXVK everywhere since 2026-12-04), DXVK-Sarek, DXVK; hidden for a
 # Linux build and where the helpers send no choices (every GPU gets both since Mesa 0043, 2026-12-04).
 python3 - "$SRC/game_settings_page.gd" <<'PY7' \
   && ok "Game settings: a DXVK row (Default, DXVK-Sarek, DXVK) for a Steam or store game's Windows build, hidden without choices" \

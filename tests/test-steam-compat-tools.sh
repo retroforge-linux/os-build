@@ -219,6 +219,9 @@ settings() {  # settings <tool dir>: the user_settings dict Proton would load, a
 }
 # The Sarek user_settings: DXVK-Sarek, and vkd3d-proton in the 4 descriptor sets the Adreno 610/613 offer.
 SAREK_JSON='{"PROTON_DXVK_SAREK": "1", "VKD3D_CONFIG": "mutable_single_set", "VKD3D_DISABLE_EXTENSIONS": "VK_EXT_descriptor_buffer"}'
+# What an Adreno 610/613 game gets with no DXVK chosen: upstream DXVK (every GPU's Default since 2026-12-04),
+# with these GPUs' vkd3d-proton settings.
+LOW_JSON='{"PROTON_DXVK_SAREK": "0", "VKD3D_CONFIG": "mutable_single_set", "VKD3D_DISABLE_EXTENSIONS": "VK_EXT_descriptor_buffer"}'
 # Elsewhere the per-game one (DXVK PER GAME): the game's choice, else the GPU's default.
 DXVK_OFF='{"PROTON_DXVK_SAREK": "0"}'; DXVK_ON='{"PROTON_DXVK_SAREK": "1"}'
 vdf_strings() {  # vdf_strings <tool dir>: compatibilitytool.vdf's quoted strings, comments dropped, |-joined
@@ -289,8 +292,8 @@ grep -q 'require_tool_appid" "4185400"' "$TOOL/toolmanifest.vdf" && ok "toolmani
 [ "$(cat "$TOOL/.retroforge-pin")" = "$(printf 'name: proton-cachyos-arm64\ntag: %s\nasset: %s.tar.xz\nsha512: %s\nsha256: %s' \
     "$R1" "$D1" "$(digest sha512 "$DL/$D1.tar.xz")" "$(digest sha256 "$DL/$D1.tar.xz")")" ] \
   && ok "its .retroforge-pin: the name, the tag, the asset, its sha512 and sha256" || bad "marker: $(cat "$TOOL/.retroforge-pin" 2>&1)"
-[ "$(settings "$TOOL")" = "$SAREK_JSON" ] \
-  && ok "user_settings.py loads as Proton loads it: PROTON_DXVK_SAREK=1, vkd3d-proton in one mutable set without descriptor buffers, nothing else" || bad "settings: $(settings "$TOOL" 2>&1)"
+[ "$(settings "$TOOL")" = "$LOW_JSON" ] \
+  && ok "user_settings.py loads as Proton loads it: PROTON_DXVK_SAREK=0 (upstream DXVK, the Default), vkd3d-proton in one mutable set without descriptor buffers, nothing else" || bad "settings: $(settings "$TOOL" 2>&1)"
 loaded_by() {  # loaded_by <tool dir> <proton's arguments...>: the exit status of importing it in a proton run with them
   python3 -I -c 'import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); sys.argv[1:] = sys.argv[2:]; import user_settings' "$@"
 }
@@ -325,13 +328,12 @@ mkdir -p "$T/cfg/retroforge"; printf '{"220": {"dxvk": "sarek"}, "70": {"dxvk": 
   && ok "a game the player set to DXVK-Sarek (Game settings > DXVK) gets it, by SteamAppId; the rest the default" || bad "220=$(APPID=220 settings "$TOOL" 2>&1)"
 rm -rf "$T/cfg"
 tools install
-[ "$RC" = 0 ] && [ "$(settings "$TOOL")" = "$SAREK_JSON" ] && ok "one that needs Sarek gets the Sarek one again" || bad "rc=$RC err=$ERR"
-# The Adreno 610/613 pick per game too since Mesa 0043 (user, 2026-12-04): DXVK-Sarek the Default, the
+[ "$RC" = 0 ] && [ "$(settings "$TOOL")" = "$LOW_JSON" ] && ok "an Adreno 610/613 gets its own per-game one again" || bad "rc=$RC err=$ERR"
+# The Adreno 610/613 pick per game too since Mesa 0043 (user, 2026-12-04): upstream DXVK the Default, the
 # vkd3d-proton settings for these GPUs either way.
 mkdir -p "$T/cfg/retroforge"; printf '{"220": {"dxvk": "dxvk"}, "70": {"dxvk": "sarek"}}\n' >"$T/cfg/retroforge/steam-games.json"
-LOW_DXVK='{"PROTON_DXVK_SAREK": "0", "VKD3D_CONFIG": "mutable_single_set", "VKD3D_DISABLE_EXTENSIONS": "VK_EXT_descriptor_buffer"}'
-[ "$(APPID=220 settings "$TOOL")" = "$LOW_DXVK" ] && [ "$(APPID=70 settings "$TOOL")" = "$SAREK_JSON" ] && [ "$(APPID=999 settings "$TOOL")" = "$SAREK_JSON" ] \
-  && ok "and its games pick per game there too: one set to upstream DXVK gets it, the rest DXVK-Sarek" || bad "220=$(APPID=220 settings "$TOOL" 2>&1)"
+[ "$(APPID=220 settings "$TOOL")" = "$LOW_JSON" ] && [ "$(APPID=70 settings "$TOOL")" = "$SAREK_JSON" ] && [ "$(APPID=999 settings "$TOOL")" = "$LOW_JSON" ] \
+  && ok "and its games pick per game there too: one set to DXVK-Sarek gets it, the rest upstream DXVK" || bad "220=$(APPID=220 settings "$TOOL" 2>&1)"
 rm -rf "$T/cfg"
 python3 -I -c '
 import importlib.machinery, importlib.util, sys
@@ -339,7 +341,7 @@ loader = importlib.machinery.SourceFileLoader("helper", sys.argv[1])
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("helper", loader)); loader.exec_module(m)
 open(sys.argv[2], "w").write(m.SAREK_SETTINGS)' "$HELPER" "$TOOL/user_settings.py"
 tools install
-[ "$RC" = 0 ] && grep -q "_choice()" "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$SAREK_JSON" ] \
+[ "$RC" = 0 ] && grep -q "_choice()" "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$LOW_JSON" ] \
   && ok "the Sarek-for-every-game text of before (ours): rewritten as the per-game one" || bad "rc=$RC err=$ERR $(cat "$TOOL/user_settings.py")"
 
 CASE="helper: the player's user_settings.py"
@@ -425,7 +427,7 @@ tools install
   && ok "$R2: not one without an arm64 build or a .sha512sum, still uploading, a draft, a prerelease, or 10.0-sunset published after it" \
   || bad "rc=$RC out=$OUT tag=$(tag_of "$TOOL") err=$ERR"
 [ "$(vdf_strings "$TOOL")" = "$VDF_OURS" ] && ok "under the same name, compatibilitytool.vdf rewritten again" || bad "vdf: $(cat "$TOOL/compatibilitytool.vdf")"
-[ "$(settings "$TOOL")" = "$SAREK_JSON" ] && ok "with the Sarek user_settings.py" || bad "settings: $(settings "$TOOL" 2>&1)"
+[ "$(settings "$TOOL")" = "$LOW_JSON" ] && ok "with the Adreno 610/613 user_settings.py" || bad "settings: $(settings "$TOOL" 2>&1)"
 grep -q "updated $TOOL from $R1 to $R2" <<<"$ERR" && ok "says it updated, from what to what" || bad "stderr: $ERR"
 ours_only && [ -z "$(leftovers)" ] && [ ! -e "$NEXT" ] && ok "the old release is gone, no second folder, nothing left" || bad "$(ls -A "$TOOLS") left: $(leftovers)"
 [ -f "$TOOLS/GE-Proton10-1/compatibilitytool.vdf" ] && [ -f "$TOOLS/proton-cachyos-10.0-arm64/compatibilitytool.vdf" ] \
@@ -643,8 +645,8 @@ CASE="each GPU's DXVK default (DXVK PER GAME)"
 [ "$(gpu_settings SM8250)" = "$DXVK_OFF" ] && ok "the A650 (SM8250): upstream DXVK by default (DXVK 3 runs there since Mesa 0026), the player's choice per game" || bad "SM8250=$(gpu_settings SM8250)"
 [ "$(gpu_settings SM8550)" = "$DXVK_OFF" ] && [ "$(gpu_settings SM8750)" = "$DXVK_OFF" ] && [ "$(gpu_settings "")" = "$DXVK_OFF" ] \
   && ok "the A740, A830 and an unknown board: upstream DXVK by default" || bad "SM8550=$(gpu_settings SM8550)"
-[ "$(gpu_settings SM6115)" = "$SAREK_JSON" ] && [ "$(gpu_settings SM4450)" = "$SAREK_JSON" ] \
-  && ok "the A610/A613: DXVK-Sarek by default, with their vkd3d-proton settings (upstream DXVK per game since Mesa 0043)" || bad "SM6115=$(gpu_settings SM6115)"
+[ "$(gpu_settings SM6115)" = "$LOW_JSON" ] && [ "$(gpu_settings SM4450)" = "$LOW_JSON" ] \
+  && ok "the A610/A613: upstream DXVK by default too (Mesa 0043), with their vkd3d-proton settings" || bad "SM6115=$(gpu_settings SM6115)"
 
 # ================================================================================================
 # ARMv8.0: proton-cachyos-armv8.pin (retroforge-linux/proton-cachyos-armv8), taken when /proc/cpuinfo
@@ -725,7 +727,7 @@ grep -q "armv8 $A8" "$TOOLS8/$DIR8/proton" && [ -L "$TOOLS8/$DIR8/files/lib/libf
   && ok "unpacked whole, symlinks kept" || bad "$(ls -la "$TOOLS8/$DIR8" 2>&1 | head -5)"
 [ "$(vdf_strings "$TOOLS8/$DIR8")" = "compatibilitytools|compat_tools|$DIR8|install_path|.|display_name|Proton-CachyOS ARMv8.0 (RetroForge)|from_oslist|windows|to_oslist|linux" ] \
   && ok "named $DIR8 for Steam" || bad "$(vdf_strings "$TOOLS8/$DIR8")"
-[ "$(settings "$TOOLS8/$DIR8")" = "$SAREK_JSON" ] && ok "DXVK-Sarek on in it" || bad "$(settings "$TOOLS8/$DIR8" 2>&1)"
+[ "$(settings "$TOOLS8/$DIR8")" = "$LOW_JSON" ] && ok "the Adreno 610/613 settings in it" || bad "$(settings "$TOOLS8/$DIR8" 2>&1)"
 
 CASE="armv8: the same CachyOS tag released again (the recipe's revision 2, scripts/release-tag.sh there)"
 # <tag>-armv8-r2 holds a tarball under the same name as <tag>-armv8's: proton-<tag>-armv8.tar.zst.
@@ -738,8 +740,8 @@ $B8 2026-10-05T12:00:00Z proton-$B8
 EOF
 tools8 "$T/cpuinfo-v80" - install
 [ "$RC" = 0 ] && [ "$(tag_of "$TOOLS8/$DIR8")" = "$A8-r2" ] && grep -q "armv8 $A8 r2" "$TOOLS8/$DIR8/proton" \
-  && grep -q "updated $TOOLS8/$DIR8 from $A8 to $A8-r2" <<<"$ERR" && [ "$(settings "$TOOLS8/$DIR8")" = "$SAREK_JSON" ] \
-  && ok "it replaces the installed release of that tag, Sarek still on" || bad "rc=$RC tag=$(tag_of "$TOOLS8/$DIR8") err=$ERR"
+  && grep -q "updated $TOOLS8/$DIR8 from $A8 to $A8-r2" <<<"$ERR" && [ "$(settings "$TOOLS8/$DIR8")" = "$LOW_JSON" ] \
+  && ok "it replaces the installed release of that tag, its settings kept" || bad "rc=$RC tag=$(tag_of "$TOOLS8/$DIR8") err=$ERR"
 tools8 "$T/cpuinfo-v80" - install
 [ "$RC" = 0 ] && [ -z "$ERR" ] && ok "and once in, nothing more to do" || bad "rc=$RC err=$ERR"
 releases8 <<EOF
@@ -832,19 +834,19 @@ open(sys.argv[2], "w").write(m.LEGACY_SETTINGS[int(sys.argv[3])])' "$HELPER" "$1
 }
 legacy "$TOOL/user_settings.py" 0
 tools install
-[ "$RC" = 0 ] && grep -q d3ddriverquery64 "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$SAREK_JSON" ] \
+[ "$RC" = 0 ] && grep -q d3ddriverquery64 "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$LOW_JSON" ] \
   && ok "the Sarek text before the driver query's end: ours, rewritten in today's text" || bad "rc=$RC err=$ERR $(cat "$TOOL/user_settings.py")"
 legacy "$TOOL/user_settings.py" 2
 tools install
-[ "$RC" = 0 ] && grep -q mutable_single_set "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$SAREK_JSON" ] \
+[ "$RC" = 0 ] && grep -q mutable_single_set "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$LOW_JSON" ] \
   && ok "the Sarek text before the vkd3d-proton settings: ours, rewritten in today's text" || bad "rc=$RC err=$ERR $(cat "$TOOL/user_settings.py")"
 legacy "$TOOL/user_settings.py" 2
 SAREK=off tools install
 [ "$RC" = 0 ] && [ "$(settings "$TOOL")" = "$DXVK_OFF" ] && ok "and on a GPU without the need, rewritten as the per-game DXVK one" || bad "rc=$RC err=$ERR"
 legacy "$TOOL/user_settings.py"
 tools install
-[ "$RC" = 0 ] && ! grep -q "Settings > General" "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$SAREK_JSON" ] \
-  && ok "a GPU that needs Sarek: ours, rewritten in today's text" || bad "rc=$RC err=$ERR $(cat "$TOOL/user_settings.py")"
+[ "$RC" = 0 ] && ! grep -q "Settings > General" "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$LOW_JSON" ] \
+  && ok "an Adreno 610/613: ours, rewritten in today's text" || bad "rc=$RC err=$ERR $(cat "$TOOL/user_settings.py")"
 legacy "$TOOL/user_settings.py"
 SAREK=off tools install
 [ "$RC" = 0 ] && [ "$(settings "$TOOL")" = "$DXVK_OFF" ] && ok "one without the need: ours, rewritten as the per-game DXVK one" || bad "rc=$RC err=$ERR"
@@ -869,8 +871,8 @@ $R2 2026-11-05T12:00:00Z $D2
 $R1 2026-10-04T21:30:56Z $D1
 EOF
 tools install
-[ "$RC" = 0 ] && [ "$(tag_of "$TOOL")" = "$R2" ] && [ "$(settings "$TOOL")" = "$SAREK_JSON" ] \
-  && ok "keeps Sarek on in the new tree" || bad "rc=$RC err=$ERR"
+[ "$RC" = 0 ] && [ "$(tag_of "$TOOL")" = "$R2" ] && [ "$(settings "$TOOL")" = "$LOW_JSON" ] \
+  && ok "keeps the Adreno 610/613 settings in the new tree" || bad "rc=$RC err=$ERR"
 
 CASE="helper: another run going"
 exec 9>"$SROOT/.retroforge-compat-tools.lock"; flock 9

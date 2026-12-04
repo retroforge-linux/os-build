@@ -390,10 +390,10 @@ direct v82 game 1145360 set dxvk sarek
 echo SM8250 >"$T/soc"; direct v82 game 1145360 set dxvk default
 [ "$RC" = 0 ] && [ "$(dx)" = "dxvk | sarek dxvk | default" ] && ok "the A650: upstream DXVK the default (DXVK 3 runs there since Mesa 0026)" || bad "dx=$(dx 2>&1)"
 echo SM6115 >"$T/soc"; direct v80 game 1145360
-[ "$RC" = 0 ] && [ "$(dx)" = "sarek | sarek dxvk | default" ] \
-  && ok "the A610: both offered, DXVK-Sarek the default (upstream DXVK runs there since Mesa 0043)" || bad "dx=$(dx 2>&1)"
-direct v80 game 1145360 set dxvk dxvk
-[ "$RC" = 0 ] && [ "$(dx)" = "sarek | sarek dxvk | dxvk" ] && ok "and upstream DXVK can be chosen there" || bad "rc=$RC dx=$(dx 2>&1)"
+[ "$RC" = 0 ] && [ "$(dx)" = "dxvk | sarek dxvk | default" ] \
+  && ok "the A610: both offered, upstream DXVK the default there too (Mesa 0043)" || bad "dx=$(dx 2>&1)"
+direct v80 game 1145360 set dxvk sarek
+[ "$RC" = 0 ] && [ "$(dx)" = "dxvk | sarek dxvk | sarek" ] && ok "and DXVK-Sarek can be chosen there" || bad "rc=$RC dx=$(dx 2>&1)"
 direct v80 game 1145360 set dxvk default
 echo "$soc0" >"$T/soc"
 

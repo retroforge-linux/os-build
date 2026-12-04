@@ -79,10 +79,11 @@ ARM64_LIST, STEAMPLAY_LIST = 3043620, 891390  # Steam's tool lists in the app ca
 LISTS = (ARM64_LIST, STEAMPLAY_LIST)  # the arm64 one first: its aliases win, as in the client (proton-stable)
 FULLY_INSTALLED = 4
 SAREK_SOCS = ("SM6115", "SM4450")  # Adreno 610 and 613: steam-compat-tools' WHICH GPUS NEED SAREK
-# DXVK-Sarek is a game's Default only where it is the one DXVK that runs; upstream DXVK elsewhere, the SM8250's
-# Adreno 650 included since Mesa 0026 gave it DXVK 3's 8-bit storage (user, 2026-12-04; Sarek there from
-# 2026-12-01). steam-compat-tools' DXVK PER GAME.
-SAREK_DEFAULT_SOCS = SAREK_SOCS
+# Where DXVK-Sarek is a game's Default: nowhere since 2026-12-04 (user). The SM8250's Adreno 650 had it from
+# 2026-12-01 until Mesa 0026 gave it DXVK 3's 8-bit storage; the Adreno 610/613 until Mesa 0043 let upstream
+# DXVK run there, which was then 60% faster in Hades and 10-25% in Megabonk (MANGMI Air X), and D3D12 booted
+# through its DXGI. A game can still pick DXVK-Sarek (steam-compat-tools' DXVK PER GAME).
+SAREK_DEFAULT_SOCS = ()
 PROC = os.environ.get("RETROFORGE_PROC", "/proc")
 KEEP = os.environ.get("RETROFORGE_STEAM_KEEP_CLI", "/usr/bin/retroforge-steam-keep")
 DEVTOOLS_LIB = os.environ.get("RETROFORGE_STEAM_DEVTOOLS_LIB", "/usr/lib/retroforge/steam-install-app")
@@ -307,19 +308,17 @@ def needs_sarek():
 
 
 def sarek_default():
-    """Whether DXVK-Sarek is a game's Default here (the Adreno 610/613, SAREK_DEFAULT_SOCS), not upstream DXVK.
-    RETROFORGE_STEAM_SAREK=on|off decides instead, when set."""
-    forced = os.environ.get("RETROFORGE_STEAM_SAREK")
-    if forced in ("on", "off"):
-        return forced == "on"
-    return soc_class() in SAREK_DEFAULT_SOCS
+    """Whether DXVK-Sarek is a game's Default here (SAREK_DEFAULT_SOCS: no GPU since 2026-12-04), not upstream
+    DXVK. RETROFORGE_STEAM_SAREK=on|off is needs_sarek's alone: a board it turns on behaves as an Adreno 610
+    does, upstream DXVK by default."""
+    return bool(SAREK_DEFAULT_SOCS) and soc_class() in SAREK_DEFAULT_SOCS
 
 
 def dxvk_choices():
     """What a game's DXVK row offers besides Default: both, on every GPU. The Adreno 610/613 (needs_sarek)
     were left out while only DXVK-Sarek ran there (no multiViewport); Mesa 0043 fakes it for DXVK 2 and
-    later, and Megabonk ran 10-25% faster on upstream DXVK (MANGMI Air X), so the player picks per game
-    there too, DXVK-Sarek staying the Default (sarek_default; user, 2026-12-04)."""
+    later, and upstream DXVK ran faster there (MANGMI Air X), so the player picks per game there too, upstream
+    DXVK the Default as everywhere (sarek_default; user, 2026-12-04)."""
     return ["sarek", "dxvk"]
 
 

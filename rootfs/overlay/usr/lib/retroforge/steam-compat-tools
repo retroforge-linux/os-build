@@ -21,11 +21,11 @@
 #
 # WHICH GPUS NEED SAREK. The a6xx_gen1_low Adreno 610 (SM6115) and 613 (SM4450): no hardware
 # multiview, so no multiViewport, which every upstream DXVK requires; Turnip fakes it there only for DXVK
-# 2 and later (Mesa 0043, drirc). There DXVK-Sarek is every game's Default, and until 2026-12-04 it was
-# not a choice (SAREK_SETTINGS); now the player picks per game there too (DXVK PER GAME,
-# DXVK_LOW_SETTINGS, which also carries vkd3d-proton's settings for these GPUs). The SoC class comes from
-# device-env; RETROFORGE_STEAM_SAREK=on|off overrides it, for testing (python/steam_tool.py's
-# needs_sarek and sarek_default, which Game settings asks too).
+# 2 and later and for vkd3d-proton (Mesa 0043, drirc). Until 2026-12-04 DXVK-Sarek was every game's DXVK
+# there, and not a choice (SAREK_SETTINGS); now the player picks per game there too, upstream DXVK the
+# Default as on every GPU (DXVK PER GAME; DXVK_LOW_SETTINGS also carries vkd3d-proton's settings for
+# these GPUs). The SoC class comes from device-env; RETROFORGE_STEAM_SAREK=on|off overrides it, for
+# testing (python/steam_tool.py's needs_sarek, which Game settings asks too).
 #
 # DXVK PER GAME (user, 2026-12-01). Elsewhere every tool of ours gets DXVK_SETTINGS: PROTON_DXVK_SAREK for
 # the game being started (SteamAppId) as the player chose it in Game settings > RetroForge > DXVK
@@ -229,7 +229,7 @@ if any(_arg.endswith("d3ddriverquery64.exe") for _arg in _sys.argv[1:]):
 
 
 # DXVK PER GAME on the Adreno 610/613 (need; user, 2026-12-04, once Mesa 0043 let upstream DXVK run there):
-# the same per-game choice, DXVK-Sarek the Default, with SAREK_SETTINGS's vkd3d-proton settings for these GPUs.
+# the same per-game choice and the GPU's Default, with SAREK_SETTINGS's vkd3d-proton settings for these GPUs.
 _PER_GAME = '    "PROTON_DXVK_SAREK": {"sarek": "1", "dxvk": "0"}.get(_choice(), "@DEFAULT@"),\n'
 DXVK_LOW_SETTINGS = DXVK_SETTINGS.replace(_PER_GAME, _PER_GAME + """\
     # vkd3d-proton (D3D12) in the 4 descriptor sets these GPUs offer: one mutable set, no descriptor
