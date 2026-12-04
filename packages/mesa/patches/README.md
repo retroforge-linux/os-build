@@ -439,17 +439,25 @@ four with 0026-0030 on hardware (the patches apply on them, and on 0031-0032, wi
   A610 and A613 (a6xx gen1_low) have no viewport arrays, so only DXVK-Sarek ran there. Until 26.3,
   `TU_DEBUG=noconform` (then in `etc/retroforge/session.conf`) reported the feature anyway, and Hades
   ran Proton 11's DXVK 2.7 on the Air X that way (2026-10); 82b868960e0 removed noconform. This adds a
-  `tu_fake_multi_viewport` drirc option. On GPUs without viewport arrays it reports `multiViewport` and
-  16 viewports, programs only viewport 0 and scissor 0, and drops the viewport index from vertex,
+  `tu_fake_multi_viewport` drirc option. On GPUs without viewport arrays it reports `multiViewport` but
+  keeps `maxViewports` at 1 (the spec asks for 16 with the feature; DXVK and vkd3d-proton check only the
+  feature, and whatever reads the limit sees one), programs only viewport 0 and scissor 0, and drops the
+  viewport index from vertex,
   tessellation and geometry shaders, so a draw aimed at another viewport lands in viewport 0 (games
   almost always use one; a fragment shader that reads the index gets 0).
   `EXT_shader_viewport_index_layer` stays off, as do DXVK's optional `shaderOutputViewportIndex` and
   D3D11's `VPAndRTArrayIndexFromAnyShaderFeedingRasterizer`. Because it changes shader code, the option
   is one of the compiler options that make up the cache UUID. GPUs with viewport arrays ignore it.
   `rootfs/overlay/usr/share/drirc.d/01-retroforge-turnip.conf` turns it on for engine `DXVK` at
-  version 2.0 and later; DXVK-Sarek reports 1.x and is left as it was. Goes when Turnip offers
+  version 2.0 and later (DXVK-Sarek reports 1.x and is left as it was) and for `vkd3d`: DXVK builds its
+  D3D11-on-12 device on vkd3d-proton's VkDevice and wants the feature there, and Unity's D3D12 renderer
+  needs that device. Goes when Turnip offers
   `multiViewport` on gen1_low itself, or DXVK stops requiring it. MANGMI Air X (2026-12-04): Megabonk
   starts on Proton-CachyOS's DXVK 3.1.1 (before: `d3d11: failed to create factory`), and from the start
   of a Forest run, standing still, 60 s each, interleaved, the GPU at 1050 MHz throughout, it ran 17.0
   and 15.7 fps against DXVK-Sarek's 14.2 and 14.1 (median frame 60-65 ms against 75-77; 1% lows 14.6
-  and 12.6 against 12.9 and 12.7 fps). DXVK-Sarek stays the A610/A613's DXVK: one game measured.
+  and 12.6 against 12.9 and 12.7 fps); Hades (D3D11) 39.8 and 37.8 against 25.1 and 23.7. Megabonk's
+  D3D12 renderer fell back to D3D11 until the `vkd3d` rule, then ran Direct3D 12 (19.6 fps, first run).
+  The first version reported 16 viewports; with `maxViewports` kept at 1 Hades ran the same (39.8 fps)
+  and Megabonk's D3D12 still booted (22.3 fps). Upstream DXVK is the A610/A613's Default since then
+  (user, 2026-12-04).
