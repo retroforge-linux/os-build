@@ -12,7 +12,11 @@
 # being written is read up to its last whole entry. Before a launch (`steam APPID`, `folder PATH`) a
 # game's folder is replayed once per GPU and driver: a change of either makes every folder due again;
 # a folder without a recording, or a game Steam already runs, is left alone. A replay past the cap is
-# ended, the launch goes on, and the folder is due again. Nothing runs in the background.
+# ended, the launch goes on, and the folder is due again. Nothing runs in the background. A DXVK identity
+# is replayed only when it is the DXVK the game starts with on this board (DXVK-Sarek reports 1.x, upstream
+# DXVK 2+): a Steam game's tool of Valve's means upstream DXVK; ours means Sarek where the GPU needs it,
+# else the game's DXVK row, else the GPU's default; any other tool, both; the store names it. Other engines
+# always; a folder is done for the DXVK it was replayed for.
 # The replay runs Steam's fossilize_replay with the image's loader first on LD_LIBRARY_PATH, into the
 # folder's Mesa cache (MESA_SHADER_CACHE_DIR = the folder, single file). Without Steam nothing happens.
 set -uo pipefail
@@ -94,9 +98,19 @@ LIB2="$T/sdcard/SteamLibrary"; mkdir -p "$LIB2/steamapps/shadercache"
 printf '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n}\n' "$S" "$LIB2" >"$S/steamapps/libraryfolders.vdf"
 cp -r "$G2" "$LIB2/steamapps/shadercache/400"
 GS="$DATA/retroforge/stores/shadercache/gog-77"; mkdir -p "$(dirname "$GS")"; cp -r "$G2" "$GS"
+# Which DXVK each Steam game starts with: Steam's tool for it (config.vdf), and its DXVK row.
+toolmap() {  # toolmap APPID=TOOL...: Steam's config.vdf with those CompatToolMapping entries
+  mkdir -p "$S/config"
+  { printf '"InstallConfigStore"\n{\n"Software"\n{\n"Valve"\n{\n"Steam"\n{\n"CompatToolMapping"\n{\n'
+    for kv in "$@"; do printf '"%s"\n{\n"name"\t\t"%s"\n"config"\t\t""\n"priority"\t\t"250"\n}\n' "${kv%%=*}" "${kv#*=}"; done
+    printf '}\n}\n}\n}\n}\n'; } >"$S/config/config.vdf"
+}
+choices() { mkdir -p "$H/.config/retroforge"; printf '%s' "$1" >"$H/.config/retroforge/steam-games.json"; }
+toolmap 100=proton-experimental-arm64   # Valve's Proton: upstream DXVK on every board
+choices '{"200": {"dxvk": "sarek"}, "400": {"dxvk": "sarek"}}'
 
 run() {  # run <args...>: RC, ERR (RETROFORGE_SHADER_REPLAY_CAP passes through)
-  env -u XDG_RUNTIME_DIR RETROFORGE_SHADER_REPLAY_CAP="${RETROFORGE_SHADER_REPLAY_CAP:-60}" HOME="$H" XDG_DATA_HOME="$DATA" XDG_CACHE_HOME="$H/.cache" RETROFORGE_STEAM_ROOT="$S" \
+  env -u XDG_RUNTIME_DIR -u RETROFORGE_STEAM_SAREK RETROFORGE_SHADER_REPLAY_CAP="${RETROFORGE_SHADER_REPLAY_CAP:-60}" HOME="$H" XDG_DATA_HOME="$DATA" XDG_CACHE_HOME="$H/.cache" XDG_CONFIG_HOME="$H/.config" RETROFORGE_STEAM_ROOT="$S" \
     RETROFORGE_DEVICE_ENV="$T/device-env" RETROFORGE_VULKAN_DRIVER="$T/libvulkan_freedreno.so" \
     RETROFORGE_VULKAN_LOADER="$T/libvulkan.so.1" RETROFORGE_PROC="$P" \
     python3 "$CLI" "$@" >"$T/out" 2>"$T/err"; RC=$?
@@ -180,6 +194,44 @@ CASE="status and usage"
 run status; grep -q "$G" "$T/out" && grep -q '"gpu": "SM6115"' "$T/out" && ok "status: the GPU and the folders done for it" || bad "$(cat "$T/out")"
 run bogus; [ "$RC" = 2 ] && ok "a bad command is exit 2" || bad "rc=$RC"
 run steam notanumber; [ "$RC" = 2 ] && ok "a Steam app id is a number" || bad "rc=$RC"
+
+CASE="only the DXVK the game runs here"
+# a game carried between boards: recordings of DXVK-Sarek, of DXVK 3 and of vkd3d-proton (another engine)
+VKD3D='{"engineName": "vkd3d", "engineVersion": 11534336, "apiVersion": 4206592}'
+G5="$S/steamapps/shadercache/500"; F5="$G5/fozpipelinesv6"
+mkdir -p "$F5/steamapprun_pipeline_cache.904f69d2b1b44b66" "$F5/steamapprun_pipeline_cache.eb3c3503f5dca012" "$F5/steamapprun_pipeline_cache.0d3d120000000000"
+mkfoz "$F5/steamapprun_pipeline_cache.904f69d2b1b44b66/steamapp_pipeline_cache.foz" "[[0,6,$SAREK],[6,61,\"sarek-pipeline\"]]"
+mkfoz "$F5/steamapprun_pipeline_cache.eb3c3503f5dca012/steamapp_pipeline_cache.foz" "[[0,7,$DXVK3],[6,71,\"dxvk3-pipeline\"]]"
+mkfoz "$F5/steamapprun_pipeline_cache.0d3d120000000000/steamapp_pipeline_cache.foz" "[[0,8,$VKD3D],[7,81,\"vkd3d-pipeline\"]]"
+apps_since() {  # apps_since N: the app entries of the databases replayed from call N on, one per line
+  local i=$1; while [ -e "$T/db.$i" ]; do dbinfo "$i" | sed 's/ objs.*//'; i=$((i+1)); done
+}
+# the cap's case left the board an Adreno 610 (SM6115), which needs DXVK-Sarek
+n=$(calls); run steam 500
+[ "$(apps_since "$n" | sort | tr '\n' ' ')" = "apps 11534336 apps 4251649 " ] && grep -q "DXVK 12591104 left out: the game runs DXVK-Sarek here" <<<"$ERR" \
+  && ok "our Proton where the GPU needs Sarek: the Sarek and vkd3d recordings, not the DXVK 3 one, and said so" || bad "$(apps_since "$n") $ERR"
+n=$(calls); run steam 500
+[ "$(calls)" = "$n" ] && ok "done for Sarek: the next launch starts at once" || bad "calls=$(calls)"
+toolmap 100=proton-experimental-arm64 500=proton-experimental-arm64; run steam 500
+[ "$(apps_since "$n" | sort | tr '\n' ' ')" = "apps 11534336 apps 12591104 " ] \
+  && ok "the game set to Valve's Proton (upstream DXVK only): due again, the DXVK 3 and vkd3d recordings" || bad "$(apps_since "$n")"
+n=$(calls); toolmap 100=proton-experimental-arm64 500=GE-Proton9-20; run steam 500
+[ "$(apps_since "$n" | wc -l | tr -d ' ')" = 3 ] && ok "a tool that is neither ours nor Valve's: every recording, as it may run either" || bad "$(apps_since "$n")"
+n=$(calls); toolmap 100=proton-experimental-arm64 0=proton-cachyos-armv8-retroforge; run steam 500
+[ "$(calls)" = "$n" ] && ok "Steam's default \"0\" naming ours: Sarek here, already done" || bad "calls=$(calls) $ERR"
+printf '#!/bin/sh\necho RETROFORGE_SOC_CLASS=SM8750\necho RETROFORGE_GPU_CHIP_ID=0x44050a31\n' >"$T/device-env"
+toolmap 100=proton-experimental-arm64
+n=$(calls); run steam 500
+[ "$(apps_since "$n" | sort | tr '\n' ' ')" = "apps 11534336 apps 12591104 " ] && grep -q "4251649 left out: the game runs upstream DXVK here" <<<"$ERR" \
+  && ok "another GPU, no DXVK chosen: its default, upstream DXVK" || bad "$(apps_since "$n") $ERR"
+n=$(calls); choices '{"200": {"dxvk": "sarek"}, "400": {"dxvk": "sarek"}, "500": {"dxvk": "sarek"}}'; run steam 500
+[ "$(apps_since "$n" | sort | tr '\n' ' ')" = "apps 11534336 apps 4251649 " ] \
+  && ok "the game's DXVK row set to DXVK-Sarek: due again, the Sarek and vkd3d recordings" || bad "$(apps_since "$n")"
+n=$(calls); run folder "$GS" dxvk
+[ "$(calls)" = "$n" ] && grep -q "left out" <<<"$ERR" && ok "a store game started with upstream DXVK: its Sarek recording left out" || bad "calls=$(calls) $ERR"
+run folder "$GS" sarek
+[ "$(calls)" = $((n+1)) ] && ok "and started with DXVK-Sarek: replayed" || bad "calls=$(calls)"
+run folder "$GS" bogus; [ "$RC" = 2 ] && ok "the store's DXVK is sarek or dxvk" || bad "rc=$RC"
 
 CASE="no timer"
 [ ! -e "$ROOT/rootfs/overlay/usr/lib/systemd/system/retroforge-shader-replay.timer" ] \

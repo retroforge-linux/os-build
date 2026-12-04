@@ -1312,6 +1312,31 @@ shell's Godot cache stay: shader lists and SPIR-V that any GPU compiles from, an
 driver checks and rewrites in place. A home with no record is recorded and nothing is cleared. The journal
 lists what went and its size (`journalctl -u retroforge-board-caches`).
 
+**One card through three boards (build 20261204T112854Z, 2026-12-04).** Megabonk's Windows build, its
+recording DXVK 3.2 (engine version 12591104, 17,079 objects with Steam's downloads). KONKR Pocket FIT
+Elite: replayed in 16 s. Moved to the Retroid Pocket 5: `board-caches` freed 107 MiB, the replay hit the
+60 s cap with 2,284 shaders in the game's cache, and the launch after it finished in 7.9 s (+73); in a
+run after that the game compiled 3 shaders of its own. Moved to the MANGMI Air X: 102 MiB freed, and the
+replay spent 60 s on DXVK 3.2 at two launches in a row (1,624, then 1,868 shaders), none of them of use:
+the game was set to Proton Experimental (ARM64) from the RP5, whose DXVK 3.2 finds no adapter on the
+A610 (`d3d11: failed to create factory`), and once set to our Proton it ran DXVK-Sarek, which reports
+DXVK 1.x and keeps its cache in a folder of its own (`tu_allow_oob_indirect_ubo_loads`, on for DXVK up
+to 2.3 in Turnip's defaults, is part of the cache key). Its first Sarek run compiled 172 shaders from
+nothing and recorded them (`steamapprun_pipeline_cache.904f69d2b1b44b66`, 679 KB).
+
+### Only the DXVK the game runs (2026-12-04)
+
+So a DXVK identity is replayed only when it is the DXVK the game starts with on this board
+(`shader_cache.runs_with`; the rest is logged as left out). For a Steam game, `shader-replay` reads its
+tool from `config.vdf` (its own CompatToolMapping entry, else Steam's default `"0"`): one of Valve's
+Protons means upstream DXVK; ours means DXVK-Sarek where the GPU needs it (`steam_tool.needs_sarek`, as
+`steam-compat-tools` turns it on in every tool of ours there), else the game's DXVK row
+(`~/.config/retroforge/steam-games.json`), else the GPU's default; any other tool, every identity. The
+store passes the DXVK it starts the game with (`shader-replay folder PATH sarek|dxvk`). Other engines
+(vkd3d-proton, native Vulkan games) are always replayed. A folder is done for the DXVK it was replayed for
+(`<folder>#sarek` in the record), so changing a game's DXVK makes it due again. Not read: a
+`PROTON_DXVK_SAREK` in the game's own launch options.
+
 ## Remote Play (the handheld as a client)
 
 Valve's arm64 client has the whole Remote Play client (`steamrtarm64/streaming_client`): a PC's

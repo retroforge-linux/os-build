@@ -4,7 +4,9 @@
 #
 #   shader-replay steam APPID   /usr/bin/steam runs it before it starts a Steam game: replays the game's
 #                               shader folder (any Steam library) when it is due, at most CAP seconds
-#   shader-replay folder PATH   the same for a shader folder by path (the store, before a GOG or Epic game)
+#   shader-replay folder PATH [sarek|dxvk]
+#                               the same for a shader folder by path (the store, before a GOG or Epic
+#                               game, with the DXVK it starts the game with)
 #   shader-replay status        the GPU and driver the record is for, and the folders done for them
 #
 # WHY. After such a change every game's Mesa cache is cold, and the game compiles each pipeline the
@@ -22,6 +24,17 @@
 # fossilize_replay into the folder's mesa_shader_cache_sf, the cache the game runs with. Its recordings
 # bring back what the player has already seen (DXVK-Sarek's only source: Steam serves nothing for
 # DXVK 1.x); Steam's downloads add what other players saw, 44% of Megabonk's first minute.
+#
+# ONLY THE DXVK THE GAME RUNS HERE. A card carries recordings from every board it was in, and DXVK-Sarek
+# (DXVK 1.x) never uses upstream DXVK's (2 and later) cache entries, nor the other way round
+# (shader_cache.runs_with). So a DXVK identity is replayed only when it is the DXVK the game starts with
+# on this board: a Steam game's tool (its own CompatToolMapping entry, else Steam's default "0") of
+# Valve's runs upstream DXVK; ours runs DXVK-Sarek where the GPU needs it (steam_tool.needs_sarek), else
+# the game's DXVK row (steam-games.json), else this GPU's default; any other tool, both. The store says
+# which it starts the game with. Megabonk carried from the RP5 to the MANGMI Air X spent its 60 s on
+# DXVK 3 pipelines at two launches in a row and its Sarek run used none of them (2026-12-04). A folder is
+# done for the DXVK it was replayed for, so changing a game's DXVK makes it due again. A game's own
+# PROTON_DXVK_SAREK in its launch options is not read.
 #
 # WHEN. Just before the game starts, from its launch, and only when it is due: the record
 # (~/.cache/retroforge/shader-replay.json) holds one GPU (device-env's RETROFORGE_GPU_CHIP_ID, else its
@@ -66,6 +79,10 @@ REPLAY = os.environ.get("RETROFORGE_FOSSILIZE_REPLAY") or os.path.join(STEAM_ROO
 PROC = os.environ.get("RETROFORGE_PROC", "/proc")
 CAP = float(os.environ.get("RETROFORGE_SHADER_REPLAY_CAP", "60"))
 THREADS = os.cpu_count() or 1
+# retroforge-steam-direct's per-game settings (Game settings > RetroForge): "dxvk": "sarek" | "dxvk"
+GAMES = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "retroforge", "steam-games.json")
+DXVKS = ("sarek", "dxvk")
+LABEL = {"sarek": "DXVK-Sarek", "dxvk": "upstream DXVK"}
 
 
 def log(msg):
@@ -142,6 +159,29 @@ def steam_folder(appid):
     return ""
 
 
+def steam_dxvk(appid):
+    """The DXVK a Steam game starts with on this board: "sarek", "dxvk", or "" when its tool is neither
+    ours nor Valve's (see ONLY THE DXVK THE GAME RUNS HERE)."""
+    try:
+        mapped = steam_tool.mappings(steam_tool.read(steam_tool.config_path(STEAM_ROOT)))
+    except ValueError:
+        mapped = {}
+    tool = (mapped.get(str(appid)) or mapped.get("0") or "").lower()
+    if tool and tool not in (steam_tool.ARMV8_PROTON, steam_tool.ARM64_PROTON):
+        return "dxvk" if tool.startswith("proton") else ""  # Valve's Protons carry upstream DXVK only
+    if steam_tool.needs_sarek():
+        return "sarek"  # ours turns DXVK-Sarek on for every game here (steam-compat-tools)
+    try:
+        with open(GAMES, encoding="utf-8") as f:
+            mine = json.load(f).get(str(appid))
+    except (OSError, ValueError, AttributeError):
+        mine = None
+    choice = str(mine.get("dxvk", "")) if isinstance(mine, dict) else ""
+    if choice in DXVKS:
+        return choice
+    return "sarek" if steam_tool.sarek_default() else "dxvk"
+
+
 def running(appid):
     """True while Steam runs the game (its `reaper SteamLaunch AppId=<appid>`): started from Steam's UI."""
     want = f"AppId={appid}".encode()
@@ -188,10 +228,13 @@ def replay(db, folder, linkdir, deadline):
     return True
 
 
-def do_folder(folder, linkdir, tmp, deadline):
-    """Replay every identity of folder's recordings; False when the cap ended one."""
+def do_folder(folder, dxvk, linkdir, tmp, deadline):
+    """Replay every identity of folder's recordings the game can use with dxvk; False when the cap ended one."""
     recordings, downloads = shader_cache.folder_files(folder)
     for n, ident in enumerate(shader_cache.identities(recordings)):
+        if not shader_cache.runs_with(ident, dxvk):
+            log(f"{folder}: {ident[0]} {ident[1]} left out: the game runs {LABEL[dxvk]} here")
+            continue
         header, entries = shader_cache.build(ident, recordings, downloads)
         if not header:
             continue
@@ -203,12 +246,15 @@ def do_folder(folder, linkdir, tmp, deadline):
     return True
 
 
-def one(folder):
-    """Replay folder before its game starts when it is due for this GPU and driver; always 0."""
+def one(folder, dxvk=None):
+    """Replay folder before its game starts when it is due for this GPU and driver; always 0. dxvk: the
+    DXVK the game starts with ("sarek", "dxvk", "" for not known), or a function that says it."""
     if not folder or not (os.path.isfile(REPLAY) and os.access(REPLAY, os.X_OK)):
         return 0  # no shader folder, or no Steam to replay with
     if not shader_cache.folder_files(folder)[0]:
         return 0  # nothing recorded of this game yet
+    dxvk = (dxvk() if callable(dxvk) else dxvk) or ""
+    key = f"{folder}#{dxvk}" if dxvk else folder  # done for the DXVK it was replayed for
     record = load()
     board = gpu()
     drv, stamp = driver(record)
@@ -222,19 +268,19 @@ def one(folder):
     elif record.get("driver_stat") != stamp:
         record["driver_stat"] = stamp
         save(record)
-    if folder in record.get("done", []):
+    if key in record.get("done", []):
         return 0
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="shader-replay.") as tmp:
         linkdir = os.path.join(tmp, "loader")
         os.mkdir(linkdir)
         os.symlink(LOADER, os.path.join(linkdir, "libvulkan.so.1"))
-        if not do_folder(folder, linkdir, tmp, start + CAP):
+        if not do_folder(folder, dxvk, linkdir, tmp, start + CAP):
             log(f"{folder}: cut off after {CAP:.0f} s: the game starts now, the rest at its next launch")
             return 0
     record = load()
-    if record.get("gpu") == board and record.get("driver") == drv and folder not in record.get("done", []):
-        record["done"] = record.get("done", []) + [folder]
+    if record.get("gpu") == board and record.get("driver") == drv and key not in record.get("done", []):
+        record["done"] = record.get("done", []) + [key]
         save(record)
     log(f"{folder}: done in {time.monotonic() - start:.1f} s")
     return 0
@@ -249,12 +295,12 @@ def status():
 
 def main(argv):
     if len(argv) == 3 and argv[1] == "steam" and argv[2].isdigit():
-        return 0 if running(argv[2]) else one(steam_folder(argv[2]))
-    if len(argv) == 3 and argv[1] == "folder":
-        return one(argv[2].rstrip("/"))
+        return 0 if running(argv[2]) else one(steam_folder(argv[2]), lambda: steam_dxvk(argv[2]))
+    if len(argv) in (3, 4) and argv[1] == "folder" and argv[3:] in ([], ["sarek"], ["dxvk"]):
+        return one(argv[2].rstrip("/"), argv[3] if len(argv) == 4 else "")
     if argv[1:] == ["status"]:
         return status()
-    log("usage: shader-replay steam APPID|folder PATH|status")
+    log("usage: shader-replay steam APPID|folder PATH [sarek|dxvk]|status")
     return 2
 
 

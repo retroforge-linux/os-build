@@ -803,9 +803,11 @@ def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None):
     # change or a card move. Nothing when Steam (its layer, its engine filter) is not installed.
     env.update(shader_cache.recording_env(env["STEAM_COMPAT_SHADER_PATH"], STEAM_ROOT, DATA_HOME))
     # Its shaders compiled into its Mesa cache before it starts, when the GPU or Mesa changed since that
-    # was last done (shader-replay: at most 60 s). Nothing it does keeps the game from starting.
+    # was last done (shader-replay: at most 60 s), for the DXVK it starts with. Nothing it does keeps the
+    # game from starting.
+    dxvk = "sarek" if env["PROTON_DXVK_SAREK"] == "1" else "dxvk"
     try:
-        subprocess.run([SHADER_REPLAY, "folder", env["STEAM_COMPAT_SHADER_PATH"]], timeout=120, check=False)
+        subprocess.run([SHADER_REPLAY, "folder", env["STEAM_COMPAT_SHADER_PATH"], dxvk], timeout=120, check=False)
     except (OSError, subprocess.SubprocessError):
         pass
     if game_choice(store, gid, "protonfixes") != "off":

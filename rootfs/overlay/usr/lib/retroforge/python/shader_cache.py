@@ -106,6 +106,16 @@ def major(version):
     return (version or 0) >> 22  # VK_MAKE_VERSION's major
 
 
+def runs_with(ident, dxvk):
+    """Whether a game that runs dxvk ("sarek": DXVK-Sarek, "dxvk": upstream DXVK, "" not known) can use
+    ident's pipelines. DXVK-Sarek reports itself as DXVK 1.x and upstream DXVK as 2 and later; their
+    shaders differ, and Turnip's defaults set an option for DXVK up to 2.3 that is part of its cache key,
+    so one never finds the other's in the Mesa cache. Any other engine counts either way."""
+    if not dxvk or ident[0] != "DXVK":
+        return True
+    return (major(ident[1]) < 2) == (dxvk == "sarek")
+
+
 def folder_files(folder):
     """(recordings, [(download, its engine bucket or None for the mixed one)]) under a shader folder."""
     foz = os.path.join(folder, FOZ_DIR)

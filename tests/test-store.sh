@@ -1293,9 +1293,11 @@ game("set", "dxvk", "default", env=OTHER)
 REPLAY = script("shader-replay", "call()\n")
 before = len(calls())
 store("gog", "launch", "1", env=dict(OTHER, RETROFORGE_SHADER_REPLAY_CLI=REPLAY))
+store("gog", "launch", "1", env=dict(LOW, RETROFORGE_SHADER_REPLAY_CLI=REPLAY))
 sr = [c for c in calls()[before:] if c[0] == "shader-replay"]
-ok(sr == [["shader-replay", "folder", os.path.join(HOME, ".local/share", "retroforge", "stores", "shadercache", "gog-1")]],
-   "a GOG game's launch asks shader-replay about its own shader folder first", str(sr))
+folder = os.path.join(HOME, ".local/share", "retroforge", "stores", "shadercache", "gog-1")
+ok(sr == [["shader-replay", "folder", folder, "dxvk"], ["shader-replay", "folder", folder, "sarek"]],
+   "a GOG game's launch asks shader-replay about its own shader folder first, with the DXVK it starts with", str(sr))
 
 # ---- GOG Linux builds (the store's LINUX BUILDS) -------------------------------------------------
 CASE = "gog linux builds"
