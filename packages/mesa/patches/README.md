@@ -452,3 +452,26 @@ four with 0026-0030 on hardware (the patches apply on them, and on 0031-0032, wi
   The first version reported 16 viewports; with `maxViewports` kept at 1 Hades ran the same (39.8 fps)
   and Megabonk's D3D12 still booted (22.3 fps). Upstream DXVK is the A610/A613's Default since then
   (user, 2026-12-04).
+
+## A722 registers from the stock blob (0043), added 2026-12-04
+
+Mesa gives the Adreno 722 (chip 0x43020100; Qualcomm Kera, in the Retroid Pocket Duo) the A730's
+register table. 0043 gives it its own, using what the stock Android 16 driver writes on the Duo. The values
+come from libwrap captures of vkdraw (256x256, and 1920x1080 with depth); the driver sets these registers in
+`CP_NON_CONTEXT_REG_BUNCH` packets and its BR init. They are the A720's values except UCHE_CACHE_WAYS 0,
+SP_CHICKEN_BITS 0x400, SP_CHICKEN_BITS_2 0x10, SP_UNKNOWN_AB01 0 and RB_CCU_DBG_ECO_CNTL 0x80000. Against the
+A730 table, most of the chicken and ECO registers change.
+
+Two props change. `has_eolm_eogm` and `enable_tp_ubwc_flag_hint` are off: on the A722 the stock driver sets
+neither SP_CHICKEN_BITS' EOLM bit nor TPL1_DBG_ECO_CNTL1's UBWC flag hint. With EOLM/EOGM off, ir3 also stops
+tagging fragment and compute instructions with them.
+
+Left out on purpose: `highest_bank_bit`. Turnip asks the kernel for it, and on the A722 it depends on the DDR
+type (14 on the Duo's LPDDR4X, 15 with LPDDR5), so a table value would be wrong for some parts; the Duo's
+kernel has to report 14. Also left out: registers the blob writes that Turnip already sets in its own init
+(the bicubic weights, SP_PERFCTR_SHADER_MASK, VPC_LB_MODE_CNTL, SP_NC_MODE_CNTL_2,
+PC_CONTEXT_SWITCH_GFX_PREEMPTION_MODE).
+
+Checked: Turnip on drm-shim as 722 writes all 36 table registers exactly as the blob does, in default, GMEM
+and sysmem. Not run on hardware: the Duo does not run Linux yet, and Turnip on its Android needs an Android
+build. It only affects chip 0x43020100. It can go when upstream Mesa gives the A722 its own table.
