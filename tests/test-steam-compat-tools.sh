@@ -625,7 +625,7 @@ import user_settings
 print(json.dumps(user_settings.user_settings, sort_keys=True))' "$HELPER"
 }
 CASE="each GPU's DXVK default (DXVK PER GAME)"
-[ "$(gpu_settings SM8250)" = "$DXVK_ON" ] && ok "the A650 (SM8250): DXVK-Sarek by default, as on every Adreno 6xx, the player's choice per game" || bad "SM8250=$(gpu_settings SM8250)"
+[ "$(gpu_settings SM8250)" = "$DXVK_OFF" ] && ok "the A650 (SM8250): upstream DXVK by default (DXVK 3 runs there since Mesa 0026), the player's choice per game" || bad "SM8250=$(gpu_settings SM8250)"
 [ "$(gpu_settings SM8550)" = "$DXVK_OFF" ] && [ "$(gpu_settings SM8750)" = "$DXVK_OFF" ] && [ "$(gpu_settings "")" = "$DXVK_OFF" ] \
   && ok "the A740, A830 and an unknown board: upstream DXVK by default" || bad "SM8550=$(gpu_settings SM8550)"
 [ "$(gpu_settings SM6115)" = "$SAREK_JSON" ] && [ "$(gpu_settings SM4450)" = "$SAREK_JSON" ] \

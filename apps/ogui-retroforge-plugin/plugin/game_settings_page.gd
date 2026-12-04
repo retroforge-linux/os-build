@@ -9,7 +9,7 @@ extends ScrollContainer
 ## or Epic game: its FEX TSO, Proton, game fixes, (Epic) online and resolution, which `store <s>
 ## launch` reads (its GAME CHOICES); and a GOG game's build, Linux or Windows, whose change OGUI's
 ## Install then carries out (`store gog install`: the other build downloads, progress on the card).
-## A Windows build's DXVK (DXVK-Sarek or upstream; Default is the GPU's, Sarek on every Adreno 6xx) is a
+## A Windows build's DXVK (DXVK-Sarek or upstream; Default is the GPU's, upstream DXVK) is a
 ## row for Steam and store games, except where only Sarek runs (the Adreno 610/613).
 ## A Steam game with both builds has a Build row too (the tool that runs the build, which Steam
 ## downloads at the next start). Only a Build row swaps builds, after an are-you-sure: a Steam game's
@@ -520,7 +520,7 @@ func _fill_store(data: Dictionary) -> void:
 
 
 ## DXVK-Sarek or upstream DXVK for a Windows build (steam_tool.dxvk_choices: none where only Sarek runs,
-## the Adreno 610/613, and the row stays hidden there); Default names the GPU's (Sarek on every Adreno 6xx).
+## the Adreno 610/613, and the row stays hidden there); Default names the GPU's (upstream DXVK).
 func _fill_dxvk(data: Dictionary, windows: bool) -> void:
 	var dxvk: Dictionary = data.get("dxvk", {}) if data.get("dxvk") is Dictionary else {}
 	var choices: Array = dxvk.get("choices", [])

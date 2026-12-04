@@ -939,8 +939,9 @@ Vulkan 1.0. It reaches 1.3 because `etc/retroforge/session.conf` exports `TU_DEB
 SM6115, and that also fakes `multiViewport`. Mesa 26.3 (final ~2026-11-04) removes noconform and keeps
 multiViewport off on a6xx_gen1_low (Mesa 82b86896). Every upstream DXVK (1.10.3, 2.x, 3.x) requires
 multiViewport, so after that bump DXVK-Sarek is the only DXVK that creates a device on the A610. The
-A650 (SM8250) runs Valve's Proton 11 (DXVK 2.7) but not DXVK 3.x (Proton Experimental,
-Proton-CachyOS), because it has no `storageBuffer8BitAccess`. The A740 and A750 run anything. The
+A650 (SM8250) ran Valve's Proton 11 (DXVK 2.7) but not DXVK 3.x (Proton Experimental,
+Proton-CachyOS) until Mesa patch 0026 gave it `storageBuffer8BitAccess` (2026-11-28); it runs both
+now. The A740 and A750 run anything. The
 SM4450's Adreno 613 is a6xx_gen1_low like the A610.
 
 Proton-CachyOS publishes an arm64 build with an ARM64EC DXVK-Sarek (`files/lib/wine/dxvk-sarek/
@@ -956,8 +957,11 @@ DXVK-Sarek is the only DXVK that will run, so it is not a choice: every Proton o
 (Proton-CachyOS, or its ARMv8.0 rebuild) gets a `user_settings.py` holding `PROTON_DXVK_SAREK=1`, which the
 tool applies to every game it runs, with the client or without it. Elsewhere Game settings > RetroForge
 has a **DXVK** row for a game's Windows build (user's choice, 2026-12-01): Default, DXVK-Sarek, DXVK.
-Default is the GPU's: DXVK-Sarek on every other Adreno 6xx (the SM8250's A650, `steam_tool.sarek_default`),
-upstream DXVK beyond. A Steam game's choice is kept in `~/.config/retroforge/steam-games.json`
+Default is upstream DXVK (`steam_tool.sarek_default`). The SM8250's A650 had DXVK-Sarek as its Default
+from 2026-12-01 to 12-04; since Mesa 0026 it runs DXVK 3, and upstream DXVK is its Default too (user,
+2026-12-04). The text of ours written there then is recognised and rewritten at the next `install` (a store
+launch, or Apps > Proton's Download/Update); Steam's own default tool there, Valve's Proton, never read it.
+A Steam game's choice is kept in `~/.config/retroforge/steam-games.json`
 (`retroforge-steam-direct game APPID set dxvk sarek|dxvk|default`), and the `user_settings.py` that
 `steam-compat-tools` writes into every tool of ours there reads it by `SteamAppId` at each start, so it
 holds for the client's launches too; a store game's comes from `store <s> game <id> set dxvk ...`, and the

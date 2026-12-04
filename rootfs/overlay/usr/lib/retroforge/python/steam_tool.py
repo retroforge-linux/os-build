@@ -79,9 +79,10 @@ ARM64_LIST, STEAMPLAY_LIST = 3043620, 891390  # Steam's tool lists in the app ca
 LISTS = (ARM64_LIST, STEAMPLAY_LIST)  # the arm64 one first: its aliases win, as in the client (proton-stable)
 FULLY_INSTALLED = 4
 SAREK_SOCS = ("SM6115", "SM4450")  # Adreno 610 and 613: steam-compat-tools' WHICH GPUS NEED SAREK
-# Every Adreno 6xx (the 610, 613 and the SM8250's 650): DXVK-Sarek is a game's Default there, upstream DXVK
-# elsewhere (user, 2026-12-01); steam-compat-tools' DXVK PER GAME.
-SAREK_DEFAULT_SOCS = SAREK_SOCS + ("SM8250",)
+# DXVK-Sarek is a game's Default only where it is the one DXVK that runs; upstream DXVK elsewhere, the SM8250's
+# Adreno 650 included since Mesa 0026 gave it DXVK 3's 8-bit storage (user, 2026-12-04; Sarek there from
+# 2026-12-01). steam-compat-tools' DXVK PER GAME.
+SAREK_DEFAULT_SOCS = SAREK_SOCS
 PROC = os.environ.get("RETROFORGE_PROC", "/proc")
 KEEP = os.environ.get("RETROFORGE_STEAM_KEEP_CLI", "/usr/bin/retroforge-steam-keep")
 DEVTOOLS_LIB = os.environ.get("RETROFORGE_STEAM_DEVTOOLS_LIB", "/usr/lib/retroforge/steam-install-app")
@@ -306,7 +307,7 @@ def needs_sarek():
 
 
 def sarek_default():
-    """Whether DXVK-Sarek is a game's Default here (every Adreno 6xx, SAREK_DEFAULT_SOCS), not upstream DXVK.
+    """Whether DXVK-Sarek is a game's Default here (the Adreno 610/613, SAREK_DEFAULT_SOCS), not upstream DXVK.
     RETROFORGE_STEAM_SAREK=on|off decides instead, when set."""
     forced = os.environ.get("RETROFORGE_STEAM_SAREK")
     if forced in ("on", "off"):
