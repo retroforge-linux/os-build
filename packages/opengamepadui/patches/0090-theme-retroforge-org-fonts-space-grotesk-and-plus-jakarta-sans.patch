@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Philippe Simons <simons.philippe@gmail.com>
+Date: Sat, 5 Dec 2026 12:30:00 +0100
+Subject: [PATCH] feat(theme): retroforge.org's fonts, Space Grotesk and Plus Jakarta Sans
+
+The RetroForge theme (0089) takes retroforge.org's fonts too: Plus
+Jakarta Sans Medium as the theme's default font (body text, rows,
+buttons), Space Grotesk for section and title labels (Bold) and for
+subsection labels, which the tabs use (SemiBold). FontVariation
+resources over the two variable fonts set the weight.
+
+The .ttf files are not in this patch: the PKGBUILD copies them into
+assets/fonts/ (SpaceGrotesk-Variable.ttf, PlusJakartaSans-Variable.ttf)
+from google/fonts at a pinned commit, sha256-checked, both OFL. Neither
+has Cyrillic or Greek letters: the Russian and Greek translations fall
+back to the system's fonts (Noto Sans on RetroForge), as CJK already did.
+---
+ assets/fonts/plus_jakarta_sans_medium.tres | 9 +++++++++
+ assets/fonts/space_grotesk_bold.tres       | 9 +++++++++
+ assets/fonts/space_grotesk_semibold.tres   | 9 +++++++++
+ assets/label/section_label.tres            | 5 ++++-
+ assets/label/subsection_label.tres         | 5 ++++-
+ assets/label/title_label.tres              | 5 ++++-
+ assets/themes/card_ui-retroforge.tres      | 2 ++
+ 7 files changed, 41 insertions(+), 3 deletions(-)
+
+diff --git a/assets/fonts/plus_jakarta_sans_medium.tres b/assets/fonts/plus_jakarta_sans_medium.tres
+new file mode 100644
+index 0000000..6ae548f
+--- /dev/null
++++ b/assets/fonts/plus_jakarta_sans_medium.tres
+@@ -0,0 +1,9 @@
++[gd_resource type="FontVariation" load_steps=2 format=3 uid="uid://b56y373th0yqf"]
++
++[ext_resource type="FontFile" path="res://assets/fonts/PlusJakartaSans-Variable.ttf" id="1_ttf"]
++
++[resource]
++base_font = ExtResource("1_ttf")
++variation_opentype = {
++2003265652: 500
++}
+diff --git a/assets/fonts/space_grotesk_bold.tres b/assets/fonts/space_grotesk_bold.tres
+new file mode 100644
+index 0000000..266ded6
+--- /dev/null
++++ b/assets/fonts/space_grotesk_bold.tres
+@@ -0,0 +1,9 @@
++[gd_resource type="FontVariation" load_steps=2 format=3 uid="uid://dxbe55mjdg2mt"]
++
++[ext_resource type="FontFile" path="res://assets/fonts/SpaceGrotesk-Variable.ttf" id="1_ttf"]
++
++[resource]
++base_font = ExtResource("1_ttf")
++variation_opentype = {
++2003265652: 700
++}
+diff --git a/assets/fonts/space_grotesk_semibold.tres b/assets/fonts/space_grotesk_semibold.tres
+new file mode 100644
+index 0000000..e380010
+--- /dev/null
++++ b/assets/fonts/space_grotesk_semibold.tres
+@@ -0,0 +1,9 @@
++[gd_resource type="FontVariation" load_steps=2 format=3 uid="uid://cqq5rp5e00fxh"]
++
++[ext_resource type="FontFile" path="res://assets/fonts/SpaceGrotesk-Variable.ttf" id="1_ttf"]
++
++[resource]
++base_font = ExtResource("1_ttf")
++variation_opentype = {
++2003265652: 600
++}
+diff --git a/assets/label/section_label.tres b/assets/label/section_label.tres
+index 0b330f7..f0ccc96 100644
+--- a/assets/label/section_label.tres
++++ b/assets/label/section_label.tres
+@@ -1,6 +1,9 @@
+-[gd_resource type="LabelSettings" format=3 uid="uid://b1jl2mkmbimnx"]
++[gd_resource type="LabelSettings" load_steps=2 format=3 uid="uid://b1jl2mkmbimnx"]
++
++[ext_resource type="FontVariation" uid="uid://dxbe55mjdg2mt" path="res://assets/fonts/space_grotesk_bold.tres" id="1_font"]
+ 
+ [resource]
++font = ExtResource("1_font")
+ font_size = 24
+ shadow_size = 5
+ shadow_color = Color(0, 0, 0, 0.0705882)
+diff --git a/assets/label/subsection_label.tres b/assets/label/subsection_label.tres
+index 8d278aa..dd1982b 100644
+--- a/assets/label/subsection_label.tres
++++ b/assets/label/subsection_label.tres
+@@ -1,4 +1,7 @@
+-[gd_resource type="LabelSettings" format=3 uid="uid://cu7tqwv34qki0"]
++[gd_resource type="LabelSettings" load_steps=2 format=3 uid="uid://cu7tqwv34qki0"]
++
++[ext_resource type="FontVariation" uid="uid://cqq5rp5e00fxh" path="res://assets/fonts/space_grotesk_semibold.tres" id="1_font"]
+ 
+ [resource]
++font = ExtResource("1_font")
+ font_size = 20
+diff --git a/assets/label/title_label.tres b/assets/label/title_label.tres
+index e6bbd7e..428b724 100644
+--- a/assets/label/title_label.tres
++++ b/assets/label/title_label.tres
+@@ -1,4 +1,7 @@
+-[gd_resource type="LabelSettings" format=3 uid="uid://bdx3xgfcaqhse"]
++[gd_resource type="LabelSettings" load_steps=2 format=3 uid="uid://bdx3xgfcaqhse"]
++
++[ext_resource type="FontVariation" uid="uid://dxbe55mjdg2mt" path="res://assets/fonts/space_grotesk_bold.tres" id="1_font"]
+ 
+ [resource]
++font = ExtResource("1_font")
+ font_size = 20
+diff --git a/assets/themes/card_ui-retroforge.tres b/assets/themes/card_ui-retroforge.tres
+index 0640023..c12b03d 100644
+--- a/assets/themes/card_ui-retroforge.tres
++++ b/assets/themes/card_ui-retroforge.tres
+@@ -28,8 +28,10 @@
+ [ext_resource type="StyleBox" uid="uid://crrg0ccqnxikd" path="res://assets/styles/retroforge/vseparator.tres" id="26_rf26"]
+ [ext_resource type="StyleBox" uid="uid://5bxlol7swpnl" path="res://assets/styles/retroforge/tab_separator.tres" id="27_rf27"]
+ [ext_resource type="Texture2D" uid="uid://c442j4xo8hwic" path="res://assets/styles/retroforge/highlight.tres" id="hl_rf"]
++[ext_resource type="FontVariation" uid="uid://b56y373th0yqf" path="res://assets/fonts/plus_jakarta_sans_medium.tres" id="font_rf"]
+ 
+ [resource]
++default_font = ExtResource("font_rf")
+ Button/colors/font_color = Color(0.933333, 0.952941, 0.964706, 1)
+ Button/colors/font_disabled_color = Color(0.290196, 0.396078, 0.482353, 1)
+ Button/colors/font_focus_color = Color(0.933333, 0.952941, 0.964706, 1)

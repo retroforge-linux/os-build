@@ -25,6 +25,9 @@ pkgname=opengamepadui
 pkgver=0.47.0
 pkgrel=1
 _godot=4.7.1-stable
+# google/fonts at this commit: the RetroForge theme's fonts (patch 0090), retroforge.org's own.
+_gfonts=4662aa00aa3cbe69de11428b65ead922c2ab9683
+_gfonts_url="https://raw.githubusercontent.com/google/fonts/${_gfonts}/ofl"
 pkgdesc='Open source gamepad-native game launcher (pck rebuilt with RetroForge patches)'
 arch=('aarch64')
 url='https://github.com/ShadowBlip/OpenGamepadUI'
@@ -35,12 +38,21 @@ depends=('libxinerama')
 options=('!strip' '!debug')
 source=("${pkgname}-${pkgver}-aarch64.tar.gz::${url}/releases/download/v${pkgver}/opengamepadui-aarch64.tar.gz"
         "OpenGamepadUI-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz"
-        "Godot_v${_godot}_linux.arm64.zip::https://github.com/godotengine/godot/releases/download/${_godot}/Godot_v${_godot}_linux.arm64.zip")
+        "Godot_v${_godot}_linux.arm64.zip::https://github.com/godotengine/godot/releases/download/${_godot}/Godot_v${_godot}_linux.arm64.zip"
+        "SpaceGrotesk-Variable-${_gfonts:0:8}.ttf::${_gfonts_url}/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf"
+        "SpaceGrotesk-OFL-${_gfonts:0:8}.txt::${_gfonts_url}/spacegrotesk/OFL.txt"
+        "PlusJakartaSans-Variable-${_gfonts:0:8}.ttf::${_gfonts_url}/plusjakartasans/PlusJakartaSans%5Bwght%5D.ttf"
+        "PlusJakartaSans-OFL-${_gfonts:0:8}.txt::${_gfonts_url}/plusjakartasans/OFL.txt")
 # The release tarball's digest is the one the old prebuilt pin carried (upstream's .sha256.txt).
 # The Godot zip was checked against Godot's own SHA512-SUMS.txt for 4.7.1-stable.
+# The fonts and their licences: measured by us at the pinned google/fonts commit (2026-12-05).
 sha256sums=('423537c2564267da079a55ad7c17d1b45ee77593ed38a4479071d1af0f6438f7'
             '4e8e05793a7fa30cf0bd5fde2e8ede043d2c975f32e5bbb22cc33aed8f0ef3b8'
-            '8f527179cd4ae58b402fa265fe817dc505e5b6b14574f309efe57113be562ac1')
+            '8f527179cd4ae58b402fa265fe817dc505e5b6b14574f309efe57113be562ac1'
+            'acad6de1fc93436f5c0f1f4137751ef04f1aea3063e7036535970ffcfbd79f72'
+            '564ce565c371c5e5bbf286006565a7c9aa55a9f56e7ca58d56e05d649dd61a72'
+            '89b3fb38aa0d275d7a731d0d817a4f1622b316b4d7fbdedcf02ee9099ff68bc8'
+            '995c7199cab65954f545996326755daee7b63cc6b42b06c13da1f9502ab08a99')
 
 _core=libopengamepadui-core.linux.template_release.aarch64.so
 
@@ -56,6 +68,9 @@ prepare() {
   # export resolves linux.release.arm64; give it the same upstream core under both names.
   install -Dm755 "${srcdir}/opengamepadui/usr/share/opengamepadui/${_core}" "addons/core/bin/${_core}"
   ln -sf "${_core}" "addons/core/bin/${_core/template_release/template_debug}"
+  # The theme's fonts, where patch 0090's FontVariation resources look for them.
+  install -Dm644 "${srcdir}/SpaceGrotesk-Variable-${_gfonts:0:8}.ttf" assets/fonts/SpaceGrotesk-Variable.ttf
+  install -Dm644 "${srcdir}/PlusJakartaSans-Variable-${_gfonts:0:8}.ttf" assets/fonts/PlusJakartaSans-Variable.ttf
 }
 
 build() {
@@ -81,4 +96,6 @@ package() {
   install -m644 "OpenGamepadUI-${pkgver}/build/opengamepad-ui.pck" \
     "${pkgdir}/usr/share/opengamepadui/opengamepad-ui.pck"
   install -Dm644 "OpenGamepadUI-${pkgver}/LICENSE" -t "${pkgdir}/usr/share/licenses/${pkgname}"
+  install -Dm644 "SpaceGrotesk-OFL-${_gfonts:0:8}.txt" "${pkgdir}/usr/share/licenses/${pkgname}/SpaceGrotesk-OFL.txt"
+  install -Dm644 "PlusJakartaSans-OFL-${_gfonts:0:8}.txt" "${pkgdir}/usr/share/licenses/${pkgname}/PlusJakartaSans-OFL.txt"
 }
