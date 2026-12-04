@@ -36,6 +36,10 @@ Wants=retroforge-allow-login.service dbus.socket systemd-logind.service
 # its main thread waited the ~0.5 s each took to start (Air X, 2026-11-01). Started with the session,
 # in parallel, they are up by then.
 Wants=upower.service udisks2.service
+# A card moved to a board with another SoC or GPU: the old board's caches go before anything opens
+# them (/usr/lib/retroforge/board-caches). Wants=, not Requires=: its failure never stops the session.
+After=retroforge-board-caches.service
+Wants=retroforge-board-caches.service
 PartOf=graphical.target
 StartLimitIntervalSec=0
 

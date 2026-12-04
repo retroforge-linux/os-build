@@ -1,0 +1,184 @@
+#!/bin/bash
+# retroforge board-caches — when /home boots on another kind of board than last time (a card moved
+# to another device), remove the caches that only the old board's GPU or CPU can use.
+#
+# Run once per boot by retroforge-board-caches.service, as player, after /home is mounted and before
+# the session (and with it Steam, the shell, every game) or player's user manager starts: nothing
+# has these files open. Safe to run again by hand; a second run finds the record current.
+#
+# WHAT "ANOTHER BOARD" IS. device-env's SoC class (RETROFORGE_SOC_CLASS) and GPU chip id
+# (RETROFORGE_GPU_CHIP_ID, Turnip's chip id from the devicetree), kept in
+#   ~/.cache/retroforge/cache-board
+# Every cache below is keyed by those two and nothing else of the board's: a move between models with
+# the same SoC and GPU (Retroid Pocket 5 -> Pocket Max, both SM8250/A650) leaves every one valid, so it
+# clears nothing. A GPU change clears the GPU caches, a SoC change the CPU caches. No record (a fresh
+# home, or a home from before this existed): it is written and nothing is cleared, since nothing tells
+# which board built the caches. A board device-env cannot name (no SoC class and no chip id) is never
+# recorded and clears nothing. A field the old record left empty is not a change.
+#
+# WHAT GOES, on a GPU change. None of these could be used wrongly (each is keyed by the GPU and driver,
+# or checked by the driver on load); after a move they are dead weight that nothing removes:
+#   ~/.cache/mesa_shader_cache_db, ~/.cache/mesa_shader_cache   Mesa's cache for everything the
+#       session hosts (session.conf: Mesa-DB, 4G cap). Every entry is keyed by the GPU, so after a move
+#       all of it is the old GPU's, and Mesa-DB evicts only once the cap is full.
+#   ~/bios/armN64/cache   armN64's GL program binaries, named by GL_RENDERER + GL_VERSION + source:
+#       the old GPU's are never read again and never pruned.
+#   Chromium's GPU caches (GrShaderCache, GraphiteDawnCache, ShaderCache; GPUCache, DawnWebGPUCache,
+#       DawnGraphiteCache, DawnCache in each profile) in Steam's htmlcache, the Xbox Cloud Gaming
+#       profile and ~/.config/chromium: program binaries and pipeline caches for the old GPU.
+# On a SoC change, the code caches built for the old CPU:
+#   <shader cache>/fex-emu/DiskCache   FEX's code cache (Valve's FEX, on for Proton and Steam's FEX
+#       tool), one folder per host CPU feature set: turning one feature off in FEX (atomics) gives
+#       another folder name (KONKR Pocket FIT Elite, 2026-12-04). Under every Steam library's
+#       steamapps/shadercache/<appid>, the stores' shadercache/<store>-<game>, and ~/.cache/fex-emu
+#       (FEX's default without a shader path). Megabonk's was 99 MB after one run.
+#   RPCS3's LLVM objects (~/.cache/rpcs3/cache/**/*.obj), compiled for the host CPU.
+#
+# WHAT STAYS. Steam's per-game Mesa caches (steamapps/shadercache/<appid>/mesa_shader_cache_sf):
+# Steam sees its shader buckets change and prunes the old driver's folders itself ("Pruning old Mesa
+# SF driver directory", logs/shader_log.txt). Fossilize recordings (fozpipelinesv6) and
+# DXVK_state_cache: API-level, for any GPU. The emulators' caches (Dolphin, DuckStation, ARMSX2,
+# PPSSPP, Azahar, Cemu, hakuX, Flycast) and OpenGamepadUI's Godot shader_cache: shader lists and
+# SPIR-V that any GPU compiles from (they let a game precompile on the new board), beside Vulkan
+# pipeline caches the driver checks and rewrites in place. Saves, settings and anything else that is
+# not a cache are never touched.
+#
+# The journal says what was removed and how big it was. A removal that fails is a warning, and the
+# record still moves to the new board: trying again at every boot would also take the new board's own
+# Mesa cache each time, for a folder that would most likely fail the same way.
+#
+# TEST SEAMS (tests/test-board-caches.sh): RETROFORGE_DEVICE_ENV, HOME, XDG_CACHE_HOME, XDG_DATA_HOME,
+# XDG_CONFIG_HOME, RETROFORGE_STEAM_ROOT.
+set -uo pipefail
+
+log() { printf 'retroforge-board-caches: %s\n' "$*" >&2; }
+
+DEVICE_ENV=${RETROFORGE_DEVICE_ENV:-/usr/lib/retroforge/device-env}
+CACHE=${XDG_CACHE_HOME:-$HOME/.cache}
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}
+CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
+STEAM_ROOT=${RETROFORGE_STEAM_ROOT:-$DATA/Steam}
+STORES=$DATA/retroforge/stores
+RECORD=$CACHE/retroforge/cache-board
+
+RETROFORGE_SOC_CLASS="" RETROFORGE_GPU_CHIP_ID="" RETROFORGE_DEVICE_NAME=""
+if [ -x "$DEVICE_ENV" ]; then
+    eval "$("$DEVICE_ENV" 2>/dev/null)" || true
+fi
+soc=$RETROFORGE_SOC_CLASS gpu=$RETROFORGE_GPU_CHIP_ID name=${RETROFORGE_DEVICE_NAME:-unknown}
+if [ -z "$soc" ] && [ -z "$gpu" ]; then
+    log "this board has no SoC class or GPU chip id in device-env: nothing recorded, nothing cleared"
+    exit 0
+fi
+
+old_soc="" old_gpu="" old_name="" had_record=""
+if [ -r "$RECORD" ]; then
+    had_record=1
+    while IFS='=' read -r key value; do
+        case "$key" in
+            SOC) old_soc=$value ;;
+            GPU) old_gpu=$value ;;
+            MODEL) old_name=$value ;;
+        esac
+    done <"$RECORD"
+fi
+
+write_record() {
+    mkdir -p "${RECORD%/*}" && {
+        printf '# The board these caches were built on (/usr/lib/retroforge/board-caches).\n'
+        printf 'SOC=%s\nGPU=%s\nMODEL=%s\n' "$soc" "$gpu" "$name"
+    } >"$RECORD.tmp" && mv -f "$RECORD.tmp" "$RECORD" \
+        || { rm -f "$RECORD.tmp"; log "warning: could not write $RECORD"; return 1; }
+}
+
+if [ -z "$had_record" ]; then
+    write_record && log "recorded this board ($name: ${soc:-no SoC class}, GPU ${gpu:-unknown}); no caches cleared"
+    exit 0
+fi
+
+gpu_changed="" cpu_changed=""
+[ -n "$old_gpu" ] && [ -n "$gpu" ] && [ "$old_gpu" != "$gpu" ] && gpu_changed=1
+[ -n "$old_soc" ] && [ -n "$soc" ] && [ "$old_soc" != "$soc" ] && cpu_changed=1
+
+if [ -z "$gpu_changed" ] && [ -z "$cpu_changed" ]; then
+    if [ "$old_soc" != "$soc" ] || [ "$old_gpu" != "$gpu" ] || [ "$old_name" != "$name" ]; then
+        write_record && [ "$old_name" != "$name" ] \
+            && log "moved from ${old_name:-another board} to $name: same SoC and GPU, caches kept"
+    fi
+    exit 0
+fi
+
+which=GPU
+[ -n "$cpu_changed" ] && which=CPU
+[ -n "$gpu_changed" ] && [ -n "$cpu_changed" ] && which="GPU and CPU"
+log "moved from ${old_name:-another board} (${old_soc:-?}, GPU ${old_gpu:-?}) to $name (${soc:-?}, GPU ${gpu:-?}):" \
+    "clearing the old board's $which caches"
+
+total_kib=0 failed=""
+tilde() { case "$1" in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
+size() { awk -v k="$1" 'BEGIN { if (k >= 1024) printf "%.1f MiB", k / 1024; else printf "%d KiB", k }'; }
+kib_of() { du -sk -- "$@" 2>/dev/null | awk '{ s += $1 } END { print s + 0 }'; }
+
+remove() {  # remove PATH...: each one there, logged with its size
+    local p kib
+    for p in "$@"; do
+        [ -e "$p" ] || [ -L "$p" ] || continue
+        kib=$(kib_of "$p")
+        rm -rf -- "$p" 2>/dev/null
+        if [ -e "$p" ] || [ -L "$p" ]; then
+            log "warning: could not remove $(tilde "$p")"; failed=1
+        else
+            total_kib=$((total_kib + kib)); log "removed $(tilde "$p") ($(size "$kib"))"
+        fi
+    done
+}
+
+steam_libraries() {  # the client's root, then each "path" of libraryfolders.vdf (as steam-library reads it)
+    printf '%s\n' "${STEAM_ROOT%/}"
+    sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' \
+        "$STEAM_ROOT/steamapps/libraryfolders.vdf" 2>/dev/null | sed 's/\\\\/\\/g; s,/*$,,'
+}
+
+# --- GPU --------------------------------------------------------------------------------------------
+if [ -n "$gpu_changed" ]; then
+    remove "$CACHE/mesa_shader_cache_db" "$CACHE/mesa_shader_cache"
+    remove "$HOME/bios/armN64/cache"
+    for profile in "$STEAM_ROOT/config/htmlcache" "$STORES/xbox/profile" "$CONFIG/chromium"; do
+        [ -d "$profile" ] || continue
+        remove "$profile/GrShaderCache" "$profile/GraphiteDawnCache" "$profile/ShaderCache"
+        for sub in "$profile"/*/; do
+            sub=${sub%/}
+            [ -d "$sub" ] && [ ! -L "$sub" ] || continue
+            remove "$sub/GPUCache" "$sub/DawnWebGPUCache" "$sub/DawnGraphiteCache" "$sub/DawnCache"
+        done
+    done
+fi
+
+# --- CPU --------------------------------------------------------------------------------------------
+if [ -n "$cpu_changed" ]; then
+    while IFS= read -r lib; do
+        [ -n "$lib" ] || continue
+        remove "$lib"/steamapps/shadercache/*/fex-emu/DiskCache
+    done < <(steam_libraries | awk '!seen[$0]++')
+    remove "$STORES"/shadercache/*/fex-emu/DiskCache "$CACHE/fex-emu/DiskCache"
+    rpcs3=$CACHE/rpcs3/cache
+    if [ -d "$rpcs3" ]; then
+        before=$(kib_of "$rpcs3")
+        n=$(find "$rpcs3" -type f -name '*.obj' -delete -print 2>/dev/null | wc -l)
+        if [ "$n" -gt 0 ]; then
+            kib=$((before - $(kib_of "$rpcs3"))); [ "$kib" -ge 0 ] || kib=0
+            total_kib=$((total_kib + kib)); log "removed $n RPCS3 LLVM objects under $(tilde "$rpcs3") ($(size "$kib"))"
+        fi
+        if [ -n "$(find "$rpcs3" -type f -name '*.obj' -print -quit 2>/dev/null)" ]; then
+            log "warning: could not remove every RPCS3 LLVM object under $(tilde "$rpcs3")"; failed=1
+        fi
+    fi
+fi
+
+write_record
+if [ -n "$failed" ]; then
+    log "freed $(size "$total_kib"); some of the old board's caches could not be removed"
+else
+    log "freed $(size "$total_kib")"
+fi
+exit 0

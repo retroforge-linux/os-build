@@ -1,0 +1,19 @@
+# Clear the old board's GPU and CPU caches when /home boots on another kind of board than last time
+# (a card moved to another device). /usr/lib/retroforge/board-caches decides and logs what it removed.
+#
+# As player, since every one of those caches is player's: nothing here deletes as root in a home the
+# player controls. Once /home is mounted, and before the session and player's user manager (whose
+# start the session's PAM login triggers), so no game, Steam client or shell has the caches open. The
+# session only Wants= it: a failure here never keeps the session from starting. On a boot on the same
+# board it reads device-env and one small file.
+[Unit]
+Description=retroforge clear the old board's caches after a card move
+Documentation=file:///usr/lib/retroforge/board-caches
+After=home.mount nss-user-lookup.target
+Before=retroforge-session.service user@1000.service
+ConditionPathIsDirectory=/home/player
+
+[Service]
+Type=oneshot
+User=player
+ExecStart=/usr/lib/retroforge/board-caches

@@ -505,6 +505,7 @@ test: verify-lock ## Run every offline suite (host, no build needed)
 	bash $(TESTS_DIR)/test-units.sh
 	bash $(TESTS_DIR)/test-installer-shipped.sh
 	bash $(TESTS_DIR)/test-session.sh
+	bash $(TESTS_DIR)/test-board-caches.sh
 	bash $(TESTS_DIR)/test-launch.sh
 	bash $(TESTS_DIR)/test-catalog.sh
 	bash $(TESTS_DIR)/test-plugin.sh

@@ -819,6 +819,12 @@ container without holding every process start.
 The ARMv8.0 cost is elsewhere: FEX logs `Host CPU doesn't support atomics. Expect bad performance` on
 the SM6115 (no LSE), and turns every x86 atomic into a load-exclusive/store-exclusive loop.
 
+Valve's FEX-2611 has another one, `DiskCache`, on by default (the tool's `ConfigTemplate.json`; Proton
+sets `FEX_DISKCACHE=1`): `<shader cache>/fex-emu/DiskCache/<hash>/RWCacheDB_*.foz`, or
+`~/.cache/fex-emu/DiskCache` without a shader path. The folder's hash follows the host CPU's features
+(FEX's `HostFeatures Hash`; one feature turned off gives another folder), so a card moved to another SoC
+leaves the old folder behind (see [A card moved to another board](#a-card-moved-to-another-board-2026-12-04)).
+
 ## x86 games: the guest and its Mesa
 
 Native x86 Linux games run under FEX, which the arm64 client adds to a game as a dependency. An
@@ -1254,6 +1260,24 @@ a running client: a player who changes it keeps their choice). It also prints
 so `fossilize_replay`, and every other program the client starts outside a runtime container, gets the
 image's loader. Valve's files are unchanged. A replay that worked, 611 pipelines in 17 s, ran on an
 Adreno 830 board on 2026-11-27, before the client's switch to the Steam Deck beta that day.
+
+### A card moved to another board (2026-12-04)
+
+Steam copes with a card moved to another device by itself: it sees its shader buckets change ("Current
+buckets changed!", `logs/shader_log.txt`) and prunes the old driver's `mesa_shader_cache_sf` folders. The
+rest of /home does not, so `retroforge-board-caches.service` (`/usr/lib/retroforge/board-caches`) does,
+once per boot, as player, before the session starts. It keeps the board's SoC class and GPU chip id
+(device-env) in `~/.cache/retroforge/cache-board`; a move between models with the same SoC and GPU
+clears nothing. Another GPU: Mesa's own caches (`~/.cache/mesa_shader_cache_db`, up to 4 GB, and
+`~/.cache/mesa_shader_cache`), armN64's GL program binaries (`~/bios/armN64/cache`) and Chromium's GPU
+caches (Steam's `config/htmlcache`, the Xbox profile). Another SoC: FEX's code caches (`fex-emu/DiskCache`
+under every game's shader cache, Steam's and the stores', and `~/.cache/fex-emu`) and RPCS3's LLVM objects.
+All of these are keyed by the GPU, driver or CPU, or checked by the driver on load, so none could be used
+wrongly; after a move they are dead weight that nothing removes (Megabonk's FEX cache: 99 MB, RP5 to FIT
+Elite). Steam's own per-game caches, Fossilize recordings, `DXVK_state_cache`, the emulators' caches and the
+shell's Godot cache stay: shader lists and SPIR-V that any GPU compiles from, and pipeline caches the
+driver checks and rewrites in place. A home with no record is recorded and nothing is cleared. The journal
+lists what went and its size (`journalctl -u retroforge-board-caches`).
 
 ## Remote Play (the handheld as a client)
 
