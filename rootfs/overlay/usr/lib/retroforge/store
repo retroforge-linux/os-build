@@ -109,9 +109,11 @@
 #
 # BROWSER. The on-device sign-in (.claude/plans/store-signin-window.plan.md) opens the store's page in
 # Chromium, which is not on the image: `browser setup` (and `sign-in`, when it is not set up yet)
-# downloads the snapshot packages chromium.pin lists, checks each against its sha256 and unpacks them
-# into <data>/retroforge/stores/chromium/ (python/chromium_setup.py). No package manager: release roots
-# have none.
+# downloads the packages chromium.pin lists (Debian's arm64 Chromium, VA-API built in, and the libraries
+# it links that the image lacks: rootfs/chromium-pin.py), each from the first of its copies that comes,
+# checks each against its sha256 and unpacks them into <data>/retroforge/stores/chromium/
+# (python/chromium_setup.py). No package manager: release roots have none. Its settings are the image's
+# policy file, /etc/chromium/policies/managed/retroforge-signin.json.
 #
 # XBOX. Game Pass's cloud games, streamed in the sign-in's Chromium (.claude/plans/xbox-cloud.plan.md):
 # `xbox games` lists the public Game Pass cloud catalog (catalog.gamepass.com, the same for every tier), in
@@ -2032,7 +2034,7 @@ def game_settings(store, gid, change=None):
 def set_up_browser(progress):
     """The sign-in's Chromium (BROWSER above), set up when it is not; its paths."""
     try:
-        return chromium_setup.set_up(DATA, os.path.join(PINS, "chromium.pin"), fetch, progress)
+        return chromium_setup.set_up(DATA, os.path.join(PINS, "chromium.pin"), fetch, progress, log=log)
     except (chromium_setup.SetupError, OSError) as err:
         raise Failed(f"Chromium set-up: {err}")
 

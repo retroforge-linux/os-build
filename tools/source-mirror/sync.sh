@@ -41,6 +41,7 @@ notes() {  # notes RELEASE
     prebuilt)     what="Prebuilt downloads named by packages/*/prebuilt.pin and pack.pin." ;;
     fex-rootfs)   what="The FEX guest RootFS packages/mesa-x86/guest.pin names, as <name>-<version>." ;;
     git)          what="Git sources as bundles, <dir>[-<tag>]-<commit>.bundle: each holds that commit (and tag)." ;;
+    chromium)     what="Debian arm64 packages of the Chromium that RetroForge downloads at the first store sign-in (rootfs/overlay/usr/share/retroforge/stores/chromium.pin): the pool drops a version once a newer one is in." ;;
     archlinux-*)  what="Arch Linux Archive files the x86 Mesa builder's pacman installs from snapshot ${1#archlinux-} (an epoch's ':' is '_' in the asset name)." ;;
     *)            what="Build inputs." ;;
   esac

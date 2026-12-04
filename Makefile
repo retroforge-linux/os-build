@@ -469,6 +469,10 @@ verify-lock: ## Check the lock's retroforge rows against packages/ (host, second
 # mirror/sources.lock, what tools/source-mirror/rf-fetch and rf-seed take from source-mirror first.
 # Refresh it after a pin, PKGBUILD-source or x86-builder change; record-arch.sh also re-records the
 # Arch Linux Archive files (a container run). Neither is hashed into anything: no rebuild follows.
+chromium-pin: ## Move the store sign-in's Chromium to Debian's newest, then refresh mirror/sources.lock (host, network)
+	$(ROOTFS_DIR)/chromium-pin.py
+	python3 tools/source-mirror/lock.py
+
 mirror-lock: ## Regenerate mirror/sources.lock (host, network; RECORD_ARCH=1 also re-records the archive files)
 	$(if $(RECORD_ARCH),bash tools/source-mirror/record-arch.sh,python3 tools/source-mirror/lock.py)
 
@@ -771,7 +775,7 @@ $(KERNEL): $(KERNEL_SRC_HASH) $(FW_LINUX) $(FW_QCOM) | $(BUILD_STAMP)
 relock: $(if $(OVERLAY_PINS),$(OVERLAY_STAMP)) ## Re-resolve from PKGS and regenerate rootfs/manifest.lock (host; release only)
 	RETROFORGE_DEV= RETROFORGE_RESOLVE=1 FORCE=1 $(ROOTFS_DIR)/customize-base.sh
 	$(ROOTFS_DIR)/genmanifest.sh
-	$(ROOTFS_DIR)/chromium-pin.py   # the store sign-in's Chromium follows the lock (packages the image lacks)
+	$(ROOTFS_DIR)/chromium-pin.py   # the store sign-in's Chromium (Debian's) is checked against the new lock
 	rm -f $(BASE_STAMP) work/.base-mode-*   # the tree left behind is a RESOLVE tree: claim no mode for it
 	@echo "review the diff, commit it, then rebuild: git diff $(ROOTFS_DIR)/manifest.lock $(ROOTFS_DIR)/overlay/usr/share/retroforge/stores/chromium.pin"
 

@@ -1,29 +1,37 @@
-# chromium_setup — Chromium for the store sign-in, into the player's home without a package manager
-# (/usr/lib/retroforge/store; .claude/plans/store-signin-window.plan.md, D1). Release roots have no
-# pacman (seal-rootfs.sh), and Chromium does not fit the root, so the image ships only chromium.pin
-# (rootfs/chromium-pin.py): the snapshot's packages Chromium needs that the image lacks, with their
-# sha256. set_up() downloads them, checks each, and unpacks what the sign-in window uses:
+# chromium_setup — Chromium for the store sign-in and Xbox Cloud streams, into the player's home without a
+# package manager (/usr/lib/retroforge/store; .claude/plans/store-signin-window.plan.md, D1). Release roots
+# have no package manager (seal-rootfs.sh), and Chromium does not fit the root, so the image ships only
+# chromium.pin (rootfs/chromium-pin.py): Debian's arm64 Chromium and the few libraries it links that the
+# image lacks, with their sha256 and where to get them. set_up() downloads each from the first copy that
+# answers, checks it, and unpacks what Chromium uses:
 #
 #   <data>/chromium/<pin digest>/chromium/   usr/lib/chromium (the browser, its .pak files, locales)
-#                                lib/        the packages' top-level usr/lib/*.so* (GTK3 and its own)
-#                                schemas/    their GSettings schemas, compiled (GTK aborts on a missing one)
+#                                lib/        the packages' top-level libraries (usr/lib/aarch64-linux-gnu)
 #   <data>/chromium/current -> <pin digest>
 #
-# Run it with LD_LIBRARY_PATH=lib and GSETTINGS_SCHEMA_DIR=schemas (environment()). Nothing outside
-# <data> changes. A new pin (the next relock) gets its own folder at the next set_up(); the old one goes
-# at the set-up after that (a Chromium may still run from it), with any killed set-up's leftovers. Each package is unpacked with tarfile's "data" filter: no
-# absolute path, no path or link out of the folder, no setuid bit (the sandbox uses user namespaces).
+# Run it with LD_LIBRARY_PATH=lib (environment()). No GTK: Chromium only dlopens it, and the sign-in and
+# streams need none of what it does (dialogs, IME, theme). Nothing outside <data> changes. A new pin (the
+# next relock) gets its own folder at the next set_up(); the old one goes at the set-up after that (a
+# Chromium may still run from it), with any killed set-up's leftovers. Each package's data is unpacked with
+# tarfile's "data" filter: no absolute path, no path or link out of the folder, no setuid bit (the sandbox
+# uses user namespaces).
 import fcntl
 import hashlib
+import io
+import lzma
 import os
 import shutil
-import subprocess
+import sys
 import tarfile
 import tempfile
 from compression import zstd
 
-FREE_FACTOR = 3  # free space wanted, times the download: the packages unpack to ~2.2x (396/181 MB)
+FREE_FACTOR = 4  # free space wanted, times the download: Debian's packages unpack to ~3.3x (117/380 MB),
+                 # and each .deb stays until it is unpacked
 DOWNLOAD_SHARE = 95  # % of the progress the downloads take; unpacking each is in its download's share
+LIB_DIRS = ("usr/lib/aarch64-linux-gnu/", "usr/lib/")
+# Vulkan's validation layer and test driver ship beside Chromium for debugging: 22 MB nothing loads.
+LEFT_OUT = {"libVkLayer_khronos_validation.so", "libVkICD_mock_icd.so"}
 
 
 class SetupError(Exception):
@@ -31,33 +39,35 @@ class SetupError(Exception):
 
 
 def read_pin(path):
-    """(snapshot, [(repo, file, sha256, size)], digest of the pin's text)."""
+    """(source, [(file, sha256, size, [url, ...])], digest of the pin's text)."""
     try:
         with open(path, "rb") as f:
             raw = f.read()
     except OSError as err:
         raise SetupError(f"no Chromium pin: {err}")
-    snapshot, packages = None, []
+    source, packages = None, []
     for line in raw.decode("utf-8").splitlines():
         key, _, value = line.partition(":")
         if line.startswith("#") or not value:
             continue
-        if key == "snapshot":
-            snapshot = value.strip()
+        if key == "source":
+            source = value.strip()
         elif key == "package":
+            fields = value.split()
             try:
-                repo, name, sha256, size = value.split()
-                packages.append((repo, name, sha256, int(size)))
-            except ValueError:
+                name, sha256, size, urls = fields[0], fields[1], int(fields[2]), fields[3:]
+            except (IndexError, ValueError):
                 raise SetupError(f"the Chromium pin {path} has a bad line: {line}")
-    if not (snapshot and packages):
-        raise SetupError(f"the Chromium pin {path} lists no snapshot or no package")
-    return snapshot, packages, hashlib.sha256(raw).hexdigest()[:16]
+            if not urls or len(sha256) != 64 or "/" in name:
+                raise SetupError(f"the Chromium pin {path} has a bad line: {line}")
+            packages.append((name, sha256, size, urls))
+    if not (source and packages):
+        raise SetupError(f"the Chromium pin {path} lists no source or no package")
+    return source, packages, hashlib.sha256(raw).hexdigest()[:16]
 
 
 def paths(folder):
-    return {"binary": os.path.join(folder, "chromium", "chromium"), "lib": os.path.join(folder, "lib"),
-            "schemas": os.path.join(folder, "schemas")}
+    return {"binary": os.path.join(folder, "chromium", "chromium"), "lib": os.path.join(folder, "lib")}
 
 
 def installed(data, pin_path):
@@ -74,22 +84,25 @@ def installed(data, pin_path):
 
 
 def environment(found, base=None):
-    """base (default os.environ) with what Chromium needs to find its libraries and schemas."""
+    """base (default os.environ) with what Chromium needs to find its libraries."""
     env = dict(os.environ if base is None else base)
     env["LD_LIBRARY_PATH"] = found["lib"]
-    env["GSETTINGS_SCHEMA_DIR"] = found["schemas"]
     return env
 
 
 def _placed(name):
-    """Where a package's file goes in the set-up folder, or None when the sign-in does not use it."""
+    """Where a package's file goes in the set-up folder, or None when Chromium does not use it."""
+    name = name[2:] if name.startswith("./") else name
     if name.startswith("usr/lib/chromium/"):
-        return "chromium/" + name[len("usr/lib/chromium/"):]
-    rest = name[len("usr/lib/"):] if name.startswith("usr/lib/") else ""
-    if rest and "/" not in rest and ".so" in rest:
-        return "lib/" + rest
-    if name.startswith("usr/share/glib-2.0/schemas/") and name.endswith(".gschema.xml"):
-        return "schemas/" + os.path.basename(name)
+        rest = name[len("usr/lib/chromium/"):]
+        base = os.path.basename(rest)
+        if not rest or base in LEFT_OUT or base.endswith(".TOC"):
+            return None
+        return "chromium/" + rest
+    for top in LIB_DIRS:
+        rest = name[len(top):] if name.startswith(top) else ""
+        if rest and "/" not in rest and ".so" in rest:
+            return "lib/" + rest
     return None
 
 
@@ -105,13 +118,54 @@ def _filter(member, dest):
     return tarfile.data_filter(member.replace(name=new, deep=False), dest)
 
 
-def unpack(package, folder):
-    """The used files of one .pkg.tar.zst into folder (refused: anything that would leave it)."""
+class _Part(io.RawIOBase):
+    """size bytes of f, from where it stands: one member of an ar archive."""
+
+    def __init__(self, f, size):
+        self.f, self.left = f, size
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        n = min(len(b), self.left)
+        if n <= 0:
+            return 0
+        got = self.f.readinto(memoryview(b)[:n])
+        self.left -= got
+        return got
+
+
+def _data_member(f, label):
+    """Seek f (a .deb, an ar archive) to its data.tar member: (size, compression)."""
+    if f.read(8) != b"!<arch>\n":
+        raise SetupError(f"{label} is not a Debian package")
+    while True:
+        head = f.read(60)
+        if len(head) < 60:
+            raise SetupError(f"{label} has no data.tar")
+        name = head[:16].decode("ascii", "replace").strip().rstrip("/")
+        size = int(head[48:58].decode("ascii").strip())
+        if name.startswith("data.tar"):
+            return size, name[len("data.tar"):].lstrip(".")
+        f.seek(size + size % 2, os.SEEK_CUR)
+
+
+def unpack(package, folder, label=None):
+    """The used files of one .deb into folder (refused: anything that would leave it)."""
+    label = label or os.path.basename(package)
     try:
-        with tarfile.open(package, "r:zst") as t:
-            t.extractall(folder, filter=_filter)
-    except (tarfile.TarError, OSError, EOFError, zstd.ZstdError) as err:
-        raise SetupError(f"could not unpack {os.path.basename(package)}: {err}")
+        with open(package, "rb") as f:
+            size, compression = _data_member(f, label)
+            if compression not in ("", "xz", "gz", "bz2", "zst"):
+                raise SetupError(f"{label}: data.tar.{compression} is not a format this unpacks")
+            stream = io.BufferedReader(_Part(f, size), 1 << 20)
+            with tarfile.open(fileobj=stream, mode=f"r|{compression}") as t:
+                t.extractall(folder, filter=_filter)
+    except SetupError:
+        raise
+    except (tarfile.TarError, OSError, EOFError, ValueError, lzma.LZMAError, zstd.ZstdError) as err:
+        raise SetupError(f"could not unpack {label}: {err}")
 
 
 def _clean(root):
@@ -129,10 +183,15 @@ def _clean(root):
                 shutil.rmtree(path, ignore_errors=True)
 
 
-def set_up(data, pin_path, fetch, progress):
-    """Chromium from the pin, downloaded with fetch(url, dest, sha256, progress) (which refuses a
-    mismatch), checked, unpacked; progress(done, total). The paths, as installed() gives them."""
-    snapshot, packages, digest = read_pin(pin_path)
+def _note(msg):
+    print(f"store: {msg}", file=sys.stderr, flush=True)
+
+
+def set_up(data, pin_path, fetch, progress, log=_note):
+    """Chromium from the pin, each package downloaded with fetch(url, dest, sha256, progress) (which
+    refuses a mismatch) from the first of its copies that comes, checked, unpacked; progress(done,
+    total), never going back. The paths, as installed() gives them."""
+    _source, packages, digest = read_pin(pin_path)
     root = os.path.join(data, "chromium")
     os.makedirs(root, mode=0o700, exist_ok=True)
     with open(os.path.join(root, ".lock"), "w") as lock:
@@ -142,31 +201,39 @@ def set_up(data, pin_path, fetch, progress):
         if found:
             progress(1, 1)
             return found
-        total = sum(p[3] for p in packages)
+        total = sum(p[2] for p in packages)
         free = shutil.disk_usage(root).free
         if free < total * FREE_FACTOR:
             raise SetupError(f"not enough free space for Chromium: {total * FREE_FACTOR // 2**20} MiB "
                              f"wanted, {free // 2**20} MiB free")
+        shown = [0]
+
+        def report(value):
+            if value > shown[0]:  # a copy that broke off and the next one starting over: no step back
+                shown[0] = value
+                progress(value, total)
+
         with tempfile.TemporaryDirectory(dir=root, prefix=".setup-") as tmp:
             folder = os.path.join(tmp, digest)
             done = 0
-            for repo, name, sha256, size in packages:
+            for name, sha256, size, urls in packages:
                 pkg = os.path.join(tmp, "package")
-                fetch(f"{snapshot}/{repo}/os/aarch64/{name}", pkg, sha256,
-                      lambda d, _t, base=done: progress((base + min(d, size)) * DOWNLOAD_SHARE // 100, total))
-                unpack(pkg, folder)
+                for i, url in enumerate(urls):
+                    try:
+                        fetch(url, pkg, sha256,
+                              lambda d, _t, base=done: report((base + min(d, size)) * DOWNLOAD_SHARE // 100))
+                        break
+                    except Exception as err:  # this copy did not come: the next one; the last one's failure is the set-up's
+                        if i == len(urls) - 1:
+                            raise
+                        log(f"{err}; trying the next copy of {name}")
+                unpack(pkg, folder, name)
                 os.unlink(pkg)
                 done += size
             found = paths(folder)
             if not os.access(found["binary"], os.X_OK):
                 raise SetupError("the Chromium packages have no usr/lib/chromium/chromium")
-            os.makedirs(found["schemas"], exist_ok=True)
-            try:
-                res = subprocess.run(["glib-compile-schemas", found["schemas"]], capture_output=True, text=True)
-            except OSError as err:
-                raise SetupError(f"could not compile the GSettings schemas: {err}")
-            if res.returncode != 0:
-                raise SetupError(f"glib-compile-schemas failed: {res.stderr.strip()}")
+            os.makedirs(found["lib"], exist_ok=True)
             final = os.path.join(root, digest)
             os.rename(folder, final)  # _clean() removed any old one: it was not `current`'s
         link = os.path.join(root, ".current")

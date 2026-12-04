@@ -19,6 +19,7 @@ Rows, one per line, whitespace-separated (rf-fetch, rf-seed and sync.sh read the
                                          holo-<pkg>-<ref>.PKGBUILD
     prebuilt/<file>                      packages/*/prebuilt.pin and pack.pin downloads
     fex-rootfs/<name>-<version>.<ext>    the FEX guest image
+    chromium/<file>                      the Debian packages of the store sign-in's Chromium (chromium.pin)
     git/<dir>[-<tag>]-<commit12>.bundle
     archlinux-<YYYY.MM.DD>-<repo>/<file> the snapshot's database and package files
 
@@ -236,6 +237,18 @@ def arch_row(sha, size, url):
     return (sha, "arch", url, f"archlinux-{y}.{mo}.{d}-{repo}/{asset(file)}", size)
 
 
+def chromium_rows():
+    """The Debian packages the store sign-in's Chromium downloads on the device (rootfs/chromium-pin.py):
+    the upstream is the pin's last copy, snapshot.debian.org's permanent one when it has it."""
+    rows, path = [], ROOT / "rootfs" / "overlay" / "usr" / "share" / "retroforge" / "stores" / "chromium.pin"
+    for line in path.read_text().splitlines():
+        if line.startswith("package:"):
+            name, sha, _size, *urls = line.split(":", 1)[1].split()
+            rows.append((sha, "file", urls[-1], f"chromium/{asset(name)}",
+                         "rootfs/overlay/usr/share/retroforge/stores/chromium.pin"))
+    return rows
+
+
 def old_rows():
     rows = []
     if LOCK.exists():
@@ -266,6 +279,7 @@ def main():
                      f"packages/{pp.parent.name}/{pp.name}"))
     for sp in sorted((ROOT / "packages").glob("*/source.pin")):
         rows += package_rows(sp)
+    rows += chromium_rows()
 
     snapshot = pin(ROOT / "packages" / "mesa-x86" / "builder.pin")["snapshot"]
     if args.arch_record:
