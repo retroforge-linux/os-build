@@ -86,6 +86,8 @@ var _fex: RefCounted  # steam_fex.gd
 var _stores_page: RefCounted  # steam_settings.gd: Settings > Stores
 var _store_rows: RefCounted  # store_settings.gd: GOG and Epic sign-in
 var _ogui_settings := load("res://core/global/settings_manager.tres") as SettingsManager
+var _search := ""  # the library search's text, lower case: our tabs show only cards that match
+var _search_bar: Node  # OGUI's SearchBar (group global_search_bar), once found
 var _gamepad: RefCounted  # gamepad_settings.gd: Settings > Controllers > Calibration
 var _leds: RefCounted  # led_settings.gd: Settings > Controllers > Lighting
 var _watch: RefCounted  # rom_watch.gd
@@ -526,6 +528,12 @@ func _items_for(system: String) -> Array[LibraryItem]:
 
 func _refresh_system(system: String) -> void:
 	var items := _items_for(system)
+	if system == "xbox":  # Remote Play first, before the catalog's games
+		for i in items.size():
+			var launch := items[i].get_launch_item("retroforge-xbox")
+			if launch != null and launch.provider_app_id == "remoteplay":
+				items.push_front(items.pop_at(i))
+				break
 	if items.is_empty():
 		if system in _tabs:
 			tabs_state.remove_tab(_tab_text(system))
@@ -541,6 +549,34 @@ func _refresh_system(system: String) -> void:
 	for item in items:
 		grid.add_child(_build_card(item, _tabs[system]["tab"]))
 	logger.info("%s tab: %d game(s), cards built in %d ms" % [_tab_text(system), items.size(), Time.get_ticks_msec() - started])
+	_hook_search()
+	_filter_tab(system)
+
+
+## OGUI's library search filters only its own grids (Installed, All Games): our tabs follow it too,
+## the Xbox Cloud tab's tiles being on no other grid (OGUI 0085). A card shows while its name holds
+## the search's text, case ignored, as library_menu.gd's _on_search.
+func _hook_search() -> void:
+	if _search_bar != null and is_instance_valid(_search_bar):
+		return
+	_search_bar = get_tree().get_first_node_in_group("global_search_bar")
+	if _search_bar != null and _search_bar.has_signal("search_submitted"):
+		_search_bar.search_submitted.connect(_on_search)
+
+
+func _on_search(text: String) -> void:
+	_search = text.to_lower()
+	for system in _tabs:
+		_filter_tab(system)
+
+
+func _filter_tab(system: String) -> void:
+	if not system in _tabs:
+		return
+	var grid: HFlowContainer = _tabs[system]["grid"]
+	for card in grid.get_children():
+		var item = card.get("library_item")
+		card.visible = _search == "" or (item != null and str(item.name).to_lower().contains(_search))
 
 
 func _tab_text(system: String) -> String:

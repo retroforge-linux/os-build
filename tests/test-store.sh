@@ -1522,11 +1522,12 @@ CASE = "xbox games"
 del SEEN[:]
 r = store("xbox", "games", env=XENV)
 games = json.loads(r.stdout) if r.returncode == 0 else []
-ok([g["id"] for g in games] == ["9AAAAAAAAAA1", "9AAAAAAAAAA2"], "titled products a browser streams, in the catalog's order",
+ok([g["id"] for g in games] == ["remoteplay", "9AAAAAAAAAA1", "9AAAAAAAAAA2"],
+   "Remote Play first, then titled products a browser streams, in the catalog's order",
    r.stdout + r.stderr[-300:])
 ok(games and all(g["installed"] is True and g["cloud"] is True for g in games), "each played from the cloud: installed, cloud")
-ok(games and games[0]["art"] == {"portrait": "https://img.ms/p1?w=360", "landscape": "https://img.ms/t1?w=800",
-                                 "hero": "https://img.ms/h1?w=1600"} and games[1]["art"] == {"portrait": "https://img.ms/p2?w=360"},
+ok(len(games) == 3 and games[1]["art"] == {"portrait": "https://img.ms/p1?w=360", "landscape": "https://img.ms/t1?w=800",
+                                 "hero": "https://img.ms/h1?w=1600"} and games[2]["art"] == {"portrait": "https://img.ms/p2?w=360"},
    "art as https at the card's size, only what the product has", str(games[:2]))
 posted = [b for path, b in SEEN if path == XBOX_PRODUCTS]
 ok(len(posted) == 1 and json.loads(posted[0])["Products"] == XBOX_IDS, "details asked once, for every listed id", str(SEEN))
@@ -1548,7 +1549,7 @@ cache = json.load(open(XCATALOG))
 cache["listed"] -= 2 * 86400
 json.dump(cache, open(XCATALOG, "w"))
 r = store("xbox", "games", env=dict(XENV, RETROFORGE_STORE_API="http://127.0.0.1:9"))
-ok(r.returncode == 0 and len(json.loads(r.stdout)) == 3 and "cached one stays" in r.stderr, "unreachable: the cached catalog",
+ok(r.returncode == 0 and len(json.loads(r.stdout)) == 4 and "cached one stays" in r.stderr, "unreachable: the cached catalog",
    r.stderr[-300:])
 r = store("xbox", "games", env=dict(XENV, LANG="en_GB.UTF-8", RETROFORGE_STORE_API="http://127.0.0.1:9"))
 ok(r.returncode == 4, "another market is not served from this one's cache", r.stderr[-300:])
@@ -1599,6 +1600,10 @@ os.remove(CHROME_LOG)
 r = store("xbox", "launch", "9AAAAAAAAAA1", env=dict(XENV, RETROFORGE_STORE_VIDEO_DECODER=IRIS,
                                                      RETROFORGE_STORE_RENDER_NODES=os.path.join(T, "none", "renderD*")))
 ok(r.returncode == 0 and "--use-angle=vulkan" not in chromium_log().get("argv", []), "no render node: no hardware decode")
+os.remove(CHROME_LOG)
+r = store("xbox", "launch", "remoteplay", env=XENV)
+ok(r.returncode == 0 and "--app=https://play.xbox.com/remoteplay" in chromium_log().get("argv", []),
+   "Remote Play: play.xbox.com's Remote Play page", r.stderr[-200:])
 r = store("xbox", "launch", "../../etc", env=XENV)
 ok(r.returncode == 2, "an id that is not a product's is refused", r.stderr)
 
