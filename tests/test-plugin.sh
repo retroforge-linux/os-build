@@ -539,7 +539,7 @@ store = s[s.index("func _fill_store("):s.index("func _fill_api(")]
 assert "_fill_tool(data)" in steam and "_fill_tool(" not in store
 fill = s[s.index("func _fill_tool("):s.index("func _fill_steam(")]
 assert 'data.get("tool", {})' in fill and '_fill_row(_tool, "tool", items, mine, str(tool.get("other", "")))' in fill
-assert "for row in [_build, _tool, _dxvk, _tso, " in s and "_focus_group.current_focus = _build if _build.visible else _tool if _tool.visible else _tso" in s
+assert "for row in [_build, _tool, _dxvk, _tso, " in s and "_focus_group.current_focus = _store_row if _store_row.visible else _build if _build.visible else _tool if _tool.visible else _tso" in s
 choice = s[s.index("func _on_game_choice("):s.index("## The game's emulator options")]
 assert 'args.append_array(["set", key, str(values[index])])' in choice and "if code == 3" in choice
 PY4

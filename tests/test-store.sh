@@ -19,7 +19,10 @@
 # prefix before the game starts, keeping the file's other lines, and go off with protonfixes. With Steam's
 # FEX tool and a downloaded x86 guest, a GOG game's Linux build is the one installed (a Linux-only game
 # is listed then), into a folder of its own id, and runs start.sh with the guest's bash under that FEX,
-# the guest held for the run, with no prefix, Proton or cloud saves.
+# the guest held for the run, with no prefix, Proton or cloud saves. Xbox Cloud Gaming lists the Game Pass
+# cloud catalog (titled products a browser can stream, posters resized), asked again only when a day old
+# and kept when it cannot be had; its sign-in keeps its profile, ends back on xbox.com's /play, and its
+# launch becomes Chromium on the game's stream in that profile, with no DevTools pipe.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -118,6 +121,39 @@ class Api(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        SEEN.append((self.path, body.decode()))
+        route = POST_ROUTES.get(self.path)
+        if route is None or not (self.headers.get("MS-CV") and self.headers.get("calling-app-name")):
+            self.send_response(404 if route is None else 400)
+            self.end_headers()
+            return
+        out = json.dumps(route(json.loads(body))).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+
+# Xbox's catalog (xbox-cloud.plan.md F3, F4): ids, then a product's details for each asked; P3 does not
+# stream in a browser, P4 has no title.
+XBOX_IDS = ["9AAAAAAAAAA1", "9AAAAAAAAAA2", "9AAAAAAAAAA3", "9AAAAAAAAAA4"]
+XBOX_SIGL = ("/catalog.gamepass.com/sigls/v3?id=29a81209-df6f-41fd-a528-2ae6b91f719c&market=US&language=en-US"
+             "&subscriptionContext=none&platformContext=Cloud%3AXGPUWEB")
+XBOX_PRODUCTS = "/catalog.gamepass.com/v3/products?market=US&language=en-US&hydration=RemoteHighSapphire0"
+WEB = {"XGPUWEB": {"Programs": ["GPULTIMATE"]}}
+XBOX_DETAILS = {
+    "9AAAAAAAAAA1": {"ProductTitle": "Cloud One: Deluxe", "XCloudOfferings": WEB, "Image_Poster": {"URL": "//img.ms/p1"},
+                     "Image_Hero": {"URL": "//img.ms/h1"}, "Image_TitledHero": {"URL": "https://img.ms/t1"}},
+    "9AAAAAAAAAA2": {"ProductTitle": "Cloud Two", "XCloudOfferings": WEB, "Image_Poster": {"URL": "//img.ms/p2"}},
+    "9AAAAAAAAAA3": {"ProductTitle": "Console Only", "XCloudOfferings": {"XGPUCONSOLE": {}}},
+    "9AAAAAAAAAA4": {"ProductTitle": "", "XCloudOfferings": WEB},
+}
+ROUTES[XBOX_SIGL] = [{"siglId": "x", "title": "All games"}] + [{"id": i} for i in XBOX_IDS] + [{"id": "not-an-id"}]
+POST_ROUTES = {XBOX_PRODUCTS: lambda body: {"Products": {i: XBOX_DETAILS[i] for i in body["Products"] if i in XBOX_DETAILS}}}
 
 
 api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
@@ -393,6 +429,14 @@ json.dump({"argv": argv, "profile": profile, "profile_mode": os.stat(profile).st
 fields = ["", "login.gog.com|0|username", "login.gog.com|0|username", "login.gog.com|1|password", ""]
 open(os.path.join(profile, "Cookies"), "w").write("session")
 print("chromium noise", flush=True)
+if "--remote-debugging-pipe" not in argv:  # an Xbox stream: no pipe to drive it over
+    import resource
+    log = json.load(open(sys.argv[0] + ".json"))
+    log.update(oom=open("/proc/self/oom_score_adj").read().strip(), core=resource.getrlimit(resource.RLIMIT_CORE)[0],
+               va=os.environ.get("LIBVA_DRIVER_NAME"), copy=os.environ.get("IRIS_VAAPI_COPY"),
+               parent=[x.decode() for x in open(f"/proc/{os.getppid()}/cmdline", "rb").read().split(b"\0")[1:4]])
+    json.dump(log, open(sys.argv[0] + ".json", "w"))
+    sys.exit(0)
 if mode == "stubborn":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 methods, buf, reads = [], b"", 0
@@ -428,6 +472,15 @@ while True:
                 target("https://embed.gog.com/on_login_success?origin=client&code=goodcode123")
             elif mode.startswith("epic"):
                 target("https://www.epicgames.com/id/api/redirect?clientId=x&responseType=code")
+            elif mode.startswith("xbox"):  # Microsoft's sign-in, look-alikes, then back on xbox.com
+                target("https://login.live.com/oauth20_authorize.srf?redirect_uri=https://www.xbox.com/en-US/play")
+                target("https://www.xbox.com.evil.example/en-US/play")
+                target("https://play.xbox.com.evil.example/")
+                target("http://www.xbox.com/en-US/play")
+                target("https://www.xbox.com/en-US/play/games/x/9AAAAAAAAAA1")
+                target("https://play.xbox.com/stream/9AAAAAAAAAA1/x")
+                # xbox.com redirects its /play to play.xbox.com on the server (Air X, 2026-12-03)
+                target("https://play.xbox.com/" if mode == "xbox-play" else "https://www.xbox.com/en-us/play")
             elif mode == "close":
                 sys.exit(0)
             elif mode == "replace":  # another launcher declares its profile over ours, then the window closes
@@ -1426,6 +1479,135 @@ errs = [(p.wait(timeout=60), p.stderr.read()) for p in procs]
 ok(all(rc == 0 for rc, _ in errs) and open(target).read() == "x" * 4096
    and not [f for f in os.listdir(os.path.dirname(target)) if f.endswith(".part")],
    "two writers of one file at once both succeed, and leave no .part behind", " / ".join(e[-300:] for _, e in errs))
+
+# ---- Xbox Cloud Gaming (xbox-cloud.plan.md) -------------------------------------------------------
+NO_IRIS = os.path.join(T, "no-video-dec0")
+XENV = {"LANG": "en_US.UTF-8", "LC_ALL": "", "LC_MESSAGES": "", "RETROFORGE_STORE_VIDEO_DECODER": NO_IRIS}
+XPROFILE = os.path.join(DATA, "xbox", "profile")
+XCATALOG = os.path.join(DATA, "xbox-catalog.json")
+
+CASE = "xbox signed out"
+r = store("xbox", "status", env=XENV)
+ok(r.returncode == 0 and json.loads(r.stdout) == {"ready": True, "signed_in": False, "account": ""},
+   "ready with no tool, not signed in", r.stdout + r.stderr)
+r = store("xbox", "games", env=XENV)
+ok(r.returncode == 3, "no library signed out (exit 3)", r.stderr)
+r = store("xbox", "launch", "9AAAAAAAAAA1", env=XENV)
+ok(r.returncode == 3 and "Settings > Stores" in r.stderr, "no stream signed out", r.stderr)
+for verb in (["install", "9AAAAAAAAAA1"], ["uninstall", "9AAAAAAAAAA1"], ["game", "9AAAAAAAAAA1"]):
+    r = store("xbox", *verb, env=XENV)
+    ok(r.returncode == 2, f"no {verb[0]} (exit 2)", r.stderr)
+r = store("xbox", "setup", env=XENV)
+ok(r.returncode == 0 and r.stdout == "", "setup has nothing to do", r.stdout + r.stderr)
+
+CASE = "xbox sign-in"
+events, rc, err = sign_in("xbox", "xbox", env=XENV)
+log = chromium_log()
+argv = log.get("argv", [])
+ok(kinds(events) == ["open", "closed", "code", "signed_in"] and events[-1].get("account") == "" and rc == 0,
+   "done back on xbox.com's /play: not on a look-alike, plain http or a game page", str(events) + err[-300:])
+events, rc, _ = sign_in("xbox", "xbox-play", env=XENV)
+ok(kinds(events) == ["open", "closed", "code", "signed_in"] and rc == 0, "or on play.xbox.com, where xbox.com sends it on",
+   str(events))
+ok("--app=https://www.xbox.com/en-US/auth/msa?action=logIn&returnUrl=https%3A%2F%2Fwww.xbox.com%2Fen-US%2Fplay" in argv,
+   "on xbox.com's own sign-in, back to /play", str(argv))
+ok(log.get("profile") == XPROFILE and mode(XPROFILE) == 0o700 and os.path.exists(os.path.join(XPROFILE, "Cookies")),
+   "in the kept profile, private, its cookies still there after", str(log.get("profile")))
+account = os.path.join(CONF, "xbox-account.json")
+ok(os.path.exists(account) and mode(account) == 0o600, "signed in is remembered, the player's only")
+r = store("xbox", "status", env=XENV)
+ok(json.loads(r.stdout).get("signed_in") is True, "status: signed in", r.stdout)
+
+CASE = "xbox games"
+del SEEN[:]
+r = store("xbox", "games", env=XENV)
+games = json.loads(r.stdout) if r.returncode == 0 else []
+ok([g["id"] for g in games] == ["9AAAAAAAAAA1", "9AAAAAAAAAA2"], "titled products a browser streams, in the catalog's order",
+   r.stdout + r.stderr[-300:])
+ok(games and all(g["installed"] is True and g["cloud"] is True for g in games), "each played from the cloud: installed, cloud")
+ok(games and games[0]["art"] == {"portrait": "https://img.ms/p1?w=360", "landscape": "https://img.ms/t1?w=800",
+                                 "hero": "https://img.ms/h1?w=1600"} and games[1]["art"] == {"portrait": "https://img.ms/p2?w=360"},
+   "art as https at the card's size, only what the product has", str(games[:2]))
+posted = [b for path, b in SEEN if path == XBOX_PRODUCTS]
+ok(len(posted) == 1 and json.loads(posted[0])["Products"] == XBOX_IDS, "details asked once, for every listed id", str(SEEN))
+ok(mode(XCATALOG) == 0o600 and os.path.exists(os.path.join(DATA, "xbox-library.json")), "catalog cached, the library for `art`")
+del SEEN[:]
+r = store("xbox", "games", env=XENV)
+ok(r.returncode == 0 and json.loads(r.stdout) == games and SEEN == [], "within a day: from the cache, nothing asked", str(SEEN))
+cache = json.load(open(XCATALOG))
+cache["listed"] -= 2 * 86400
+json.dump(cache, open(XCATALOG, "w"))
+ROUTES[XBOX_SIGL] = [{"id": i} for i in XBOX_IDS + ["9AAAAAAAAAA5"]]
+XBOX_DETAILS["9AAAAAAAAAA5"] = {"ProductTitle": "Cloud Five", "XCloudOfferings": WEB}
+del SEEN[:]
+r = store("xbox", "games", env=XENV)
+posted = [json.loads(b)["Products"] for path, b in SEEN if path == XBOX_PRODUCTS]
+ok(r.returncode == 0 and [g["id"] for g in json.loads(r.stdout)][-1] == "9AAAAAAAAAA5" and posted == [["9AAAAAAAAAA5"]],
+   "a day old: listed again, details only for the new id", str(posted) + r.stderr[-300:])
+cache = json.load(open(XCATALOG))
+cache["listed"] -= 2 * 86400
+json.dump(cache, open(XCATALOG, "w"))
+r = store("xbox", "games", env=dict(XENV, RETROFORGE_STORE_API="http://127.0.0.1:9"))
+ok(r.returncode == 0 and len(json.loads(r.stdout)) == 3 and "cached one stays" in r.stderr, "unreachable: the cached catalog",
+   r.stderr[-300:])
+r = store("xbox", "games", env=dict(XENV, LANG="en_GB.UTF-8", RETROFORGE_STORE_API="http://127.0.0.1:9"))
+ok(r.returncode == 4, "another market is not served from this one's cache", r.stderr[-300:])
+
+CASE = "xbox launch"
+if os.path.exists(CHROME_LOG):
+    os.remove(CHROME_LOG)
+r = store("xbox", "launch", "9AAAAAAAAAA1", env=XENV)
+log = chromium_log()
+argv = log.get("argv", [])
+ok(r.returncode == 0 and "--app=https://play.xbox.com/stream/9AAAAAAAAAA1/cloud-one-deluxe" in argv,
+   "Chromium on the game's stream page on play.xbox.com, its title as the slug", str(argv) + r.stderr[-300:])
+ok(f"--user-data-dir={XPROFILE}" in argv and "--remote-debugging-pipe" not in argv
+   and "--disable-blink-features=AutomationControlled" not in argv, "in the signed-in profile, not driven", str(argv))
+ok("--autoplay-policy=no-user-gesture-required" in argv and "--start-fullscreen" in argv
+   and "--force-device-scale-factor=1.5" in argv, "fullscreen, sound without a tap, at the screen's scale", str(argv))
+ok(log.get("oom") == "900" and log.get("core") == 0, "as a store game: the OOM killer's first choice, no core file", str(log))
+ok(log.get("parent", [None])[0] != "SteamLaunch" and "as app" not in r.stderr,
+   "outside OGUI the helper becomes Chromium", str(log.get("parent")))
+os.remove(CHROME_LOG)
+REAPER = "import subprocess, sys; sys.exit(subprocess.call(sys.argv[4:]))"
+r = subprocess.run([sys.executable, "-c", REAPER, "SteamLaunch", "AppId=4242", "--", sys.executable, STORE, "xbox", "launch",
+                    "9AAAAAAAAAA1"], env=dict(BASE_ENV, **XENV), text=True, capture_output=True, timeout=60)
+log = chromium_log()
+ok(r.returncode == 0 and "as app 4242" in r.stderr and log.get("parent", [""])[-2:] == ["xbox", "launch"],
+   "launched by OGUI's reaper: Chromium is the helper's child, to give its windows the reaper's app id",
+   str(log.get("parent")) + r.stderr[-300:])
+ok(log.get("oom") == "900" and r.stderr.count("windows not given app") <= 1, "still the OOM killer's first; no X: said once",
+   r.stderr[-300:])
+ok(not [a for a in log.get("argv", []) if a.startswith(("--render-node-override", "--use-angle"))] and log.get("va") is None,
+   "no Iris decoder: no hardware decode", str(log.get("argv")))
+IRIS = os.path.join(T, "video-dec0")
+NODES = os.path.join(T, "dri")
+os.makedirs(NODES)
+for f in (IRIS, os.path.join(NODES, "renderD129"), os.path.join(NODES, "renderD128")):
+    open(f, "w").close()
+os.remove(CHROME_LOG)
+r = store("xbox", "launch", "9AAAAAAAAAA1", env=dict(XENV, RETROFORGE_STORE_VIDEO_DECODER=IRIS,
+                                                     RETROFORGE_STORE_RENDER_NODES=os.path.join(NODES, "renderD*")))
+log = chromium_log()
+argv = log.get("argv", [])
+ok(r.returncode == 0 and f"--render-node-override={NODES}/renderD128" in argv and "--use-angle=vulkan" in argv
+   and any(a.startswith("--enable-features=") and "VulkanFromANGLE" in a and "VaapiIgnoreDriverChecks" in a for a in argv)
+   and "hardware decode" in r.stderr, "an Iris decoder: VA-API decode on the first render node, drawn with Vulkan",
+   str(argv) + r.stderr[-200:])
+ok(log.get("va") == "qcom" and log.get("copy") == "cpu", "through qcom-va-driver, copying on the CPU", str(log))
+os.remove(CHROME_LOG)
+r = store("xbox", "launch", "9AAAAAAAAAA1", env=dict(XENV, RETROFORGE_STORE_VIDEO_DECODER=IRIS,
+                                                     RETROFORGE_STORE_RENDER_NODES=os.path.join(T, "none", "renderD*")))
+ok(r.returncode == 0 and "--use-angle=vulkan" not in chromium_log().get("argv", []), "no render node: no hardware decode")
+r = store("xbox", "launch", "../../etc", env=XENV)
+ok(r.returncode == 2, "an id that is not a product's is refused", r.stderr)
+
+CASE = "xbox sign-out"
+r = store("xbox", "sign-out", env=XENV)
+ok(r.returncode == 0 and not os.path.exists(XPROFILE) and not os.path.exists(account), "the profile and the sign-in are gone")
+r = store("xbox", "status", env=XENV)
+ok(json.loads(r.stdout).get("signed_in") is False, "status: signed out", r.stdout)
+
 
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

@@ -23,7 +23,7 @@ const ArtPaths := preload("art_paths.gd")
 const SteamApps := preload("steam_apps.gd")
 const LibraryStore := preload("library_store.gd")
 const ROM_LIBRARY := "retroforge-roms"
-const STORES := ["gog", "epic"]
+const STORES := ["gog", "epic", "xbox"]
 const LAYER := 120
 const SLIDE_SECS := 10.0
 const FADE_SECS := 1.5
@@ -204,7 +204,7 @@ func _build_queue() -> void:
 			_queue.append(item)
 	var rest: Array[LibraryItem] = []
 	for item in library_manager.get_library_items([]):
-		if _shows(item) and not seen.has(item.name):
+		if _shows(item) and not seen.has(item.name) and not _cloud(item):
 			rest.append(item)
 	rest.shuffle()
 	_queue.append_array(rest)
@@ -213,6 +213,16 @@ func _build_queue() -> void:
 ## Installed or not: a library of owned games shows more than the few on the device.
 static func _shows(item: LibraryItem) -> bool:
 	return not item.is_hidden
+
+
+## A cloud game (all its launch items tagged "cloud": Xbox's catalog) is not owned: shown once played.
+static func _cloud(item: LibraryItem) -> bool:
+	if item.launch_items.is_empty():
+		return false
+	for launch in item.launch_items:
+		if not "cloud" in launch.tags:
+			return false
+	return true
 
 
 ## The next game with art on the device, or null when a whole pass of the library found none.

@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Fri, 4 Dec 2026 00:55:00 -0800
+Subject: [PATCH] fix(RunningApp): an X11 app taken for Wayland gets its windows
+
+An app's type is decided once: Wayland when gamescope lists its app id
+as focusable while OpenGamepadUI has found no X window of it, X11 when
+it has. Gamescope can list the id first: a window tagged with the app
+id is focusable at once, and OpenGamepadUI's own window list may not
+have it yet (it was empty for a tick on the Air X). The app was then
+taken for Wayland for good, and its X windows were never claimed nor
+focused: a RetroForge Xbox Cloud stream stayed behind the loading
+screen about one launch in a few.
+
+A Wayland app whose X windows come up later is now an X11 app.
+---
+ core/systems/launcher/running_app.gd | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/core/systems/launcher/running_app.gd b/core/systems/launcher/running_app.gd
+index 8e30a42..8a6fcb7 100644
+--- a/core/systems/launcher/running_app.gd
++++ b/core/systems/launcher/running_app.gd
+@@ -198,6 +198,14 @@ func update(all_windows: PackedInt64Array, app_pids: PackedInt64Array) -> void:
+ 		APP_TYPE.X11:
+ 			update_xwayland_app(all_windows, app_pids)
+ 		APP_TYPE.WAYLAND:
++			# Taken for Wayland when gamescope listed its app id before OpenGamepadUI had found
++			# its X windows: an X11 app then never got them, nor the focus. Windows of it coming
++			# up later make it the X11 app it is.
++			if not get_all_window_ids(all_windows, app_pids).is_empty():
++				logger.info(launch_item.name + " has X11 windows after all: an X11 app")
++				self.app_type = APP_TYPE.X11
++				update_xwayland_app(all_windows, app_pids)
++				return
+ 			update_wayland_app(app_pids)
+ 
+ 

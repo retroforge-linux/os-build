@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 # store — the GOG and Epic stores for RetroForge: sign-in in Chromium on the device, the library, installs,
 # and launches of Windows builds through our Proton, with cloud saves, and of GOG's Linux builds through
-# Steam's FEX (LINUX BUILDS). .claude/plans/stores.plan.md.
+# Steam's FEX (LINUX BUILDS). .claude/plans/stores.plan.md. And Xbox Cloud Gaming, streamed (XBOX).
 #
-#   store <gog|epic> status            {"ready": bool, "signed_in": bool, "account": "..."} (no network)
+#   store <gog|epic|xbox> status       {"ready": bool, "signed_in": bool, "account": "..."} (no network)
 #   store <gog|epic> setup             the store's tool, into the player's home; N% lines
-#   store <gog|epic> sign-in [--display :N]
+#   store <gog|epic|xbox> sign-in [--display :N]
 #                                      the store's sign-in page in Chromium (SIGN-IN below), on that X
 #                                      display (else DISPLAY): JSON events on stdout; closing stdin cancels it
-#   store <gog|epic> sign-out
-#   store <gog|epic> games             JSON: every game the account owns, installed or not
-#   store <gog|epic> art               the listed games' covers into the cards' cache (ART below)
+#   store <gog|epic|xbox> sign-out
+#   store <gog|epic|xbox> games        JSON: every game the account owns, installed or not (Xbox: the cloud catalog)
+#   store <gog|epic|xbox> art          the listed games' covers into the cards' cache (ART below)
 #   store <gog|epic> install <id>      N% lines; exit 0 once installed
 #   store <gog|epic> uninstall <id>
 #   store <gog|epic> launch <id>       saves down, the game, saves up; the game's exit status
+#   store xbox launch <id>             becomes Chromium on the game's stream (XBOX below)
 #   store <gog|epic> game <id> [set KEY VALUE]
 #                                      print (JSON) an installed game's own choices (Game settings >
 #                                      RetroForge, GAME CHOICES below) and what each can be, after saving one
@@ -112,6 +113,13 @@
 # into <data>/retroforge/stores/chromium/ (python/chromium_setup.py). No package manager: release roots
 # have none.
 #
+# XBOX. Game Pass's cloud games, streamed in the sign-in's Chromium (.claude/plans/xbox-cloud.plan.md):
+# `xbox games` lists the public Game Pass cloud catalog (catalog.gamepass.com, the same for every tier), in
+# the system locale's market; `xbox launch <id>` runs Chromium on the game's play.xbox.com stream as
+# OGUI's game, decoding it on the board's Iris where there is one (hw_decode). Sign-in is xbox.com's own Microsoft sign-in in the sign-in window, in a profile kept
+# in the player's home (<data>/xbox/profile): the streams need its cookies. No tool, no install, no
+# per-game choices.
+#
 # ART. A Steam card's cover is on disk already (the client's library cache); a store's is on its CDN,
 # and a card that fetched its own (library_store.gd: one curl, one TLS handshake each) came in slowly
 # as the player scrolled. So once a library is listed, `art` fetches every portrait cover into the
@@ -126,6 +134,7 @@
 # (a browser command instead of the set-up Chromium), RETROFORGE_STORE_SCALE (its scale instead of the
 # screen's), RETROFORGE_STORE_API (a server every https:// request goes to instead,
 # as <it>/<host>/<path>), RETROFORGE_GAME_PROFILE (the gamepad profile declaration's path).
+import base64
 import csv
 import hashlib
 import json
@@ -154,6 +163,7 @@ import fastcores  # noqa: E402
 import graphics_api  # noqa: E402
 import steam_tool  # noqa: E402  (needs_sarek, sarek_default, dxvk_choices: DXVK below)
 import window_size  # noqa: E402
+import x11_root  # noqa: E402
 
 DATA_HOME = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
 CONFIG_HOME = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
@@ -875,7 +885,7 @@ def sign_in(store, display=None):
     """SIGN-IN above: the store's page in Chromium until it shows a code, which then signs in. Events:
     browser setup (percent), open (pid), closed; then code, and signed_in (account) or error (message).
     The player closing the window, or stdin closing (the plugin's Cancel), ends it without a sign-in."""
-    if not tool_command(store.tool):
+    if store.tool and not tool_command(store.tool):
         raise NotReady(f"{store.title} is not set up")
     binary, env = sign_in_browser()
     if display:
@@ -891,7 +901,7 @@ def sign_in(store, display=None):
             code_in_url=store.code_in_url, reads_page=store.reads_page, code_in_page=store.code_in_page,
             stop_fd=sys.stdin.fileno(), timeout=SIGN_IN_TIMEOUT,
             on_open=lambda pid: event(event="browser", state="open", pid=pid),
-            on_typing=lambda on: event(event="typing", on=on))
+            on_typing=lambda on: event(event="typing", on=on), profile=getattr(store, "profile", None))
     except OSError as err:
         raise Failed(f"could not open Chromium: {err}")
     finally:
@@ -1556,7 +1566,200 @@ class Gog:
             raise Failed("its saves changed both here and in GOG's cloud; both were left as they are")
 
 
-STORES = {"gog": Gog, "epic": Epic}
+def system_locale():
+    """(language, market) from the system's locale: `en_GB.UTF-8` -> ("en-GB", "GB"); ("en-US", "US")
+    for C, POSIX or none (XBOX above)."""
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        value = os.environ.get(var, "")
+        if value:
+            m = re.match(r"([a-z]{2})_([A-Z]{2})\b", value)
+            return (f"{m.group(1)}-{m.group(2)}", m.group(2)) if m else ("en-US", "US")
+    return "en-US", "US"
+
+
+def post_json(url, body, headers=None):
+    """POST body (JSON) to url, its JSON answer."""
+    req = urllib.request.Request(url_of(url), data=json.dumps(body).encode(), method="POST",
+                                 headers={"User-Agent": AGENT, "Content-Type": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as err:
+        raise Failed(f"{url} answered {err.code}")
+    except urllib.error.URLError as err:
+        raise Offline(f"could not reach {url}: {err.reason}")
+    except (OSError, ValueError) as err:
+        raise Failed(f"{url}: {err}")
+
+
+# Chromium for a stream (XBOX above): the sign-in's window without its DevTools pipe, at Chromium's own
+# (desktop) user agent; sound starts with the stream, and a window OGUI's Exit killed is not offered
+# back as a crashed session the next time.
+STREAM_FLAGS = ["--ozone-platform=x11", "--start-fullscreen", "--no-first-run", "--no-default-browser-check",
+                "--disable-sync", "--password-store=basic", "--disable-features=Translate",
+                "--autoplay-policy=no-user-gesture-required", "--hide-crash-restore-bubble", "--noerrdialogs"]
+
+
+# Hardware decode of a stream (.claude/plans/xbox-cloud.plan.md F11-F16), where the board has an Iris
+# decoder (the image's udev rule links /dev/video-dec0 only then): Chromium's VA-API decoder on
+# qcom-va-driver. Chromium skips VA-API on a GPU that is not on PCI unless handed its render node, and
+# takes the decoder's NV12 frames as they are only when it draws with Vulkan (ANGLE): on GL it wants a
+# conversion the driver cannot do. The driver copies each frame on the CPU (IRIS_VAAPI_COPY=cpu): its
+# GPU copy waits ~5-9 ms a frame on the A610. On the Air X this took a 1080p60 stream from ~3.2 to
+# ~2.4 cores and halved Chromium's GPU time (2026-12-03).
+VIDEO_DECODER = os.environ.get("RETROFORGE_STORE_VIDEO_DECODER", "/dev/video-dec0")
+RENDER_NODES = os.environ.get("RETROFORGE_STORE_RENDER_NODES", "/dev/dri/renderD*")
+HW_DECODE_FEATURES = ("AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiIgnoreDriverChecks,"
+                      "Vulkan,VulkanFromANGLE,DefaultANGLEVulkan")
+
+
+def hw_decode():
+    """(Chromium flags, environment) for hardware decode, or None on a board without an Iris decoder."""
+    import glob
+    nodes = sorted(glob.glob(RENDER_NODES))
+    if not os.path.exists(VIDEO_DECODER) or not nodes:
+        return None
+    return ([f"--render-node-override={nodes[0]}", "--use-angle=vulkan", f"--enable-features={HW_DECODE_FEATURES}",
+             "--ignore-gpu-blocklist"], {"LIBVA_DRIVER_NAME": "qcom", "IRIS_VAAPI_COPY": "cpu"})
+
+
+class Xbox:
+    """Xbox Cloud Gaming (XBOX above; .claude/plans/xbox-cloud.plan.md): Game Pass's cloud catalog,
+    each game streamed in the sign-in's Chromium. No tool and nothing installed."""
+
+    name, title, tool = "xbox", "Xbox Cloud Gaming", None
+    CATALOG = "https://catalog.gamepass.com"
+    SIGL = "29a81209-df6f-41fd-a528-2ae6b91f719c"  # Game Pass cloud, "All games" (plan F3)
+    LIST_AGE = 86400  # s before the catalog's ids are asked for again
+    DETAILS_AGE = 7 * 86400  # s before every product's title and art are
+    ID = r"[0-9A-Z]{12}"
+    # Art key -> (the product's image, the CDN's resize query): its posters are 720x1080 JPEGs, a card
+    # shows one at 300x450. No logo: the catalog has none.
+    ART = {"portrait": ("Image_Poster", "w=360"), "landscape": ("Image_TitledHero", "w=800"),
+           "hero": ("Image_Hero", "w=1600")}
+
+    def __init__(self):
+        self.language, self.market = system_locale()
+        self.home = os.path.join(DATA, "xbox")
+        self.profile = os.path.join(self.home, "profile")
+        self.account = os.path.join(STORE_CONFIG, "xbox-account.json")
+        self.catalog = os.path.join(DATA, "xbox-catalog.json")
+        play = f"https://www.xbox.com/{self.language}/play"
+        self.sign_in_url = (f"https://www.xbox.com/{self.language}/auth/msa?action=logIn&returnUrl="
+                            + urllib.parse.quote(play, safe=""))
+
+    def status(self):
+        return {"signed_in": os.path.exists(self.account) and os.path.isdir(self.profile), "account": ""}
+
+    @staticmethod
+    def code_in_url(url):
+        """Back on xbox.com's /play, the sign-in's returnUrl, or on play.xbox.com, where xbox.com sends
+        it on (a server redirect: the page never shows on www): Microsoft's sign-in has ended."""
+        u = urllib.parse.urlsplit(url)
+        www = u.hostname == "www.xbox.com" and re.fullmatch(r"(/[A-Za-z]{2}-[A-Za-z]{2})?/play/?", u.path)
+        play = u.hostname == "play.xbox.com" and re.fullmatch(r"(/[A-Za-z]{2}-[A-Za-z]{2}(/play)?)?/?", u.path)
+        return "signed-in" if u.scheme == "https" and (www or play) else None
+
+    @staticmethod
+    def reads_page(url):
+        return False
+
+    @staticmethod
+    def code_in_page(text):
+        return None
+
+    def sign_in(self, code):
+        """The profile holds the sign-in's cookies: what is left is to remember it is signed in."""
+        write_private(self.account, json.dumps({"signed_in": int(time.time())}))
+        return ""
+
+    def sign_out(self):
+        shutil.rmtree(self.home, ignore_errors=True)
+        try:
+            os.remove(self.account)
+        except FileNotFoundError:
+            pass
+
+    def _ids(self):
+        url = (f"{self.CATALOG}/sigls/v3?id={self.SIGL}&market={self.market}&language={self.language}"
+               "&subscriptionContext=none&platformContext=Cloud%3AXGPUWEB")
+        data = http_json(url)
+        ids = []
+        for entry in data if isinstance(data, list) else []:
+            pid = str(entry.get("id", "")) if isinstance(entry, dict) else ""
+            if re.fullmatch(self.ID, pid) and pid not in ids:
+                ids.append(pid)
+        if not ids:
+            raise Failed("the Xbox catalog listed no games")
+        return ids
+
+    def _details(self, ids):
+        """id -> {"title", "art"} for each product, {"web": False} for one that does not stream in a
+        browser (no XGPUWEB offering): asked once, not again until DETAILS_AGE."""
+        url = (f"{self.CATALOG}/v3/products?market={self.market}&language={self.language}"
+               "&hydration=RemoteHighSapphire0")
+        cv = base64.b64encode(os.urandom(16)).decode().rstrip("=") + ".1"  # a correlation vector (F4)
+        data = post_json(url, {"Products": ids}, {"MS-CV": cv, "calling-app-name": "RetroForge",
+                                                   "calling-app-version": "1"})
+        out = {}
+        products = data.get("Products") if isinstance(data, dict) else None
+        for pid, p in (products if isinstance(products, dict) else {}).items():
+            if not (re.fullmatch(self.ID, str(pid)) and isinstance(p, dict)):
+                continue
+            title = str(p.get("ProductTitle") or "").strip()
+            if "XGPUWEB" not in (p.get("XCloudOfferings") or {}) or not title:
+                out[pid] = {"web": False}
+                continue
+            art = {}
+            for key, (field, query) in self.ART.items():
+                u = str((p.get(field) or {}).get("URL") or "") if isinstance(p.get(field), dict) else ""
+                u = "https:" + u if u.startswith("//") else u
+                if u.startswith("https://"):
+                    art[key] = f"{u}?{query}"
+            out[pid] = {"title": title, "art": art}
+        return out
+
+    def games(self):
+        """The catalog (D3): ids again when a day old, details for the ids not cached (all of them
+        when a week old); the cached catalog when either cannot be had."""
+        cache = read_json(self.catalog, {})
+        if not isinstance(cache, dict) or (cache.get("market"), cache.get("language")) != (self.market, self.language):
+            cache = {}
+        now = time.time()
+        ids, products = cache.get("ids") or [], cache.get("products") or {}
+        listed_at, details_at = cache.get("listed", 0), cache.get("details", 0)
+        if now - listed_at >= self.LIST_AGE or not ids:
+            try:
+                ids, listed_at = listed(self._ids), now
+            except Failed as err:
+                if not ids:
+                    raise
+                log(f"Xbox catalog not listed, the cached one stays: {err}")
+        if now - details_at >= self.DETAILS_AGE:
+            products, details_at = {}, now
+        missing = [pid for pid in ids if pid not in products]
+        if missing:
+            try:
+                products = {**products, **listed(lambda: self._details(missing))}
+            except Failed as err:
+                log(f"Xbox catalog details not fetched ({err}): {len(missing)} game(s) left out for now")
+                if not cache.get("details"):
+                    details_at = 0
+        write_private(self.catalog, json.dumps({"market": self.market, "language": self.language, "listed": listed_at,
+                                                "details": details_at, "ids": ids, "products": products}))
+        return [{"id": pid, "title": products[pid]["title"], "installed": True, "cloud": True,
+                 "art": products[pid].get("art", {})}
+                for pid in ids if products.get(pid, {}).get("title")]
+
+    def launch_url(self, gid):
+        """F6's address, on play.xbox.com, where xbox.com sends a signed-in player: its stream page,
+        with the game's title made into the slug."""
+        title = (read_json(self.catalog, {}).get("products") or {}).get(gid, {}).get("title", "")
+        slug = re.sub(r"[^a-z0-9]+", "-", str(title).lower()).strip("-") or "game"
+        return f"https://play.xbox.com/stream/{gid}/{slug}"
+
+
+STORES = {"gog": Gog, "epic": Epic, "xbox": Xbox}
 
 
 def art_path(store, gid, key, url):
@@ -1693,6 +1896,95 @@ def launch(store, gid):
     return code
 
 
+def launched_app_id():
+    """The app id OGUI's reaper was started with (`reaper SteamLaunch AppId=<id> -- ...`), from this
+    process's nearest such ancestor; None outside OGUI."""
+    pid = os.getppid()
+    for _ in range(16):
+        if pid <= 1:
+            return None
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                args = f.read().split(b"\0")
+            with open(f"/proc/{pid}/stat") as f:
+                ppid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            return None
+        if b"SteamLaunch" in args:
+            for arg in args:
+                m = re.fullmatch(rb"AppId=([0-9]{1,10})", arg)
+                if m and 0 < int(m.group(1)) < 2 ** 32:
+                    return int(m.group(1))
+        pid = ppid
+    return None
+
+
+CLAIM_POLL = 0.5  # s between looks for the stream's new windows, the first CLAIM_FAST s
+CLAIM_FAST = 60
+CLAIM_SLOW = 2.0
+
+
+def stream(store, gid):
+    """`xbox launch <id>`: Chromium on the game's stream (XBOX above). OGUI ties a game's windows to it
+    by the OGUI_ID in its processes' environment, which Chromium overwrites with process titles: its
+    windows were orphans and OGUI's loading screen stayed up (Air X, 2026-12-03). So, launched by OGUI,
+    Chromium runs as this process's child, and each of its windows gets the app id OGUI's reaper
+    carries (STEAM_GAME), as the plugin does for the sign-in window; outside OGUI this process becomes
+    Chromium. As a store game: the OOM killer's first choice, no core file. A Chromium the pin no
+    longer matches (a relock) is set up first."""
+    if not re.fullmatch(store.ID, gid):
+        raise Usage(f"not an Xbox product id: {gid}")
+    if not store.status()["signed_in"]:
+        raise NotReady(f"not signed in to {store.title}: sign in in Settings > Stores")
+    forced = os.environ.get("RETROFORGE_STORE_CHROMIUM")
+    if forced:
+        binary, env = forced, dict(os.environ)
+    else:
+        found = chromium_setup.installed(DATA, os.path.join(PINS, "chromium.pin"))
+        if not found:
+            log("Chromium is not set up for this image's pin: setting it up first")
+            found = set_up_browser(lambda done, total: None)
+        binary, env = found["binary"], chromium_setup.environment(found)
+    forced = os.environ.get("RETROFORGE_STORE_SCALE")
+    scale = float(forced) if forced and re.fullmatch(r"[1-4](\.[0-9]{1,2})?", forced) else chromium_signin.screen_scale(None)
+    url = store.launch_url(gid)
+    args = [binary, f"--app={url}", f"--user-data-dir={store.profile}", f"--force-device-scale-factor={scale}"] + STREAM_FLAGS
+    hardware = hw_decode()
+    if hardware:
+        args += hardware[0]
+        env = dict(env, **hardware[1])
+    app_id = launched_app_id()
+    log(f"xbox {gid}: streaming {url}" + (f" as app {app_id}" if app_id else "")
+        + (", hardware decode" if hardware else ""))
+    sys.stdout.flush()
+    sys.stderr.flush()
+    if app_id is None:
+        game_child()
+        try:
+            os.execve(binary, args, env)
+        except OSError as err:
+            raise Failed(f"could not open Chromium: {err}")
+    try:
+        proc = subprocess.Popen(args, env=env, preexec_fn=game_child)
+    except OSError as err:
+        raise Failed(f"could not open Chromium: {err}")
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda s, _f: proc.send_signal(s))
+    display, warned, started = os.environ.get("DISPLAY", ""), set(), time.monotonic()
+
+    def warn(msg):
+        if msg not in warned:
+            warned.add(msg)
+            log(f"xbox {gid}: windows not given app {app_id}: {msg}")
+
+    while True:
+        try:
+            return proc.wait(timeout=CLAIM_POLL if time.monotonic() - started < CLAIM_FAST else CLAIM_SLOW)
+        except subprocess.TimeoutExpired:
+            if x11_root.set_app_id_of(display, {proc.pid}, app_id, warn):
+                log(f"xbox {gid}: a window of the stream is app {app_id}")
+
+
 def game_settings(store, gid, change=None):
     """`game <id> [set KEY VALUE]`: the game's choices (GAME CHOICES), after saving change, and what
     each can be: {"settings": {key: value or "default"}, "protons": [{"key", "name"}],
@@ -1759,10 +2051,13 @@ def main(argv):
             log(str(err))
             return err.code
     if len(argv) < 3 or argv[1] not in STORES:
-        print("usage: store <gog|epic> status|setup|sign-in|sign-out|games|install <id>|uninstall <id>|launch <id>"
+        print("usage: store <gog|epic|xbox> status|setup|sign-in|sign-out|games|install <id>|uninstall <id>|launch <id>"
               "|game <id> [set KEY VALUE]", file=sys.stderr)
         return 2
     store, verb, rest = STORES[argv[1]](), argv[2], argv[3:]
+    if store.tool is None and verb in ("install", "uninstall", "game"):  # Xbox: nothing installed (XBOX above)
+        print(f"store: {store.name} has no {verb}", file=sys.stderr)
+        return 2
     if verb in ("setup", "games", "art", "install", "uninstall"):
         os.nice(10)  # behind OGUI and a running game: a download decompresses on every core
     if verb in ("install", "uninstall", "launch") and len(rest) != 1:
@@ -1773,9 +2068,10 @@ def main(argv):
         return 2
     try:
         if verb == "status":
-            print(json.dumps({"ready": bool(tool_command(store.tool)), **store.status()}))
+            print(json.dumps({"ready": store.tool is None or bool(tool_command(store.tool)), **store.status()}))
         elif verb == "setup":
-            set_up_tool(store.tool, percent_printer())
+            if store.tool:
+                set_up_tool(store.tool, percent_printer())
         elif verb == "sign-in":
             sign_in(store, sign_in_display(rest))
         elif verb == "sign-out":
@@ -1804,7 +2100,7 @@ def main(argv):
         elif verb == "uninstall":
             store.uninstall(rest[0])
         elif verb == "launch":
-            return launch(store, rest[0])
+            return stream(store, rest[0]) if store.tool is None else launch(store, rest[0])
         elif verb == "game":
             print(json.dumps(game_settings(store, rest[0], (rest[2], rest[3]) if len(rest) == 4 else None)))
         else:

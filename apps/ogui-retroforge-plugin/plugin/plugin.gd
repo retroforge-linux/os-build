@@ -11,15 +11,17 @@ const LIBRARY_ID := "retroforge-roms"
 ## The Steam games, owned and installed (library_steam.gd, no second sign-in), and their tab.
 const STEAM_LIBRARY_ID := "retroforge-steam"
 const STEAM_TAB := "steam"
-## The GOG and Epic games (library_store.gd, .claude/plans/stores.plan.md): store -> its tab's title.
-## Each store's library is "retroforge-<store>" and its tab is keyed by the store.
-const STORE_TABS := {"gog": "GOG", "epic": "Epic Games"}
+## The GOG and Epic games (library_store.gd, .claude/plans/stores.plan.md), and Xbox Cloud Gaming's
+## (.claude/plans/xbox-cloud.plan.md): store -> its tab's title. Each store's library is
+## "retroforge-<store>" and its tab is keyed by the store.
+const STORE_TABS := {"gog": "GOG", "epic": "Epic Games", "xbox": "Xbox Cloud"}
 ## Play Together's tiles (library_playtogether.gd) and their tab, there while a host is joined.
 const PLAYTOGETHER_LIBRARY_ID := "retroforge-playtogether"
 const PLAYTOGETHER_TAB := "playtogether"
 ## OGUI's own library of .desktop files (core/systems/library/library_desktop.tscn).
 const DESKTOP_LIBRARY_ID := "desktop"
 const SteamApps := preload("steam_apps.gd")
+const StoreChoice := preload("store_choice.gd")
 ## Seconds between two looks at ~/roms and an SD card's roms folder (rom_watch.gd): a copied ROM
 ## shows up 5-10 s after the copy ends, and a card's games 5-10 s after it is mounted or pulled out.
 const RESCAN_INTERVAL := 5.0
@@ -83,6 +85,7 @@ var _direct: RefCounted  # steam_direct.gd
 var _fex: RefCounted  # steam_fex.gd
 var _stores_page: RefCounted  # steam_settings.gd: Settings > Stores
 var _store_rows: RefCounted  # store_settings.gd: GOG and Epic sign-in
+var _ogui_settings := load("res://core/global/settings_manager.tres") as SettingsManager
 var _gamepad: RefCounted  # gamepad_settings.gd: Settings > Controllers > Calibration
 var _leds: RefCounted  # led_settings.gd: Settings > Controllers > Lighting
 var _watch: RefCounted  # rom_watch.gd
@@ -473,6 +476,8 @@ func _on_rescan_timer() -> void:
 
 
 func _on_library_loaded(library_id: String) -> void:
+	# A game in more than one store launches from the one that installed it first (store_choice.gd).
+	(func() -> void: StoreChoice.apply_all(library_manager, _ogui_settings)).call_deferred()
 	# Any load counts (start, Refresh Library, ours): it read what is on disk now.
 	if library_id == STEAM_LIBRARY_ID:
 		_steam_watch.mark_loaded()

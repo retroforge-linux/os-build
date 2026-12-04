@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 3 Dec 2026 22:00:00 -0800
+Subject: [PATCH] feat(LibraryMenu): cloud games stay on their own tab
+
+A library can list games that are played from a stream, with nothing
+on the device: RetroForge's Xbox Cloud Gaming tiles, some 560 of
+them. They must count as installed for their card to offer Play, and
+then they filled the Installed tab and All Games.
+
+A game whose launch items are all tagged "cloud" is now left out of
+both grids, and a card whose game became one is dropped. The library
+that lists them shows them on its own tab.
+---
+ core/ui/card_ui/library/library_menu.gd | 25 +++++++++++++++++++++++--
+ 1 file changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/core/ui/card_ui/library/library_menu.gd b/core/ui/card_ui/library/library_menu.gd
+index a187d56..79000c3 100644
+--- a/core/ui/card_ui/library/library_menu.gd
++++ b/core/ui/card_ui/library/library_menu.gd
+@@ -129,7 +129,7 @@ func _reload_library() -> void:
+ 	const available_tab_idx := 1
+ 	
+ 	# Load our library entries and add them to all games
+-	var available := library_manager.get_library_items()
++	var available := library_manager.get_library_items([_without_cloud, library_manager.sort_by_name])
+ 	
+ 	# If the library has been loaded before, check for removed items
+ 	if _library.size() > 0:
+@@ -137,10 +137,15 @@ func _reload_library() -> void:
+ 
+ 		# Delete any library cards that no longer exist in the library
+ 		for card_name in card_names:
+-			if library_manager.has_app(card_name):
++			var listed := library_manager.has_app(card_name)
++			var cloud := listed and is_cloud(library_manager.get_app_by_name(card_name))
++			if listed and not cloud:
+ 				continue
+ 			var card := _library[available_tab_idx][card_name] as Control
+ 			_library[available_tab_idx].erase(card_name)
++			# Still listed, so no removed_from_library frees its card: this does.
++			if cloud and is_instance_valid(card):
++				card.queue_free()
+ 			
+ 			if not card_name in _library[installed_tab_idx]:
+ 				continue
+@@ -151,6 +156,7 @@ func _reload_library() -> void:
+ 	# Populate the installed games grid
+ 	var modifiers: Array[Callable] = [
+ 		library_manager.filter_installed,
++		_without_cloud,
+ 		library_manager.sort_by_name,
+ 	]
+ 	var installed := library_manager.get_library_items(modifiers)
+@@ -160,6 +166,21 @@ func _reload_library() -> void:
+ 	await _populate_grid(all_games_grid, available, available_tab_idx)
+ 
+ 
++## True for a game played from a stream: every launch item it has is tagged "cloud". Nothing of it
++## is on the device, so its library's own tab lists it, not Installed or All Games.
++static func is_cloud(item: LibraryItem) -> bool:
++	if not item or item.launch_items.is_empty():
++		return false
++	for launch in item.launch_items:
++		if not "cloud" in launch.tags:
++			return false
++	return true
++
++
++func _without_cloud(apps: Array[LibraryItem]) -> Array[LibraryItem]:
++	return apps.filter(func(item: LibraryItem) -> bool: return not is_cloud(item))
++
++
+ # Builds a home card from the given library item
+ func _build_card(item: LibraryItem) -> GameCard:
+ 	# Build a poster for each library item

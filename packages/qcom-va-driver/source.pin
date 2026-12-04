@@ -5,7 +5,11 @@
 # Patches:
 #   0001  send V4L2_CID_MPEG_VIDEO_BITRATE_PEAK only when the encoder lists it. HFI gen1 (SM8250)
 #         has no peak control, so every rate-controlled session failed to open. To offer upstream.
+#   0002  decode a context larger than Iris's frame sizes (VIDIOC_ENUM_FRAMESIZES) with libavcodec
+#         instead of failing its first picture: Xbox Cloud Gaming opens at 2560x1440 for a moment and
+#         SM6115/SM4450 Iris stops at 1920x1088; Chromium then stayed in software for the session
+#         (.claude/plans/xbox-cloud.plan.md F13). Needs ffmpeg. To offer upstream.
 name: qcom-va-driver
 pkgbuild_local: PKGBUILD
 pkgrel_suffix: 1
-patches: 0001-encoder-set-the-peak-bitrate-only-when-iris-has-the-control.patch
+patches: 0001-encoder-set-the-peak-bitrate-only-when-iris-has-the-control.patch 0002-decoder-decode-streams-larger-than-iris-accepts-in-software.patch

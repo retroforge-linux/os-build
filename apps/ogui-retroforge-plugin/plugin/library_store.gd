@@ -4,11 +4,16 @@ extends Library
 ## added. An installed game launches as `store <s> launch <id>`, which syncs its cloud saves around the
 ## game and runs it through our Proton. Install and Uninstall run the store's tool through `store`,
 ## with its progress on the card (install_progressed). Signed out, the library is empty.
+## Xbox Cloud Gaming (.claude/plans/xbox-cloud.plan.md) is listed the same way: its games are played
+## from a stream, so each card is "installed", tagged "cloud" (OGUI 0085 keeps it on its own tab) and
+## has no Uninstall; `store xbox launch <id>` becomes the stream's Chromium. A tile is never one card
+## with another library's game (OGUI joins launch items by name): one whose title another library
+## lists is named "<title> (Cloud)", in whichever order the libraries load (user, 2026-12-04).
 
 const Runner := preload("store_runner.gd")
 const Spawn := preload("spawn.gd")
 const TOOL := "/usr/lib/retroforge/store"
-const TITLES := {"gog": "GOG", "epic": "Epic Games"}
+const TITLES := {"gog": "GOG", "epic": "Epic Games", "xbox": "Xbox Cloud Gaming"}
 ## `store games`' art keys, by OGUI BoxArtProvider.LAYOUT (as steam_apps.gd ART).
 const ART_KEYS := ["portrait", "landscape", "hero", "logo"]
 ## s before art that could not be fetched is tried again.
@@ -19,6 +24,8 @@ var tool := TOOL
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
 var notification_manager := load("res://core/global/notification_manager.tres")
 var _installs := {}  # provider_app_id -> Runner
+var _relist_pending := false  # Xbox: a listing asked for, a title having come up in another library
+const CLOUD_SUFFIX := " (Cloud)"
 
 
 # Set in _ready, not _init: overriding _init skips Library._init, which is what registers the
@@ -26,9 +33,11 @@ var _installs := {}  # provider_app_id -> Runner
 func _ready() -> void:
 	library_id = "retroforge-" + store
 	store_id = "retroforge"
-	supports_uninstall = true
+	supports_uninstall = store != "xbox"
 	logger = Log.get_logger("RetroForge" + store.capitalize(), Log.LEVEL.INFO)
 	launch_manager.app_stopped.connect(_on_app_stopped)
+	if store == "xbox":
+		library_manager.library_launch_item_added.connect(_on_launch_item_added)
 
 
 ## What `store launch` left for the player (a cloud save that did not sync), shown once its game has
@@ -60,7 +69,7 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
 	var installed := 0
 	for game in games:
 		if game is Dictionary and str(game.get("id", "")) != "" and str(game.get("title", "")) != "":
-			items.append(launch_item(store, tool, game))
+			items.append(launch_item(store, tool, game, _tile_name(str(game["title"]))))
 			installed += 1 if game.get("installed", false) else 0
 	_drop_stale(items)
 	logger.info("Found %d %s game(s), %d installed" % [items.size(), TITLES[store], installed])
@@ -119,13 +128,39 @@ func _drop_stale(items: Array[LibraryLaunchItem]) -> void:
 			library_manager.remove_library_launch_item(library_id, app.name)
 
 
-static func launch_item(store_name: String, tool_path: String, game: Dictionary) -> LibraryLaunchItem:
+## A cloud tile's name: its title, unless another library lists that title (CLOUD_SUFFIX then).
+func _tile_name(title: String) -> String:
+	if store != "xbox" or not library_manager.has_app(title):
+		return title
+	var app := library_manager.get_app_by_name(title)
+	if app != null:
+		for launch in app.launch_items:
+			if launch != null and launch._provider_id != library_id:
+				return title + CLOUD_SUFFIX
+	return title
+
+
+## Another library listed a title a cloud tile has: OGUI just joined them on one card. Listing the
+## tiles again names that one "... (Cloud)" and takes it off the card (_drop_stale). Once per frame.
+func _on_launch_item_added(item: LibraryLaunchItem) -> void:
+	if item == null or item._provider_id == library_id or _relist_pending:
+		return
+	var app := library_manager.get_app_by_name(item.name) if library_manager.has_app(item.name) else null
+	if app == null or not app.has_launch_item(library_id):
+		return
+	_relist_pending = true
+	(func() -> void:
+		_relist_pending = false
+		library_manager.load_library(library_id)).call_deferred()
+
+
+static func launch_item(store_name: String, tool_path: String, game: Dictionary, name := "") -> LibraryLaunchItem:
 	var item := LibraryLaunchItem.new()
-	item.name = str(game["title"])
+	item.name = name if name != "" else str(game["title"])
 	item.provider_app_id = str(game["id"])
 	item.command = tool_path
 	item.args = PackedStringArray([store_name, "launch", str(game["id"])])
-	item.tags = PackedStringArray(["retroforge", store_name])
+	item.tags = PackedStringArray(["retroforge", store_name, "cloud"] if game.get("cloud", false) else ["retroforge", store_name])
 	item.categories = PackedStringArray(["game"])
 	item.installed = bool(game.get("installed", false))
 	item.metadata = {"store": store_name, "art": game.get("art", {}), "dir": str(game.get("dir", ""))}

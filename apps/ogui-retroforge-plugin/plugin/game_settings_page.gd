@@ -98,6 +98,12 @@ const API_LABELS := {"d3d11": "DirectX 11", "d3d12": "DirectX 12", "vulkan": "Vu
 const STORE_TOOL := "/usr/lib/retroforge/store"
 const STORE_LIBRARY_IDS := ["retroforge-gog", "retroforge-epic"]
 const DisplaySettings := preload("display_settings.gd")
+const StoreChoice := preload("store_choice.gd")
+const STORE_ABOUT := "Which store this game starts from, of those you own it in; its rows below are that copy's. Default: the store that installed it first. A store whose copy is not installed offers to install it."
+var _ogui_settings := load("res://core/global/settings_manager.tres") as SettingsManager
+var _store_row: Control  # OGUI Dropdown: "Store", for a game owned in more than one store
+var _store_ids: Array = []  # the store library each of its items is
+var _card: LibraryItem  # the game being configured
 var _steam_app := 0  # the Steam app id of the game being configured, 0 for none
 var _store := ""  # "gog" or "epic" for an installed store game being configured, else ""
 var _store_game := ""  # its id in that store
@@ -205,6 +211,12 @@ func _build_page() -> void:
 	# In this order, so a Steam game shows Build, Compatibility tool, DXVK, FEX TSO, Launch option,
 	# Resolution, Graphics driver, Graphics API, Run on fast cores, and a store game Build (GOG), DXVK, FEX
 	# TSO, Proton, Game fixes, Online, Resolution, Graphics API, Run on fast cores.
+	_store_row = dropdown_scene.instantiate()
+	_store_row.title = "Store"
+	_store_row.description = STORE_ABOUT
+	_store_row.visible = false
+	_store_row.item_selected.connect(_on_store_selected)
+	_rows.add_child(_store_row)
 	_build = _game_dropdown("Build", BUILD_ABOUT, "build")
 	_tool = _game_dropdown("Compatibility tool", TOOL_ABOUT, "tool")
 	_dxvk = _game_dropdown("DXVK", DXVK_ABOUT, "dxvk")
@@ -267,7 +279,12 @@ func _on_game_settings_entered(_from: State) -> void:
 	var item = game_settings_state.get_meta("item") if game_settings_state.has_meta("item") \
 		else game_settings_state.data.get("item")
 	_item = item.get_launch_item(LIBRARY_ID) if item is LibraryItem else null
+	_card = item if item is LibraryItem else null
 	var steam_item = item.get_launch_item(STEAM_LIBRARY_ID) if item is LibraryItem else null
+	# A game owned in more than one store: the rows are for the copy it starts from (Store).
+	var active := StoreChoice.active(item, _ogui_settings) if item is LibraryItem else ""
+	if active != "" and active != STEAM_LIBRARY_ID:
+		steam_item = null
 	_steam_app = int(steam_item.metadata.get("steam_app", 0)) if steam_item and steam_item.metadata else 0
 	_steam_installed = _steam_app > 0 and steam_item.installed
 	_game_title = item.name if item is LibraryItem else ""
@@ -275,14 +292,19 @@ func _on_game_settings_entered(_from: State) -> void:
 	_store_game = ""
 	_store_item = null
 	if item is LibraryItem and _steam_app <= 0:
-		for library_id in STORE_LIBRARY_IDS:
+		var order := STORE_LIBRARY_IDS.duplicate()
+		if active in order:
+			order.erase(active)
+			order.push_front(active)
+		for library_id in order:
 			var store_item = item.get_launch_item(library_id)
 			if store_item and store_item.installed:
 				_store = library_id.trim_prefix("retroforge-")
 				_store_game = store_item.provider_app_id
 				_store_item = store_item
 				break
-	var show := _item != null or _steam_app > 0 or _store != ""
+	_fill_store_row()
+	var show := _item != null or _steam_app > 0 or _store != "" or _store_row.visible
 	for row in [_fast_cores, _screen, _art]:
 		row.visible = _item != null
 	_fill_game_rows()
@@ -332,8 +354,34 @@ func _fill_game_rows() -> void:
 		str((data.get("settings", {}) as Dictionary).get("cpus", "default")))
 	_game_cpus.description = GAME_CPUS_ABOUT + (GAME_CPUS_STEAM if _steam_app > 0 else "")
 	_game_cpus.visible = true
-	_focus_group.current_focus = _build if _build.visible else _tool if _tool.visible else _tso
+	_focus_group.current_focus = _store_row if _store_row.visible else _build if _build.visible else _tool if _tool.visible else _tso
 	_focus_group.recalculate_focus()
+
+
+## The Store row: one item per store the game is owned in, the one it starts from selected.
+func _fill_store_row() -> void:
+	_store_ids.clear()
+	_store_row.clear()
+	var copies: Array = StoreChoice.copies(_card) if _card != null else []
+	_store_row.visible = copies.size() >= 2
+	if not _store_row.visible:
+		return
+	var active := StoreChoice.active(_card, _ogui_settings)
+	for launch in copies:
+		_store_ids.append(launch._provider_id)
+		_store_row.add_item(str(StoreChoice.LABELS.get(launch._provider_id, launch._provider_id))
+			+ ("" if launch.installed else " (not installed)"))
+	_store_row.select(_store_ids.find(active))
+	if _item == null:
+		_focus_group.current_focus = _store_row
+
+
+func _on_store_selected(index: int) -> void:
+	if _card == null or index < 0 or index >= _store_ids.size():
+		return
+	StoreChoice.choose(_card, str(_store_ids[index]), _ogui_settings)
+	logger.info("%s: starts from %s" % [_card.name, _store_ids[index]])
+	_on_game_settings_entered(null)  # that copy's rows
 
 
 ## The command that prints the game's choices: [program, args...], or [] for no Steam or store game.

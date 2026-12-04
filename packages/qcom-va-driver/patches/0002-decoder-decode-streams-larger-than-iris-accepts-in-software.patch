@@ -1,0 +1,455 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 3 Dec 2026 23:40:00 -0800
+Subject: [PATCH] decoder: decode streams larger than Iris accepts in software
+
+A stream can outgrow Iris mid-session: Xbox Cloud Gaming sends 2560x1440
+for a few seconds on boards whose Iris stops at 1920x1088 (SM6115).
+The context's first picture then fails with "unsupported stream", and
+Chromium's WebRTC decoder falls back to its own software decoder for
+the rest of the session, also once the stream is back at 1080p.
+
+When the context is larger than the frame sizes Iris lists for the
+codec (VIDIOC_ENUM_FRAMESIZES), decode it with libavcodec instead: the
+same bitstream the Iris path builds, slice threads and low delay so
+each picture is done when vaEndPicture returns, written as NV12 or
+P010 into the target surface. A picture that does not decode becomes
+neutral gray, as damaged Iris pictures do. The next context at a size
+Iris takes uses Iris again. IRIS_VAAPI_SOFTWARE=always|never forces
+either. Built when libavcodec is found (-Dsoftware_fallback).
+---
+ meson.build          |  14 +++-
+ meson_options.txt    |   2 +
+ src/decoder.cpp      |  50 ++++++++++++-
+ src/internal.hpp     |  18 +++++
+ src/software.cpp     | 170 +++++++++++++++++++++++++++++++++++++++++++
+ src/surface-copy.cpp |  54 ++++++++++++++
+ 6 files changed, 304 insertions(+), 4 deletions(-)
+ create mode 100644 src/software.cpp
+
+diff --git a/meson.build b/meson.build
+index 04c6b6e..b654739 100644
+--- a/meson.build
++++ b/meson.build
+@@ -22,6 +22,15 @@ if have_gpu_copy
+ endif
+ summary('GPU surface copy', have_gpu_copy)
+ 
++# Streams larger than Iris decodes are decoded with libavcodec (src/software.cpp).
++software_option = get_option('software_fallback')
++avcodec = dependency('libavcodec', required: software_option)
++avutil = dependency('libavutil', required: software_option)
++have_software = avcodec.found() and avutil.found()
++software_dependencies = have_software ? [avcodec, avutil] : []
++software_args = have_software ? ['-DHAVE_SOFTWARE_FALLBACK'] : []
++summary('Software fallback', have_software)
++
+ vpp_args = []
+ vpp_dependencies = []
+ cdsp_option = get_option('cdsp_vpp')
+@@ -68,6 +77,7 @@ sources = files(
+   'src/h264.cpp',
+   'src/hevc.cpp',
+   'src/msm.c',
++  'src/software.cpp',
+   'src/surface-copy.cpp',
+   'src/vp9.cpp',
+   'src/vpp.cpp',
+@@ -85,8 +95,8 @@ driver_install_dir = get_option('libdir') / 'dri'
+ shared_library(
+   'qcom_drv_video',
+   sources + copy_source + vulkan_sources,
+-  dependencies: [va, drm, threads] + copy_dependencies + vpp_dependencies,
+-  cpp_args: vpp_args,
++  dependencies: [va, drm, threads] + copy_dependencies + vpp_dependencies + software_dependencies,
++  cpp_args: vpp_args + software_args,
+   name_prefix: '',
+   install: true,
+   install_dir: driver_install_dir,
+diff --git a/meson_options.txt b/meson_options.txt
+index 9618841..40535c6 100644
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -7,3 +7,5 @@ option('fastrpc_include_dir', type: 'string', value: '/usr/include/fastrpc', des
+ option('cdsp_firmware_dir', type: 'string', value: 'lib/dsp/cdsp/qcom-va-driver', description: 'Install directory for the CDSP VPP skeleton')
+ option('v4l2_symlink', type: 'boolean', value: true, description: 'Install the legacy v4l2 driver name symlink')
+ option('tests', type: 'boolean', value: false, description: 'Standalone test applications')
++option('software_fallback', type: 'feature', value: 'auto',
++       description: 'Decode streams larger than Iris accepts with libavcodec')
+diff --git a/src/decoder.cpp b/src/decoder.cpp
+index 1b13105..c09c638 100644
+--- a/src/decoder.cpp
++++ b/src/decoder.cpp
+@@ -39,6 +39,23 @@ struct QueueBuffer {
+         buffer.m.planes = &plane;
+     }
+ };
++// Whether Iris lists a frame size this large for the codec. Unknown (no
++// VIDIOC_ENUM_FRAMESIZES) counts as yes: Iris then decides as before.
++bool iris_takes(int fd, unsigned codec, unsigned width, unsigned height) {
++    v4l2_frmsizeenum size{};
++    size.pixel_format = codec;
++    if (call(fd, VIDIOC_ENUM_FRAMESIZES, &size) < 0)
++        return true;
++    if (size.type == V4L2_FRMSIZE_TYPE_DISCRETE) {
++        do {
++            if (width <= size.discrete.width && height <= size.discrete.height)
++                return true;
++            ++size.index;
++        } while (!call(fd, VIDIOC_ENUM_FRAMESIZES, &size));
++        return false;
++    }
++    return width <= size.stepwise.max_width && height <= size.stepwise.max_height;
++}
+ bool expired(std::chrono::steady_clock::time_point start) {
+     return std::chrono::steady_clock::now() - start > std::chrono::seconds(5);
+ }
+@@ -109,6 +126,25 @@ Decoder::Decoder(const std::string &device, unsigned width, unsigned height, uns
+       copier_(render_fd) {
+     fd_ = open(device.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+     check(fd_ >= 0, "open Iris decoder");
++    {
++        // Larger than Iris decodes: libavcodec decodes it instead (software.cpp).
++        // IRIS_VAAPI_SOFTWARE=always|never forces either way.
++        const char *mode = std::getenv("IRIS_VAAPI_SOFTWARE");
++        unsigned codec = is_av1(profile)    ? V4L2_PIX_FMT_AV1
++                         : is_vp9(profile)  ? V4L2_PIX_FMT_VP9
++                         : is_hevc(profile) ? V4L2_PIX_FMT_HEVC
++                                            : V4L2_PIX_FMT_H264;
++        bool software = mode && !strcmp(mode, "always");
++        if (!software && !(mode && !strcmp(mode, "never")) && !iris_takes(fd_, codec, width, height))
++            software = SoftwareDecoder::available();
++        if (software) {
++            close(fd_);
++            fd_ = -1;
++            software_ = std::make_unique<SoftwareDecoder>(profile, render_fd);
++            trace("software session %ux%u (beyond Iris's frame sizes, or forced)", width, height);
++            return;
++        }
++    }
+     try {
+         v4l2_event_subscription sub{};
+         sub.type = V4L2_EVENT_SOURCE_CHANGE;
+@@ -391,6 +427,10 @@ void Decoder::pump(int timeout_ms) {
+ }
+ void Decoder::submit(const std::vector<uint8_t> &bytes, const std::shared_ptr<Surface> &surface) {
+     std::lock_guard<std::mutex> lock(mutex_);
++    if (software_) {
++        software_->submit(bytes, surface);
++        return;
++    }
+     // VLC allocates its renderer pool before creating the FFmpeg context,
+     // which can pass zero render targets to VA. Preserve the allocation hint
+     // on each surface as a preference, subject to the CAPTURE memory budget.
+@@ -446,12 +486,12 @@ void Decoder::submit(const std::vector<uint8_t> &bytes, const std::shared_ptr<Su
+ }
+ void Decoder::refresh() {
+     std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+-    if (lock.owns_lock() && failure_ == VA_STATUS_SUCCESS)
++    if (lock.owns_lock() && failure_ == VA_STATUS_SUCCESS && !software_)
+         pump(0);
+ }
+ void Decoder::finish() {
+     std::lock_guard<std::mutex> lock(mutex_);
+-    if (failure_ != VA_STATUS_SUCCESS)
++    if (failure_ != VA_STATUS_SUCCESS || software_)
+         return;
+     auto start = std::chrono::steady_clock::now();
+     while (!pending_.empty()) {
+@@ -461,6 +501,12 @@ void Decoder::finish() {
+ }
+ void Decoder::sync(const std::shared_ptr<Surface> &surface) {
+     std::unique_lock<std::mutex> lock(mutex_);
++    if (software_) {
++        software_->sync(surface);
++        if (surface->status != VA_STATUS_SUCCESS)
++            throw Error(surface->status, "surface decode failed");
++        return;
++    }
+     pump(0);
+     auto start = std::chrono::steady_clock::now();
+     while (surface->pending) {
+diff --git a/src/internal.hpp b/src/internal.hpp
+index 1744f55..e8c9791 100644
+--- a/src/internal.hpp
++++ b/src/internal.hpp
+@@ -204,6 +204,19 @@ inline unsigned capture_pool_size(unsigned preferred, unsigned minimum, size_t b
+           VA_STATUS_ERROR_ALLOCATION_FAILED);
+     return std::min(std::max(preferred, minimum), limit);
+ }
++// Decodes a stream Iris cannot take (larger than its frame-size limit) with
++// libavcodec, picture by picture, into the same VA surfaces (software.cpp).
++class SoftwareDecoder {
++    struct Impl;
++    std::unique_ptr<Impl> impl_;
++
++  public:
++    static bool available();
++    SoftwareDecoder(VAProfile profile, int render_fd);
++    ~SoftwareDecoder();
++    void submit(const std::vector<uint8_t> &bytes, const std::shared_ptr<Surface> &surface);
++    void sync(const std::shared_ptr<Surface> &surface);
++};
+ class Decoder {
+     int fd_ = -1;
+     int render_fd_; // Borrowed from the VA display, which outlives the decoder.
+@@ -217,6 +230,7 @@ class Decoder {
+     std::vector<std::shared_ptr<Memory>> output_, capture_;
+     std::map<uint64_t, std::shared_ptr<Surface>> pending_;
+     SurfaceCopier copier_;
++    std::unique_ptr<SoftwareDecoder> software_;
+     void allocate(unsigned type, unsigned count, std::vector<std::shared_ptr<Memory>> &pool);
+     void configure_capture();
+     void pump(int timeout_ms);
+@@ -274,6 +288,10 @@ class Encoder {
+     void finish();
+ };
+ void copy_surface(Memory &destination, Memory &source, unsigned width, unsigned height);
++// A decoded 4:2:0 frame (planar, or semiplanar when planes[2] is unused) into an
++// NV12 or P010 surface; ten_bit samples are 16-bit words holding 10 bits.
++void write_yuv420(Memory &destination, const uint8_t *const planes[3], const int strides[3],
++                  bool semiplanar, bool ten_bit, unsigned width, unsigned height);
+ std::shared_ptr<Memory> allocate_surface(int render_fd, unsigned width, unsigned height,
+                                          unsigned fourcc);
+ void fill_neutral_surface(Memory &memory, unsigned width, unsigned height);
+diff --git a/src/software.cpp b/src/software.cpp
+new file mode 100644
+index 0000000..1f2ccca
+--- /dev/null
++++ b/src/software.cpp
+@@ -0,0 +1,170 @@
++// SPDX-License-Identifier: MIT
++// Software decoding for streams larger than Iris accepts. A client that met
++// Iris's size limit mid-stream (a WebRTC peer raising the resolution) would
++// otherwise see the context fail; Chromium then drops to its own software
++// decoder for the rest of the session. libavcodec decodes the same bitstream
++// the Iris path builds, and each picture is written into its VA surface.
++#include "internal.hpp"
++#ifdef HAVE_SOFTWARE_FALLBACK
++extern "C" {
++#include <libavcodec/avcodec.h>
++#include <libavutil/dict.h>
++#include <libavutil/frame.h>
++}
++#endif
++#include <thread>
++
++namespace irisva {
++#ifdef HAVE_SOFTWARE_FALLBACK
++namespace {
++AVCodecID codec_for(VAProfile profile) {
++    return is_av1(profile)    ? AV_CODEC_ID_AV1
++           : is_vp9(profile)  ? AV_CODEC_ID_VP9
++           : is_hevc(profile) ? AV_CODEC_ID_HEVC
++                              : AV_CODEC_ID_H264;
++}
++} // namespace
++
++struct SoftwareDecoder::Impl {
++    AVCodecContext *context = nullptr;
++    AVPacket *packet = nullptr;
++    AVFrame *frame = nullptr;
++    int render_fd = -1;
++    uint64_t next_token = 1;
++    std::map<uint64_t, std::shared_ptr<Surface>> pending;
++    ~Impl() {
++        av_frame_free(&frame);
++        av_packet_free(&packet);
++        avcodec_free_context(&context);
++    }
++    std::shared_ptr<Memory> storage(Surface &surface) {
++        if (!surface.persistent_export &&
++            (!surface.memory || surface.memory->origin == MemoryOrigin::Iris))
++            surface.memory =
++                allocate_surface(render_fd, surface.width, surface.height, surface.fourcc);
++        check(bool(surface.memory), "software decode target has no storage");
++        return surface.memory;
++    }
++    // A picture that did not decode completes as neutral gray, as Iris's
++    // damaged pictures do: the client keeps its context.
++    void damaged(const std::shared_ptr<Surface> &surface) {
++        try {
++            fill_neutral_surface(*storage(*surface), surface->width, surface->height);
++            surface->status = VA_STATUS_SUCCESS;
++        } catch (const Error &e) {
++            surface->status = e.status;
++        }
++        surface->pending = false;
++        pending.erase(surface->token);
++        std::fprintf(stderr, "iris-vaapi: software decoder replaced picture token=%llu with gray\n",
++                     (unsigned long long)surface->token);
++    }
++    void write(Surface &surface, const AVFrame &f) {
++        bool ten = f.format == AV_PIX_FMT_YUV420P10LE;
++        bool semiplanar = f.format == AV_PIX_FMT_NV12;
++        check(ten || semiplanar || f.format == AV_PIX_FMT_YUV420P || f.format == AV_PIX_FMT_YUVJ420P,
++              "unsupported software decoder output format", VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT);
++        check(ten == (surface.fourcc == VA_FOURCC_P010),
++              "software decoder bit depth does not match the surface",
++              VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT);
++        unsigned width = std::min(unsigned(f.width), surface.width);
++        unsigned height = std::min(unsigned(f.height), surface.height);
++        const uint8_t *planes[3] = {f.data[0], f.data[1], f.data[2]};
++        const int strides[3] = {f.linesize[0], f.linesize[1], f.linesize[2]};
++        write_yuv420(*storage(surface), planes, strides, semiplanar, ten, width, height);
++    }
++    void drain() {
++        for (;;) {
++            int result = avcodec_receive_frame(context, frame);
++            if (result == AVERROR(EAGAIN) || result == AVERROR_EOF)
++                return;
++            if (result < 0) {
++                trace("software decoder receive failed: %d", result);
++                return;
++            }
++            auto it = pending.find(uint64_t(frame->pts));
++            if (it != pending.end()) {
++                auto surface = it->second;
++                pending.erase(it);
++                try {
++                    write(*surface, *frame);
++                    surface->status = VA_STATUS_SUCCESS;
++                } catch (const Error &e) {
++                    surface->status = e.status;
++                }
++                surface->pending = false;
++                trace("software decoded token=%llu %dx%d", (unsigned long long)surface->token,
++                      frame->width, frame->height);
++            }
++            av_frame_unref(frame);
++        }
++    }
++};
++
++bool SoftwareDecoder::available() {
++    return true;
++}
++SoftwareDecoder::SoftwareDecoder(VAProfile profile, int render_fd)
++    : impl_(std::make_unique<Impl>()) {
++    impl_->render_fd = render_fd;
++    const AVCodec *codec = avcodec_find_decoder(codec_for(profile));
++    check(codec, "no software decoder for this codec", VA_STATUS_ERROR_UNSUPPORTED_PROFILE);
++    impl_->context = avcodec_alloc_context3(codec);
++    impl_->packet = av_packet_alloc();
++    impl_->frame = av_frame_alloc();
++    check(impl_->context && impl_->packet && impl_->frame, "software decoder allocation failed",
++          VA_STATUS_ERROR_ALLOCATION_FAILED);
++    // Each picture must be out before vaEndPicture returns for clients that
++    // never call vaSyncSurface (Chromium): no frame threads, no output delay.
++    impl_->context->flags |= AV_CODEC_FLAG_LOW_DELAY;
++    impl_->context->thread_type = FF_THREAD_SLICE;
++    impl_->context->thread_count = int(std::clamp(std::thread::hardware_concurrency(), 1u, 4u));
++    AVDictionary *options = nullptr;
++    if (!strcmp(codec->name, "libdav1d"))
++        av_dict_set(&options, "max_frame_delay", "1", 0);
++    int result = avcodec_open2(impl_->context, codec, &options);
++    av_dict_free(&options);
++    check(result == 0, "open software decoder");
++    trace("software decoder %s threads=%d", codec->name, impl_->context->thread_count);
++}
++SoftwareDecoder::~SoftwareDecoder() = default;
++void SoftwareDecoder::submit(const std::vector<uint8_t> &bytes,
++                             const std::shared_ptr<Surface> &surface) {
++    uint64_t token = impl_->next_token++;
++    surface->token = token;
++    surface->status = VA_STATUS_SUCCESS;
++    surface->pending = true;
++    impl_->pending[token] = surface;
++    av_packet_unref(impl_->packet);
++    check(!bytes.empty() && av_new_packet(impl_->packet, int(bytes.size())) == 0,
++          "software decoder packet allocation failed", VA_STATUS_ERROR_ALLOCATION_FAILED);
++    std::memcpy(impl_->packet->data, bytes.data(), bytes.size());
++    impl_->packet->pts = int64_t(token);
++    int result = avcodec_send_packet(impl_->context, impl_->packet);
++    if (result < 0) {
++        trace("software decoder rejected token=%llu: %d", (unsigned long long)token, result);
++        impl_->damaged(surface);
++    }
++    impl_->drain();
++}
++void SoftwareDecoder::sync(const std::shared_ptr<Surface> &surface) {
++    if (!surface->pending)
++        return;
++    impl_->drain();
++    // Still held: no later input will come before the client reads it.
++    if (surface->pending)
++        impl_->damaged(surface);
++}
++#else
++struct SoftwareDecoder::Impl {};
++bool SoftwareDecoder::available() {
++    return false;
++}
++SoftwareDecoder::SoftwareDecoder(VAProfile, int) {
++    throw Error(VA_STATUS_ERROR_UNIMPLEMENTED, "software decoding was disabled at build time");
++}
++SoftwareDecoder::~SoftwareDecoder() = default;
++void SoftwareDecoder::submit(const std::vector<uint8_t> &, const std::shared_ptr<Surface> &) {}
++void SoftwareDecoder::sync(const std::shared_ptr<Surface> &) {}
++#endif
++} // namespace irisva
+diff --git a/src/surface-copy.cpp b/src/surface-copy.cpp
+index a4d6df3..3f965d5 100644
+--- a/src/surface-copy.cpp
++++ b/src/surface-copy.cpp
+@@ -116,6 +116,60 @@ void fill_neutral_surface(Memory &memory, unsigned width, unsigned height) {
+     }
+     write.finish();
+ }
++void write_yuv420(Memory &destination, const uint8_t *const planes[3], const int strides[3],
++                  bool semiplanar, bool ten_bit, unsigned width, unsigned height) {
++    check(destination.fourcc == (ten_bit ? VA_FOURCC_P010 : VA_FOURCC_NV12),
++          "decoded frame format does not match the surface", VA_STATUS_ERROR_INVALID_IMAGE_FORMAT);
++    unsigned bytes = ten_bit ? 2 : 1;
++    validate(destination, width, height, bytes);
++    auto *dst = destination.map();
++    CpuAccess write(destination, DMA_BUF_SYNC_WRITE);
++    // Rows are assembled in cached memory and copied out whole: the surface is
++    // write-combined, where scattered small stores are slow.
++    thread_local std::vector<uint8_t> row;
++    const size_t chroma = destination.data_offset + size_t(destination.stride) * destination.storage_height;
++    const unsigned chroma_width = (width + 1) / 2, chroma_rows = (height + 1) / 2;
++    for (unsigned y = 0; y < height; ++y) {
++        uint8_t *out = dst + destination.data_offset + size_t(y) * destination.stride;
++        const uint8_t *in = planes[0] + ptrdiff_t(y) * strides[0];
++        if (!ten_bit) {
++            std::memcpy(out, in, width);
++            continue;
++        }
++        row.resize(size_t(width) * 2);
++        auto *words = reinterpret_cast<uint16_t *>(row.data());
++        auto *samples = reinterpret_cast<const uint16_t *>(in);
++        for (unsigned x = 0; x < width; ++x)
++            words[x] = uint16_t(samples[x] << 6);
++        std::memcpy(out, row.data(), row.size());
++    }
++    for (unsigned y = 0; y < chroma_rows; ++y) {
++        uint8_t *out = dst + chroma + size_t(y) * destination.stride;
++        if (semiplanar) {
++            std::memcpy(out, planes[1] + ptrdiff_t(y) * strides[1], size_t(chroma_width) * 2 * bytes);
++            continue;
++        }
++        row.resize(size_t(chroma_width) * 2 * bytes);
++        if (!ten_bit) {
++            const uint8_t *u = planes[1] + ptrdiff_t(y) * strides[1];
++            const uint8_t *v = planes[2] + ptrdiff_t(y) * strides[2];
++            for (unsigned x = 0; x < chroma_width; ++x) {
++                row[2 * x] = u[x];
++                row[2 * x + 1] = v[x];
++            }
++        } else {
++            auto *u = reinterpret_cast<const uint16_t *>(planes[1] + ptrdiff_t(y) * strides[1]);
++            auto *v = reinterpret_cast<const uint16_t *>(planes[2] + ptrdiff_t(y) * strides[2]);
++            auto *words = reinterpret_cast<uint16_t *>(row.data());
++            for (unsigned x = 0; x < chroma_width; ++x) {
++                words[2 * x] = uint16_t(u[x] << 6);
++                words[2 * x + 1] = uint16_t(v[x] << 6);
++            }
++        }
++        std::memcpy(out, row.data(), row.size());
++    }
++    write.finish();
++}
+ void copy_surface(Memory &destination, Memory &source, unsigned width, unsigned height) {
+     check(destination.fourcc == source.fourcc &&
+               (source.fourcc == VA_FOURCC_NV12 || source.fourcc == VA_FOURCC_P010),

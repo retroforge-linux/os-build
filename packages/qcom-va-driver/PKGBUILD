@@ -30,7 +30,7 @@ pkgdesc='VA-API driver for the Qualcomm iris V4L2 decoder and H.264/HEVC encoder
 arch=('aarch64')
 url='https://github.com/radxa-pkg/qcom-va-driver'
 license=('MIT')
-depends=('glibc' 'gcc-libs' 'libva' 'libdrm' 'mesa' 'libglvnd')
+depends=('glibc' 'gcc-libs' 'libva' 'libdrm' 'mesa' 'libglvnd' 'ffmpeg')
 makedepends=('meson' 'ninja')
 source=("${pkgname}-${_commit}.tar.gz::${url}/archive/${_commit}.tar.gz")
 sha256sums=('ad1123de8e5af73e5534a5275ded6281fab485768fdd83c10c69eba6ef1c344d')
@@ -42,6 +42,7 @@ prepare() {
 build() {
   arch-meson "${pkgname}-${_commit}" build \
     -Dgpu_copy=enabled \
+    -Dsoftware_fallback=enabled \
     -Dcdsp_vpp=disabled \
     -Dvulkan_vpp=disabled \
     -Dv4l2_symlink=false \

@@ -224,6 +224,55 @@ def resize_window_of(display, pid, width, height, warn):
         return False
 
 
+def _cardinal(x, dpy, window, atom):
+    """A window's first CARDINAL of property `atom`, None when it has none."""
+    kind, fmt, count, left = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong()
+    data = ctypes.c_void_p()
+    if x.XGetWindowProperty(dpy, window, atom, 0, 1, 0, XA_CARDINAL, ctypes.byref(kind), ctypes.byref(fmt),
+                            ctypes.byref(count), ctypes.byref(left), ctypes.byref(data)) != 0:
+        return None
+    value = ctypes.cast(data, ctypes.POINTER(ctypes.c_ulong))[0] if data.value and count.value and fmt.value == 32 else None
+    if data.value:
+        x.XFree(data)
+    return value
+
+
+def set_app_id_of(display, pids, app_id, warn):
+    """STEAM_GAME = app_id on each top-level window whose _NET_WM_PID is in `pids` and that lacks it:
+    OGUI and gamescope then take it as that app's window. For a program OGUI cannot tie its windows to
+    by OGUI_ID, as Chromium overwrites its own environment (store's Xbox streams). How many windows were
+    set (0: none new), or False on a failure (warned)."""
+    def action(x, dpy, root):
+        _window_calls(x)
+        pid_atom = x.XInternAtom(dpy, b"_NET_WM_PID", 0)
+        game_atom = x.XInternAtom(dpy, b"STEAM_GAME", 0)
+        r, p, n = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_uint()
+        kids = ctypes.POINTER(ctypes.c_ulong)()
+        if not x.XQueryTree(dpy, root, ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n)):
+            warn(f"{display} lists no windows")
+            return False
+        done = 0
+        try:
+            for i in range(n.value):
+                window = kids[i]
+                if _cardinal(x, dpy, window, pid_atom) in pids and _cardinal(x, dpy, window, game_atom) != app_id:
+                    value = (ctypes.c_ulong * 1)(app_id)  # format 32 is a C long per item
+                    x.XChangeProperty(dpy, window, game_atom, XA_CARDINAL, 32, PROP_MODE_REPLACE,
+                                      ctypes.cast(value, ctypes.c_char_p), 1)
+                    done += 1
+        finally:
+            if kids:
+                x.XFree(kids)
+        return done or "none"  # not 0/None: _with_root reads None as done
+
+    try:
+        done = _with_root(display, action, warn)
+        return 0 if done == "none" else done
+    except AttributeError as err:
+        warn(f"{LIBX11} lacks a call: {err}")
+        return False
+
+
 def xwayland_server(display, warn):
     """(gamescope server id, width, height) of `display`'s X server, the size its main output's (what
     GAMESCOPE_XWAYLAND_MODE_CONTROL sets); None when it is not one of gamescope's (no

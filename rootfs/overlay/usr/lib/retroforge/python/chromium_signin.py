@@ -36,7 +36,9 @@
 #
 # THE WINDOW. App mode (one window, no address bar), fullscreen, at screen height / 720 (plan F3: 1.5 on
 # 1080p, a 1280x720 page). Its profile is a private temporary folder, deleted after: no cookie outlives
-# the sign-in. Chromium has its own session (process group), so nothing of it outlives us either.
+# the sign-in. Xbox's is the exception, a folder of its own it keeps (run's profile=): its streams play
+# in that profile, signed in (.claude/plans/xbox-cloud.plan.md, D4). Chromium has its own session
+# (process group), so nothing of it outlives us either.
 # The image's /etc/chromium/policies/managed/retroforge-signin.json keeps the window bare: no bar warning
 # about --disable-blink-features (below; CommandLineFlagSecurityWarningsEnabled), and no offer to save
 # the password, an address or a card once the form is sent (PasswordManagerEnabled, Autofill*).
@@ -398,18 +400,23 @@ class _Typing:
 
 
 def run(binary, url, *, env, scale, code_in_url, reads_page, code_in_page, stop_fd, timeout, on_open,
-        on_typing=None):
+        on_typing=None, profile=None):
     """Chromium on url until a page gives a code. (reason, code): ("code", code), ("closed", None) when
     the player closed the window, ("cancelled", None) when stop_fd reached its end (the plugin's
     Cancel) or SIGTERM/SIGHUP came, ("timeout", None). on_open(pid) once Chromium runs, on_typing(on)
     as a page's text field takes or loses the focus, and the lines on stop_fd typed into it (THE KEYBOARD).
-    Raises OSError when it cannot
-    start. A signal only sets a flag, so Chromium is always closed and the profile always deleted,
-    however many come and whenever."""
+    profile: a folder kept as Chromium's profile (Xbox: its streams need the sign-in's cookies), made
+    0700 when missing; else a temporary one. Raises OSError when it cannot start. A signal only sets a
+    flag, so Chromium is always closed and a temporary profile always deleted, however many come and
+    whenever."""
     stopped = []
     old = {s: signal.signal(s, lambda *_: stopped.append(1)) for s in (signal.SIGTERM, signal.SIGHUP)}
     proc = pipe = None
-    profile = tempfile.mkdtemp(prefix="retroforge-signin-")
+    kept = profile is not None
+    if kept:
+        os.makedirs(profile, mode=0o700, exist_ok=True)
+    else:
+        profile = tempfile.mkdtemp(prefix="retroforge-signin-")
     try:
         proc, pipe = _start(binary, url, profile, scale, env)
         on_open(proc.pid)
@@ -452,6 +459,7 @@ def run(binary, url, *, env, scale, code_in_url, reads_page, code_in_page, stop_
     finally:
         if proc is not None:
             _close(proc, pipe)
-        shutil.rmtree(profile, ignore_errors=True)
+        if not kept:
+            shutil.rmtree(profile, ignore_errors=True)
         for s, handler in old.items():
             signal.signal(s, handler)

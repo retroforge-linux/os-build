@@ -1,5 +1,7 @@
 extends RefCounted
-## Settings > Stores: GOG and Epic, each with Sign in or Sign out (.claude/plans/stores.plan.md).
+## Settings > Stores: GOG, Epic and Xbox Cloud Gaming, each with Sign in or Sign out
+## (.claude/plans/stores.plan.md, .claude/plans/xbox-cloud.plan.md: xbox.com's sign-in, in a profile its
+## streams keep; it names no account).
 ##
 ## Sign in opens the store's own sign-in page in a window on the device
 ## (.claude/plans/store-signin-window.plan.md): `store <s> sign-in` runs Chromium on OGUI's game
@@ -17,7 +19,7 @@ signal changed(store: String)
 const Runner := preload("store_runner.gd")
 const SigninWindow := preload("signin_window.gd")
 const TOOL := "/usr/lib/retroforge/store"
-const STORES := {"gog": "GOG", "epic": "Epic Games"}
+const STORES := {"gog": "GOG", "epic": "Epic Games", "xbox": "Xbox Cloud Gaming"}
 
 var notification_manager := load("res://core/global/notification_manager.tres")
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
@@ -111,10 +113,13 @@ func _refresh_row(store: String) -> void:
 	s["status"] = status
 	var row = s["row"]
 	row.disabled = false
-	var account := str(status.get("account", "")) if status.get("signed_in", false) else ""
-	if account != "":
-		row.description = "Signed in as %s." % account
+	var account := str(status.get("account", ""))
+	if status.get("signed_in", false):
+		row.description = "Signed in as %s." % account if account != "" else "Signed in."
 		row.button_text = "Sign out"
+	elif store == "xbox":
+		row.description = "Sign in with your Microsoft account on Xbox's own page. Streaming needs Game Pass Essential, Premium or Ultimate."
+		row.button_text = "Sign in"
 	else:
 		row.description = "Sign in on %s's own page: RetroForge never sees your password." % STORES[store]
 		row.button_text = "Sign in"
@@ -218,7 +223,8 @@ func _on_event(data: Dictionary, store: String) -> void:
 		"typing":
 			_window.typing(bool(data.get("on", false)), s["runner"].say)
 		"signed_in":
-			_notify("Signed in to %s as %s." % [title, data.get("account", "")])
+			var account := str(data.get("account", ""))
+			_notify("Signed in to %s as %s." % [title, account] if account != "" else "Signed in to %s." % title)
 			changed.emit(store)
 
 

@@ -27,9 +27,9 @@ const SharedArt := preload("shared_art.gd")
 const LibraryStore := preload("library_store.gd")
 const LIBRARY_ID := "retroforge-roms"
 const STEAM_LIBRARY_ID := "retroforge-steam"
-## GOG and Epic games (library_store.gd) get the art their store lists, fetched on a worker thread
+## GOG, Epic and Xbox Cloud games (library_store.gd) get the art their store lists, fetched on a worker thread
 ## into ~/.cache/retroforge/store-art, and a card image as a Steam game's (cards/<store>/<id>.jpg).
-const STORES := ["gog", "epic"]
+const STORES := ["gog", "epic", "xbox"]
 
 var fetcher: RefCounted  # art_fetch.gd, set by plugin.gd; none: no fetching
 var _art := SharedArt.new()
