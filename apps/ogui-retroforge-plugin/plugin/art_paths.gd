@@ -140,6 +140,31 @@ static func steam_card_cache_path(cards: String, appid: int) -> String:
 	return cards.path_join("steam").path_join("%d.jpg" % appid)
 
 
+## Art the image ships for an app OGUI lists from a .desktop file (OGUI's "desktop" library, whose
+## launch item's provider_app_id is the file's path): <desktop_art_dir>/<file name less .desktop>/
+## <portrait|landscape|hero|logo>.png, one per layout (image/desktop-art: Moonlight's
+## com.moonlight_stream.Moonlight). Only for the image's own apps, in /usr/share/applications: a
+## file of the same name in ~/.local/share/applications is some other launcher. "" without one.
+const DESKTOP_LIBRARY := "desktop"
+const SYSTEM_APPS := "/usr/share/applications"
+const DESKTOP_ART_FILES := ["portrait", "landscape", "hero", "logo"]  # BoxArtProvider.LAYOUT order
+static var desktop_art_dir := "/usr/share/retroforge/desktop-art"  # tests point it at the repo's copy
+
+static func desktop_art(desktop_file: String, kind: int) -> String:
+	if kind < 0 or kind >= DESKTOP_ART_FILES.size() or desktop_file.get_base_dir() != SYSTEM_APPS:
+		return ""
+	var file := desktop_file.get_file()
+	if not file.ends_with(".desktop") or file == ".desktop":
+		return ""
+	var path := desktop_art_dir.path_join(file.get_basename()).path_join(DESKTOP_ART_FILES[kind] + ".png")
+	return path if FileAccess.file_exists(path) else ""
+
+
+## A desktop app's cached card image path: in "desktop", a folder no ROM system has.
+static func desktop_card_cache_path(cards: String, desktop_file: String) -> String:
+	return cards.path_join("desktop").path_join(desktop_file.get_file().get_basename() + ".jpg")
+
+
 ## The cached card image, or null when there is none or the box is newer.
 static func cached_card(cache: String, box_path: String) -> Image:
 	if not FileAccess.file_exists(cache) or FileAccess.get_modified_time(cache) < FileAccess.get_modified_time(box_path):

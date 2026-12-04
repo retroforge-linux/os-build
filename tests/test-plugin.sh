@@ -346,6 +346,26 @@ grep -q '^extends OSPlatform$' "$SRC/retroforge_os.gd" && ok "retroforge_os.gd e
 grep -q 'load(plugin_base.path_join("boxart_retroforge.gd"))' "$SRC/plugin.gd" && grep -q 'add_boxart(art)' "$SRC/plugin.gd" \
   && grep -q '^	provider_id = "retroforge"$' "$SRC/boxart_retroforge.gd" \
   && ok "the art provider is added, with an id (BoxArtManager refuses an empty one)" || bad "boxart_retroforge.gd is not added by plugin.gd, or has no provider_id"
+# Moonlight's tile art (image/desktop-art/moonlight.sh): one PNG per OGUI layout, at OGUI's sizes, the
+# logo with alpha, in the folder named after the .desktop file moonlight-qt installs (art_paths.gd
+# desktop_art finds it by that name).
+python3 - "$ROOT" <<'PY2' && ok "Moonlight's art: four PNGs at OGUI's sizes, under its .desktop file's name" || bad "Moonlight's art is missing, the wrong size, or not under the name of the .desktop file moonlight-qt installs"
+import os, re, struct, sys
+root = sys.argv[1]
+m = re.search(r'/usr/share/applications/([\w.]+)\.desktop', open(os.path.join(root, "packages/moonlight-qt/PKGBUILD")).read())
+art = os.path.join(root, "rootfs/overlay/usr/share/retroforge/desktop-art", m.group(1) if m else "-")
+want = {"portrait": (600, 900), "landscape": (920, 430), "hero": (1920, 620), "logo": (1660, 320)}
+def ihdr(path):  # (width, height, colour type) of a PNG, else None
+    try:
+        with open(path, "rb") as f:
+            head = f.read(26)
+    except OSError:
+        return None
+    return struct.unpack(">II", head[16:24]) + (head[25],) if head[:8] == b"\x89PNG\r\n\x1a\n" else None
+got = {k: ihdr(os.path.join(art, k + ".png")) for k in want}
+ok = m and all(got[k] and got[k][:2] == v for k, v in want.items()) and got["logo"][2] == 6
+sys.exit(0 if ok else 1)
+PY2
 # A download's progress poll outlives the page's rows (the player leaves Emulators and comes back):
 # it finds the row by emulator id on every tick. Bound to a row, every tick errored on the freed
 # row and the shown progress froze, and an install looked stuck (HW, Pocket FIT, 2026-10-19).
@@ -3399,6 +3419,17 @@ func store(item_name: String, id: String, hero: String) -> LibraryItem:
 	item.launch_items = [launch]
 	return item
 
+## An app OGUI lists from a .desktop file (library_desktop.gd: provider_app_id is the file's path).
+func desktop(item_name: String, file: String) -> LibraryItem:
+	var launch := LibraryLaunchItem.new()
+	launch._provider_id = "desktop"
+	launch.provider_app_id = file
+	launch.installed = true
+	var item := LibraryItem.new()
+	item.name = item_name
+	item.launch_items = [launch]
+	return item
+
 func screen(screen_style: String) -> Node:
 	var s: Node = load("res://plugins/retroforge/screensaver_screen.gd").new()
 	s.setup(screen_style, "res://plugins/retroforge/screensaver_logo.png")
@@ -3440,9 +3471,33 @@ func run() -> void:
 	check("shipped art the image lacks: none, and nothing is fetched for it",
 		[Store.fetch_art(H.path_join(".cache/retroforge/store-art"), store("Remote", "remoteplay", shipped).launch_items[0], hero),
 		FileAccess.file_exists(shipped + ".missing")], ["", false])
+	# The repo's copy of /usr/share/retroforge/desktop-art (image/desktop-art/moonlight.sh).
+	var Paths: GDScript = load("res://plugins/retroforge/art_paths.gd")
+	Paths.desktop_art_dir = OS.get_environment("DESKTOP_ART")
+	var moon_file := "/usr/share/applications/com.moonlight_stream.Moonlight.desktop"
+	var moon_art := OS.get_environment("DESKTOP_ART").path_join("com.moonlight_stream.Moonlight")
+	check("Moonlight's desktop app: the art the image ships, for every layout",
+		[Screen.local_art(desktop("Moonlight", moon_file), BoxArtProvider.LAYOUT.GRID_PORTRAIT),
+		Screen.local_art(desktop("Moonlight", moon_file), BoxArtProvider.LAYOUT.GRID_LANDSCAPE),
+		Screen.local_art(desktop("Moonlight", moon_file), hero), Screen.local_art(desktop("Moonlight", moon_file), logo)],
+		[moon_art.path_join("portrait.png"), moon_art.path_join("landscape.png"), moon_art.path_join("hero.png"), moon_art.path_join("logo.png")])
+	check("no shipped art: the same name in the player's own applications, an app without a folder, a path out of /usr/share/applications, not a .desktop",
+		[Screen.local_art(desktop("Moonlight", H.path_join(".local/share/applications/com.moonlight_stream.Moonlight.desktop")), hero),
+		Screen.local_art(desktop("Other", "/usr/share/applications/org.example.Other.desktop"), hero),
+		Screen.local_art(desktop("Up", "/usr/share/applications/../applications/com.moonlight_stream.Moonlight.desktop"), hero),
+		Paths.desktop_art("/usr/share/applications/com.moonlight_stream.Moonlight", hero)], ["", "", "", ""])
 
 	var art: Node = load("res://plugins/retroforge/boxart_retroforge.gd").new()
 	root.add_child(art)
+	var moon := desktop("Moonlight", moon_file)
+	var moon_card: Texture2D = await art.get_boxart(moon, BoxArtProvider.LAYOUT.GRID_PORTRAIT)
+	var moon_logo: Texture2D = await art.get_boxart(moon, logo)
+	check("the art provider: Moonlight's card (a card image, cached under desktop/) and its logo",
+		[moon_card != null and moon_card.get_size() == Vector2(300, 450),
+		FileAccess.file_exists(H.path_join(".cache/retroforge/cards/desktop/com.moonlight_stream.Moonlight.jpg")),
+		moon_logo != null and moon_logo.get_size() == Vector2(1660, 320)], [true, true, true])
+	check("the art provider: a desktop app without shipped art gets none from it",
+		await art.get_boxart(desktop("Other", "/usr/share/applications/org.example.Other.desktop"), hero), null)
 	var probe := Probe.new()
 	root.add_child(probe)
 	var library_manager := load("res://core/global/library_manager.tres") as LibraryManager
@@ -3584,7 +3639,7 @@ func run() -> void:
 	load("res://core/systems/threading/watchdog_thread.tres").stop()
 	quit(failed)
 GD
-    out="$(cd "$OGUI_PROJECT" && FAKE_DIR="$SS" PATH="$SS/bin:$PATH" HOME="$SS/home" XDG_DATA_HOME="$SS/data" XDG_CONFIG_HOME="$SS/home/.config" timeout 120 "$GODOT" --headless --path . --script res://retroforge_screensaver_test.gd 2>&1)"; rc=$?
+    out="$(cd "$OGUI_PROJECT" && FAKE_DIR="$SS" DESKTOP_ART="$ROOT/rootfs/overlay/usr/share/retroforge/desktop-art" PATH="$SS/bin:$PATH" HOME="$SS/home" XDG_DATA_HOME="$SS/data" XDG_CONFIG_HOME="$SS/home/.config" timeout 120 "$GODOT" --headless --path . --script res://retroforge_screensaver_test.gd 2>&1)"; rc=$?
     rm -f "$OGUI_PROJECT/retroforge_screensaver_test.gd"
     printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
     n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"

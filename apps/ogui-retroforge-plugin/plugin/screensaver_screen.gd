@@ -292,8 +292,8 @@ func _drop_front(slide: Control) -> void:
 
 
 ## A game's art file for an OGUI layout if it is already on the device, else "": what our box art
-## provider (boxart_retroforge.gd) would read without fetching. Other games (an OGUI desktop app)
-## have none here.
+## provider (boxart_retroforge.gd) would read without fetching. An OGUI desktop app has only the art
+## the image ships for it (Moonlight's).
 static func local_art(item: LibraryItem, kind: int) -> String:
 	var rom := item.get_launch_item(ROM_LIBRARY)
 	if rom:
@@ -303,6 +303,10 @@ static func local_art(item: LibraryItem, kind: int) -> String:
 		if store_launch:
 			var dest := LibraryStore.art_dest(LibraryStore.art_cache_dir(), store_launch, kind)
 			return dest if dest != "" and FileAccess.file_exists(dest) else ""
+	var desktop := item.get_launch_item(ArtPaths.DESKTOP_LIBRARY)
+	var shipped := ArtPaths.desktop_art(desktop.provider_app_id, kind) if desktop else ""
+	if shipped != "":
+		return shipped
 	var appid := 0
 	for launch in item.launch_items:
 		appid = SteamApps.appid_of(launch.args)

@@ -7,6 +7,8 @@ extends BoxArtProvider
 ## OGUI's own "local" provider registers first, so art dropped in user://boxart/local still wins.
 ## A ROM with no art yet is fetched there and then (art_fetch.gd, as the Steam plugin downloads its
 ## art), so the card asking for it gets it: OGUI never asks a card again.
+## An app OGUI lists from a .desktop file gets the art the image ships for it, if any (art_paths.gd
+## desktop_art: Moonlight).
 ##
 ## Decoding is what costs (ACE, 2026-10-17: a 640 px box PNG ~8.5 ms, on OGUI's main thread for
 ## every card, so 300 cards froze it 2.7 s). A card (GRID_PORTRAIT) shows a small cached card image
@@ -50,6 +52,10 @@ func get_boxart(item: LibraryItem, kind: LAYOUT) -> Texture2D:
 			var store_launch: LibraryLaunchItem = item.get_launch_item("retroforge-" + store)
 			if store_launch:
 				return await _store_art(store_launch, kind)
+		var desktop: LibraryLaunchItem = item.get_launch_item(ArtPaths.DESKTOP_LIBRARY)
+		var shipped := ArtPaths.desktop_art(desktop.provider_app_id, kind) if desktop else ""
+		if shipped != "":
+			return await _texture(shipped, kind, ArtPaths.desktop_card_cache_path(ArtPaths.cards_dir(), desktop.provider_app_id))
 		return await _steam_art(item, kind)
 	var system := str(launch.metadata.get("system", ""))
 	var rom := str(launch.metadata.get("rom", ""))
