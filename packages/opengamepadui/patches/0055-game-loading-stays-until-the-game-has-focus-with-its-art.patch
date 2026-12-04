@@ -51,11 +51,11 @@ An app OpenGamepadUI did not start is taken up once its window has the
 focus, so it gets no loading screen: there is nothing to wait for.
 ---
  core/systems/library/library.gd       |   8 +
- core/ui/common/game/game_loading.gd   | 296 +++++++++++++++++++++++++-
+ core/ui/common/game/game_loading.gd   | 298 +++++++++++++++++++++++++-
  core/ui/common/game/game_loading.tscn |  67 +++++-
  core/ui/common/game/loading_art.gd    | 176 +++++++++++++++
  core/ui/common/game/loading_ring.gd   |  38 ++++
- 5 files changed, 582 insertions(+), 3 deletions(-)
+ 5 files changed, 584 insertions(+), 3 deletions(-)
  create mode 100644 core/ui/common/game/loading_art.gd
  create mode 100644 core/ui/common/game/loading_ring.gd
 
@@ -79,7 +79,7 @@ index a88bd63..60edd0e 100644
  ## This method should be overridden in the child class.
  ## Example:
 diff --git a/core/ui/common/game/game_loading.gd b/core/ui/common/game/game_loading.gd
-index de84a78..fcbe690 100644
+index de84a78..4549397 100644
 --- a/core/ui/common/game/game_loading.gd
 +++ b/core/ui/common/game/game_loading.gd
 @@ -2,7 +2,33 @@ extends Control
@@ -144,7 +144,7 @@ index de84a78..fcbe690 100644
  
  
  # Called when the node enters the scene tree for the first time.
-@@ -29,16 +72,263 @@ func _ready() -> void:
+@@ -29,16 +72,265 @@ func _ready() -> void:
  		visible = to in [in_game_state, popup_state]
  	state_machine.state_changed.connect(on_state_changed)
  
@@ -280,7 +280,7 @@ index de84a78..fcbe690 100644
 +	backdrop.color = BACKDROP
 +	label.text = "Starting..."
 +	# A round spinner above the text: the screen is never still while a game starts
-+	_place_throbber.call_deferred()
++	_place_throbber()
 +	_fade(throbber, true)
 +	var on_banner := screen == LoadingArt.Screen.BANNER
 +	var under_icon := screen == LoadingArt.Screen.ICON
@@ -302,8 +302,10 @@ index de84a78..fcbe690 100644
 +	_fade(title, under_icon or (on_banner and _logo_art == LoadingArt.Art.NONE))
 +
 +
-+## The spinner centred above the status text, which sits at the bottom
++## The spinner centred above the status text, which sits at the bottom. Placed a frame later, when
++## the text is laid out: art can be found in the very frame the screen is first shown.
 +func _place_throbber() -> void:
++	await get_tree().process_frame
 +	var rect := label.get_global_rect()
 +	var text_top := rect.end.y - float(label.get_content_height())
 +	throbber.size = Vector2(THROBBER_SIZE, THROBBER_SIZE)
@@ -410,12 +412,12 @@ index de84a78..fcbe690 100644
  	game_launching = false
  	await get_tree().create_timer(0.5).timeout
  	fade_effect.fade_out()
-@@ -59,3 +349,5 @@ func _on_app_lifecycle_notified(text: String, type: AppLifecycleHook.TYPE) -> vo
+@@ -59,3 +351,5 @@ func _on_app_lifecycle_notified(text: String, type: AppLifecycleHook.TYPE) -> vo
  	if type != AppLifecycleHook.TYPE.PRE_LAUNCH:
  		return
  	label.text = text
 +	if throbber.visible:
-+		_place_throbber.call_deferred()
++		_place_throbber()
 diff --git a/core/ui/common/game/game_loading.tscn b/core/ui/common/game/game_loading.tscn
 index 83c997e..e94c33a 100644
 --- a/core/ui/common/game/game_loading.tscn

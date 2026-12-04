@@ -283,7 +283,9 @@
 #         which retroforge-emu / retroforge-launch copy out of its AppImage's .DirIcon) with the
 #         game's name: asked for at once, each shown when found, the icon after 1 s, later art faded
 #         in, never back to the big spinner once art is up; with art a round spinner (loading_ring.gd,
-#         60 redraws/s) turns above "Starting...". Air X, loading screen up: ring 60/s = OGUI 37% of
+#         60 redraws/s) turns above "Starting...", placed a frame after it is asked for, once the text
+#         is laid out (art found in the frame the screen first showed put it top left, Air X, the first
+#         launch after a boot). Air X, loading screen up: ring 60/s = OGUI 37% of
 #         a core, gamescope 12%, GPU ~616 MHz avg; 30/s = 30%, 6%, lowest clock; still = 18%, 1%,
 #         idle. It needs the plugin's menu pace (plugin.gd) while the screen shows, or it gets ~20
 #         uneven frames/s. Logo at most 1.25x (2x to reach 20% of the

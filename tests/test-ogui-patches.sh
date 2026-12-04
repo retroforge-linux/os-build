@@ -471,6 +471,11 @@ else
   grep -q '^+	spinner.visible = false$' "$P0055" && grep -q '^+	_fade(throbber, true)$' "$P0055" \
     && grep -q '^+\[node name="Throbber" type="Control" parent="."\]$' "$P0055" && grep -q '^+script = ExtResource("4_ring")$' "$P0055" \
     && ok "a screen with art turns a round spinner above the text" || bad "a screen with art has no round spinner"
+  # Placed once the text is laid out: on the first launch art can be found in the frame the screen
+  # first shows, and the spinner went to the top left of the screen (Air X).
+  grep -A1 '^+func _place_throbber() -> void:$' "$P0055" | grep -q '^+	await get_tree().process_frame$' \
+    && ! grep -q '_place_throbber.call_deferred()' "$P0055" \
+    && ok "the spinner is placed once the text is laid out" || bad "the spinner is placed before the text is laid out"
   added_file "$P0055" core/ui/common/game/loading_ring.gd > "$P55/loading_ring.gd"
   grep -q '^+func get_launcher_icon(_item: LibraryLaunchItem) -> String:$' "$P0055" \
     && ok "Library.get_launcher_icon() is there for a library to override" || bad "no Library.get_launcher_icon()"
