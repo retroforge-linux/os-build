@@ -1032,6 +1032,12 @@ def plan(appid):
     }
     if config:
         env["STEAM_COMPAT_CONFIG"] = config
+    # Proton starts xalia, its gamepad navigator for launcher windows, for every game it is not told otherwise
+    # about: in Hades it ran the whole game at ~17% of a core, 50 threads, 47 MB (MANGMI Air X, 2026-12-04).
+    # Off, except for a game Valve's own config marks "xalia" (a launcher that needs it). A game's launch
+    # options (PROTON_USE_XALIA=1 %command%) still win.
+    if "xalia" not in config.split(","):
+        env["PROTON_USE_XALIA"] = "0"
     # Steam's Fossilize layer records the game's pipelines, as the client has it do for its own launches
     # (python/shader_cache.py), so /usr/lib/retroforge/shader-replay can compile them again after a Mesa
     # change or a card move. Nothing when Steam's layer or its engine filter is not installed.

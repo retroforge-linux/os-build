@@ -797,6 +797,9 @@ def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None):
         "SteamDeck": "1",
         "STEAM_FEX_TSOENABLED": fex_tso(store, gid),
         "PROTON_DXVK_SAREK": "1" if dxvk_sarek(store, gid) else "0",
+        # No xalia, Proton's gamepad navigator for launcher windows: it ran a whole game at ~17% of a core
+        # (Hades, MANGMI Air X, 2026-12-04), and a store game starts its own executable, not a launcher.
+        "PROTON_USE_XALIA": "0",
     })
     # Steam's Fossilize layer records the game as it does Steam's (python/shader_cache.py), into the game's
     # own shader folder: /usr/lib/retroforge/shader-replay compiles those pipelines again after a Mesa

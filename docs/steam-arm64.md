@@ -962,6 +962,13 @@ LSE atomics (covered by `0025`), apart from libraries that pick their code path 
 `proton` also turns Sarek on by itself when the GPU lacks Vulkan 1.3 with `descriptorIndexing`, but
 Turnip reports 1.3 on every a6xx since Mesa 26.3, so that check does not pick Sarek.
 
+**No xalia (2026-12-04).** Proton starts xalia, its gamepad navigator for launcher windows, for every game
+unless `PROTON_USE_XALIA` is set (Valve's compat config can say `noxalia`, or `xalia` for a launcher that needs
+it). In Hades, which has no launcher, it ran the whole game at ~17% of a core, 50 threads and 47 MB (MANGMI
+Air X). `retroforge-steam-direct` sets `PROTON_USE_XALIA=0` unless the game's Valve config says `xalia`, and
+the store always does; a game's own `PROTON_USE_XALIA=1 %command%` still wins. A game the client starts
+itself keeps Proton's own choice.
+
 **DXVK-Sarek or DXVK, per game (2026-12-01).** Game settings > RetroForge has a **DXVK** row for a game's
 Windows build (user's choice, 2026-12-01): Default, DXVK-Sarek, DXVK. Default is the GPU's
 (`steam_tool.sarek_default`): upstream DXVK on every GPU since 2026-12-04. Until then the Adreno 610

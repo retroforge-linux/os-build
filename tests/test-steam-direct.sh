@@ -312,6 +312,8 @@ rm -f "$H/.local/share/vulkan/implicit_layer.d/steamfossilize_arm64.json" "$S/fo
   && ok "the compat tools, Proton then its runtime, and the library (what pressure-vessel shares)" || bad "tools=$(ran_env STEAM_COMPAT_TOOL_PATHS) libs=$(ran_env STEAM_COMPAT_LIBRARY_PATHS)"
 [ "$(ran_env STEAM_COMPAT_CONFIG)" = "gamedrive,heapdelayfree" ] && [ "$(ran_env SteamDeck)" = 1 ] \
   && ok "Valve's per-game Proton setting (app 891390), and SteamDeck=1 as the -steamdeck client sets it" || bad "config=$(ran_env STEAM_COMPAT_CONFIG) deck=$(ran_env SteamDeck)"
+[ "$(ran_env PROTON_USE_XALIA)" = 0 ] && ok "no xalia (Proton's launcher navigator) for a game Valve does not mark xalia" \
+  || bad "PROTON_USE_XALIA=$(ran_env PROTON_USE_XALIA)"
 [ "$(ran_env DISPLAY)" = :1 ] && [ "$(ran_env OGUI_ID)" = Hades ] && ok "over the launch's own environment (OGUI's display and id)" || bad "env: $(grep -E '^(DISPLAY|OGUI_ID)=' "$T/ran.env")"
 grep -q "starting app 1145360 without the Steam client, as Steam started it at 2026-10-22 10:07:35" <<<"$ERR" \
   && ok "and says so, with which of Steam's launches" || bad "err=$ERR"
