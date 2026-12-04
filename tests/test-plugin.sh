@@ -602,11 +602,11 @@ assert "var request := InstallManager.Request.new(provider, _store_item)" in ins
 assert install.index("request.completed.connect(") < install.index("_fill_game_rows()") < install.index("install_manager.install(request)")
 PY6
 # A Windows build's DXVK (user, 2026-12-01): a row after Compatibility tool for Steam and store games,
-# Default (the GPU's: Sarek on every Adreno 6xx), DXVK-Sarek, DXVK; hidden for a Linux build and where
-# only Sarek runs (the Adreno 610/613: no choices from the helpers).
+# Default (the GPU's: Sarek on the Adreno 610/613, else upstream DXVK), DXVK-Sarek, DXVK; hidden for a
+# Linux build and where the helpers send no choices (every GPU gets both since Mesa 0043, 2026-12-04).
 python3 - "$SRC/game_settings_page.gd" <<'PY7' \
-  && ok "Game settings: a DXVK row (Default, DXVK-Sarek, DXVK) for a Steam or store game's Windows build, hidden where only Sarek runs" \
-  || bad "game_settings_page.gd has no DXVK row, or shows it for a Linux build or where only Sarek runs"
+  && ok "Game settings: a DXVK row (Default, DXVK-Sarek, DXVK) for a Steam or store game's Windows build, hidden without choices" \
+  || bad "game_settings_page.gd has no DXVK row, or shows it for a Linux build or without choices"
 import sys
 s = open(sys.argv[1]).read()
 assert s.index('_tool = _game_dropdown("Compatibility tool"') < s.index('_dxvk = _game_dropdown("DXVK", DXVK_ABOUT, "dxvk")') < s.index('_tso = _game_dropdown("FEX TSO"')

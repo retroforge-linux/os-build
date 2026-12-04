@@ -91,8 +91,8 @@
 #   build        linux | windows: the GOG build an install gets (LINUX BUILDS), when GOG has it and it
 #                runs here; else the installed one, else Linux when it can run
 #   dxvk         sarek | dxvk: DXVK-Sarek or upstream DXVK for a Windows build (PROTON_DXVK_SAREK, set for
-#                every run); Default is the GPU's, upstream DXVK (steam_tool.sarek_default).
-#                Not offered where only Sarek runs (the Adreno 610/613: steam_tool.dxvk_choices)
+#                every run); Default is the GPU's: DXVK-Sarek on the Adreno 610/613, else upstream DXVK
+#                (steam_tool.sarek_default). Offered on every GPU (steam_tool.dxvk_choices)
 #
 # SIGN-IN. RetroForge never takes a password. `sign-in` opens the store's own sign-in page in Chromium
 # (python/chromium_signin.py; .claude/plans/store-signin-window.plan.md), fullscreen over OGUI, where the
@@ -765,11 +765,11 @@ def game_child():
 
 
 def dxvk_sarek(store, gid):
-    """Whether the game runs DXVK-Sarek (GAME CHOICES dxvk): always where only Sarek runs, else the player's
-    choice, else the GPU's default (upstream DXVK: steam_tool.sarek_default)."""
+    """Whether the game runs DXVK-Sarek (GAME CHOICES dxvk): the player's choice, else the GPU's default
+    (steam_tool.sarek_default: DXVK-Sarek on the Adreno 610/613, else upstream DXVK)."""
     choice = game_choice(store, gid, "dxvk")
-    if steam_tool.needs_sarek() or choice not in ("sarek", "dxvk"):
-        return steam_tool.needs_sarek() or steam_tool.sarek_default()
+    if choice not in ("sarek", "dxvk"):
+        return steam_tool.sarek_default()
     return choice == "sarek"
 
 

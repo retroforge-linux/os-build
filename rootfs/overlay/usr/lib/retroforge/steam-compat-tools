@@ -21,10 +21,11 @@
 #
 # WHICH GPUS NEED SAREK. The a6xx_gen1_low Adreno 610 (SM6115) and 613 (SM4450): no hardware
 # multiview, so no multiViewport, which every upstream DXVK requires; Turnip fakes it there only for DXVK
-# 2 and later (Mesa 0043, drirc), measured on one game only. There DXVK-Sarek is not a
-# choice: it is on in every tool of ours, and nothing offers to turn it off. Every other GPU picks per
-# game (DXVK PER GAME). The SoC class comes from device-env; RETROFORGE_STEAM_SAREK=on|off overrides it,
-# for testing (python/steam_tool.py's needs_sarek and sarek_default, which Game settings asks too).
+# 2 and later (Mesa 0043, drirc). There DXVK-Sarek is every game's Default, and until 2026-12-04 it was
+# not a choice (SAREK_SETTINGS); now the player picks per game there too (DXVK PER GAME,
+# DXVK_LOW_SETTINGS, which also carries vkd3d-proton's settings for these GPUs). The SoC class comes from
+# device-env; RETROFORGE_STEAM_SAREK=on|off overrides it, for testing (python/steam_tool.py's
+# needs_sarek and sarek_default, which Game settings asks too).
 #
 # DXVK PER GAME (user, 2026-12-01). Elsewhere every tool of ours gets DXVK_SETTINGS: PROTON_DXVK_SAREK for
 # the game being started (SteamAppId) as the player chose it in Game settings > RetroForge > DXVK
@@ -170,6 +171,8 @@ def sidecar_name(asset, pin):
     """The checksum file's name: the pin's suffix after the asset's name, else <stem>.sha512sum."""
     return asset + pin["sidecar"] if pin["sidecar"] else stem(asset) + ".sha512sum"
 
+# What the Adreno 610/613 got until 2026-12-04, DXVK-Sarek for every game: still ours (our_settings), and
+# replaced by DXVK_LOW_SETTINGS at the next run.
 SAREK_SETTINGS = """\
 # Written by /usr/lib/retroforge/steam-compat-tools: this GPU (Adreno 610/613) needs DXVK-Sarek, the one
 # DXVK that runs without multiViewport. DXVK-Sarek instead of DXVK for every game run with this tool.
@@ -225,11 +228,24 @@ if any(_arg.endswith("d3ddriverquery64.exe") for _arg in _sys.argv[1:]):
 """
 
 
+# DXVK PER GAME on the Adreno 610/613 (need; user, 2026-12-04, once Mesa 0043 let upstream DXVK run there):
+# the same per-game choice, DXVK-Sarek the Default, with SAREK_SETTINGS's vkd3d-proton settings for these GPUs.
+_PER_GAME = '    "PROTON_DXVK_SAREK": {"sarek": "1", "dxvk": "0"}.get(_choice(), "@DEFAULT@"),\n'
+DXVK_LOW_SETTINGS = DXVK_SETTINGS.replace(_PER_GAME, _PER_GAME + """\
+    # vkd3d-proton (D3D12) in the 4 descriptor sets these GPUs offer: one mutable set, no descriptor
+    # buffers. Its default layout needs 5, and the game's root signatures fail.
+    "VKD3D_CONFIG": "mutable_single_set",
+    "VKD3D_DISABLE_EXTENSIONS": "VK_EXT_descriptor_buffer",
+""")
+assert DXVK_LOW_SETTINGS != DXVK_SETTINGS
+
+
 def settings_text(need, default, template=DXVK_SETTINGS):
-    """The user_settings.py of ours for this GPU: SAREK_SETTINGS where only Sarek runs (need), else
-    the per-game DXVK text (template) with the GPU's default (default: DXVK-Sarek)."""
+    """The user_settings.py of ours for this GPU: the per-game DXVK text (template) with the GPU's default
+    (default: DXVK-Sarek); where the GPU is an Adreno 610/613 (need), DXVK_LOW_SETTINGS."""
     if need:
-        return SAREK_SETTINGS
+        return DXVK_LOW_SETTINGS.replace("@DEFAULT@", "1" if default else "0").replace(
+            "@LABEL@", "DXVK-Sarek on this Adreno 610/613" if default else "upstream DXVK")
     return template.replace("@DEFAULT@", "1" if default else "0").replace(
         "@LABEL@", "DXVK-Sarek, as on every Adreno 6xx" if default else "upstream DXVK")
 
@@ -548,7 +564,7 @@ def our_settings(path):
         with open(path, encoding="utf-8") as f:
             return f.read() in (SAREK_SETTINGS,) + LEGACY_SETTINGS + tuple(
                 settings_text(False, default, template) for template in (DXVK_SETTINGS, DXVK_SETTINGS_V1)
-                for default in (True, False))
+                for default in (True, False)) + tuple(settings_text(True, default) for default in (True, False))
     except (OSError, UnicodeDecodeError):
         return False
 

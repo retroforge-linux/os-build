@@ -316,10 +316,11 @@ def sarek_default():
 
 
 def dxvk_choices():
-    """What a game's DXVK row offers besides Default: nothing where DXVK-Sarek is needed (needs_sarek: no
-    multiViewport; Mesa 0043 fakes it for DXVK 2+, one game measured; user, 2026-12-01: hidden there),
-    else both."""
-    return [] if needs_sarek() else ["sarek", "dxvk"]
+    """What a game's DXVK row offers besides Default: both, on every GPU. The Adreno 610/613 (needs_sarek)
+    were left out while only DXVK-Sarek ran there (no multiViewport); Mesa 0043 fakes it for DXVK 2 and
+    later, and Megabonk ran 10-25% faster on upstream DXVK (MANGMI Air X), so the player picks per game
+    there too, DXVK-Sarek staying the Default (sarek_default; user, 2026-12-04)."""
+    return ["sarek", "dxvk"]
 
 
 def platforms(app):

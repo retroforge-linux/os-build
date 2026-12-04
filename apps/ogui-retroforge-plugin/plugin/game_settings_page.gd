@@ -519,8 +519,9 @@ func _fill_store(data: Dictionary) -> void:
 	_resolution.visible = (_values["resolution"] as Array).size() > 1
 
 
-## DXVK-Sarek or upstream DXVK for a Windows build (steam_tool.dxvk_choices: none where only Sarek runs,
-## the Adreno 610/613, and the row stays hidden there); Default names the GPU's (upstream DXVK).
+## DXVK-Sarek or upstream DXVK for a Windows build (steam_tool.dxvk_choices: both on every GPU, the Adreno
+## 610/613 too since Mesa 0043); Default names the GPU's (DXVK-Sarek on the A610/A613, else upstream DXVK).
+## The row is hidden only where no choices come (a Linux build, an older backend).
 func _fill_dxvk(data: Dictionary, windows: bool) -> void:
 	var dxvk: Dictionary = data.get("dxvk", {}) if data.get("dxvk") is Dictionary else {}
 	var choices: Array = dxvk.get("choices", [])

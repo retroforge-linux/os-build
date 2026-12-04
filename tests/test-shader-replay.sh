@@ -14,8 +14,8 @@
 # a folder without a recording, or a game Steam already runs, is left alone. A replay past the cap is
 # ended, the launch goes on, and the folder is due again. Nothing runs in the background. A DXVK identity
 # is replayed only when it is the DXVK the game starts with on this board (DXVK-Sarek reports 1.x, upstream
-# DXVK 2+): a Steam game's tool of Valve's means upstream DXVK; ours means Sarek where the GPU needs it,
-# else the game's DXVK row, else the GPU's default; any other tool, both; the store names it. Other engines
+# DXVK 2+): a Steam game's tool of Valve's means upstream DXVK; ours means the game's DXVK row, else the
+# GPU's default (Sarek on the A610/A613); any other tool, both; the store names it. Other engines
 # always; a folder is done for the DXVK it was replayed for.
 # The replay runs Steam's fossilize_replay with the image's loader first on LD_LIBRARY_PATH, into the
 # folder's Mesa cache (MESA_SHADER_CACHE_DIR = the folder, single file). Without Steam nothing happens.
@@ -222,6 +222,12 @@ n=$(calls); toolmap 100=proton-experimental-arm64 500=GE-Proton9-20; run steam 5
 [ "$(apps_since "$n" | wc -l | tr -d ' ')" = 3 ] && ok "a tool that is neither ours nor Valve's: every recording, as it may run either" || bad "$(apps_since "$n")"
 n=$(calls); toolmap 100=proton-experimental-arm64 0=proton-cachyos-armv8-retroforge; run steam 500
 [ "$(calls)" = "$n" ] && ok "Steam's default \"0\" naming ours: Sarek here, already done" || bad "calls=$(calls) $ERR"
+printf 'driver three\n' >"$T/libvulkan_freedreno.so"
+choices '{"200": {"dxvk": "sarek"}, "400": {"dxvk": "sarek"}, "500": {"dxvk": "dxvk"}}'
+n=$(calls); run steam 500
+[ "$(apps_since "$n" | sort | tr '\n' ' ')" = "apps 11534336 apps 12591104 " ] && grep -q "4251649 left out: the game runs upstream DXVK here" <<<"$ERR" \
+  && ok "the A610 with the game's DXVK row on upstream DXVK (Mesa 0043): its DXVK 3 and vkd3d recordings" || bad "$(apps_since "$n") $ERR"
+choices '{"200": {"dxvk": "sarek"}, "400": {"dxvk": "sarek"}}'
 printf '#!/bin/sh\necho RETROFORGE_SOC_CLASS=SM8750\necho RETROFORGE_GPU_CHIP_ID=0x44050a31\n' >"$T/device-env"
 toolmap 100=proton-experimental-arm64
 n=$(calls); run steam 500

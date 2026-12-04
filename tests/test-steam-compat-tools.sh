@@ -326,6 +326,21 @@ mkdir -p "$T/cfg/retroforge"; printf '{"220": {"dxvk": "sarek"}, "70": {"dxvk": 
 rm -rf "$T/cfg"
 tools install
 [ "$RC" = 0 ] && [ "$(settings "$TOOL")" = "$SAREK_JSON" ] && ok "one that needs Sarek gets the Sarek one again" || bad "rc=$RC err=$ERR"
+# The Adreno 610/613 pick per game too since Mesa 0043 (user, 2026-12-04): DXVK-Sarek the Default, the
+# vkd3d-proton settings for these GPUs either way.
+mkdir -p "$T/cfg/retroforge"; printf '{"220": {"dxvk": "dxvk"}, "70": {"dxvk": "sarek"}}\n' >"$T/cfg/retroforge/steam-games.json"
+LOW_DXVK='{"PROTON_DXVK_SAREK": "0", "VKD3D_CONFIG": "mutable_single_set", "VKD3D_DISABLE_EXTENSIONS": "VK_EXT_descriptor_buffer"}'
+[ "$(APPID=220 settings "$TOOL")" = "$LOW_DXVK" ] && [ "$(APPID=70 settings "$TOOL")" = "$SAREK_JSON" ] && [ "$(APPID=999 settings "$TOOL")" = "$SAREK_JSON" ] \
+  && ok "and its games pick per game there too: one set to upstream DXVK gets it, the rest DXVK-Sarek" || bad "220=$(APPID=220 settings "$TOOL" 2>&1)"
+rm -rf "$T/cfg"
+python3 -I -c '
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("helper", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("helper", loader)); loader.exec_module(m)
+open(sys.argv[2], "w").write(m.SAREK_SETTINGS)' "$HELPER" "$TOOL/user_settings.py"
+tools install
+[ "$RC" = 0 ] && grep -q "_choice()" "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$SAREK_JSON" ] \
+  && ok "the Sarek-for-every-game text of before (ours): rewritten as the per-game one" || bad "rc=$RC err=$ERR $(cat "$TOOL/user_settings.py")"
 
 CASE="helper: the player's user_settings.py"
 printf 'user_settings = {"PROTON_LOG": "1", "PROTON_DXVK_SAREK": "1"}\n' >"$TOOL/user_settings.py"
@@ -629,7 +644,7 @@ CASE="each GPU's DXVK default (DXVK PER GAME)"
 [ "$(gpu_settings SM8550)" = "$DXVK_OFF" ] && [ "$(gpu_settings SM8750)" = "$DXVK_OFF" ] && [ "$(gpu_settings "")" = "$DXVK_OFF" ] \
   && ok "the A740, A830 and an unknown board: upstream DXVK by default" || bad "SM8550=$(gpu_settings SM8550)"
 [ "$(gpu_settings SM6115)" = "$SAREK_JSON" ] && [ "$(gpu_settings SM4450)" = "$SAREK_JSON" ] \
-  && ok "the A610/A613: the Sarek one, no choice (upstream DXVK finds no adapter there)" || bad "SM6115=$(gpu_settings SM6115)"
+  && ok "the A610/A613: DXVK-Sarek by default, with their vkd3d-proton settings (upstream DXVK per game since Mesa 0043)" || bad "SM6115=$(gpu_settings SM6115)"
 
 # ================================================================================================
 # ARMv8.0: proton-cachyos-armv8.pin (retroforge-linux/proton-cachyos-armv8), taken when /proc/cpuinfo

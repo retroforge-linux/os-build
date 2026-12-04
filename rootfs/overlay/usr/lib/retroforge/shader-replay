@@ -29,8 +29,8 @@
 # (DXVK 1.x) never uses upstream DXVK's (2 and later) cache entries, nor the other way round
 # (shader_cache.runs_with). So a DXVK identity is replayed only when it is the DXVK the game starts with
 # on this board: a Steam game's tool (its own CompatToolMapping entry, else Steam's default "0") of
-# Valve's runs upstream DXVK; ours runs DXVK-Sarek where the GPU needs it (steam_tool.needs_sarek), else
-# the game's DXVK row (steam-games.json), else this GPU's default; any other tool, both. The store says
+# Valve's runs upstream DXVK; ours runs the game's DXVK row (steam-games.json), else this GPU's default
+# (steam_tool.sarek_default: DXVK-Sarek on the Adreno 610/613); any other tool, both. The store says
 # which it starts the game with. Megabonk carried from the RP5 to the MANGMI Air X spent its 60 s on
 # DXVK 3 pipelines at two launches in a row and its Sarek run used none of them (2026-12-04). A folder is
 # done for the DXVK it was replayed for, so changing a game's DXVK makes it due again. A game's own
@@ -169,8 +169,6 @@ def steam_dxvk(appid):
     tool = (mapped.get(str(appid)) or mapped.get("0") or "").lower()
     if tool and tool not in (steam_tool.ARMV8_PROTON, steam_tool.ARM64_PROTON):
         return "dxvk" if tool.startswith("proton") else ""  # Valve's Protons carry upstream DXVK only
-    if steam_tool.needs_sarek():
-        return "sarek"  # ours turns DXVK-Sarek on for every game here (steam-compat-tools)
     try:
         with open(GAMES, encoding="utf-8") as f:
             mine = json.load(f).get(str(appid))

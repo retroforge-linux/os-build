@@ -1285,11 +1285,14 @@ ok(g and g["dxvk"]["default"] == "dxvk" and dxvk_env() == "0", "the A650 (SM8250
 game("set", "dxvk", "sarek", env=A650)
 store("gog", "launch", "1", env=A650)
 ok(dxvk_env() == "1", "and DXVK-Sarek when the player picks it there")
-game("set", "dxvk", "dxvk", env=A650)  # saved upstream DXVK, which the A610/A613 below must ignore
+game("set", "dxvk", "dxvk", env=A650)  # saved upstream DXVK, which the A610/A613 below follow too
 r, g = game(env=LOW)
 store("gog", "launch", "1", env=LOW)
-ok(g and g["dxvk"]["choices"] == [] and dxvk_env() == "1" and game("set", "dxvk", "dxvk", env=LOW)[0].returncode == 2,
-   "the Adreno 610/613: no choice (upstream DXVK finds no adapter), Sarek whatever was saved, DXVK refused", str(g))
+ok(g and g["dxvk"]["choices"] == ["sarek", "dxvk"] and g["dxvk"]["default"] == "sarek" and dxvk_env() == "0",
+   "the Adreno 610/613: both offered, DXVK-Sarek the default, and the saved upstream DXVK runs (Mesa 0043)", str(g))
+game("set", "dxvk", "default", env=LOW)
+store("gog", "launch", "1", env=LOW)
+ok(dxvk_env() == "1", "and DXVK-Sarek there when nothing is chosen", dxvk_env())
 game("set", "dxvk", "default", env=OTHER)
 # Before a Windows build starts: shader-replay for the game's shader folder (it decides whether a replay is due).
 REPLAY = script("shader-replay", "call()\n")
