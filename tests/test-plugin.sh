@@ -3345,6 +3345,16 @@ func run() -> void:
 	check("a Steam game with neither: none", Screen.local_art(steam("Other", 500), hero), "")
 	check("a store game: its fetched hero", Screen.local_art(store("Gog", "123", hero_url), hero) != "", true)
 	check("a store game not fetched: none", Screen.local_art(store("Gog2", "124", hero_url), hero), "")
+	var Store: GDScript = load("res://plugins/retroforge/library_store.gd")
+	var shipped := "/usr/share/retroforge/stores/art/xbox-remoteplay/hero.png"
+	check("a tile's art the image ships: read where it is; no other local file, none outside the folder",
+		[Store.art_dest("/c", store("Remote", "remoteplay", shipped).launch_items[0], hero),
+		Store.art_dest("/c", store("Odd", "125", "/etc/passwd").launch_items[0], hero),
+		Store.art_dest("/c", store("Up", "126", "/usr/share/retroforge/stores/art/../../../../etc/passwd").launch_items[0], hero)],
+		[shipped, "", ""])
+	check("shipped art the image lacks: none, and nothing is fetched for it",
+		[Store.fetch_art(H.path_join(".cache/retroforge/store-art"), store("Remote", "remoteplay", shipped).launch_items[0], hero),
+		FileAccess.file_exists(shipped + ".missing")], ["", false])
 
 	var art: Node = load("res://plugins/retroforge/boxart_retroforge.gd").new()
 	root.add_child(art)

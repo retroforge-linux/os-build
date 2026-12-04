@@ -16,6 +16,8 @@ const TOOL := "/usr/lib/retroforge/store"
 const TITLES := {"gog": "GOG", "epic": "Epic Games", "xbox": "Xbox Cloud Gaming"}
 ## `store games`' art keys, by OGUI BoxArtProvider.LAYOUT (as steam_apps.gd ART).
 const ART_KEYS := ["portrait", "landscape", "hero", "logo"]
+## Where the image keeps art of its own for a tile a store has none for (`store games` names the file).
+const SHIPPED_ART := "/usr/share/retroforge/stores/art/"
 ## s before art that could not be fetched is tried again.
 const ART_RETRY := 86400
 
@@ -207,10 +209,13 @@ static func art_cache_dir() -> String:
 
 
 ## Where fetch_art keeps a store game's art for a layout, or "" when the store gave no URL for it.
+## Art the image ships (SHIPPED_ART: Xbox Remote Play's tile) is read where it is.
 static func art_dest(cache_dir: String, launch: LibraryLaunchItem, kind: int) -> String:
 	if kind < 0 or kind >= ART_KEYS.size():
 		return ""
 	var url := str((launch.metadata.get("art", {}) as Dictionary).get(ART_KEYS[kind], ""))
+	if url.begins_with(SHIPPED_ART) and not ".." in url:
+		return url
 	if not url.begins_with("https://"):
 		return ""
 	return cache_dir.path_join(str(launch.metadata.get("store", ""))).path_join(launch.provider_app_id.validate_filename()).path_join(
@@ -229,6 +234,8 @@ static func fetch_art(cache_dir: String, launch: LibraryLaunchItem, kind: int) -
 	var url := str((launch.metadata.get("art", {}) as Dictionary).get(ART_KEYS[kind], ""))
 	if FileAccess.file_exists(dest):
 		return dest
+	if not url.begins_with("https://"):
+		return ""
 	var missing := dest + ".missing"
 	if FileAccess.file_exists(missing) and Time.get_unix_time_from_system() - FileAccess.get_modified_time(missing) < ART_RETRY:
 		return ""

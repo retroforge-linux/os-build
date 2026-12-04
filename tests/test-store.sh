@@ -1529,6 +1529,11 @@ ok(games and all(g["installed"] is True and g["cloud"] is True for g in games), 
 ok(len(games) == 3 and games[1]["art"] == {"portrait": "https://img.ms/p1?w=360", "landscape": "https://img.ms/t1?w=800",
                                  "hero": "https://img.ms/h1?w=1600"} and games[2]["art"] == {"portrait": "https://img.ms/p2?w=360"},
    "art as https at the card's size, only what the product has", str(games[:2]))
+shipped = (games[0]["art"] if games else {})
+ok(sorted(shipped) == ["hero", "landscape", "logo", "portrait"]
+   and all(p.startswith("/usr/share/retroforge/stores/art/") and os.path.isfile(os.path.join(ROOT, "rootfs/overlay" + p))
+           for p in shipped.values()),
+   "Remote Play: the image's own art for every layout, in the folder the plugin reads in place", str(shipped))
 posted = [b for path, b in SEEN if path == XBOX_PRODUCTS]
 ok(len(posted) == 1 and json.loads(posted[0])["Products"] == XBOX_IDS, "details asked once, for every listed id", str(SEEN))
 ok(mode(XCATALOG) == 0o600 and os.path.exists(os.path.join(DATA, "xbox-library.json")), "catalog cached, the library for `art`")

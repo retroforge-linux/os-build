@@ -1634,7 +1634,11 @@ class Xbox:
     DETAILS_AGE = 7 * 86400  # s before every product's title and art are
     ID = r"[0-9A-Z]{12}"
     # Remote Play from the player's own console (play.xbox.com/remoteplay): a tile of its own, first.
-    REMOTE_PLAY = {"id": "remoteplay", "title": "Xbox Remote Play", "installed": True, "cloud": True, "art": {}}
+    # Its art is the image's own (image/store-art/xbox-remoteplay.sh): the page has none to fetch.
+    # The plugin reads files under /usr/share/retroforge/stores/art/ where they are (library_store.gd).
+    REMOTE_PLAY = {"id": "remoteplay", "title": "Xbox Remote Play", "installed": True, "cloud": True,
+                   "art": {key: f"/usr/share/retroforge/stores/art/xbox-remoteplay/{key}.png"
+                           for key in ("portrait", "landscape", "hero", "logo")}}
     # Art key -> (the product's image, the CDN's resize query): its posters are 720x1080 JPEGs, a card
     # shows one at 300x450. No logo: the catalog has none.
     ART = {"portrait": ("Image_Poster", "w=360"), "landscape": ("Image_TitledHero", "w=800"),
