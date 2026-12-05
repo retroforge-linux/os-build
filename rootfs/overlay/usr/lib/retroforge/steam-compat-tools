@@ -23,9 +23,8 @@
 # multiview, so no multiViewport, which every upstream DXVK requires; Turnip fakes it there only for DXVK
 # 2 and later and for vkd3d-proton (Mesa 0043, drirc). Until 2026-12-04 DXVK-Sarek was every game's DXVK
 # there, and not a choice (SAREK_SETTINGS); now the player picks per game there too, upstream DXVK the
-# Default as on every GPU (DXVK PER GAME; DXVK_LOW_SETTINGS also carries vkd3d-proton's settings for
-# these GPUs). The SoC class comes from device-env; RETROFORGE_STEAM_SAREK=on|off overrides it, for
-# testing (python/steam_tool.py's needs_sarek, which Game settings asks too).
+# Default as on every GPU (DXVK PER GAME). The SoC class comes from device-env; RETROFORGE_STEAM_SAREK=on|off
+# overrides it, for testing (python/steam_tool.py's needs_sarek, which Game settings asks too).
 #
 # DXVK PER GAME (user, 2026-12-01). Elsewhere every tool of ours gets DXVK_SETTINGS: PROTON_DXVK_SAREK for
 # the game being started (SteamAppId) as the player chose it in Game settings > RetroForge > DXVK
@@ -83,11 +82,13 @@
 # tool in compatibilitytools.d at each start of the client (Valve's own only when one changes or the GPU's
 # driver does; retroforge-steam-proton ends it in those too); its two Wine starts cost the first game after
 # a boot ~10 s, and the per-tool shader caches it selects had no shader in common with what Hades created
-# here (2026-11-23). The Sarek text also keeps vkd3d-proton (D3D12) within the 4 descriptor sets Turnip
-# offers on these GPUs (it reserves the 5th): with descriptor buffers vkd3d-proton splits its heap into
-# two sets, and a root signature with static samplers and root descriptors then needs 5, so
-# CreateRootSignature fails (Ghostrunner, 2026-11-26). One mutable set without descriptor buffers needs
-# 4. Only vkd3d-proton reads these.
+# here (2026-11-23). Earlier texts for the Adreno 610/613 (SAREK_SETTINGS, DXVK_LOW_SETTINGS) also kept
+# vkd3d-proton (D3D12) in one mutable descriptor set without descriptor buffers: Turnip offered it 4
+# sets, and with descriptor buffers a root signature with static samplers and root descriptors needs 5
+# (Ghostrunner's CreateRootSignature failed, 2026-11-26). drirc gives vkd3d-proton all 5 now
+# (01-retroforge-turnip.conf), and Proton-CachyOS's vkd3d-proton copies the 192-byte storage-buffer
+# descriptor our Turnip gives these GPUs (proton-cachyos-armv8 r6), so D3D12 keeps descriptor buffers
+# there too (user, 2026-12-05).
 #
 # Nothing here tells Steam to use the tool (config.vdf is not edited). retroforge-steam-proton does, on
 # ARMv8.0 CPUs and where the GPU needs Sarek; elsewhere the player picks it per game (Properties >
@@ -228,8 +229,9 @@ if any(_arg.endswith("d3ddriverquery64.exe") for _arg in _sys.argv[1:]):
 """
 
 
-# DXVK PER GAME on the Adreno 610/613 (need; user, 2026-12-04, once Mesa 0043 let upstream DXVK run there):
-# the same per-game choice and the GPU's Default, with SAREK_SETTINGS's vkd3d-proton settings for these GPUs.
+# What the Adreno 610/613 (need) got from 2026-12-04 (user, once Mesa 0043 let upstream DXVK run there) to
+# 2026-12-05: the per-game text with SAREK_SETTINGS's vkd3d-proton settings. Still ours (our_settings), and
+# replaced by settings_text's at the next run.
 _PER_GAME = '    "PROTON_DXVK_SAREK": {"sarek": "1", "dxvk": "0"}.get(_choice(), "@DEFAULT@"),\n'
 DXVK_LOW_SETTINGS = DXVK_SETTINGS.replace(_PER_GAME, _PER_GAME + """\
     # vkd3d-proton (D3D12) in the 4 descriptor sets these GPUs offer: one mutable set, no descriptor
@@ -242,9 +244,9 @@ assert DXVK_LOW_SETTINGS != DXVK_SETTINGS
 
 def settings_text(need, default, template=DXVK_SETTINGS):
     """The user_settings.py of ours for this GPU: the per-game DXVK text (template) with the GPU's default
-    (default: DXVK-Sarek); where the GPU is an Adreno 610/613 (need), DXVK_LOW_SETTINGS."""
+    (default: DXVK-Sarek), labelled for an Adreno 610/613 where need is set."""
     if need:
-        return DXVK_LOW_SETTINGS.replace("@DEFAULT@", "1" if default else "0").replace(
+        return template.replace("@DEFAULT@", "1" if default else "0").replace(
             "@LABEL@", "DXVK-Sarek on this Adreno 610/613" if default else "upstream DXVK")
     return template.replace("@DEFAULT@", "1" if default else "0").replace(
         "@LABEL@", "DXVK-Sarek, as on every Adreno 6xx" if default else "upstream DXVK")
@@ -563,8 +565,9 @@ def our_settings(path):
     try:
         with open(path, encoding="utf-8") as f:
             return f.read() in (SAREK_SETTINGS,) + LEGACY_SETTINGS + tuple(
-                settings_text(False, default, template) for template in (DXVK_SETTINGS, DXVK_SETTINGS_V1)
-                for default in (True, False)) + tuple(settings_text(True, default) for default in (True, False))
+                settings_text(need, default, template) for template in (DXVK_SETTINGS, DXVK_SETTINGS_V1)
+                for need in (True, False) for default in (True, False)) + tuple(
+                settings_text(True, default, DXVK_LOW_SETTINGS) for default in (True, False))
     except (OSError, UnicodeDecodeError):
         return False
 

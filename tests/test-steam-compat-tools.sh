@@ -217,11 +217,11 @@ settings() {  # settings <tool dir>: the user_settings dict Proton would load, a
   # player's choices in $T/cfg: retroforge-steam-direct's steam-games.json)
   XDG_CONFIG_HOME="$T/cfg" SteamAppId="${APPID:-}" python3 -I -c 'import json, sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import user_settings; print(json.dumps(user_settings.user_settings, sort_keys=True))' "$1"
 }
-# The Sarek user_settings: DXVK-Sarek, and vkd3d-proton in the 4 descriptor sets the Adreno 610/613 offer.
-SAREK_JSON='{"PROTON_DXVK_SAREK": "1", "VKD3D_CONFIG": "mutable_single_set", "VKD3D_DISABLE_EXTENSIONS": "VK_EXT_descriptor_buffer"}'
-# What an Adreno 610/613 game gets with no DXVK chosen: upstream DXVK (every GPU's Default since 2026-12-04),
-# with these GPUs' vkd3d-proton settings.
-LOW_JSON='{"PROTON_DXVK_SAREK": "0", "VKD3D_CONFIG": "mutable_single_set", "VKD3D_DISABLE_EXTENSIONS": "VK_EXT_descriptor_buffer"}'
+# An Adreno 610/613 game with DXVK-Sarek chosen. vkd3d-proton keeps its own settings there since 2026-12-05:
+# drirc gives it 5 descriptor sets, and Proton-CachyOS r6 copies these GPUs' 192-byte descriptors.
+SAREK_JSON='{"PROTON_DXVK_SAREK": "1"}'
+# What an Adreno 610/613 game gets with no DXVK chosen: upstream DXVK (every GPU's Default since 2026-12-04).
+LOW_JSON='{"PROTON_DXVK_SAREK": "0"}'
 # Elsewhere the per-game one (DXVK PER GAME): the game's choice, else the GPU's default.
 DXVK_OFF='{"PROTON_DXVK_SAREK": "0"}'; DXVK_ON='{"PROTON_DXVK_SAREK": "1"}'
 vdf_strings() {  # vdf_strings <tool dir>: compatibilitytool.vdf's quoted strings, comments dropped, |-joined
@@ -838,8 +838,22 @@ tools install
   && ok "the Sarek text before the driver query's end: ours, rewritten in today's text" || bad "rc=$RC err=$ERR $(cat "$TOOL/user_settings.py")"
 legacy "$TOOL/user_settings.py" 2
 tools install
-[ "$RC" = 0 ] && grep -q mutable_single_set "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$LOW_JSON" ] \
+[ "$RC" = 0 ] && ! grep -q mutable_single_set "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$LOW_JSON" ] \
   && ok "the Sarek text before the vkd3d-proton settings: ours, rewritten in today's text" || bad "rc=$RC err=$ERR $(cat "$TOOL/user_settings.py")"
+for default in 0 1; do
+  python3 -I -c 'import importlib.util, importlib.machinery, sys
+loader = importlib.machinery.SourceFileLoader("helper", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("helper", loader))
+loader.exec_module(m)
+d = sys.argv[3] == "1"
+open(sys.argv[2], "w").write(m.DXVK_LOW_SETTINGS.replace("@DEFAULT@", sys.argv[3]).replace(
+    "@LABEL@", "DXVK-Sarek on this Adreno 610/613" if d else "upstream DXVK"))' "$HELPER" "$TOOL/user_settings.py" "$default"
+  grep -q mutable_single_set "$TOOL/user_settings.py" || bad "the 2026-12-04 Adreno 610/613 text has no vkd3d-proton settings"
+  tools install
+  [ "$RC" = 0 ] && ! grep -q "VKD3D_" "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$LOW_JSON" ] \
+    && ok "the 2026-12-04 Adreno 610/613 text (default $default): ours, rewritten without vkd3d-proton's settings" \
+    || bad "rc=$RC err=$ERR $(cat "$TOOL/user_settings.py")"
+done
 legacy "$TOOL/user_settings.py" 2
 SAREK=off tools install
 [ "$RC" = 0 ] && [ "$(settings "$TOOL")" = "$DXVK_OFF" ] && ok "and on a GPU without the need, rewritten as the per-game DXVK one" || bad "rc=$RC err=$ERR"

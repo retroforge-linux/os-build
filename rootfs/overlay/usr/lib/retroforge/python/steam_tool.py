@@ -15,10 +15,12 @@
 #   - the Protons of Steam's arm64 list (app 3043620, "Steam Frame ARM64 Compat List": Proton 11.0-3
 #     (ARM64), Proton Experimental (ARM64)). Only the game's own x86 code is emulated, by the FEX each of
 #     them ships. Valve builds them with LSE atomics, which the kernel emulates on an ARMv8.0 CPU:
-#     "slower on this CPU" there. Not on a GPU that needs DXVK-Sarek (needs_sarek: the Adreno 610 and
-#     613): Valve's Protons carry only upstream DXVK, so no DirectX game starts with them there (Among
-#     Us, MANGMI Air X, 2026-11-28: "d3d11: failed to create factory (80004005)", then Unity's crash
-#     handler), and the row would offer a game that does not start (user's choice, 2026-11-28);
+#     "slower on this CPU" there. On the Adreno 610 and 613 too (user, 2026-12-05): they were left out
+#     there while upstream DXVK, the only one Valve's Protons carry, could not run (Among Us, MANGMI Air X,
+#     2026-11-28: "d3d11: failed to create factory (80004005)"), and it does since Mesa 0043 and 0028.
+#     Their vkd3d-proton still crashes at a D3D12 game's start on every Adreno 6xx (no copy routine for
+#     the 192-byte storage-buffer descriptor our Turnip gives them; Proton-CachyOS's has one, since
+#     proton-cachyos-armv8 r6);
 #   - for a game with a Linux build, the Linux runtime Steam lists (app 891390's, `unlisted` 0: Steam
 #     Linux Runtime 1.0). It runs that build, which is x86, all of it through Steam's FEX tool.
 # Not the 14 x86 Protons (all of Wine under FEX, a 1.3 GB download and an x86 runtime), nor the tools
@@ -506,7 +508,7 @@ def choices(sl, root, appid, app):
     it has}. The Compatibility tool row offers only the tools of the game's build: the Build row alone
     swaps builds (BUILD), which Steam downloads at the game's next start."""
     have, armv8, default = platforms(app), lacks_atomics(), our_default(sl, root, appid, app)
-    local, tools, sarek = local_tools(root), [], needs_sarek()
+    local, tools = local_tools(root), []
     for tool in local:
         if tool["source"] in have and tool["name"] != default:
             tools.append({"name": tool["name"], "label": short(tool["display"]), "build": build_of(tool["source"])})
@@ -514,8 +516,6 @@ def choices(sl, root, appid, app):
         if tool["source"] not in have:
             continue
         if tool["list"] == ARM64_LIST and tool["source"] == "windows":
-            if sarek:
-                continue   # Valve's Protons have no DXVK-Sarek: no DirectX game starts on this GPU
             notes = ["slower on this CPU"] if armv8 else []
         elif tool["source"] == "linux" and tool["unlisted"] == "0":
             notes = ["the game's Linux build through FEX"]

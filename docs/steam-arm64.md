@@ -478,10 +478,12 @@ game's entry in `config.vdf`'s `CompatToolMapping`, at priority 250 (`python/ste
 `game APPID set tool NAME|default`). The row offers the tools in `compatibilitytools.d`, the Protons of
 Steam's arm64 list (Proton 11.0-3 (ARM64), Proton Experimental (ARM64); "slower on this CPU" on an
 ARMv8.0 one, where the kernel emulates the LSE atomics Valve builds them with) and, for a game with a
-Linux build, Steam Linux Runtime 1.0, which runs that x86 build through Steam's FEX tool. On a GPU that
-needs DXVK-Sarek (the Adreno 610 and 613, `steam_tool.needs_sarek`) Valve's Protons are not offered:
-they carry only upstream DXVK, so no DirectX game starts with them there (Among Us on the MANGMI Air X,
-2026-11-28: `d3d11: failed to create factory (80004005)`, then Unity's crash handler; user's choice). Steam's page
+Linux build, Steam Linux Runtime 1.0, which runs that x86 build through Steam's FEX tool. The Adreno 610
+and 613 get the same list (user, 2026-12-05). Valve's Protons were left out there while upstream DXVK,
+the only DXVK they carry, could not run on those GPUs (Among Us on the MANGMI Air X, 2026-11-28:
+`d3d11: failed to create factory (80004005)`); it does since Mesa 0043 and 0028. Their vkd3d-proton
+still crashes at a D3D12 game's start on every Adreno 6xx, where our Turnip gives a storage buffer a
+192-byte descriptor it has no copy routine for; Proton-CachyOS's has one (proton-cachyos-armv8 r6). Steam's page
 lists 17 to 21 tools; the 14 x86 Protons and the ones it marks incompatible are left out (user's
 choice, 2026-11-27), and a game set to one of those in Steam keeps it. A game with both a Linux and a
 Windows build gets a **Build** row above it, the only one that swaps them (user, 2026-12-01: "changing
@@ -1041,10 +1043,15 @@ copies Sarek's `dxgi.dll` too, and two things stood between a D3D12 game and its
   buffers, so not for every game). With descriptor buffers, vkd3d-proton keeps typed and raw views in two
   sets beside the samplers, and a root signature with static samplers and root descriptors then needs 5:
   `Root signature requires 5 descriptor sets, but device only supports 4`, and Unreal's
-  `CreateRootSignature … failed`. Our Sarek `user_settings.py` sets `VKD3D_CONFIG=mutable_single_set` and
-  `VKD3D_DISABLE_EXTENSIONS=VK_EXT_descriptor_buffer` (the second is needed: vkd3d-proton ignores the
-  first with descriptor buffers): one mutable set, 4 in all. Only vkd3d-proton reads them. The previous
-  text of the file is still ours and is rewritten.
+  `CreateRootSignature … failed`. Until 2026-12-05 our Sarek `user_settings.py` set
+  `VKD3D_CONFIG=mutable_single_set` and `VKD3D_DISABLE_EXTENSIONS=VK_EXT_descriptor_buffer` (one mutable
+  set, 4 in all). Now drirc gives vkd3d-proton all 5 (`tu_dont_reserve_descriptor_set` for the `vkd3d`
+  engine in `01-retroforge-turnip.conf`: it never uses the dynamic buffer offsets the 5th is kept for,
+  and DXVK, another engine, keeps it), so it keeps descriptor buffers. That also needs Proton-CachyOS r6:
+  our Turnip gives an Adreno 6xx storage buffer a 192-byte descriptor (16-, 32- and 8-bit views, Mesa
+  0026/0028), and vkd3d-proton before proton-cachyos-armv8's `patches/vkd3d-proton/0001` had no copy
+  routine for it and crashed at a D3D12 game's start (Megabonk `-force-d3d12`, RP5, 2026-12-05). The
+  older texts of the file are still ours and are rewritten without the two settings.
 
 Measured on the Air X with the patched `dxgi.dll` (built in Proton's steamrt4 arm64-llvm SDK as ARM64X,
 as CachyOS builds Sarek) placed next to the game's exe, which Wine loads before system32's: Ghostrunner

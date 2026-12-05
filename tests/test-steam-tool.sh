@@ -8,9 +8,9 @@
 # the player did not make, or a config.vdf the client throws away:
 #   the list: the tools in compatibilitytools.d, the Protons of Steam's arm64 list and, for a game with
 #     a Linux build, the Linux runtime Steam lists; not the x86 Protons nor the tools Steam hides; a tool
-#     Steam has yet to download says so, and Valve's Protons say they are slower on an ARMv8.0 CPU; on a
-#     GPU that needs DXVK-Sarek (Adreno 610/613) Valve's Protons are not offered: no DirectX game starts
-#     with them there;
+#     Steam has yet to download says so, and Valve's Protons say they are slower on an ARMv8.0 CPU; the
+#     same list on a GPU that needs DXVK-Sarek (Adreno 610/613), whose Valve's Protons were left out until
+#     upstream DXVK ran there;
 #   Default: no entry of the game's own, except where our build is Steam's tool (an ARMv8.0 CPU, a GPU
 #     that needs DXVK-Sarek) for a game Steam would start with a Proton (Windows-only, or with a Linux
 #     build that Valve maps to a Proton all the same: Hollow Knight, SuperTux), whose default is the
@@ -238,48 +238,43 @@ mv "$TOOLS/$OURS" "$T/ours.away"
 direct v80 game 1145360
 grep -q "^default | Default (Steam's choice) | GE-Proton10-1=" <<<"$(tools)" && ok "ARMv8.0 before our build is installed: Default is Steam's choice" || bad "tools=$(tools 2>&1)"
 mv "$T/ours.away" "$TOOLS/$OURS"
-# A GPU that needs DXVK-Sarek (the Air X's Adreno 610, the SM4450's 613): Valve's Protons carry only
-# upstream DXVK, so no DirectX game starts with them there (Among Us, MANGMI Air X, 2026-11-28).
+# The Air X's Adreno 610 and the SM4450's 613, where our build is Steam's tool: Valve's Protons are
+# offered there too (user, 2026-12-05). They were left out while upstream DXVK, the only one they carry,
+# could not run there; it does since Mesa 0043 and 0028.
 echo SM6115 >"$T/soc"
 direct v80 game 1145360
-[ "$(tools)" = "default | Default (Proton-CachyOS ARMv8.0) | GE-Proton10-1=GE-Proton10-1 | " ] \
-  && ok "the Adreno 610 (SM6115): Valve's Protons are not offered; a Windows game has Default and the player's own tools" || bad "tools=$(tools 2>&1)"
+[ "$(tools)" = "default | Default (Proton-CachyOS ARMv8.0) | GE-Proton10-1=GE-Proton10-1; proton-experimental-arm64=Proton Experimental (ARM64), slower on this CPU, not installed; proton_11-arm64=Proton 11.0-3 (ARM64), slower on this CPU | " ] \
+  && ok "the Adreno 610 (SM6115): a Windows game has Default, the player's own tools and Valve's Protons, slower on this CPU" || bad "tools=$(tools 2>&1)"
 direct v80 game 413150
-[ "$(tools)" = "default | Default (Steam's choice) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0; steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build through FEX | " ] \
-  && ok "there a game with a Linux build chooses between our build and its Linux build" || bad "tools=$(tools 2>&1)"
-[ "$(builds)" = "linux | windows windows linux | " ] \
+[ "$(tools)" = "default | Default (Steam's choice) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0; proton-experimental-arm64=Proton Experimental (ARM64), slower on this CPU, not installed; proton_11-arm64=Proton 11.0-3 (ARM64), slower on this CPU; steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build through FEX | " ] \
+  && ok "there a game with a Linux build chooses between our build, Valve's Protons and its Linux build" || bad "tools=$(tools 2>&1)"
+[ "$(builds)" = "linux | windows windows windows windows linux | " ] \
   && ok "Default runs a game Steam leaves on its Linux build (Stardew Valley) on it; the Protons the Windows build" || bad "builds=$(builds 2>&1)"
 direct v80 game 367520
-[ "$(tools)" = "default | Default (Proton-CachyOS ARMv8.0) | GE-Proton10-1=GE-Proton10-1; steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build through FEX | " ] \
-  && ok "one that Valve's list maps to a Proton (Hollow Knight): Default is our build, as for a Windows game, its Linux build the other choice" || bad "tools=$(tools 2>&1)"
-[ "$(builds)" = "windows | windows linux | " ] && ok "there Default runs the Windows build, the Linux runtime the Linux one" || bad "builds=$(builds 2>&1)"
+[ "$(tools)" = "default | Default (Proton-CachyOS ARMv8.0) | GE-Proton10-1=GE-Proton10-1; proton-experimental-arm64=Proton Experimental (ARM64), slower on this CPU, not installed; proton_11-arm64=Proton 11.0-3 (ARM64), slower on this CPU; steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build through FEX | " ] \
+  && ok "one that Valve's list maps to a Proton (Hollow Knight): Default is our build, as for a Windows game" || bad "tools=$(tools 2>&1)"
+[ "$(builds)" = "windows | windows windows windows linux | " ] && ok "there Default runs the Windows build, the Linux runtime the Linux one" || bad "builds=$(builds 2>&1)"
 direct v80 game 1572920
-[ "$(tools)" = "default | Default (Proton-CachyOS ARMv8.0) | GE-Proton10-1=GE-Proton10-1; steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build through FEX | " ] \
+[ "$(tools)" = "default | Default (Proton-CachyOS ARMv8.0) | GE-Proton10-1=GE-Proton10-1; proton-experimental-arm64=Proton Experimental (ARM64), slower on this CPU, not installed; proton_11-arm64=Proton 11.0-3 (ARM64), slower on this CPU; steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build through FEX | " ] \
   && ok "and one whose Deck test result names a Proton (SuperTux)" || bad "tools=$(tools 2>&1)"
 echo SM4450 >"$T/soc"
 direct v82 game 1145360
-[ "$(tools)" = "default | Default (Steam's choice) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0 | " ] \
-  && ok "the Adreno 613 (SM4450, a CPU with LSE atomics): the same" || bad "tools=$(tools 2>&1)"
+[ "$(tools)" = "default | Default (Steam's choice) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0; proton-experimental-arm64=Proton Experimental (ARM64), not installed; proton_11-arm64=Proton 11.0-3 (ARM64) | " ] \
+  && ok "the Adreno 613 (SM4450, a CPU with LSE atomics): Valve's Protons too, at full speed" || bad "tools=$(tools 2>&1)"
 tool proton-cachyos-arm64-retroforge proton-cachyos-arm64-retroforge "Proton-CachyOS arm64 (RetroForge)"
 direct v82 game 1145360
-[ "$(tools)" = "default | Default (Proton-CachyOS arm64) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0 | " ] \
+[ "$(tools)" = "default | Default (Proton-CachyOS arm64) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0; proton-experimental-arm64=Proton Experimental (ARM64), not installed; proton_11-arm64=Proton 11.0-3 (ARM64) | " ] \
   && ok "there Proton-CachyOS's arm64 build, once installed, is a Windows game's Default" || bad "tools=$(tools 2>&1)"
 direct v82 game 367520
-grep -q "^default | Default (Proton-CachyOS arm64) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0; steamlinuxruntime=" <<<"$(tools)" \
+grep -q "^default | Default (Proton-CachyOS arm64) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0; proton-experimental-arm64=Proton Experimental (ARM64), not installed; proton_11-arm64=Proton 11.0-3 (ARM64); steamlinuxruntime=" <<<"$(tools)" \
   && ok "and Hollow Knight's" || bad "tools=$(tools 2>&1)"
 rm -r "$TOOLS/proton-cachyos-arm64-retroforge"
-vdf 1145360 proton_11-arm64; cp "$VDF" "$T/before.vdf"
-direct v82 game 1145360
-grep -q "^proton_11-arm64 | .* | Proton 11.0-3 (ARM64)$" <<<"$(tools)" && ok "a game set to one in Steam keeps it, shown by its name" || bad "tools=$(tools 2>&1)"
-grep -q " | windows$" <<<"$(builds)" && ok "and the build it runs" || bad "builds=$(builds 2>&1)"
 vdf
 direct v82 game 1145360 set tool proton_11-arm64
-[ "$RC" = 2 ] && [ -z "$(tool_of 1145360)" ] && ok "and it is no choice to make there" || bad "rc=$RC entry=$(tool_of 1145360)"
-direct v82 RETROFORGE_STEAM_SAREK=off game 1145360
-grep -q "proton_11-arm64=Proton 11.0-3 (ARM64)" <<<"$(tools)" || bad "RETROFORGE_STEAM_SAREK=off: tools=$(tools 2>&1)"
+[ "$RC" = 0 ] && [ "$(tool_of 1145360)" = "proton_11-arm64 250" ] && grep -q "^proton_11-arm64 | " <<<"$(tools)" \
+  && ok "there a game can be set to Valve's Proton, and the row shows it as the choice" || bad "rc=$RC entry=$(tool_of 1145360) tools=$(tools 2>&1)"
+vdf
 echo SM8550 >"$T/soc"
-direct v82 RETROFORGE_STEAM_SAREK=on game 1145360
-! grep -q "proton_11-arm64=" <<<"$(tools)" && ok "RETROFORGE_STEAM_SAREK=on|off decides instead of the SoC, for testing" || bad "tools=$(tools 2>&1)"
 direct v82 game 367520
 [ "$(tools | cut -d'|' -f2)" = " Default (Steam's choice) " ] && grep -q "^windows | " <<<"$(builds)" \
   && ok "where Default is Steam's choice, it runs the Windows build of a game Valve maps to a Proton (Hollow Knight)" || bad "tools=$(tools 2>&1) builds=$(builds 2>&1)"
