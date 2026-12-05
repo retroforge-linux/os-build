@@ -6,8 +6,8 @@ the order listed by `patches:` in [`../source.pin`](../source.pin). Each is appl
 by [`packages/build-overlay.sh`](../../build-overlay.sh), inserted right after the first `cd`
 in the PKGBUILD's `prepare()`.
 
-Numbers are not reused: the gaps (0001, 0002, 0015, 0016) are patches upstream took, listed under
-Dropped.
+Numbers are not reused: the gaps (0001, 0002, 0015, 0016) are patches upstream took, 0023 and 0024
+ours that were dropped; all are listed under Dropped.
 
 ## Dropped
 
@@ -25,6 +25,12 @@ Dropped.
   day after it was added: sysmem for passes that clear nothing, have one or two draws and touch each
   pixel about once saved ~2.9 ms of GPU a frame in Megabonk (Air X), but no frame rate (17.9 against
   17.9 fps), and it changes the GMEM choice for every a6xx/a7xx GL game.
+- **0023-freedreno-a6xx-demote-ubwc-images-that-shaders-write.patch** — dropped 2026-12-05, added
+  2026-11-24 (ours, never posted upstream). freedreno (GL) demoted an image to uncompressed at its
+  first shader-write bind on every a6xx (no `supports_uav_ubwc`), as Turnip does for storage images:
+  Unity's Post Processing v2 ambient obscurance pass in Megabonk (Air X, GL through FEX) went
+  12.1 -> 2.0 ms and the game +20% (14.6/13.9 -> 17.4/16.7 fps). Without it, shader stores into UBWC
+  R16F images are slow there again. Restore from git history if wanted back.
 
 - **0002-freedreno-ir3-vulkan-disable-bindless-ubo-const-lowering.patch** — dropped 2026-08-19
   (this file's history has the full write-up). It was a ROCKNIX-origin workaround (added there
@@ -164,21 +170,6 @@ board builds the same code as before.
   the hang, so any cheaper variant needs the same HL2 A/B (`dmesg | grep -c hangcheck`).
 
 **HW check owed here:** not run on our Odin 3. A GL title on it, `dmesg | grep -c hangcheck` after.
-
-## Megabonk GPU hot path (0023), added 2026-11-24
-
-Found on the MANGMI Air X (A610, 1050 MHz) in Megabonk (Unity, GL through FEX's thunk), 15 fps in a
-Forest run with the GPU the limit: freedreno's u_trace (`MESA_GPU_TRACES=print_csv`) put ~56 ms of GPU
-work in a frame. The patch is ours, not posted upstream.
-
-- **0023-freedreno-a6xx-demote-ubwc-images-that-shaders-write.patch** — Unity's Post Processing v2
-  ambient obscurance (MSVO) spent 22 ms a frame in compute, 12 ms in its first pass alone: it writes
-  two R16F 16-layer atlases (a layer per thread) and a full-size R16F linear depth, and freedreno
-  gives R16F UBWC. Shader stores into UBWC images are that slow before a7xx (`supports_uav_ubwc`);
-  Turnip never compresses storage images there, freedreno only demoted coherent/volatile ones. Now
-  an image a shader writes is demoted once, at its first bind, on GPUs without `supports_uav_ubwc`
-  (every a6xx). The pass alone: 12.1 -> 2.0 ms. In game, interleaved: 14.6, 13.9 fps stock ->
-  17.4, 16.7 fps (+20%).
 
 ## VRAM report limit layer (0025), added 2026-11-24
 
