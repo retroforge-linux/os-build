@@ -1,16 +1,18 @@
 #!/usr/bin/python3
 """CLI over retroforge_gamepad — JSON on stdout, errors as {"error": ...} with exit 1.
 
-  gamepad-calibration status                  pads, their axes, current and saved values
-  gamepad-calibration apply [inputN]          re-apply this unit's saved values (all pads, or the
-                                              one behind inputN: the udev-started unit's instance)
+  gamepad-calibration status                  pads, their axes, current, saved and factory values
+  gamepad-calibration apply [inputN]          re-apply this unit's saved values, and its factory
+                                              ones where nothing is saved (all pads, or the one
+                                              behind inputN: the udev-started unit's instance)
   gamepad-calibration set AXIS V... [--device ID] [--preview]
                                               write one axis (sticks: min center max deadzone,
                                               triggers: rest full deadzone) and save it, or only
                                               write it with --preview
-  gamepad-calibration revert                  drop unsaved writes: defaults, then the saved values
-  gamepad-calibration reset                   every pad back to its driver defaults, saved entries
-                                              deleted
+  gamepad-calibration revert                  drop unsaved writes: defaults, then the factory and
+                                              saved values
+  gamepad-calibration reset                   every pad back to its driver defaults and factory
+                                              values, saved entries deleted
 
 Values are in the pad's raw units (see `status` and calibration/raw). Consumers:
 retroforge-gamepad-calibration@.service (apply); the rest by hand as root over SSH (the sysfs

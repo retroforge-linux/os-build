@@ -66,6 +66,7 @@ printf 'SERIAL-A\0' > "$TMP/serial"
 export RETROFORGE_GAMEPAD_SYSFS_GLOB="$SYS/class/input/input*"
 export RETROFORGE_GAMEPAD_STATE="$TMP/state/gamepad-calibration.json"
 export RETROFORGE_GAMEPAD_SERIAL="$TMP/serial"
+export RETROFORGE_GAMEPAD_FACTORY="$TMP/persist/retrostation/joys"
 
 # ---------- discovery: one entry per parent, keyed by the first compatible ----------
 PY_BODY='
@@ -264,6 +265,124 @@ print("ok")
 '
 [[ $(run_py) == ok ]] && ok || fail "a corrupt state file degrades to nothing saved"
 
+# ---------- factory calibration: a Retroid unit's persist joys file, under the saved values ----------
+# The Retroid Pocket Duo's own file (MCU counts) and DT defaults; rsinput negates the stick words.
+mkdir -p "$TMP/persist/retrostation"
+cat > "$RETROFORGE_GAMEPAD_FACTORY" <<'JOYS'
+right_x_center=1987.0
+l2_min=225.0
+right_y_max=3451.0
+r2_min=69.0
+left_y_center=2090.0
+right_x_max=3258.0
+left_x_center=1983.0
+left_y_min=805.0
+left_x_max=3280.0
+r2_max=1894.0
+l2_max=1894.0
+right_y_min=623.0
+right_x_min=694.0
+left_x_min=708.0
+left_y_max=3564.0
+right_y_center=2055.0
+left_radius_0=1299.0527318011382
+right_radius_71=1273.330279228449
+JOYS
+duo_defaults() {
+  for a in left_x left_y right_x right_y; do echo "-3500 -2000 -500 64" > "$PAD/calibration/$a"; done
+  for a in left_trigger right_trigger; do echo "2000 100 64" > "$PAD/calibration/$a"; done
+}
+duo_defaults
+printf 'retroidpocket,duo-gamepad\0gamepad,rsinput\0' > "$PAD/of_node/compatible"
+rm -f "$RETROFORGE_GAMEPAD_STATE"
+DUO_FACTORY='{"left_x": [-3280, -1983, -708, 64], "left_y": [-3564, -2090, -805, 64],
+              "right_x": [-3258, -1987, -694, 64], "right_y": [-3451, -2055, -623, 64],
+              "left_trigger": [1894, 225, 64], "right_trigger": [1894, 69, 64]}'
+PY_BODY='
+want = '"$DUO_FACTORY"'
+dev = gp.devices()[0]
+assert dev["id"] == "retroidpocket,duo-gamepad", dev
+assert gp.factory(dev) == want, gp.factory(dev)
+assert gp.status()["devices"][0]["factory"] == want
+assert gp.apply_saved("input3") == {"retroidpocket,duo-gamepad": want}
+cal = TMP + "/sys/devices/platform/serial0-0/calibration/"
+assert rd(cal + "left_x") == "-3280 -1983 -708 64" and rd(cal + "right_trigger") == "1894 69 64"
+assert not os.path.exists(os.environ["RETROFORGE_GAMEPAD_STATE"])   # never persisted
+# the kernel mapping (joypad_cal_apply) of a few raw samples, ADC counts negated
+def stick(r, raw):
+    lo, c, hi, dz = r; d = raw - c; side = c - lo if d < 0 else hi - c
+    m = 0 if abs(d) <= dz else 32767 if abs(d) >= side else (abs(d) - dz) * 32767 // (side - dz)
+    return -m if d < 0 else m
+assert [stick(want["left_x"], -adc) for adc in (1983, 3280, 708, 2600)] == [0, -32767, 32767, -14695]
+assert stick([-3500, -2000, -500, 64], -3280) == -27746                # the DT default stops at 85 %
+print("ok")
+'
+[[ $(run_py) == ok ]] && ok || fail "factory: the joys file converted to raw units and applied, not saved"
+
+PY_BODY='
+want = '"$DUO_FACTORY"'
+cal = TMP + "/sys/devices/platform/serial0-0/calibration/"
+def boot():   # what the kernel holds at boot or after its reset (the fake reset is a plain file)
+    for a in ("left_x", "left_y", "right_x", "right_y"):
+        open(cal + a, "w").write("-3500 -2000 -500 64")
+    for a in ("left_trigger", "right_trigger"):
+        open(cal + a, "w").write("2000 100 64")
+    open(cal + "reset", "w").write("")
+gp.save({"axes": {"left_x": [-3300, -1990, -700, 80], "right_trigger": [1900, 60, 40]}})
+boot()
+got = gp.apply_saved()["retroidpocket,duo-gamepad"]
+assert got == {**want, "left_x": [-3300, -1990, -700, 80], "right_trigger": [1900, 60, 40]}, got
+assert rd(cal + "left_x") == "-3300 -1990 -700 80" and rd(cal + "left_y") == "-3564 -2090 -805 64"
+assert state()["SERIAL-A"] == {"retroidpocket,duo-gamepad": {"left_x": [-3300, -1990, -700, 80],
+                                                             "right_trigger": [1900, 60, 40]}}, state()
+boot()
+r = gp.revert()["applied"]["retroidpocket,duo-gamepad"]
+assert r == got, r
+boot()
+assert gp.reset() == {"reset": ["retroidpocket,duo-gamepad"]}
+assert rd(cal + "reset") == "1" and rd(cal + "left_x") == "-3280 -1983 -708 64"   # as at boot
+assert "SERIAL-A" not in state()
+print("ok")
+'
+[[ $(run_py) == ok ]] && ok || fail "factory: a saved axis wins, the rest stay factory; revert and reset come back to it"
+
+duo_defaults
+echo "500 2000 3500 64" > "$PAD/calibration/left_x"; : > "$PAD/of_node/invert-x"
+echo "-1408 0 1408 64" > "$PAD/calibration/right_x"
+echo "100 2000 64" > "$PAD/calibration/left_trigger"
+PY_BODY='
+joys = os.environ["RETROFORGE_GAMEPAD_FACTORY"]
+text = open(joys).read().replace("right_y_max=3451.0", "right_y_max=nan")
+open(joys, "w").write(text)
+f = gp.factory(gp.devices()[0])
+assert f["left_x"] == [708, 1983, 3280, 64], f                          # invert-x keeps the sign
+assert "right_x" not in f                                              # centre outside the range
+assert "right_y" not in f                                              # unusable value
+assert f["left_trigger"] == [225, 1894, 64], f                         # rises when pressed
+assert f["left_y"] == [-3564, -2090, -805, 64] and f["right_trigger"] == [1894, 69, 64]
+open(TMP + "/sys/devices/platform/serial0-0/of_node/compatible", "wb").write(b"retroid,retroid-pocket-gamepad\x00")
+assert gp.factory(gp.devices()[0]) == {}                               # not an rsinput pad
+print("ok")
+'
+[[ $(run_py) == ok ]] && ok || fail "factory: orientation, units and pad checks"
+rm -f "$PAD/of_node/invert-x"
+printf 'retroidpocket,duo-gamepad\0gamepad,rsinput\0' > "$PAD/of_node/compatible"
+duo_defaults
+out=$("$LIB_DIR/gamepad-calibration" apply input3) && [[ $out == *'"left_x": [-3280, -1983, -708, 64]'* ]] \
+  && ok || fail "factory: CLI apply"
+PY_BODY='
+os.environ.pop("RETROFORGE_GAMEPAD_FACTORY")
+unit = open(sys.argv[1]).read()
+assert "ConditionPathExists=|" + gp.factory_file() + "\n" in unit, gp.factory_file()
+print("ok")
+'
+[[ $(run_py "$ROOT/rootfs/overlay/usr/lib/systemd/system/retroforge-gamepad-calibration@.service") == ok ]] \
+  && ok || fail "factory: the module and the apply unit name the same joys path"
+rm -rf "$TMP/persist" "$RETROFORGE_GAMEPAD_STATE"
+printf 'gamepad,rsinput\0rocknix,other\0' > "$PAD/of_node/compatible"
+for a in left_x left_y right_x right_y; do echo "-1408 0 1408 64" > "$PAD/calibration/$a"; done
+for a in left_trigger right_trigger; do echo "1552 0 64" > "$PAD/calibration/$a"; done
+
 # ---------- a single-stick pad: absent axes are refused; two pads need a device ----------
 PAD2="$SYS/devices/platform/joypad"
 mkdir -p "$PAD2/calibration" "$SYS/class/input/input7"
@@ -400,8 +519,11 @@ grep -q 'ENV{SYSTEMD_WANTS}+="retroforge-gamepad-calibration@%k.service"' "$RULE
   && grep -q 'TEST=="device/calibration/axes"' "$RULE" \
   && ok || fail "the udev rule must tag calibratable input devices for systemd and want the apply unit per inputN"
 grep -qx 'ExecStart=/usr/lib/retroforge/gamepad-calibration apply %i' "$APPLY" \
-  && grep -qx 'ConditionPathExists=/var/lib/retroforge/gamepad-calibration.json' "$APPLY" \
-  && ok || fail "the apply unit must re-apply only its own input device, and only when a calibration was saved"
+  && grep -qx 'ConditionPathExists=|/var/lib/retroforge/gamepad-calibration.json' "$APPLY" \
+  && grep -qx 'ConditionPathExists=|/run/msm-firmware-loader/mnt/persist/retrostation/joys' "$APPLY" \
+  && ok || fail "the apply unit must re-apply only its own input device, and only with a saved or factory calibration"
+grep -qx 'Wants=msm-firmware-loader-hexagonrpc.service' "$APPLY" && grep -qx 'After=msm-firmware-loader-hexagonrpc.service' "$APPLY" \
+  && ok || fail "the apply unit must wait for msm-firmware-loader's persist mount (the factory calibration)"
 if command -v udevadm >/dev/null && udevadm verify --help >/dev/null 2>&1; then
   udevadm verify --no-style "$RULE" >/dev/null 2>&1 && ok || fail "udevadm verify: $(udevadm verify --no-style "$RULE" 2>&1 | tail -2)"
 fi

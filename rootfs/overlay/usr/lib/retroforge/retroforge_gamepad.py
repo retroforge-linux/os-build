@@ -24,12 +24,20 @@ CALIBRATION IS PER UNIT. /var/lib/retroforge/gamepad-calibration.json is
 applies nothing there) and the pad's DT compatible (a card moved between boards never writes
 one driver's raw units into another).
 
+FACTORY CALIBRATION. Retroid writes each unit's stick and trigger range to its persist partition
+(retrostation/joys, key=value in the MCU's own counts), which stock Android's rsinput daemon
+applies at boot. On an rsinput pad, factory() converts it to the driver's raw units, and every
+re-apply writes it to the axes this unit has nothing saved for: a saved axis always wins. It is
+never written to the state file. Its 72-point radius profile is ignored (the kernel maps each
+axis on its own, with no gate shape).
+
 Testability: every root is overridable through RETROFORGE_GAMEPAD_* (see the _env defaults), so
 tests/test-gamepad-calibration.sh drives this module against a fabricated sysfs tree.
 """
 
 import glob
 import json
+import math
 import os
 import sys
 
@@ -39,6 +47,13 @@ AXES = STICKS + TRIGGERS
 # The kernel parses with %d and subtracts in int: keeping every value within +-2^30 means no
 # difference it computes can overflow. Real raw spans stay under 2^15.
 VALUE_LIMIT = 1 << 30
+
+RSINPUT = "gamepad,rsinput"
+# The joys file's key prefix per axis, and the DT flag that makes rsinput keep a stick word's
+# sign (it negates them otherwise). Its triggers are never negated.
+FACTORY_KEYS = {"left_x": "left_x", "left_y": "left_y", "right_x": "right_x", "right_y": "right_y",
+                "left_trigger": "l2", "right_trigger": "r2"}
+RSINPUT_INVERT = {"left_x": "invert-x", "left_y": "invert-y", "right_x": "invert-rx", "right_y": "invert-ry"}
 
 
 def _env(name, default):
@@ -58,6 +73,11 @@ def serial_file():
     return _env("RETROFORGE_GAMEPAD_SERIAL", "/sys/devices/soc0/serial_number")
 
 
+def factory_file():
+    # persist, as msm-firmware-loader-hexagonrpc.service mounts it (read-only).
+    return _env("RETROFORGE_GAMEPAD_FACTORY", "/run/msm-firmware-loader/mnt/persist/retrostation/joys")
+
+
 def device_serial():
     """The SoC serial, NUL-stripped; 'unknown' when the SoC reports none (entries still work,
     they only lose the move-the-card-between-units protection)."""
@@ -74,15 +94,20 @@ def _read(path):
         return f.read().strip()
 
 
-def _compatible(parent):
-    """The pad's first DT compatible, else its driver's name: the state file's device key."""
+def _compatibles(parent):
+    """The pad's DT compatibles, most specific first; [] without an of_node."""
     try:
         with open(os.path.join(parent, "of_node", "compatible"), "rb") as f:
-            first = f.read().split(b"\x00")[0].decode("ascii", "replace").strip()
-            if first:
-                return first
+            return [c.decode("ascii", "replace").strip() for c in f.read().split(b"\x00") if c.strip()]
     except OSError:
-        pass
+        return []
+
+
+def _compatible(parent):
+    """The pad's first DT compatible, else its driver's name: the state file's device key."""
+    compatibles = _compatibles(parent)
+    if compatibles:
+        return compatibles[0]
     driver = os.path.join(parent, "driver")
     return os.path.basename(os.path.realpath(driver)) if os.path.exists(driver) else "unknown"
 
@@ -154,6 +179,58 @@ def validate(axis, values):
     return None
 
 
+def _read_factory():
+    """The joys file as {key: whole number}; {} when absent or unreadable."""
+    values = {}
+    try:
+        with open(factory_file()) as f:
+            for line in f:
+                key, _, value = line.partition("=")
+                try:
+                    number = float(value)
+                except ValueError:
+                    continue
+                if math.isfinite(number):
+                    values[key.strip()] = round(number)
+    except (OSError, UnicodeDecodeError):
+        pass
+    return values
+
+
+def factory(dev):
+    """This unit's factory calibration in an rsinput pad's raw units, {axis: values}; {} for
+    other pads or without the joys file. The deadzone and a trigger's direction are the current
+    axis' (the driver default at boot). An axis whose factory centre (stick) or rest (trigger)
+    does not fit the current range is left out: the file is then not in this pad's units."""
+    parent = os.path.dirname(dev["path"])
+    if RSINPUT not in _compatibles(parent):
+        return {}
+    joys = _read_factory()
+    if not joys:
+        return {}
+    found = {}
+    for axis in dev["axes"]:
+        key = FACTORY_KEYS[axis]
+        try:
+            lo, hi = joys[key + "_min"], joys[key + "_max"]
+            current = read_axis(dev, axis)
+            if axis in STICKS:
+                center = joys[key + "_center"]
+                if not os.path.exists(os.path.join(parent, "of_node", RSINPUT_INVERT[axis])):
+                    lo, center, hi = -hi, -center, -lo
+                values = [lo, center, hi, current[3]]
+                fits = current[0] < center < current[2]
+            else:
+                rest, full = (hi, lo) if current[1] < current[0] else (lo, hi)
+                values = [rest, full, current[2]]
+                fits = abs(rest - current[0]) < abs(rest - current[1])
+        except (KeyError, IndexError, ValueError, OSError):
+            continue
+        if fits and validate(axis, values) is None:
+            found[axis] = values
+    return found
+
+
 def _write_axis(dev, axis, values):
     try:
         with open(os.path.join(dev["path"], axis), "w") as f:
@@ -212,6 +289,7 @@ def _describe(dev, saved):
         "triggers": [a for a in TRIGGERS if a in dev["axes"]],
         "current": {a: read_axis(dev, a) for a in dev["axes"]},
         "saved": saved,
+        "factory": factory(dev),
     }
 
 
@@ -271,25 +349,31 @@ def save(request):
     return {"device": dev["id"], "saved": _saved_for(state, serial, dev)}
 
 
+def _write_axes(dev, axes):
+    """Write each axis; one the kernel refuses is skipped (stderr). -> the axes written."""
+    written = {}
+    for axis, values in axes.items():
+        try:
+            _write_axis(dev, axis, values)
+        except RuntimeError as e:
+            print("retroforge_gamepad: skipped: %s" % e, file=sys.stderr)
+            continue
+        written[axis] = values
+    return written
+
+
 def apply_saved(input_name=None):
     """Write this unit's saved values to every pad (or only the one behind `input_name`, the
-    udev instance). Another unit's or another board's entries are never written; an entry
-    that fails validation or that the kernel refuses is skipped, not fatal (reported on
-    stderr). -> {id: {axis: values}} written."""
+    udev instance), and its factory values to the axes nothing was saved for. Another unit's
+    or another board's entries are never written; an entry that fails validation or that the
+    kernel refuses is skipped, not fatal (reported on stderr). -> {id: {axis: values}} written."""
     serial = device_serial()
     state = load_state()
     applied = {}
     for dev in devices():
         if input_name and not _owns_input(dev, input_name):
             continue
-        written = {}
-        for axis, values in _saved_for(state, serial, dev).items():
-            try:
-                _write_axis(dev, axis, values)
-            except RuntimeError as e:
-                print("retroforge_gamepad: skipped: %s" % e, file=sys.stderr)
-                continue
-            written[axis] = values
+        written = _write_axes(dev, {**factory(dev), **_saved_for(state, serial, dev)})
         if written:
             applied[dev["id"]] = written
     return applied
@@ -301,20 +385,23 @@ def _owns_input(dev, input_name):
 
 
 def revert():
-    """Drop an unsaved preview: every pad back to its defaults, then this unit's saved values."""
+    """Drop an unsaved preview: every pad back to its defaults, then this unit's factory and
+    saved values."""
     for dev in devices():
         _reset(dev)
     return {"applied": apply_saved()}
 
 
 def reset():
-    """Every pad back to its driver defaults; this unit's saved entries for them are deleted."""
+    """Every pad back to its driver defaults, then its factory values, as at boot; this unit's
+    saved entries for them are deleted."""
     serial = device_serial()
     state = load_state()
     entry = _unit_entry(state, serial)
     dropped = []
     for dev in devices():
         _reset(dev)
+        _write_axes(dev, factory(dev))
         if entry.pop(dev["id"], None) is not None:
             dropped.append(dev["id"])
     if dropped:

@@ -16,7 +16,7 @@ Settings calibrates a unit in a minute, and the result is re-applied at every bo
 |---|---|---|
 | `joypad-cal` helper | kernel patch `0742` (`drivers/input/joystick/joypad-cal.c`), folded into the drivers' patches `0745` `0750` `0755` `0760` `0762` | per-axis range and deadzone, the mapping, the sysfs group, DT defaults |
 | `retroforge_gamepad.py` + `gamepad-calibration` CLI | `/usr/lib/retroforge/` | discover pads, validate, write, persist, re-apply |
-| `70-retroforge-gamepad-calibration.rules` + `retroforge-gamepad-calibration@.service` | udev + oneshot | re-apply this unit's saved values when a pad appears (boot, driver rebind) |
+| `70-retroforge-gamepad-calibration.rules` + `retroforge-gamepad-calibration@.service` | udev + oneshot | re-apply this unit's saved (or factory) values when a pad appears (boot, driver rebind) |
 | `retroforge-gamepadd` | `org.retroforge.Gamepad1` on the system bus, D-Bus activated | the root side of the Settings page; exits when idle |
 | Settings > Controllers > Calibration | plugin `gamepad_settings.gd`, `gamepad_wizard.gd`, `gamepad_client.gd`, `gamepad_math.gd` | state, Calibrate sticks / triggers, deadzone per stick, Reset |
 
@@ -90,11 +90,11 @@ As root (`/usr/lib/retroforge/gamepad-calibration`, JSON out, `{"error"}` + exit
 
 | command | does |
 |---|---|
-| `status` | pads, axes, current and saved values |
-| `apply [inputN]` | re-apply saved values (all pads, or the one behind `inputN`) |
+| `status` | pads, axes, current, saved and factory values |
+| `apply [inputN]` | re-apply saved values, factory ones where nothing is saved (all pads, or the one behind `inputN`) |
 | `set AXIS V... [--device ID] [--preview]` | write one axis and save it; `--preview` only writes |
-| `revert` | `reset`, then the saved values (drops unsaved writes) |
-| `reset` | `reset`, saved entries of this unit's pads deleted |
+| `revert` | `reset`, then the factory and saved values (drops unsaved writes) |
+| `reset` | `reset`, then the factory values; saved entries of this unit's pads deleted |
 
 ### D-Bus
 
@@ -125,9 +125,38 @@ busctl -- call org.retroforge.Gamepad /org/retroforge/Gamepad org.retroforge.Gam
 `70-retroforge-gamepad-calibration.rules` matches an input device whose parent has
 `calibration/axes`, tags it for systemd (systemd's own rules do not tag input devices) and wants
 `retroforge-gamepad-calibration@inputN`, a oneshot running `apply inputN`, conditioned on the
-state file. It runs at boot (~4 s) and again whenever the input device is re-added: InputPlumber
-re-triggers `add` when it hides the pad's event node, and a driver rebind creates a new `inputN`.
-Writing the same values twice is harmless. Suspend needs nothing: the kernel keeps them.
+state file or the factory file below, and ordered after `msm-firmware-loader-hexagonrpc.service`
+(which it pulls in: that run mounts persist). It runs at boot (~4 s) and again whenever the input
+device is re-added: InputPlumber re-triggers `add` when it hides the pad's event node, and a
+driver rebind creates a new `inputN`. Writing the same values twice is harmless. Suspend needs
+nothing: the kernel keeps them.
+
+### Factory calibration (Retroid, rsinput)
+
+Retroid measures each unit's sticks and triggers at the factory and keeps them on the persist
+partition, `retrostation/joys`; stock Android's rsinput daemon applies them at boot. It is
+key=value in the MCU's own counts: `left_x_min` / `_center` / `_max` (and `left_y`, `right_x`,
+`right_y`), `l2_min` / `l2_max`, `r2_min` / `r2_max`, and a 72-point `left_radius_N` /
+`right_radius_N` gate profile. `retroforge_gamepad.factory()` reads it from
+`/run/msm-firmware-loader/mnt/persist/retrostation/joys` (persist read-only, noload) on a pad whose
+compatibles include `gamepad,rsinput`, and converts it to the driver's raw units:
+
+- sticks: rsinput negates each word unless the DT sets `invert-x` / `invert-y` / `invert-rx` /
+  `invert-ry`, so `[min, center, max]` = `[-max, -center, -min]` (as is with the flag);
+- triggers: never negated; `rest` / `full` are `max` / `min` when the pad's current trigger falls
+  as it is pressed (the Duo's), `min` / `max` when it rises;
+- deadzone: the axis' current one (the DT's at boot); the radius profile is not used (each axis
+  is mapped on its own).
+
+An axis whose factory centre or rest does not fit the pad's current range is left out (a file in
+other units or orientation). Every re-apply, `revert` and `reset` writes the factory values to the
+axes this unit has nothing saved for: a saved axis always wins, and factory values never go into
+the state file. A deadzone change from Settings saves that stick's current (factory) range with it.
+
+The Retroid Pocket Duo's file (one unit) gives `left_x [-3280 -1983 -708 64]`, `left_y [-3564 -2090
+-805 64]`, `right_x [-3258 -1987 -694 64]`, `right_y [-3451 -2055 -623 64]`, `left_trigger [1894 225
+64]`, `right_trigger [1894 69 64]`: full deflection where the DT's `-3500 -2000 -500` stopped at ~85 %.
+Other Retroid boards' files are not known yet.
 
 ## Settings > Controllers > Calibration
 

@@ -7,11 +7,16 @@
 # write marks the axis custom, so the driver's rest sampling, if it lands later, no longer moves
 # it. The values are per UNIT and per pad (SoC serial + DT compatible in
 # /var/lib/retroforge/gamepad-calibration.json), so a card moved to another unit or board applies
-# nothing there. Default dependencies order it after local-fs for the state file; the Condition
-# keeps it a no-op (not a failure) on a unit that never calibrated.
+# nothing there. Default dependencies order it after local-fs for the state file.
+#
+# rsinput pads also get Retroid's factory calibration from persist on axes with nothing saved;
+# msm-firmware-loader-hexagonrpc.service mounts persist, hence the ordering.
 [Unit]
-Description=RetroForge apply saved gamepad calibration to %i
-ConditionPathExists=/var/lib/retroforge/gamepad-calibration.json
+Description=RetroForge apply saved or factory gamepad calibration to %i
+Wants=msm-firmware-loader-hexagonrpc.service
+After=msm-firmware-loader-hexagonrpc.service
+ConditionPathExists=|/var/lib/retroforge/gamepad-calibration.json
+ConditionPathExists=|/run/msm-firmware-loader/mnt/persist/retrostation/joys
 
 [Service]
 Type=oneshot
