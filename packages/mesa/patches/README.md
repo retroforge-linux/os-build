@@ -453,10 +453,10 @@ four with 0026-0030 on hardware (the patches apply on them, and on 0031-0032, wi
   and Megabonk's D3D12 still booted (22.3 fps). Upstream DXVK is the A610/A613's Default since then
   (user, 2026-12-04).
 
-## A722 registers from the stock blob (0043), added 2026-12-04
+## A722 registers from the stock blob (0044), added 2026-12-04
 
 Mesa gives the Adreno 722 (chip 0x43020100; Qualcomm Kera, in the Retroid Pocket Duo) the A730's
-register table. 0043 gives it its own, using what the stock Android 16 driver writes on the Duo. The values
+register table. 0044 gives it its own, using what the stock Android 16 driver writes on the Duo. The values
 come from libwrap captures of vkdraw (256x256, and 1920x1080 with depth); the driver sets these registers in
 `CP_NON_CONTEXT_REG_BUNCH` packets and its BR init. They are the A720's values except UCHE_CACHE_WAYS 0,
 SP_CHICKEN_BITS 0x400, SP_CHICKEN_BITS_2 0x10, SP_UNKNOWN_AB01 0 and RB_CCU_DBG_ECO_CNTL 0x80000. Against the
@@ -479,13 +479,15 @@ A722 its own table.
 This replaces armada's 0043 (`freedreno-a722-blob-regs`, here from 2026-12-02), which has the A720's
 UCHE_CACHE_WAYS and leaves EOLM/EOGM and the TP UBWC flag hint on, unlike the stock driver.
 
-## No BV bin preamble on the A722 (0044), added 2026-12-02
+Numbered 0043 until 2026-12-05, when the branch moved onto main and main's multiViewport patch had 0043.
+
+## No BV bin preamble on the A722 (0045), added 2026-12-02
 
 From armada-os/armada `1b91794` (`packages/mesa/patches/0006`): the A722 has no BV pipe, so Turnip registers
 only the BR bin preamble; the BV one replaced it, and a preempted bin resumed with the compositor's
 RB_BUFFER_CNTL (CCU faults at iova 0, flickering tiles). The stock driver also registers its bin preamble for
-BR only, and the kernel's `0292` matches. Rebased onto 0043 on 2026-12-04, with the A722's props in one
+BR only, and the kernel's `0292` matches. Rebased onto the A722 table (0044, then 0043) on 2026-12-04, with the A722's props in one
 `GPUProps(...)`.
 
 Held back until confirmed on hardware (2026-12-04): armada's no-LPAC, no-UAV-UBWC, 32-row-tile and a7xx-gen1
-no-early-preamble patches, 0045-0048 here from 2026-12-02.
+no-early-preamble patches, 0045-0048 here from 2026-12-02 (0044 was this patch then).
