@@ -118,7 +118,7 @@ count moved into upstream's rewritten `tu6_emit_vs_params`, which now loads `num
 with software multiview). That function still built `tu_draw_state` positionally, which would have put
 the iova into the `payload_dwords` field 0017 adds first. It is designated now.
 - **0017** — the bandwidth algorithm predicts both modes in microseconds instead of comparing byte
-  counts. Costs come from a table per GPU (A610, A613, A650, A740, A750, A830) built from probe
+  counts. Costs come from a table per GPU (A610, A613, A650, A722, A740, A750, A830) built from probe
   reports on retail devices, in cycles at the kernel's max clock and leaning cheap. A GPU without a
   row borrows the closest-sized one of its generation, preferring a bigger one.
   `TU_AUTOTUNE_CALIB=off` keeps the byte-count model.

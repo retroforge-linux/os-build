@@ -10,7 +10,7 @@ TU_AUTOTUNE_CALIB=off keeps the old heuristic.
  src/freedreno/vulkan/meson.build          |   1 +
  src/freedreno/vulkan/tu_autotune.cc       | 189 ++++++++++++++++++++--
  src/freedreno/vulkan/tu_autotune.h        |  11 +-
- src/freedreno/vulkan/tu_autotune_calib.cc | 145 +++++++++++++++++
+ src/freedreno/vulkan/tu_autotune_calib.cc | 149 +++++++++++++++++
  src/freedreno/vulkan/tu_autotune_calib.h  |  47 ++++++
  src/freedreno/vulkan/tu_cmd_buffer.cc     |  27 +++-
  src/freedreno/vulkan/tu_cmd_buffer.h      |   4 +
@@ -24,7 +24,7 @@ TU_AUTOTUNE_CALIB=off keeps the old heuristic.
  src/freedreno/vulkan/tu_pass.h            |   9 ++
  src/freedreno/vulkan/tu_shader.cc         |  11 ++
  src/freedreno/vulkan/tu_shader.h          |   1 +
- 17 files changed, 458 insertions(+), 21 deletions(-)
+ 17 files changed, 462 insertions(+), 21 deletions(-)
  create mode 100644 src/freedreno/vulkan/tu_autotune_calib.cc
  create mode 100644 src/freedreno/vulkan/tu_autotune_calib.h
 
@@ -401,7 +401,7 @@ new file mode 100644
 index 00000000..5e868de7
 --- /dev/null
 +++ b/src/freedreno/vulkan/tu_autotune_calib.cc
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,149 @@
 +/*
 + * Copyright © 2026 ROCKNIX
 + * SPDX-License-Identifier: MIT
@@ -447,6 +447,10 @@ index 00000000..5e868de7
 +   { 0x06050002, 925,
 +     { 0.294f, 0.03f, 14.2f, 1.86f, 529.0f, 558.0f, 2577.0f },
 +     { 0.548f, 1.1f, 52407.0f, 0.576f, 0.922f, 0.856f, 1.02f, 0.95f, 0.78f, 0.547f, 0.0505f, 0.369f } },
++   /* A722: Retroid Pocket Duo */
++   { 0x43020100, 1150,
++     { 0.272f, 0.0286f, 37.4f, 1.67f, 353.0f, 367.0f, 1790.0f },
++     { 0.549f, 1.08f, 17500.0f, 0.233f, 0.569f, 0.581f, 0.818f, 0.559f, 0.532f, 0.495f, 0.0245f, 0.217f } },
 +   /* A740: AYN Thor, Odin 2 Mini/Portal, Retroid Pocket 6, Nova, AYANEO Pocket EVO */
 +   { 0x43050a01, 680,
 +     { 0.24f, 0.0534f, 37.4f, 1.3f, 362.0f, 370.0f, 1771.0f },
