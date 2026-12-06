@@ -3,6 +3,11 @@ From: Philippe Simons <simons.philippe@gmail.com>
 Date: Mon, 7 Sep 2026 12:30:00 +0200
 Subject: [PATCH] clk: qcom: dispcc-sm8550 mdp RCG ops + Lucid Ole PLL guard
 
+7.3.8 BUMP (2026-12-06): hunk 1 is in the tree now. Stable 7.3.6 took it as
+ff94db2cd6c9 (upstream eb34e2804ce4), byte-identical, so this file carries
+hunk 2 only. The pairing below still holds: on a pin without that stable
+commit, hunk 1 has to come back with hunk 2.
+
 TWO HUNKS, ONE PATCH, DELIBERATELY. They are a pair: the second is fatal without
 the first, in a way nothing reports. Splitting them into two files invites a bump
 to drop one, so they cannot be separated here.
@@ -67,32 +72,11 @@ sent.
 Signed-off-by: Esteban Urrutia <esteuwu@proton.me>
 Signed-off-by: Philippe Simons <simons.philippe@gmail.com>
 ---
- drivers/clk/qcom/clk-alpha-pll.c | 9 +++++++++
  drivers/clk/qcom/dispcc-sm8550.c | 2 +-
- 2 files changed, 10 insertions(+), 1 deletion(-)
+ 1 file changed, 1 insertion(+), 1 deletion(-)
 
-diff --git a/drivers/clk/qcom/clk-alpha-pll.c b/drivers/clk/qcom/clk-alpha-pll.c
-index f8313f9d0..60173b076 100644
---- a/drivers/clk/qcom/clk-alpha-pll.c
-+++ b/drivers/clk/qcom/clk-alpha-pll.c
-@@ -2373,6 +2373,15 @@ void clk_lucid_ole_pll_configure(struct clk_alpha_pll *pll, struct regmap *regma
- {
- 	u32 lval = config->l;
- 
-+	/*
-+	 * If the bootloader left the PLL enabled it's likely that there are
-+	 * RCGs that will lock up if we disable the PLL below.
-+	 */
-+	if (trion_pll_is_enabled(pll, regmap)) {
-+		pr_debug("Lucid Ole PLL is already enabled, skipping configuration\n");
-+		return;
-+	}
-+
- 	lval |= TRION_PLL_CAL_VAL << LUCID_EVO_PLL_CAL_L_VAL_SHIFT;
- 	lval |= TRION_PLL_CAL_VAL << LUCID_OLE_PLL_RINGOSC_CAL_L_VAL_SHIFT;
- 	clk_alpha_pll_write_config(regmap, PLL_L_VAL(pll), lval);
 diff --git a/drivers/clk/qcom/dispcc-sm8550.c b/drivers/clk/qcom/dispcc-sm8550.c
-index 418dcea20..778f26920 100644
+index 418dcea..778f269 100644
 --- a/drivers/clk/qcom/dispcc-sm8550.c
 +++ b/drivers/clk/qcom/dispcc-sm8550.c
 @@ -622,7 +622,7 @@ static struct clk_rcg2 disp_cc_mdss_mdp_clk_src = {

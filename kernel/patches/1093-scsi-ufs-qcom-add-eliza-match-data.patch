@@ -9,7 +9,7 @@ binding drops eliza from the nord/maili condition.
  2 files changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml b/Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml
-index d03295806..440dcf98d 100644
+index d032958..440dcf9 100644
 --- a/Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml
 +++ b/Documentation/devicetree/bindings/ufs/qcom,sm8650-ufshc.yaml
 @@ -79,7 +79,6 @@ allOf:
@@ -21,11 +21,11 @@ index d03295806..440dcf98d 100644
                - qcom,nord-ufshc
      then:
 diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
-index 0ab6b9d67..d21c86e6d 100644
+index 21216b6..3ea9c21 100644
 --- a/drivers/ufs/host/ufs-qcom.c
 +++ b/drivers/ufs/host/ufs-qcom.c
-@@ -3094,6 +3094,7 @@ static const struct of_device_id ufs_qcom_of_match[] __maybe_unused = {
- 	{ .compatible = "qcom,ufshc" },
+@@ -3099,6 +3099,7 @@ static const struct of_device_id ufs_qcom_of_match[] __maybe_unused = {
+ 	{ .compatible = "qcom,milos-ufshc", .data = &ufs_qcom_milos_drvdata },
  	{ .compatible = "qcom,sm8550-ufshc", .data = &ufs_qcom_sm8550_drvdata },
  	{ .compatible = "qcom,sm8650-ufshc", .data = &ufs_qcom_sm8550_drvdata },
 +	{ .compatible = "qcom,eliza-ufshc", .data = &ufs_qcom_sm8550_drvdata },
