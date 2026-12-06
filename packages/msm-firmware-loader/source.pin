@@ -2,8 +2,8 @@
 # (postmarketOS msm-firmware-loader + make-dynpart-mappings), built FROM SOURCE via the local
 # PKGBUILD; see its header. Neither is in the holo snapshot.
 #
-# Patches (four since 2026-11-28, rebuilt from the earlier 18 with the same resulting script;
-# 0001-0003 ours, from ROCKNIX's SM6115 port and written here, 0004 Philippe Simons's):
+# Patches (four since 2026-11-28, rebuilt from the earlier 18 with the same resulting script, and
+# 0005; 0001-0003 and 0005 ours, from ROCKNIX's SM6115 port and written here, 0004 Philippe Simons's):
 #   0001  the active slot, from the GPT A/B flags of boot_a/boot_b when OpenABL passes no
 #         androidboot.slot_suffix (qbootctl needs udev's links), and that slot's dynamic partitions
 #         (the Air X's factory super has data only in _a); uevents and the cmdline read without forks.
@@ -22,10 +22,12 @@
 #         FIT's sensors PD rebuilds its registry), and socinfo as a downstream kernel has it.
 #   0004  Philippe Simons: a qsh_ble_config with a UART that does not exist in that copy, unless
 #         persist has one: the ADSP's Bluetooth sensing hub on its default UART kept it awake (issue #46).
+#   0005  the WCN7750's Wi-Fi files from the modem's image/wcn7750/ under ath12k's names, and the
+#         unit's calibrated bdwlan.elf from persist as board.bin (Retroid Pocket Duo).
 #
 # After adding or bumping this: `make relock` (the package must land in rootfs/manifest.lock; it is
 # listed in PKGS in rootfs/customize-base.sh).
 name: msm-firmware-loader
 pkgbuild_local: PKGBUILD
-patches: 0001-msm-firmware-loader-find-the-active-slot-and-its-par.patch 0002-msm-firmware-loader-link-and-serve-the-device-s-own-.patch 0003-msm-firmware-loader-build-hexagonrpcd-s-tree-after-b.patch 0004-msm-firmware-loader-keep-the-Bluetooth-sensing-hub-o.patch
+patches: 0001-msm-firmware-loader-find-the-active-slot-and-its-par.patch 0002-msm-firmware-loader-link-and-serve-the-device-s-own-.patch 0003-msm-firmware-loader-build-hexagonrpcd-s-tree-after-b.patch 0004-msm-firmware-loader-keep-the-Bluetooth-sensing-hub-o.patch 0005-msm-firmware-loader-serve-the-WCN7750-s-Wi-Fi-files-.patch
 pkgrel_suffix: 1

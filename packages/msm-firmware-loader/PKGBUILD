@@ -26,12 +26,14 @@
 # firmware's Bluetooth sensing hub a UART that does not exist: on its default one it kept the ADSP
 # awake for good once the sensors process had started, and the SoC out of low power in suspend
 # (issue #46).
+# 0005 links the WCN7750's Wi-Fi files under ath12k's names, with the unit's board data from persist.
 #
 # It runs on every board, serving whatever its partitions hold under qcom/ (GPU microcode), the
 # SoC's qcom/<soc>/ (zap shaders, SM8250 DSPs), the devicetree's device folders (e.g. adsp/cdsp
 # under qcom/sm8550/ayn/odin2portal/) and qca/ (Bluetooth, from the bluetooth partition). The image
 # does not ship those (rootfs/assemble-rootfs.sh fw_from_device), so a name the partitions lack has
-# no fallback; only the mainline video firmware, Wi-Fi and topologies come from /lib/firmware.
+# no fallback; only the mainline video firmware, Wi-Fi (but the WCN7750's, 0005) and topologies come
+# from /lib/firmware.
 #
 # To bump: change pkgver/_dynpart and their sha256sums together (GitLab archive tarballs, taken
 # 2026-11-01). makepkg runs with --skipinteg in this tree, so prepare() verifies them itself.
