@@ -26,6 +26,8 @@
 #     shader-replay about the game first (not the kept client's own start);
 #   - points ~/.steam/steam and ~/.steam/root at the client, and the links Valve's steam.sh makes;
 #   - drops a D-Bus address that is not ours, and the STEAM_RUNTIME variables;
+#   - runs steam-shader-background apply before the client starts (the kept client's start too), and
+#     not before a game started without the client;
 #   - a failed bootstrap is exit 1 without running anything.
 #   kept running in the background (retroforge-steam-keep, the wrapper's "Kept running" block): on
 #   by default; the first launch starts the client as a user unit with the launch's environment
@@ -333,7 +335,7 @@ gone() { rm -rf "${P:?}/${1:?}"; }
 until_true() { local _; for _ in $(seq 60); do eval "$1" && return 0; sleep 0.1; done; return 1; }
 WENV=(env -u RETROFORGE_STEAM_ROOT -u XDG_DATA_HOME -u LD_LIBRARY_PATH HOME="$W/home" RETROFORGE_STEAM_BOOTSTRAP="$W/bootstrap"
       RETROFORGE_CPUINFO="$W/cpuinfo" RETROFORGE_STEAM_X86_GUEST=0 RETROFORGE_STEAM_DIRECT_CLI="$W/no-direct-cli"
-      RETROFORGE_SHADER_REPLAY_CLI="$W/no-shader-cli"
+      RETROFORGE_SHADER_REPLAY_CLI="$W/no-shader-cli" RETROFORGE_STEAM_SHADER_BG_CLI="$W/no-shader-bg-cli"
       PATH="$W/bin:$PATH" RETROFORGE_STEAM_KEEP_CLI="$KEEP" RETROFORGE_PROC="$P" RETROFORGE_STEAM_KEEP_KILL="$W/bin/fakekill"
       RETROFORGE_STEAM_KEEP=off XDG_RUNTIME_DIR="$W/run" RETROFORGE_SHM="$SHMD")
 KENV=(env HOME="$W/home" PATH="$W/bin:$PATH" RETROFORGE_PROC="$P" RETROFORGE_STEAM_KEEP_KILL="$W/bin/fakekill" XDG_RUNTIME_DIR="$W/run"
@@ -341,7 +343,7 @@ KENV=(env HOME="$W/home" PATH="$W/bin:$PATH" RETROFORGE_PROC="$P" RETROFORGE_STE
 wrap() {  # wrap <exit codes of successive runs> [args...]
   echo "$1" >"$W/codes"; shift; rm -f "$W/count" "$W"/call*
   WOUT="$("${WENV[@]}" RETROFORGE_STEAM_KEEP="${RETROFORGE_STEAM_KEEP:-off}" RETROFORGE_SHADER_REPLAY_CLI="${SHADER_CLI:-$W/no-shader-cli}" \
-         bash "$WRAP" "$@" 2>"$W/err")"; WRC=$?
+         RETROFORGE_STEAM_SHADER_BG_CLI="${SHADER_BG_CLI:-$W/no-shader-bg-cli}" bash "$WRAP" "$@" 2>"$W/err")"; WRC=$?
   WERR="$(cat "$W/err")"
 }
 WROOT="$W/home/.local/share/Steam"
@@ -397,6 +399,16 @@ rm -f "$W/shader.log"; SHADER_CLI="$W/bin/shader-replay" wrap 0 -gamepadui -sile
 [ ! -e "$W/shader.log" ] && ok "no game in the launch: not asked" || bad "log: $(cat "$W/shader.log")"
 rm -f "$W/shader.log"; RETROFORGE_STEAM_KEPT=1 SHADER_CLI="$W/bin/shader-replay" wrap 0 -gamepadui -silent steam://rungameid/42
 [ ! -e "$W/shader.log" ] && ok "the kept client's own start (the launch that started it already asked): not asked again" || bad "log: $(cat "$W/shader.log")"
+
+CASE="wrapper: Steam's background shader processing"
+# The stub says whether the client had started (call1) when it ran.
+printf '#!/usr/bin/env bash\n[ -e "%s/call1" ] && w=after || w=before; echo "$* $w" >>"%s/shader-bg.log"\n' "$W" "$W" >"$W/bin/shader-bg"
+chmod +x "$W/bin/shader-bg"
+rm -f "$W/shader-bg.log"; SHADER_BG_CLI="$W/bin/shader-bg" wrap 0 -gamepadui -silent
+[ "$(cat "$W/shader-bg.log" 2>/dev/null)" = "apply before" ] && [ -e "$W/call1" ] \
+  && ok "steam-shader-background apply runs once, before the client starts" || bad "log: $(cat "$W/shader-bg.log" 2>&1)"
+rm -f "$W/shader-bg.log"; RETROFORGE_STEAM_KEPT=1 SHADER_BG_CLI="$W/bin/shader-bg" wrap 0 -gamepadui -silent
+[ "$(cat "$W/shader-bg.log" 2>/dev/null)" = "apply before" ] && ok "the kept client's own start too" || bad "log: $(cat "$W/shader-bg.log" 2>&1)"
 
 CASE="wrapper: foreign D-Bus"
 DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/0/bus" wrap 0
@@ -1042,6 +1054,15 @@ echo "[2026-11-26 22:12:33] OnFocusWindowChanged to game window type: AppID 7, 7
 dwrap steam://rungameid/42
 grep -qx "run 42" "$W/direct.run" 2>/dev/null && [ ! -e "$W/call1" ] \
   && ok "another game: started at once, Steam left alone" || bad "rc=$WRC run=$(cat "$W/direct.run" 2>&1) calls: $(cat "$W"/call* 2>&1)"
+
+CASE="keep: a game without the client leaves Steam's settings alone"
+reset_keep; rm -f "$W/shader-bg.log" "$W/direct.run"; touch "$W/unit-active"
+echo 0 >"$W/codes"; rm -f "$W/count" "$W"/call*
+"${WENV[@]}" RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_DIRECT_CLI="$W/bin/directstub" RETROFORGE_STEAM_KEEP_CLI="$W/bin/keeplog" \
+  RETROFORGE_STEAM_UNSTICK_WAIT=0 RETROFORGE_STEAM_SHADER_BG_CLI="$W/bin/shader-bg" bash "$WRAP" steam://rungameid/42 >/dev/null 2>"$W/err"
+grep -qx "run 42" "$W/direct.run" 2>/dev/null && [ ! -e "$W/shader-bg.log" ] \
+  && ok "steam-shader-background is not run (config.vdf is the running client's)" \
+  || bad "run=$(cat "$W/direct.run" 2>&1) log=$(cat "$W/shader-bg.log" 2>&1)"
 
 CASE="keep: Steam's UI, woken first"
 # keep CLI stub: the client was minimal, so `full` wakes its UI.

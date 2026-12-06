@@ -72,6 +72,11 @@
 # runs, each sets an INI key in its prefix. A player turns both off per game in store-games.json
 # (GAME_CHOICES): umu-protonfixes' were written for x86 GE-Proton. An Epic game starts offline unless
 # its "online" is "on" there (Epic.launch_info).
+# The Steam app id in the umu id (umu-1245620 -> 1245620) is the game's SteamAppId, SteamGameId and
+# STEAM_COMPAT_APP_ID, as umu-run sets them (steam_ids): Proton's own per-game settings go by it (its
+# proton script's app id lists, Wine's per-game workarounds). It brings no Steam shader downloads, which
+# come only through the Steam client for games installed in Steam; a store game's shaders come from its
+# own recordings (shader-replay). umu-default, an umu id without a number, and protonfixes turned off: 0.
 #
 # GAME CHOICES. The player's per-game choices, which Game settings > RetroForge sets through `game`
 # (game_settings_page.gd), in store-games.json keyed "<store>-<id>"; a key not there is the default:
@@ -689,6 +694,15 @@ def protonfixes_env(store, gid, fixes=True):
     return {"UMU_ID": umu_id(store, gid) or "umu-default", "STORE": UMU_STORES[store]}
 
 
+def steam_ids(umu):
+    """SteamAppId, SteamGameId and STEAM_COMPAT_APP_ID for a game whose umu id is umu, as umu-run sets them
+    (umu_run.py): the number in umu-<number>, which umu-database gives a game that is on Steam its app id
+    as; "0" for any other (umu-default, umu-<name>)."""
+    num = umu[len("umu-"):] if umu.startswith("umu-") else ""
+    sid = num if num.isascii() and num.isdigit() else "0"
+    return {"SteamAppId": sid, "SteamGameId": sid, "STEAM_COMPAT_APP_ID": sid}
+
+
 # RetroForge's own per-game fixes, keyed "<store>-<id>": {"title", "why", "ini": [{"file": a path in the
 # prefix, "section", "key", "value"}]}.
 OWN_FIXES = os.path.join(PINS, "game-fixes.json")
@@ -818,11 +832,13 @@ def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None):
     if game_choice(store, gid, "protonfixes") != "off":
         apply_own_fixes(store, gid)
     env.update(protonfixes_env(store, gid))
+    env.update(steam_ids(env["UMU_ID"]))  # replacing the 0s above when the umu id has a Steam app id
     env.update(extra_env or {})
     cmd = [os.path.join(runtime, "_v2-entry-point"), "--verb=waitforexitandrun", "--",
            os.path.join(proton, "proton"), "waitforexitandrun", exe] + list(args)
     return run_game(store, gid, cmd, env, workdir, f"{exe} with {os.path.basename(proton)} in {os.path.basename(runtime)}, "
-                    "protonfixes " + ("off" if "PROTONFIXES_DISABLE" in env else env.get("UMU_ID", "")))
+                    "protonfixes " + ("off" if "PROTONFIXES_DISABLE" in env else env.get("UMU_ID", "")) +
+                    f", Steam app id {env['SteamGameId']}")
 
 
 def run_linux_game(store, gid, exe, args, workdir):

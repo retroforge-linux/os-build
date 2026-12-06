@@ -1183,7 +1183,11 @@ release (`<tag>-armv8`, `<tag>-armv8-r<n>`). When those Makefile lines change up
 and a release goes out only when both builds succeed and the ARMv8.0 one's LSE scan (`scan-lse.py`, from
 sunshineinabox/proton-armv8) finds no inline LSE/RCpc. Being Proton-CachyOS, it carries DXVK-Sarek and
 umu-protonfixes, and runs a game without the Steam client when `UMU_ID` is set, which the store's launcher
-needs.
+needs. The store also gives a game the Steam app id in its umu id (`umu-1245620` -> `1245620`) as its
+`SteamAppId`, `SteamGameId` and `STEAM_COMPAT_APP_ID`, as umu-run does: Proton's own per-game settings go
+by it (the `proton` script's app id lists, Wine's per-game workarounds). It is 0 for `umu-default`, an
+umu id without a number, and a game with protonfixes off. It brings no Steam shader downloads: those
+come only through the Steam client, for games installed in Steam.
 
 When `/proc/cpuinfo` has no `atomics`, `steam-compat-tools` takes `proton-cachyos-armv8.pin` instead of
 `proton-cachyos-arm64.pin`: assets `proton-cachyos-*-slr-armv8.tar.zst`, each checked by its `.sha512`
@@ -1283,8 +1287,21 @@ short in four ways:
 - Steam serves nothing for DXVK 1.x, so nothing for DXVK-Sarek games.
 
 The same downloads merged, with Megabonk's own DXVK entry the only application in them, produced 143 of
-the 323 (44%), 2,605 graphics and 565 compute pipelines in 15 s. Steam's background processing (Settings
-> Downloads) stays off, as it is by default on our client.
+the 323 (44%), 2,605 graphics and 565 compute pipelines in 15 s.
+
+**Steam's downloads stay; its replays stay out of the way (2026-12-06).** Steam offers two switches
+(Settings > Downloads): Shader Pre-Caching, which downloads, and background processing, which replays
+the downloads while no game runs. With background processing off, as it is by default on our client,
+Steam replays before each launch that goes through the client (a game's first, an x86 game's, one after
+an update) instead. Pre-Caching stays on, since `shader-replay` merges the downloads, and
+`/usr/lib/retroforge/steam-shader-background` turns background processing on (config.vdf
+`ShaderCacheManager/EnableShaderBackgroundProcessing` "1"), before the client starts, once per home
+folder (done: `~/.local/state/retroforge/steam-shader-background`). It overrides a "0" left by a test
+run, and after that the player's own setting stays. A launch through the client then finds nothing left
+to process. The idle replays themselves mostly end within a second on our boards (the first point
+above), with Steam's own loader, so no Vulkan 1.4 device. They run at idle priority on a quarter of the
+cores, and not during a game. umu offers nothing here: it runs Proton without Steam, and gets no
+downloads.
 
 **What shader-replay does.** For every game shader folder with a recording of its own (Steam's
 libraries' `steamapps/shadercache/<appid>`, the stores' `shadercache/<store>-<game>`), and for each engine
@@ -1317,7 +1334,8 @@ its next launch). Nothing runs in the background, and only games that are played
 took 21 s on the Pocket FIT Elite at half its cores and idle priority. Without Steam installed there is
 no `fossilize_replay`, and nothing happens. Earlier, from 2026-12-03 to 12-04, Steam's background
 processing was turned on for the Adreno 7xx with the image's loader given to the whole client
-(53d7cc76): reverted, since that replay compiled under zink's identity.
+(53d7cc76): reverted, since that replay compiled under zink's identity. Background processing is on
+again since 2026-12-06 (above), on every board and without the loader.
 
 ### A card moved to another board (2026-12-04)
 

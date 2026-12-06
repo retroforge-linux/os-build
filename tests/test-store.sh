@@ -15,7 +15,8 @@
 # the session's), syncs them up, and does not upload after a failed download; a GOG conflict keeps the
 # last sync time; the game's environment names its umu id and store for protonfixes, from the
 # umu-database cached at install and fetched again only when a day old (kept when that fails), or turns
-# protonfixes off when the player did; RetroForge's own fixes (game-fixes.json) set their INI keys in the
+# protonfixes off when the player did, and the Steam app id in that umu id as its SteamAppId, SteamGameId
+# and STEAM_COMPAT_APP_ID (0 without one); RetroForge's own fixes (game-fixes.json) set their INI keys in the
 # prefix before the game starts, keeping the file's other lines, and go off with protonfixes. With Steam's
 # FEX tool and a downloaded x86 guest, a GOG game's Linux build is the one installed (a Linux-only game
 # is listed then), into a folder of its own id, and runs start.sh with the guest's bash under that FEX,
@@ -323,6 +324,8 @@ with open(os.path.join(os.path.dirname(CALLS), "dxvk"), "w") as f:
     f.write(os.environ.get("PROTON_DXVK_SAREK", "-"))
 with open(os.path.join(os.path.dirname(CALLS), "mesacache"), "w") as f:
     json.dump({k: os.environ.get(k) for k in ("MESA_SHADER_CACHE_DIR", "MESA_GLSL_CACHE_DIR", "MESA_DISK_CACHE_SINGLE_FILE", "PROTON_USE_XALIA")}, f)
+with open(os.path.join(os.path.dirname(CALLS), "steamids"), "w") as f:
+    json.dump({k: os.environ.get(k) for k in ("SteamAppId", "SteamGameId", "STEAM_COMPAT_APP_ID")}, f)
 call({**{k: os.environ.get(k) for k in ("UMU_ID", "STORE", "PROTONFIXES_DISABLE")}, **({"watch": os.path.exists(w)} if w else {})}, os.environ.get("STEAM_FEX_TSOENABLED", ""), os.environ.get("STEAM_COMPAT_INSTALL_PATH", ""), os.environ.get("STEAM_COMPAT_LIBRARY_PATHS", ""),
      os.getcwd(), os.environ.get("STEAM_COMPAT_DATA_PATH", ""), os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", ""),
      os.environ.get("STEAM_COMPAT_TOOL_PATHS", ""))
@@ -1157,6 +1160,13 @@ def pf_run(name, gid, env=None):
     return (run[-8], run[-7], r.stderr) if run else (None, None, r.stderr)
 
 
+def steamids():
+    """The Steam app ids the last game's Proton had, all three the same: that one, else what they were."""
+    with open(os.path.join(os.path.dirname(CALLS), "steamids")) as f:
+        ids = json.load(f)
+    return ids["SteamAppId"] if len(set(ids.values())) == 1 else ids
+
+
 def stale():
     if os.path.exists(UMU_CACHE):
         old = time.time() - 2 * 86400
@@ -1172,6 +1182,8 @@ ok(pf == {"UMU_ID": "umu-1001", "STORE": "gog", "PROTONFIXES_DISABLE": None},
 ok(fetches() == n + 1 and os.path.isfile(UMU_CACHE) and open(UMU_CACHE, "rb").read() == UMU_CSV and mode(UMU_CACHE) == 0o600,
    "the umu-database is fetched once and cached in the store data folder", str(fetches() - n))
 ok("protonfixes umu-1001" in err, "the launch logs it", err)
+ok(steamids() == "1001" and "Steam app id 1001" in err,
+   "SteamAppId, SteamGameId and STEAM_COMPAT_APP_ID are the Steam app id in its umu id, as umu-run sets them", str(steamids()))
 pf, _, _ = pf_run("epic", "Fortnite2")
 ok(pf == {"UMU_ID": "umu-2002", "STORE": "egs", "PROTONFIXES_DISABLE": None} and fetches() == n + 1,
    "an Epic game by its app name (in any case), store egs, from the cache", str(pf))
@@ -1194,6 +1206,11 @@ stale()
 pf, _, _ = pf_run("gog", "1")
 ok(pf == {"UMU_ID": "umu-default", "STORE": "gog", "PROTONFIXES_DISABLE": None},
    "a game the database does not list is umu-default (the store's defaults), as umu-run names it", str(pf))
+ok(steamids() == "0", "and its Steam app ids are 0", str(steamids()))
+ROUTES[UMU_ROUTE] = UMU_CSV.replace(b"umu-1001", b"umu-dauntless")
+stale()
+pf, _, _ = pf_run("gog", "1")
+ok(pf["UMU_ID"] == "umu-dauntless" and steamids() == "0", "an umu id without a Steam app id (umu-<name>): 0", str(steamids()))
 if os.path.exists(UMU_CACHE):
     os.remove(UMU_CACHE)
 pf, _, err = pf_run("gog", "1", env=DEAD_API)
@@ -1206,6 +1223,7 @@ pf, tso, err = pf_run("gog", "1")
 ok(pf == {"UMU_ID": "umu-default", "STORE": "gog", "PROTONFIXES_DISABLE": "1"} and tso == "0" and "protonfixes off" in err,
    "off for the game: PROTONFIXES_DISABLE, still an umu id (not Steam's game to Proton), beside its TSO choice", str(pf))
 ok(fetches() == n, "and the umu-database is not fetched for it")
+ok(steamids() == "0", "nor are its Steam app ids looked up: 0", str(steamids()))
 pf, _, _ = pf_run("epic", "Fortnite2")
 ok(pf["UMU_ID"] == "umu-2002" and fetches() == n + 1, "another game keeps its fixes", str(pf))
 os.remove(choices)

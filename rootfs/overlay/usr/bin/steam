@@ -690,8 +690,14 @@ unset STEAM_RUNTIME STEAM_RUNTIME_LIBRARY_PATH
 # Only when the client starts: what it sets is the client's, and it also starts an update in the
 # background, which a launch without the client would have competing with the game's start.
 # (proton_cli is set with the kept client's seams above.)
+#
+# Steam's background processing of Vulkan shaders, on once per home (steam-shader-background says why):
+# Steam's downloads stay for our own replay, and a launch through the client finds nothing left to
+# process. TEST SEAM: RETROFORGE_STEAM_SHADER_BG_CLI.
+shader_bg_cli="${RETROFORGE_STEAM_SHADER_BG_CLI:-/usr/lib/retroforge/steam-shader-background}"
 if [ -z "$direct" ]; then
   [ -x "$proton_cli" ] && "$proton_cli" apply >/dev/null
+  [ -x "$shader_bg_cli" ] && "$shader_bg_cli" apply
 fi
 
 # Without the client (above): the game, as Steam last started it, beside the kept client. Else the
