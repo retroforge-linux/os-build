@@ -1,0 +1,36 @@
+#!/bin/bash
+# Load the WCN7750's Bluetooth once its Wi-Fi wiphy exists, i.e. after the Wi-Fi calibration
+# (see /usr/lib/modprobe.d/retroforge-wcn7750-bt.conf). Loads it anyway after 60 s.
+#
+# RETROFORGE_SYSFS, RETROFORGE_MODPROBE and RETROFORGE_WCN7750_BT_WAIT_TRIES are for the test.
+shopt -s nullglob
+sys=${RETROFORGE_SYSFS:-/sys}
+modprobe=${RETROFORGE_MODPROBE:-modprobe}
+tries=${RETROFORGE_WCN7750_BT_WAIT_TRIES:-120}
+
+has_compat() {
+	local want=$1 f
+	shift
+	for f in "$@"; do
+		grep -qa -- "$want" "$f" && return 0
+	done
+	return 1
+}
+
+has_compat 'qcom,wcn7750-bt' "$sys"/bus/serial/devices/*/of_node/compatible || exit 0
+
+up=0
+for ((i = 0; i < tries; i++)); do
+	if has_compat 'qcom,wcn7750-wifi' "$sys"/class/ieee80211/*/device/of_node/compatible; then
+		up=1
+		break
+	fi
+	sleep 0.5
+done
+
+if ((up)); then
+	echo "WCN7750 Wi-Fi is up, loading its Bluetooth"
+else
+	echo "WCN7750 Wi-Fi not up after $((tries / 2)) s, loading its Bluetooth anyway"
+fi
+exec "$modprobe" hci_uart

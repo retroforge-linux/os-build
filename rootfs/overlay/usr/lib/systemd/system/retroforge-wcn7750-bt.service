@@ -1,0 +1,11 @@
+[Unit]
+Description=retroforge WCN7750 Bluetooth after its Wi-Fi calibrates
+# Loads hci_uart once the WCN7750's Wi-Fi is up. Type=exec so the wait doesn't hold multi-user.target.
+After=systemd-udev-trigger.service
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/retroforge/wcn7750-bt-after-wifi
+
+[Install]
+WantedBy=multi-user.target

@@ -502,6 +502,7 @@ test: verify-lock ## Run every offline suite (host, no build needed)
 	bash $(TESTS_DIR)/test-gamescope-display.sh
 	bash $(TESTS_DIR)/test-stage2-grub.sh
 	bash $(TESTS_DIR)/test-device-env.sh
+	bash $(TESTS_DIR)/test-wcn7750-bt.sh
 	bash $(TESTS_DIR)/test-partition-table.sh
 	bash $(TESTS_DIR)/test-units.sh
 	bash $(TESTS_DIR)/test-installer-shipped.sh

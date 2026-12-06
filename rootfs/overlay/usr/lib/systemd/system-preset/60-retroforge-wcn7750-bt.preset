@@ -1,0 +1,3 @@
+# Keeps retroforge-wcn7750-bt.service enabled through first boot's preset-all, as
+# 60-retroforge-wifi-powersave.preset does for its unit.
+enable retroforge-wcn7750-bt.service
