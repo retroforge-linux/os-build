@@ -553,6 +553,7 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
+		/* 1.8 V for the eUSB2 repeater, BT IO and the DMIC bias. Android keeps it on only for the repeater. */
 		vreg_l7b: ldo7 {
 			regulator-name = "vreg_l7b";
 			regulator-min-microvolt = <1800000>;
@@ -659,8 +660,7 @@
 			regulator-min-microvolt = <1200000>;
 			regulator-max-microvolt = <1304000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-			/* UFS reference clock rail (Android: vddp-ref-clk); mainline has no consumer for it. */
-			regulator-always-on;
+			/* UFS reference clock rail. */
 		};
 	};
 
@@ -1602,6 +1602,8 @@
 	vcc-max-microamp = <1300000>;
 	vccq-supply = <&vreg_l1d>;
 	vccq-max-microamp = <1200000>;
+	/* The reference clock rail, Android's qcom,vddp-ref-clk-supply. */
+	vdd-hba-supply = <&vreg_l3g>;
 
 	limit-hs-gear = <3>;
 
