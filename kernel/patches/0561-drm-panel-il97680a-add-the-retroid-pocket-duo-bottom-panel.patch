@@ -3,16 +3,13 @@ Subject: [PATCH] drm/panel: il97680a: add the Retroid Pocket Duo bottom panel
 
 retroforge: the binding is armada-os/armada 1b91794 0105 (Teguh Sobirin, from
 https://github.com/RetroidPocket/linux/commit/9bfe85be2179d03338d09b8900f3b1916999ef15).
-armada's driver (0105a/0105b) is not taken: our il97680a driver (0560)
-drives the same panel on the Nova. The Duo gets its own description, as
-its Android DT drives it: command mode with TE, the stock on, post-on and
-LP-mode off commands, the stock supply order and gaps, and bl-min 10.
-The Nova description is unchanged.
+The Duo gets its own description on our il97680a driver (0560), set up as its Android DT
+drives it, with the link at Android's rate. The Nova is unchanged.
 ---
  .../bindings/display/panel/ilitek,il97680a.yaml    | 121 ++++++++++
  MAINTAINERS                                        |   6 +
- drivers/gpu/drm/panel/panel-ilitek-il97680a.c      | 245 ++++++++++++++++++++-
- 3 files changed, 362 insertions(+), 10 deletions(-)
+ drivers/gpu/drm/panel/panel-ilitek-il97680a.c      | 280 ++++++++++++++++++++-
+ 3 files changed, 397 insertions(+), 10 deletions(-)
 
 diff --git a/Documentation/devicetree/bindings/display/panel/ilitek,il97680a.yaml b/Documentation/devicetree/bindings/display/panel/ilitek,il97680a.yaml
 new file mode 100644
@@ -197,7 +194,7 @@ diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/pan
  };
  
  static const struct regulator_bulk_data panel_supplies[] = {
-@@ -82,6 +104,37 @@ static int il97680a_get_current_mode(struct panel_info
+@@ -82,6 +104,37 @@ static int il97680a_get_current_mode(struct panel_info *pinfo)
  	return 0;
  }
  
@@ -235,7 +232,7 @@ diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/pan
  static int il97680a_rpnova_init_sequence(struct panel_info *pinfo)
  {
  	struct mipi_dsi_multi_context dsi_ctx = { .dsi = pinfo->dsi };
-@@ -166,8 +219,130 @@ static struct panel_desc il97680a_rpnova_desc = {
+@@ -166,6 +219,128 @@ static struct panel_desc il97680a_rpnova_desc = {
  				  MIPI_DSI_MODE_NO_EOT_PACKET |
  				  MIPI_DSI_MODE_LPM,
  	.init_sequence = il97680a_rpnova_init_sequence,
@@ -244,33 +241,33 @@ diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/pan
 +};
 +
 +/*
-+ * As the Nova's, but 60 Hz keeps the 120 Hz link rate (a padded front porch), as Android's
-+ * 7400 us transfer time does: at half the clock a frame took 15.8 of its 16.7 ms to send.
++ * As the Nova's, but with the link at Android's rate, about 1 Gbps a lane.
++ * Command mode sends only the active area, so the line is padded to raise the clock.
 + */
 +static const struct drm_display_mode il97680a_rpduo_modes[] = {
 +	{
 +		/* 120Hz */
-+		.clock = (1280 + 12 + 2 + 8) * (960 + 12 + 2 + 24) * 120 / 1000,
++		.clock = (1280 + 101 + 2 + 8) * (960 + 12 + 2 + 24) * 120 / 1000,
 +		.hdisplay = 1280,
-+		.hsync_start = 1280 + 12,
-+		.hsync_end = 1280 + 12 + 2,
-+		.htotal = 1280 + 12 + 2 + 8,
++		.hsync_start = 1280 + 101,
++		.hsync_end = 1280 + 101 + 2,
++		.htotal = 1280 + 101 + 2 + 8,
 +		.vdisplay = 960,
 +		.vsync_start = 960 + 12,
 +		.vsync_end = 960 + 12 + 2,
 +		.vtotal = 960 + 12 + 2 + 24,
 +	},
 +	{
-+		/* 60Hz, the 120 Hz clock */
-+		.clock = (1280 + 12 + 2 + 8) * (960 + 12 + 2 + 24) * 120 / 1000,
++		/* 60Hz */
++		.clock = (1280 + 1483 + 2 + 8) * (960 + 12 + 2 + 24) * 60 / 1000,
 +		.hdisplay = 1280,
-+		.hsync_start = 1280 + 12,
-+		.hsync_end = 1280 + 12 + 2,
-+		.htotal = 1280 + 12 + 2 + 8,
++		.hsync_start = 1280 + 1483,
++		.hsync_end = 1280 + 1483 + 2,
++		.htotal = 1280 + 1483 + 2 + 8,
 +		.vdisplay = 960,
-+		.vsync_start = 960 + 1010,
-+		.vsync_end = 960 + 1010 + 2,
-+		.vtotal = 960 + 1010 + 2 + 24,
++		.vsync_start = 960 + 12,
++		.vsync_end = 960 + 12 + 2,
++		.vtotal = 960 + 12 + 2 + 24,
 +	},
 +};
 +
@@ -330,8 +327,8 @@ diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/pan
 +	{ .supply = "vddio" },
 +	{ .supply = "vci" },
 +	{ .supply = "vdd" },
- };
- 
++};
++
 +/* Android's table: on vddio, 20 ms, vci, 1 ms, vdd; off vdd, 2 ms, vci, 2 ms, vddio. */
 +static const struct il97680a_supply_config rpduo_supply_config[] = {
 +	{ 1800000, 1800000, 220000, 8000, 20, 0 },
@@ -361,11 +358,9 @@ diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/pan
 +	.supply_config = rpduo_supply_config,
 +	.off_in_lpm = true,
 +	.bl_min = 10,
-+};
-+
+ };
+ 
  static void il97680a_reset(struct panel_info *pinfo)
- {
- 	gpiod_set_value_cansleep(pinfo->reset_gpio, 0);
 @@ -178,12 +353,72 @@ static void il97680a_reset(struct panel_info *pinfo)
  	usleep_range(20000, 21000);
  }
@@ -440,7 +435,7 @@ diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/pan
  	if (ret < 0) {
  		dev_err(panel->dev, "failed to enable regulators: %d\n", ret);
  		return ret;
-@@ -193,12 +428,24 @@ static int il97680a_prepare(struct drm_panel *panel)
+@@ -193,7 +428,9 @@ static int il97680a_prepare(struct drm_panel *panel)
  
  	ret = pinfo->desc->init_sequence(pinfo);
  	if (ret < 0) {
@@ -451,10 +446,10 @@ diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/pan
  		dev_err(panel->dev, "failed to initialize panel: %d\n", ret);
  		return ret;
  	}
- 
+@@ -201,12 +438,25 @@ static int il97680a_prepare(struct drm_panel *panel)
  	return 0;
-+}
-+
+ }
+ 
 +static int il97680a_enable(struct drm_panel *panel)
 +{
 +	struct panel_info *pinfo = to_panel_info(panel);
@@ -463,10 +458,10 @@ diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/pan
 +		return 0;
 +
 +	return pinfo->desc->enable_sequence(pinfo);
- }
- 
++}
++
  static int il97680a_disable(struct drm_panel *panel)
-@@ -206,7 +453,10 @@ static int il97680a_disable(struct drm_panel *panel)
+ {
  	struct panel_info *pinfo = to_panel_info(panel);
  	struct mipi_dsi_multi_context dsi_ctx = { .dsi = pinfo->dsi };
  
@@ -487,7 +482,7 @@ diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/pan
  
  	return 0;
  }
-@@ -281,6 +531,7 @@ static const struct drm_panel_funcs il97680a_panel_fun
+@@ -281,6 +531,7 @@ static enum drm_panel_orientation il97680a_get_orientation(struct drm_panel *pan
  static const struct drm_panel_funcs il97680a_panel_funcs = {
  	.disable = il97680a_disable,
  	.prepare = il97680a_prepare,
@@ -495,7 +490,7 @@ diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/pan
  	.unprepare = il97680a_unprepare,
  	.get_modes = il97680a_get_modes,
  	.get_orientation = il97680a_get_orientation,
-@@ -289,9 +540,13 @@ static int il97680a_bl_update_status(struct backlight_
+@@ -289,9 +540,13 @@ static const struct drm_panel_funcs il97680a_panel_funcs = {
  static int il97680a_bl_update_status(struct backlight_device *bl)
  {
  	struct mipi_dsi_device *dsi = bl_get_data(bl);
@@ -535,7 +530,7 @@ diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/pan
  	pinfo->dsi = dsi;
  	mipi_dsi_set_drvdata(dsi, pinfo);
  	ret = drm_of_get_panel_orientation(dev->of_node, &pinfo->orientation);
-@@ -396,6 +651,7 @@ static const struct of_device_id il97680a_of_match[] =
+@@ -396,6 +651,7 @@ static int il97680a_probe(struct mipi_dsi_device *dsi)
  
  static const struct of_device_id il97680a_of_match[] = {
  	{ .compatible = "il97680a,rpnova", .data = &il97680a_rpnova_desc },
