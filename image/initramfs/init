@@ -314,13 +314,13 @@ fi
 # and writes a dropped-out disk acknowledged and then lost leave no error flag, so -p -f then checks
 # all of it (Air X SD, cold: 108 ms, preen 46 ms). Exit 4 asks for a manual fsck nobody can run
 # here, so -f -y takes every fix. The mount below runs whatever the result.
-fsck_log() {  # <log|warn> <e2fsck output>: one kmsg line per output line, at most 40
+fsck_log() {  # <log|warn> <output> [tool, e2fsck]: one kmsg line per output line, at most 40
   printf '%s\n' "$2" | {
     n=0
     while IFS= read -r line; do
-      n=$((n + 1)); [ "$n" -le 40 ] && "$1" "e2fsck: $line"
+      n=$((n + 1)); [ "$n" -le 40 ] && "$1" "${3:-e2fsck}: $line"
     done
-    [ "$n" -le 40 ] || "$1" "e2fsck: $((n - 40)) more lines not logged"
+    [ "$n" -le 40 ] || "$1" "${3:-e2fsck}: $((n - 40)) more lines not logged"
   }
 }
 
@@ -383,12 +383,28 @@ fi
 # Either form names the partition the stage-2 grub.cfg was read from, so this mounts THIS slot's
 # efi partition. post-install.sh and retroforge-bootctl read parts.env off it, and the mount
 # persists across switch_root because it is on the new root's filesystem.
+#
+# Check it first: FAT keeps the dirty bit it was mounted with, so after one unclean stop only
+# fsck.fat clears it. The mount goes ahead whatever fsck says.
+fsck_efi() {  # <dev>
+  local out rc
+  command -v fsck.fat >/dev/null || { warn "no fsck.fat in the initramfs; /efi mounted unchecked"; return 0; }
+  out=$(fsck.fat -a "$1" 2>&1); rc=$?
+  if [ "$rc" -eq 0 ]; then
+    fsck_log log "$out" fsck.fat
+  else
+    fsck_log warn "$out" fsck.fat
+    warn "fsck.fat -a on /efi ($1) exited $rc"
+  fi
+  return 0
+}
+
 efi_ok=0
 if [ -z "$EFISPEC" ]; then
   warn "no steamos.efi=PARTUUID= on the kernel cmdline — /efi will not be mounted (post-install needs it)"
 elif ! EFIDEV=$(resolve "$EFISPEC"); then
   warn "efi device '$EFISPEC' never appeared after 30s — /efi will not be mounted"
-elif ! mkdir -p "$SYSROOT/efi" || ! mount -t vfat "$EFIDEV" "$SYSROOT/efi"; then
+elif fsck_efi "$EFIDEV"; ! mkdir -p "$SYSROOT/efi" || ! mount -t vfat "$EFIDEV" "$SYSROOT/efi"; then
   warn "cannot mount $EFIDEV at $SYSROOT/efi — /efi will not be mounted"
 else
   efi_ok=1
