@@ -933,6 +933,14 @@
 };
 
 &mdss {
+	/*
+	 * No MDSS core reset, as in the vendor DT: the bootloader leaves the top
+	 * panel's splash running, and asserting the reset with the display clocks
+	 * up resets the SoC, as does the MDSS bring-up shortly after a reset with
+	 * them gated. 0401 stops the boot display instead.
+	 */
+	/delete-property/ resets;
+
 	status = "okay";
 };
 
