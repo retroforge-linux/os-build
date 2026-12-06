@@ -10,7 +10,7 @@ resume does not leave the UART deaf.
  1 file changed, 14 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/tty/serial/qcom_geni_serial.c b/drivers/tty/serial/qcom_geni_serial.c
-index a851b8f0e..af314055f 100644
+index dbb1bb7..be68c66 100644
 --- a/drivers/tty/serial/qcom_geni_serial.c
 +++ b/drivers/tty/serial/qcom_geni_serial.c
 @@ -2101,9 +2101,12 @@ static int qcom_geni_serial_suspend(struct device *dev)
@@ -40,7 +40,7 @@ index a851b8f0e..af314055f 100644
  }
  
  static int qcom_geni_serial_resume(struct device *dev)
-@@ -2124,11 +2131,15 @@ static int qcom_geni_serial_resume(struct device *dev)
+@@ -2124,8 +2131,10 @@ static int qcom_geni_serial_resume(struct device *dev)
  
  	if (console_suspend_enabled || !uart_console(uport)) {
  		ret = pm_runtime_force_resume(dev);
@@ -49,6 +49,10 @@ index a851b8f0e..af314055f 100644
 +			enable_irq(uport->irq);
  			return ret;
 +		}
+ 	}
+ 
+ 	if (console_suspend_enabled && uart_console(uport)) {
+@@ -2135,6 +2144,8 @@ static int qcom_geni_serial_resume(struct device *dev)
  	}
  
  	ret = uart_resume_port(private_data->drv, uport);

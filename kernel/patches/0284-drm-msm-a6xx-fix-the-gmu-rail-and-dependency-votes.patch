@@ -27,13 +27,19 @@ third carries the helper it does that in.
 is not taken: it is keyed on a "gbx.lvl" resource for a later platform. The
 clamp is the same one word without it.
 
+7.3.8 bump (2026-12-06): stable 7.3.6 took the first two, 128a0edde507 as
+21291ab009bd and eab0aff8965e as b91648f74186, without the other two. This
+file now carries b5269bf0e1ad and 86f80884fb7f only, and it is load-bearing:
+with the dependency votes built from real levels in the tree, a GPU corner
+above the highest MX corner fails GMU init unless the clamp is here.
+
 Signed-off-by: Akhil P Oommen <akhilpo@oss.qualcomm.com>
 ---
 diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
-index b777628e7..a5188cc74 100644
+index 0a8306c..df2e843 100644
 --- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
 +++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
-@@ -1723,70 +1723,85 @@ static unsigned int a6xx_gmu_get_arc_level(struct device *dev,
+@@ -1727,74 +1727,85 @@ static unsigned int a6xx_gmu_get_arc_level(struct device *dev,
  	return val;
  }
  
@@ -143,6 +149,10 @@ index b777628e7..a5188cc74 100644
  		/*
 -		 * Look for a level in in the secondary list that matches. If
 -		 * nothing fits, use the maximum non zero vote
+-		 *
+-		 * The secondary rail depends on the primary rail, so match it
+-		 * against the quantized primary voltage (which is >= the
+-		 * requested level), not the requested level itself.
 +		 * Look for a matching level in the secondary list; if nothing
 +		 * fits, clamp to the highest available vote. The secondary rail
 +		 * depends on the primary rail, so match it against the selected
@@ -151,7 +161,7 @@ index b777628e7..a5188cc74 100644
  		 */
 -
 -		for (j = 0; j < sec_count; j++) {
--			if (sec[j] >= level) {
+-			if (sec[j] >= pri[pindex]) {
 -				sindex = j;
 -				break;
 -			} else if (sec[j]) {
@@ -163,7 +173,7 @@ index b777628e7..a5188cc74 100644
  
  		/* Construct the vote */
  		votes[i] = ((pri[pindex] & 0xffff) << 16) |
-@@ -1802,16 +1817,9 @@ static int a6xx_gmu_rpmh_dep_votes_init(struct device *dev, u32 *votes,
+@@ -1810,16 +1821,9 @@ static int a6xx_gmu_rpmh_dep_votes_init(struct device *dev, u32 *votes,
  	const u16 *mx;
  	size_t count;
  
@@ -181,12 +191,13 @@ index b777628e7..a5188cc74 100644
  
  	/* Fix the vote for zero frequency */
  	votes[0] = 0xffffffff;
-@@ -1819,26 +1827,10 @@ static int a6xx_gmu_rpmh_dep_votes_init(struct device *dev, u32 *votes,
+@@ -1827,26 +1831,10 @@ static int a6xx_gmu_rpmh_dep_votes_init(struct device *dev, u32 *votes,
  	/* Construct a vote for rest of the corners */
  	for (int i = 1; i < freqs_count; i++) {
  		unsigned int level = a6xx_gmu_get_arc_level(dev, freqs[i]);
 -		u8 j, index = 0;
--
++		int index = a6xx_gmu_rpmh_arc_index(dev, mx, count, level, true);
+ 
 -		/* Get the primary index that matches the arc level */
 -		for (j = 0; j < count; j++) {
 -			if (mx[j] >= level) {
@@ -202,8 +213,7 @@ index b777628e7..a5188cc74 100644
 -			DRM_DEV_ERROR(dev, "Available levels:\n");
 -			for (j = 0; j < count; j++)
 -				DRM_DEV_ERROR(dev, "  %u\n", mx[j]);
-+		int index = a6xx_gmu_rpmh_arc_index(dev, mx, count, level, true);
- 
+-
 -			return -EINVAL;
 -		}
 +		if (index < 0)
@@ -211,20 +221,3 @@ index b777628e7..a5188cc74 100644
  
  		/* Construct the vote */
  		votes[i] = (0x3fff << 14) | (index << 8) | (0xff);
-@@ -1876,13 +1868,13 @@ static int a6xx_gmu_rpmh_votes_init(struct a6xx_gmu *gmu)
- 	ret = a6xx_gmu_rpmh_arc_votes_init(&gpu->pdev->dev, gmu->gx_arc_votes,
- 		gmu->gpu_freqs, gmu->nr_gpu_freqs, "gfx.lvl", sec_id);
- 
-+	ret |= a6xx_gmu_rpmh_dep_votes_init(&gpu->pdev->dev, gmu->dep_arc_votes,
-+		gmu->gpu_freqs, gmu->nr_gpu_freqs);
-+
- 	/* Build the CX votes */
- 	ret |= a6xx_gmu_rpmh_arc_votes_init(gmu->dev, gmu->cx_arc_votes,
- 		gmu->gmu_freqs, gmu->nr_gmu_freqs, "cx.lvl", "mx.lvl");
- 
--	ret |= a6xx_gmu_rpmh_dep_votes_init(gmu->dev, gmu->dep_arc_votes,
--		gmu->gpu_freqs, gmu->nr_gpu_freqs);
--
- 	/* Build the interconnect votes */
- 	if (info->bcms && gmu->nr_gpu_bws > 1)
- 		ret |= a6xx_gmu_rpmh_bw_votes_init(adreno_gpu, info, gmu);
