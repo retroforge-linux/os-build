@@ -316,3 +316,8 @@ Current overlay:
 - `moonlight-qt/` — **local PKGBUILD**: Moonlight-qt `6.2.0` from the release's MoonlightSrc
   tarball (submodules included), Play Together's join side, against our ffmpeg and the snapshot's
   Qt6/SDL. Ported from Nova-Deck.
+- `tv-commander/` — **local PKGBUILD**: jwty's tv-commander (two-pane file manager, SDL2) from main at
+  `1ca465f` (no releases), with lunasvg `v3.5.0` in place of upstream's FetchContent of `master` and
+  SDL2_gfx `1.1.0` (not in the snapshot) built static in the same PKGBUILD, as an overlay package
+  cannot build against another. Ships its own `.desktop` (`Categories=Game` so OGUI lists it) and a
+  config prelude: start in `$HOME`, A opens, B goes up.

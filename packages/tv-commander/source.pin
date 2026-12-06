@@ -1,0 +1,5 @@
+# tv-commander — local PKGBUILD (packages/tv-commander/PKGBUILD), built from upstream main at a
+# pinned commit (no releases yet). Not in holo, Arch or the AUR. See the PKGBUILD header.
+name: tv-commander
+pkgbuild_local: PKGBUILD
+pkgrel_suffix: 1

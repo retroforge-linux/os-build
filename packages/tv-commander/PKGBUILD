@@ -1,0 +1,112 @@
+# tv-commander — a two-pane, pad-driven file manager (MIT): jwty's fork of od-contrib's commander
+# (DinguxCommander), SDL2.
+#
+# WHY IT IS HERE: browse, copy, move, rename and delete files on the device from gaming mode, with
+# the pad. OGUI lists it as an app from the .desktop file below (OGUI's "desktop" library, which
+# keeps only Categories with Game in it), as it does Moonlight.
+#
+# WHY LOCAL: in neither holo, Arch nor the AUR, and upstream has no releases: built from main at
+# _commit. Upstream's CMake FetchContents lunasvg at `master`; here FETCHCONTENT_SOURCE_DIR_LUNASVG
+# points it at the v3.5.0 tarball instead (plutovg is vendored in it), FULLY_DISCONNECTED, so the
+# build fetches nothing. lunasvg and plutovg link in statically; only the binary is installed (a
+# plain `cmake --install` would also install lunasvg's headers and archive).
+#
+# SDL2_gfx IS BUILT HERE, STATIC: tv-commander links it (pkg-config SDL2_gfx) for SDL2_rotozoom
+# only. Arch has sdl2_gfx, the snapshot does not, and an overlay package cannot build against
+# another one (each build installs its dependencies from the snapshot only, build-overlay.sh), so
+# the release tarball Arch packages (1.1.0, sha256 of the file whose sha512 Arch pins, a7244eb4…)
+# is built as a static library into $srcdir/sdl2_gfx and found through PKG_CONFIG_PATH. Arch's
+# flags otherwise (no demos, tests, bench). Nothing of it is installed.
+#
+# CMAKE_BUILD_TYPE=None, as Arch builds, so makepkg's flags apply; ASAN and UBSAN are ON by default
+# outside Release and are turned off explicitly.
+#
+# THE .desktop:
+#   Exec=env PWD=/ ...  the left pane's default is getenv("PWD") (config_def.h), and std::string
+#                       from a null pointer throws: a process OGUI starts has no PWD (gamescope's
+#                       session is a systemd unit). The prelude then puts that pane in $HOME.
+#   --config-prelude    /usr/share/tv-commander/retroforge.cfg, read before ~/.config/commander.cfg
+#                       (which the player may still write and which wins). It swaps open and parent
+#                       to A and B: upstream opens on SDL's B (east) and goes up on A (south),
+#                       DinguxCommander's Nintendo-layout habit; the rest of RetroForge confirms on
+#                       south. X (system menu) and Y (file operations) stay upstream's.
+#   Categories=Game;    for OGUI's desktop library, see above.
+#   binary              installed as /usr/bin/tv-commander, not upstream's generic `commander`.
+
+pkgname=tv-commander
+_commit=1ca465f7cd5e080d13a8906fdfc45eb543ea255c
+pkgver=0.0.1.r188.g1ca465f
+pkgrel=1
+_lunasvg=3.5.0
+_sdl2gfx=1.1.0
+pkgdesc='Two-pane file manager for gamepads'
+arch=('aarch64')
+url='https://github.com/jwty/tv-commander'
+license=('MIT' 'Zlib')
+depends=(
+  'fontconfig'
+  'gcc-libs'
+  'glibc'
+  'sdl2'
+  'sdl2_image'
+  'sdl2_ttf'
+)
+makedepends=('cmake' 'ninja')
+source=("${pkgname}-${_commit}.tar.gz::${url}/archive/${_commit}.tar.gz"
+        "lunasvg-${_lunasvg}.tar.gz::https://github.com/sammycage/lunasvg/archive/refs/tags/v${_lunasvg}.tar.gz"
+        "sdl2_gfx-${_sdl2gfx}.tar.gz::https://github.com/ferzkopp/SDL2_gfx/archive/refs/tags/v${_sdl2gfx}.tar.gz")
+sha256sums=('0b83f46a760eccad7e7eca71ac90b71f4acb439913b161b8969047989309e4b0'
+            '1abf1472ee6c4d19797916e8cc3c2e4b628e0d81178ffac60bdb0d457e32c690'
+            '1f67be2795d7f2d46a29aa7818210bc7fff58fbfd8c7a12e255a42071fd9ad15')
+
+# The cd is where build-overlay.sh applies our patches (none yet).
+prepare() {
+  cd "${pkgname}-${_commit}"
+}
+
+build() {
+  cmake -S "SDL2_gfx-${_sdl2gfx}" -B build-sdl2gfx -G Ninja \
+    -DCMAKE_BUILD_TYPE=None \
+    -DCMAKE_INSTALL_PREFIX="${srcdir}/sdl2_gfx" \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DSDL2GFX_SHARED=OFF \
+    -DSDL2GFX_STATIC=ON \
+    -DSDL2GFX_DEMOS=0 \
+    -DSDL2GFX_TESTS=0 \
+    -DSDL2GFX_BENCH=0 \
+    -DSDL2GFX_DOCS=0
+  cmake --build build-sdl2gfx
+  cmake --install build-sdl2gfx
+
+  PKG_CONFIG_PATH="${srcdir}/sdl2_gfx/lib/pkgconfig" \
+  cmake -S "${pkgname}-${_commit}" -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=None \
+    -DASAN=OFF \
+    -DUBSAN=OFF \
+    -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+    -DFETCHCONTENT_SOURCE_DIR_LUNASVG="${srcdir}/lunasvg-${_lunasvg}"
+  cmake --build build --target commander
+}
+
+package() {
+  install -Dm755 build/commander "${pkgdir}/usr/bin/tv-commander"
+  install -Dm644 "${pkgname}-${_commit}/LICENSE.txt" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "SDL2_gfx-${_sdl2gfx}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE.SDL2_gfx"
+
+  install -Dm644 /dev/stdin "${pkgdir}/usr/share/tv-commander/retroforge.cfg" <<'CFG'
+path_default=$HOME
+gamepad_open=A
+gamepad_parent=B
+CFG
+
+  install -Dm644 /dev/stdin "${pkgdir}/usr/share/applications/tv-commander.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=TV Commander
+Comment=Two-pane file manager
+Exec=env PWD=/ tv-commander --config-prelude /usr/share/tv-commander/retroforge.cfg
+Terminal=false
+Categories=Game;Utility;FileManager;
+Keywords=files;file manager;
+DESKTOP
+}
