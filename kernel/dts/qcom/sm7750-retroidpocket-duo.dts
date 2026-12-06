@@ -765,6 +765,23 @@
 	};
 };
 
+&i2c2 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	/* Stock haptic_hv@5A. The waveforms come from the device's own haptic_ram.bin; boost 8 V as stock. */
+	vibrator@5a {
+		compatible = "awinic,aw86927";
+		reg = <0x5a>;
+		interrupts-extended = <&tlmm 125 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&tlmm 68 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&haptics_default>;
+		pinctrl-names = "default";
+		firmware-name = "qcom/sm7750/retroidpocket/duo/haptic_ram.bin";
+		awinic,boost-microvolt = <8000000>;
+	};
+};
+
 &i2c4 {
 	clock-frequency = <400000>;
 	status = "okay";
@@ -1401,6 +1418,14 @@
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-down;
+	};
+
+	/* Stock ics_haptic_pinctrl_default, less its output-high: the driver owns reset */
+	haptics_default: haptics-default-state {
+		pins = "gpio68", "gpio125";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
 	};
 
 	qup_uart10_default: qup-uart10-default-state {
