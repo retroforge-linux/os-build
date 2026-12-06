@@ -2,20 +2,19 @@ From: sunshineinabox <aqemail@gmail.com>
 Date: Fri, 4 Dec 2026 16:00:00 +0000
 Subject: [PATCH] arm64: dts: qcom: eliza: Throttle hot CPU clusters
 
-The CPU zones only had a critical trip at 110C, so a CPU that got that
-hot powered the device off. Add a passive trip at 105C to each zone that
-lowers its cluster's frequency. The vendor DT of the Retroid Pocket Duo
-pauses the hot core at 110C instead; Linux has no core pause cooling
-device, so throttle the cluster a little earlier and keep the critical
-trip where it was.
+The CPU zones only had a critical trip at 110C, so a hot CPU powered
+the device off. The Retroid Pocket Duo's vendor DT pauses the core at
+110C and marks the zone hot at 115C instead. Linux can't pause a core,
+so throttle its cluster at 110C, add the hot trip, and move the critical
+trip to 125C.
 ---
- arch/arm64/boot/dts/qcom/eliza.dtsi |  225 ++++++++++++++++++++++++++++++++++++
- 1 file changed, 225 insertions(+)
+ arch/arm64/boot/dts/qcom/eliza.dtsi | 329 +++++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 316 insertions(+), 13 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliza.dtsi
 --- a/arch/arm64/boot/dts/qcom/eliza.dtsi
 +++ b/arch/arm64/boot/dts/qcom/eliza.dtsi
-@@ -4806,159 +4806,384 @@
+@@ -4806,159 +4806,462 @@
  		};
  
  		cpu0-thermal {
@@ -24,18 +23,25 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
  			thermal-sensors = <&tsens1 1>;
  
  			trips {
+-				cpu-critical {
 +				cpu0_alert0: trip-point0 {
-+					temperature = <105000>;
-+					hysteresis = <2000>;
+ 					temperature = <110000>;
++					hysteresis = <10000>;
 +					type = "passive";
 +				};
 +
- 				cpu-critical {
- 					temperature = <110000>;
++				trip-point1 {
++					temperature = <115000>;
++					hysteresis = <0>;
++					type = "hot";
++				};
++
++				cpu-critical {
++					temperature = <125000>;
  					hysteresis = <1000>;
  					type = "critical";
-+				};
-+			};
+ 				};
+ 			};
 +
 +			cooling-maps {
 +				map0 {
@@ -43,8 +49,8 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
 +					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
 +							 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
 +							 <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
- 				};
- 			};
++				};
++			};
  		};
  
  		cpu1-thermal {
@@ -53,18 +59,25 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
  			thermal-sensors = <&tsens1 2>;
  
  			trips {
+-				cpu-critical {
 +				cpu1_alert0: trip-point0 {
-+					temperature = <105000>;
-+					hysteresis = <2000>;
+ 					temperature = <110000>;
++					hysteresis = <10000>;
 +					type = "passive";
 +				};
 +
- 				cpu-critical {
- 					temperature = <110000>;
++				trip-point1 {
++					temperature = <115000>;
++					hysteresis = <0>;
++					type = "hot";
++				};
++
++				cpu-critical {
++					temperature = <125000>;
  					hysteresis = <1000>;
  					type = "critical";
-+				};
-+			};
+ 				};
+ 			};
 +
 +			cooling-maps {
 +				map0 {
@@ -72,8 +85,8 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
 +					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
 +							 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
 +							 <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
- 				};
- 			};
++				};
++			};
  		};
  
  		cpu2-thermal {
@@ -82,14 +95,21 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
  			thermal-sensors = <&tsens1 3>;
  
  			trips {
+-				cpu-critical {
 +				cpu2_alert0: trip-point0 {
-+					temperature = <105000>;
-+					hysteresis = <2000>;
+ 					temperature = <110000>;
++					hysteresis = <10000>;
 +					type = "passive";
 +				};
 +
- 				cpu-critical {
- 					temperature = <110000>;
++				trip-point1 {
++					temperature = <115000>;
++					hysteresis = <0>;
++					type = "hot";
++				};
++
++				cpu-critical {
++					temperature = <125000>;
  					hysteresis = <1000>;
  					type = "critical";
  				};
@@ -111,14 +131,21 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
  			thermal-sensors = <&tsens0 3>;
  
  			trips {
+-				cpu-critical {
 +				cpu3_top_alert0: trip-point0 {
-+					temperature = <105000>;
-+					hysteresis = <2000>;
+ 					temperature = <110000>;
++					hysteresis = <10000>;
 +					type = "passive";
 +				};
 +
- 				cpu-critical {
- 					temperature = <110000>;
++				trip-point1 {
++					temperature = <115000>;
++					hysteresis = <0>;
++					type = "hot";
++				};
++
++				cpu-critical {
++					temperature = <125000>;
  					hysteresis = <1000>;
  					type = "critical";
  				};
@@ -141,14 +168,21 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
  			thermal-sensors = <&tsens0 4>;
  
  			trips {
+-				cpu-critical {
 +				cpu3_bottom_alert0: trip-point0 {
-+					temperature = <105000>;
-+					hysteresis = <2000>;
+ 					temperature = <110000>;
++					hysteresis = <10000>;
 +					type = "passive";
 +				};
 +
- 				cpu-critical {
- 					temperature = <110000>;
++				trip-point1 {
++					temperature = <115000>;
++					hysteresis = <0>;
++					type = "hot";
++				};
++
++				cpu-critical {
++					temperature = <125000>;
  					hysteresis = <1000>;
  					type = "critical";
  				};
@@ -171,14 +205,21 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
  			thermal-sensors = <&tsens0 5>;
  
  			trips {
+-				cpu-critical {
 +				cpu4_top_alert0: trip-point0 {
-+					temperature = <105000>;
-+					hysteresis = <2000>;
+ 					temperature = <110000>;
++					hysteresis = <10000>;
 +					type = "passive";
 +				};
 +
- 				cpu-critical {
- 					temperature = <110000>;
++				trip-point1 {
++					temperature = <115000>;
++					hysteresis = <0>;
++					type = "hot";
++				};
++
++				cpu-critical {
++					temperature = <125000>;
  					hysteresis = <1000>;
  					type = "critical";
  				};
@@ -201,14 +242,21 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
  			thermal-sensors = <&tsens0 6>;
  
  			trips {
+-				cpu-critical {
 +				cpu4_bottom_alert0: trip-point0 {
-+					temperature = <105000>;
-+					hysteresis = <2000>;
+ 					temperature = <110000>;
++					hysteresis = <10000>;
 +					type = "passive";
 +				};
 +
- 				cpu-critical {
- 					temperature = <110000>;
++				trip-point1 {
++					temperature = <115000>;
++					hysteresis = <0>;
++					type = "hot";
++				};
++
++				cpu-critical {
++					temperature = <125000>;
  					hysteresis = <1000>;
  					type = "critical";
  				};
@@ -231,14 +279,21 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
  			thermal-sensors = <&tsens0 7>;
  
  			trips {
+-				cpu-critical {
 +				cpu5_top_alert0: trip-point0 {
-+					temperature = <105000>;
-+					hysteresis = <2000>;
+ 					temperature = <110000>;
++					hysteresis = <10000>;
 +					type = "passive";
 +				};
 +
- 				cpu-critical {
- 					temperature = <110000>;
++				trip-point1 {
++					temperature = <115000>;
++					hysteresis = <0>;
++					type = "hot";
++				};
++
++				cpu-critical {
++					temperature = <125000>;
  					hysteresis = <1000>;
  					type = "critical";
  				};
@@ -261,14 +316,21 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
  			thermal-sensors = <&tsens0 8>;
  
  			trips {
+-				cpu-critical {
 +				cpu5_bottom_alert0: trip-point0 {
-+					temperature = <105000>;
-+					hysteresis = <2000>;
+ 					temperature = <110000>;
++					hysteresis = <10000>;
 +					type = "passive";
 +				};
 +
- 				cpu-critical {
- 					temperature = <110000>;
++				trip-point1 {
++					temperature = <115000>;
++					hysteresis = <0>;
++					type = "hot";
++				};
++
++				cpu-critical {
++					temperature = <125000>;
  					hysteresis = <1000>;
  					type = "critical";
  				};
@@ -291,18 +353,25 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
  			thermal-sensors = <&tsens0 9>;
  
  			trips {
+-				cpu-critical {
 +				cpu6_top_alert0: trip-point0 {
-+					temperature = <105000>;
-+					hysteresis = <2000>;
+ 					temperature = <110000>;
++					hysteresis = <10000>;
 +					type = "passive";
 +				};
 +
- 				cpu-critical {
- 					temperature = <110000>;
++				trip-point1 {
++					temperature = <115000>;
++					hysteresis = <0>;
++					type = "hot";
++				};
++
++				cpu-critical {
++					temperature = <125000>;
  					hysteresis = <1000>;
  					type = "critical";
-+				};
-+			};
+ 				};
+ 			};
 +
 +			cooling-maps {
 +				map0 {
@@ -311,8 +380,8 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
 +							 <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
 +							 <&cpu5 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
 +							 <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
- 				};
- 			};
++				};
++			};
  		};
  
  		cpu6-bottom-thermal {
@@ -321,14 +390,21 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
  			thermal-sensors = <&tsens0 10>;
  
  			trips {
+-				cpu-critical {
 +				cpu6_bottom_alert0: trip-point0 {
-+					temperature = <105000>;
-+					hysteresis = <2000>;
+ 					temperature = <110000>;
++					hysteresis = <10000>;
 +					type = "passive";
 +				};
 +
- 				cpu-critical {
- 					temperature = <110000>;
++				trip-point1 {
++					temperature = <115000>;
++					hysteresis = <0>;
++					type = "hot";
++				};
++
++				cpu-critical {
++					temperature = <125000>;
  					hysteresis = <1000>;
  					type = "critical";
  				};
@@ -351,14 +427,21 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
  			thermal-sensors = <&tsens0 11>;
  
  			trips {
+-				cpu-critical {
 +				cpu7_top_alert0: trip-point0 {
-+					temperature = <105000>;
-+					hysteresis = <2000>;
+ 					temperature = <110000>;
++					hysteresis = <10000>;
 +					type = "passive";
 +				};
 +
- 				cpu-critical {
- 					temperature = <110000>;
++				trip-point1 {
++					temperature = <115000>;
++					hysteresis = <0>;
++					type = "hot";
++				};
++
++				cpu-critical {
++					temperature = <125000>;
  					hysteresis = <1000>;
  					type = "critical";
  				};
@@ -378,14 +461,21 @@ diff --git a/arch/arm64/boot/dts/qcom/eliza.dtsi b/arch/arm64/boot/dts/qcom/eliz
  			thermal-sensors = <&tsens0 12>;
  
  			trips {
+-				cpu-critical {
 +				cpu7_bottom_alert0: trip-point0 {
-+					temperature = <105000>;
-+					hysteresis = <2000>;
+ 					temperature = <110000>;
++					hysteresis = <10000>;
 +					type = "passive";
 +				};
 +
- 				cpu-critical {
- 					temperature = <110000>;
++				trip-point1 {
++					temperature = <115000>;
++					hysteresis = <0>;
++					type = "hot";
++				};
++
++				cpu-critical {
++					temperature = <125000>;
  					hysteresis = <1000>;
  					type = "critical";
  				};
