@@ -132,13 +132,13 @@
         "url": "https://github.com/libretro/RetroArch/blob/master/COPYING"
       },
       "cores": {
-        "armgba": {
-          "github": "Armulation/armGBA",
-          "tag": "v1.5",
+        "arq_gba": {
+          "github": "Arqulation/arqGBA",
+          "tag": "v2.2",
           "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
-          "asset": "^armGBA-[0-9][0-9.]*-aarch64\\.zip$",
-          "sha256": "aa89d4fdf0080a41ea7154c28d62eaf30eadce24d9bb976b8880fac6eda896ee",
-          "size": 684204
+          "asset": "^arq_gba_libretro-[0-9][0-9.]*-aarch64\\.zip$",
+          "sha256": "692c296db327501f5d58c12c52ff62e6425b01aae0eacb0f2a20b1f3be3265ef",
+          "size": 605674
         },
         "snes9x": {
           "buildbot": "snes9x_libretro.so.zip"

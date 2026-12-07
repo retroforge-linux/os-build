@@ -481,7 +481,7 @@ RA_DEF="$SEED_DIR/retroarch/emulator.json"
 python3 - "$RA_DEF" <<'PY' && ok "retroarch: sharun AppImage, -L the system's core, which system_requires checks" || bad "retroarch emulator.json: cores, requirements or args"
 import json, sys
 d = json.load(open(sys.argv[1]))
-want = {"gb": "armgba", "gbc": "armgba", "gba": "armgba", "snes": "snes9x", "md": "genesis_plus_gx", "segacd": "genesis_plus_gx",
+want = {"gb": "arq_gba", "gbc": "arq_gba", "gba": "arq_gba", "snes": "snes9x", "md": "genesis_plus_gx", "segacd": "genesis_plus_gx",
         "n64": "armn64"}
 assert d["format"] == "appimage-sharun" and d["binary"] == "bin/retroarch", d["binary"]
 assert d["args"][-1] == "{rom}" and "--menu" in d["gui_args"]
