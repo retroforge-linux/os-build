@@ -344,10 +344,33 @@ grep -q 'item.args = PackedStringArray(\["--gui", APP\])' "$SRC/library_playstat
   || bad "library_playstation.gd: one card, \`retroforge-launch --gui chiaki-ng\`, while ~/emulators/chiaki-ng/current exists"
 grep -q 'LibraryRoms.LaunchFailure.new()' "$SRC/library_playstation.gd" \
   && ok "PlayStation: the card's launch failure is a popup (not-installed...)" || bad "the PlayStation card has no launch failure popup"
-! grep -q 'PLAYSTATION_TAB' "$SRC/plugin.gd" && grep -q 'item.tags = PackedStringArray(\["retroforge"\])' "$SRC/library_playstation.gd" \
+! grep -q 'PLAYSTATION_TAB' "$SRC/plugin.gd" && grep -q 'item.tags = PackedStringArray(\["retroforge", "app"\])' "$SRC/library_playstation.gd" \
   && grep -q 'library_manager.load_library(PLAYSTATION_LIBRARY_ID)' "$SRC/plugin.gd" \
-  && ok "PlayStation: no tab of ours (OGUI's Installed tab shows the card), listed again when chiaki-ng is installed or removed" \
-  || bad "PlayStation: the card must not get a tab (no PLAYSTATION_TAB, tags retroforge only), and be relisted"
+  && ok "PlayStation: no tab of its own, the card is an app (Installed and Apps tabs, not All Games), listed again when chiaki-ng is installed or removed" \
+  || bad "PlayStation: the card must not get its own tab (no PLAYSTATION_TAB), be tagged retroforge + app, and be relisted"
+# The Apps tab (user request 2026-12-07): Moonlight, TV Commander and PlayStation Remote Play, on the
+# Apps and Installed tabs, not All Games. OGUI 0091 leaves a game whose launch items are all tagged
+# "app" out of All Games only; the plugin tags the image's two desktop apps as OGUI lists them and
+# fills the tab from the tag, refilled when the desktop library or the PlayStation card is listed again.
+O="$ROOT/packages/opengamepadui/patches/0091-library-apps-stay-off-all-games.patch"
+grep -q ' 0091-library-apps-stay-off-all-games.patch' "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+	var available := library_manager.get_library_items(\[_without_cloud, _without_apps, library_manager.sort_by_name\])$' "$O" \
+  && grep -q '^+			if app and not cloud:$' "$O" \
+  && ! grep -A4 'filter_installed,' "$O" | grep -q '_without_apps' \
+  && ok "OGUI 0091: an app-tagged game stays off All Games and keeps its Installed card" \
+  || bad "OGUI 0091 must keep app-tagged games off All Games only (Installed keeps them: user, 2026-12-07)"
+for desktop in com.moonlight_stream.Moonlight tv-commander; do
+  grep -q "\"/usr/share/applications/$desktop.desktop\"," "$SRC/plugin.gd" || bad "Apps tab: $desktop.desktop is not one of APP_DESKTOP_FILES"
+  [ -f "$ROOT/rootfs/overlay/usr/share/retroforge/desktop-art/$desktop/portrait.png" ] || bad "Apps tab: $desktop has no art in the image"
+done
+grep -q 'library_manager.library_launch_item_added.connect(_tag_app)' "$SRC/plugin.gd" \
+  && grep -q '			_tag_app(shortcut)' "$SRC/plugin.gd" \
+  && grep -q 'if APP_TAG in launch.tags:' "$SRC/plugin.gd" \
+  && grep -A2 'if library_id == DESKTOP_LIBRARY_ID:' "$SRC/plugin.gd" | grep -q '_refresh_system(APPS_TAB)' \
+  && grep -B1 -A1 '_chiaki_rescanning = false' "$SRC/plugin.gd" | grep -q '_refresh_system(APPS_TAB)' \
+  && grep -q 'return "Apps"' "$SRC/plugin.gd" \
+  && ok "Apps tab: the image's desktop apps tagged app as OGUI lists them (and those listed before the plugin), the tab filled from the tag, refilled on each desktop or PlayStation listing" \
+  || bad "Apps tab: _tag_app is not connected or not run on the items already listed, or the tab is not filled from APP_TAG, or not refilled"
 for f in portrait landscape hero logo; do
   [ -f "$ROOT/rootfs/overlay/usr/share/retroforge/stores/art/playstation-remoteplay/$f.png" ] || bad "PlayStation art: no $f.png in the image"
 done

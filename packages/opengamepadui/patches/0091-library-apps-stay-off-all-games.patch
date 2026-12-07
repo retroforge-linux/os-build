@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Philippe Simons <simons.philippe@gmail.com>
+Date: Mon, 7 Dec 2026 12:00:00 +0100
+Subject: [PATCH] feat(LibraryMenu): apps stay off All Games
+
+A library can list applications beside the games: a file manager, a
+game streaming client. They are installed, so the Installed tab keeps
+them, but All Games is the list of games, and the library that lists
+them shows them on a tab of their own.
+
+A game whose launch items are all tagged "app" is now left out of the
+All Games grid, and a card there whose game became one is dropped; its
+Installed card stays.
+---
+ core/ui/card_ui/library/library_menu.gd | 22 +++++++++++++++++++---
+ 1 file changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/core/ui/card_ui/library/library_menu.gd b/core/ui/card_ui/library/library_menu.gd
+--- a/core/ui/card_ui/library/library_menu.gd
++++ b/core/ui/card_ui/library/library_menu.gd
+@@ -129,7 +129,7 @@
+ 	const available_tab_idx := 1
+ 	
+ 	# Load our library entries and add them to all games
+-	var available := library_manager.get_library_items([_without_cloud, library_manager.sort_by_name])
++	var available := library_manager.get_library_items([_without_cloud, _without_apps, library_manager.sort_by_name])
+ 	
+ 	# If the library has been loaded before, check for removed items
+ 	if _library.size() > 0:
+@@ -139,13 +139,17 @@
+ 		for card_name in card_names:
+ 			var listed := library_manager.has_app(card_name)
+ 			var cloud := listed and is_cloud(library_manager.get_app_by_name(card_name))
+-			if listed and not cloud:
++			var app := listed and is_app(library_manager.get_app_by_name(card_name))
++			if listed and not cloud and not app:
+ 				continue
+ 			var card := _library[available_tab_idx][card_name] as Control
+ 			_library[available_tab_idx].erase(card_name)
+ 			# Still listed, so no removed_from_library frees its card: this does.
+-			if cloud and is_instance_valid(card):
++			if (cloud or app) and is_instance_valid(card):
+ 				card.queue_free()
++			# An app keeps its Installed card.
++			if app and not cloud:
++				continue
+ 			
+ 			if not card_name in _library[installed_tab_idx]:
+ 				continue
+@@ -181,6 +185,22 @@
+ 	return apps.filter(func(item: LibraryItem) -> bool: return not is_cloud(item))
+ 
+ 
++## True for an application rather than a game (a file manager, a game streaming client): every
++## launch item it has is tagged "app". The Installed tab lists it, and its library's own tab, not
++## All Games.
++static func is_app(item: LibraryItem) -> bool:
++	if not item or item.launch_items.is_empty():
++		return false
++	for launch in item.launch_items:
++		if not "app" in launch.tags:
++			return false
++	return true
++
++
++func _without_apps(apps: Array[LibraryItem]) -> Array[LibraryItem]:
++	return apps.filter(func(item: LibraryItem) -> bool: return not is_app(item))
++
++
+ # Builds a home card from the given library item
+ func _build_card(item: LibraryItem) -> GameCard:
+ 	# Build a poster for each library item
+-- 
+2.47.0

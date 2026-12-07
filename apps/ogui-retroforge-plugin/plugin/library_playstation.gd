@@ -1,6 +1,7 @@
 extends Library
-## PlayStation Remote Play's card (.claude/plans/chiaki-ng.plan.md D1): one card, in OpenGamepadUI's own
-## library (no tab of ours: tagged "retroforge" only), while chiaki-ng is installed (Apps > Download). It runs `retroforge-launch --gui chiaki-ng`,
+## PlayStation Remote Play's card (.claude/plans/chiaki-ng.plan.md D1): one card, on OGUI's Installed tab
+## and the plugin's Apps tab (tagged "app": OGUI 0091 keeps it off All Games), while chiaki-ng is
+## installed (Apps > Download). It runs `retroforge-launch --gui chiaki-ng`,
 ## chiaki-ng's own UI, as Apps > chiaki-ng > Open does: the player pairs a console and streams from it
 ## there. Launched like any game, so chiaki-ng gets gamescope's focus, its gamepad profile and Exit.
 ## chiaki_watch.gd relists it when chiaki-ng is installed or removed.
@@ -54,7 +55,7 @@ static func launch_item(launcher_path: String) -> LibraryLaunchItem:
 	item.provider_app_id = APP
 	item.command = launcher_path
 	item.args = PackedStringArray(["--gui", APP])
-	item.tags = PackedStringArray(["retroforge"])
+	item.tags = PackedStringArray(["retroforge", "app"])
 	item.categories = PackedStringArray(["game"])
 	item.installed = true
 	return item

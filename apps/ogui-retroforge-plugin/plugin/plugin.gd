@@ -19,10 +19,20 @@ const STORE_TABS := {"gog": "GOG", "epic": "Epic Games", "xbox": "Xbox Cloud"}
 const PLAYTOGETHER_LIBRARY_ID := "retroforge-playtogether"
 const PLAYTOGETHER_TAB := "playtogether"
 ## PlayStation Remote Play's card (library_playstation.gd, .claude/plans/chiaki-ng.plan.md): chiaki-ng's
-## UI, in OpenGamepadUI's own library (no tab of ours), there while chiaki-ng is installed.
+## UI, on the Apps tab, there while chiaki-ng is installed.
 const PLAYSTATION_LIBRARY_ID := "retroforge-playstation"
 ## OGUI's own library of .desktop files (core/systems/library/library_desktop.tscn).
 const DESKTOP_LIBRARY_ID := "desktop"
+## The Apps tab: applications, not games, gathered from their launch items' APP_TAG: the image's own
+## desktop apps below, tagged as OGUI lists them, and PlayStation Remote Play's card
+## (library_playstation.gd). They stay on OGUI's Installed tab, not All Games (OGUI 0091). User
+## request 2026-12-07.
+const APPS_TAB := "apps"
+const APP_TAG := "app"
+const APP_DESKTOP_FILES := [
+	"/usr/share/applications/com.moonlight_stream.Moonlight.desktop",
+	"/usr/share/applications/tv-commander.desktop",
+]
 const SteamApps := preload("steam_apps.gd")
 const StoreChoice := preload("store_choice.gd")
 ## Seconds between two looks at ~/roms and an SD card's roms folder (rom_watch.gd): a copied ROM
@@ -120,10 +130,12 @@ func _ready() -> void:
 	playstation = load(plugin_base.path_join("library_playstation.gd")).new()
 	add_library(playstation)
 	library_manager.library_launch_item_added.connect(_drop_steam_shortcut)
+	library_manager.library_launch_item_added.connect(_tag_app)
 	for app in library_manager.get_library_items([]):
 		var shortcut := app.get_launch_item(DESKTOP_LIBRARY_ID)
 		if shortcut:
 			_drop_steam_shortcut(shortcut)
+			_tag_app(shortcut)
 	# Before the library loads: the first ROM cards already ask for their art.
 	_art_fetch = load(plugin_base.path_join("art_fetch.gd")).new()
 	var art = load(plugin_base.path_join("boxart_retroforge.gd")).new()
@@ -245,6 +257,8 @@ func _ready() -> void:
 func unload() -> void:
 	if library_manager.library_launch_item_added.is_connected(_drop_steam_shortcut):
 		library_manager.library_launch_item_added.disconnect(_drop_steam_shortcut)
+	if library_manager.library_launch_item_added.is_connected(_tag_app):
+		library_manager.library_launch_item_added.disconnect(_tag_app)
 	if is_instance_valid(_rescan_timer):
 		_rescan_timer.stop()
 	for system in _tabs.keys():
@@ -506,6 +520,10 @@ func _on_library_loaded(library_id: String) -> void:
 	if library_id == PLAYSTATION_LIBRARY_ID:
 		_chiaki_watch.mark_loaded()
 		_chiaki_rescanning = false
+		_refresh_system(APPS_TAB)
+		return
+	if library_id == DESKTOP_LIBRARY_ID:
+		_refresh_system(APPS_TAB)
 		return
 	if library_id != LIBRARY_ID:
 		return
@@ -528,9 +546,29 @@ func _drop_steam_shortcut(item: LibraryLaunchItem) -> void:
 		library_manager.remove_library_launch_item.call_deferred(DESKTOP_LIBRARY_ID, item.name)
 
 
+## The image's own desktop apps (APP_DESKTOP_FILES) go on the Apps tab: their launch item gets
+## APP_TAG as OGUI lists it. Called inside LibraryManager's signal; the tags are set again whole (a
+## PackedStringArray property is a copy).
+func _tag_app(item: LibraryLaunchItem) -> void:
+	if item._provider_id != DESKTOP_LIBRARY_ID or not item.provider_app_id in APP_DESKTOP_FILES or APP_TAG in item.tags:
+		return
+	var tags := item.tags
+	tags.append(APP_TAG)
+	item.tags = tags
+
+
 ## Library items of one tab, sorted by name: the ROMs whose retroforge-roms launch item is tagged
-## with the system, or for STEAM_TAB the Steam games, or for a store its games.
+## with the system, or for STEAM_TAB the Steam games, or for a store its games, or for APPS_TAB the
+## games with a launch item tagged APP_TAG, whatever its library.
 func _items_for(system: String) -> Array[LibraryItem]:
+	if system == APPS_TAB:
+		var apps: Array[LibraryItem] = []
+		for item in library_manager.get_library_items():
+			for launch in item.launch_items:
+				if APP_TAG in launch.tags:
+					apps.append(item)
+					break
+		return apps
 	var library := STEAM_LIBRARY_ID if system == STEAM_TAB else ("retroforge-" + system if system in STORE_TABS or system == PLAYTOGETHER_TAB else LIBRARY_ID)
 	var items: Array[LibraryItem] = []
 	for item in library_manager.get_library_items():
@@ -598,6 +636,8 @@ func _tab_text(system: String) -> String:
 		return "Steam"
 	if system == PLAYTOGETHER_TAB:
 		return "Play Together"
+	if system == APPS_TAB:
+		return "Apps"
 	return STORE_TABS[system] if system in STORE_TABS else roms.SYSTEMS[system]["name"]
 
 
