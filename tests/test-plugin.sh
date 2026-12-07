@@ -375,13 +375,14 @@ grep -q '^extends OSPlatform$' "$SRC/retroforge_os.gd" && ok "retroforge_os.gd e
 grep -q 'load(plugin_base.path_join("boxart_retroforge.gd"))' "$SRC/plugin.gd" && grep -q 'add_boxart(art)' "$SRC/plugin.gd" \
   && grep -q '^	provider_id = "retroforge"$' "$SRC/boxart_retroforge.gd" \
   && ok "the art provider is added, with an id (BoxArtManager refuses an empty one)" || bad "boxart_retroforge.gd is not added by plugin.gd, or has no provider_id"
-# Moonlight's tile art (image/desktop-art/moonlight.sh): one PNG per OGUI layout, at OGUI's sizes, the
-# logo with alpha, in the folder named after the .desktop file moonlight-qt installs (art_paths.gd
+# The desktop apps' tile art (image/desktop-art/<app>.sh): one PNG per OGUI layout, at OGUI's sizes,
+# the logo with alpha, in the folder named after the .desktop file the package installs (art_paths.gd
 # desktop_art finds it by that name).
-python3 - "$ROOT" <<'PY2' && ok "Moonlight's art: four PNGs at OGUI's sizes, under its .desktop file's name" || bad "Moonlight's art is missing, the wrong size, or not under the name of the .desktop file moonlight-qt installs"
+while read -r _app _pkg; do
+python3 - "$ROOT" "$_pkg" <<'PY2' && ok "$_app's art: four PNGs at OGUI's sizes, under its .desktop file's name" || bad "$_app's art is missing, the wrong size, or not under the name of the .desktop file $_pkg installs"
 import os, re, struct, sys
-root = sys.argv[1]
-m = re.search(r'/usr/share/applications/([\w.]+)\.desktop', open(os.path.join(root, "packages/moonlight-qt/PKGBUILD")).read())
+root, pkg = sys.argv[1], sys.argv[2]
+m = re.search(r'/usr/share/applications/([\w.-]+)\.desktop', open(os.path.join(root, "packages", pkg, "PKGBUILD")).read())
 art = os.path.join(root, "rootfs/overlay/usr/share/retroforge/desktop-art", m.group(1) if m else "-")
 want = {"portrait": (600, 900), "landscape": (920, 430), "hero": (1920, 620), "logo": (1660, 320)}
 def ihdr(path):  # (width, height, colour type) of a PNG, else None
@@ -395,6 +396,10 @@ got = {k: ihdr(os.path.join(art, k + ".png")) for k in want}
 ok = m and all(got[k] and got[k][:2] == v for k, v in want.items()) and got["logo"][2] == 6
 sys.exit(0 if ok else 1)
 PY2
+done <<'APPS'
+Moonlight moonlight-qt
+tv-commander tv-commander
+APPS
 # A download's progress poll outlives the page's rows (the player leaves Emulators and comes back):
 # it finds the row by emulator id on every tick. Bound to a row, every tick errored on the freed
 # row and the shown progress froze, and an install looked stuck (HW, Pocket FIT, 2026-10-19).
