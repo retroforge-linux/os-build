@@ -214,7 +214,7 @@ board builds the same code as before.
   `dEQP-VK.tessellation.misc_draw.triangles_instances` (4 control points in, 3 out, 4 instances)
   hung the GPU in every rendering mode. With the patch, the 1,167 tessellation and patch-control-point
   tests: 727 pass, none fail (stock: 726 pass, that one crash). The same MR's freedreno (GL) half,
-  63edd5e7321, is not taken here.
+  63edd5e7321, is 0049 since 2026-12-08.
 
 ## 16- and 8-bit storage on the Adreno 610 and 613 (0028), added 2026-11-28
 
@@ -558,3 +558,13 @@ Drop either when mesa takes an equivalent change.
   The freedreno (GL) half is the same change: a draw whose TCS writes no outputs (Turnip computes a
   subdraw of 0 there) gets `0x4040` back, so it doesn't inherit an earlier draw's smaller size.
   Not measured here. Drop when mesa programs the register per draw.
+
+## Hull shader programming in GL (0049), added 2026-12-08
+
+- **0049-freedreno-modify-hs-programming-in-gallium.patch** — upstream 63edd5e7321 (mesa!45416,
+  Qualcomm), after 26.3.1, unchanged (via Nova-Deck's `0015`, 1344ec751e): the freedreno (GL) half
+  of 0027, the same change for GL. `PC_HS_PARAM_0` moves from `emit_vpc()` (`tcs_vertices_out`) to
+  `setup_stateobj()`, as `MAX2(patch_control_points, tcs_vertices_out)`; `patch_control_points` is
+  `b->key->patch_vertices`, already part of the program key. All our GPUs. Applies at fuzz 0 on top
+  of 0003-0048. Not tested here; the reason to take it is the Turnip half's CTS hang on the
+  A650 (4 control points in, 3 out). Drop at the bump that carries it, together with 0027.
