@@ -47,17 +47,16 @@
 # the client's next start put ours back, and each switch redoes Wine's prefix set-up.
 #
 # HOW A CHANGE IS MADE (choose):
-#   - a client runs (the kept one, as a rule): through the client's own call, in its SharedJSContext
+#   - a client runs (Steam's UI is open): through the client's own call, in its SharedJSContext
 #     page over the DevTools port (steam-install-app's client): SteamClient.Apps.SpecifyCompatTool(appid,
 #     name), an empty name for no entry. It applies at once, and the client writes config.vdf in the same
-#     second, which is how this knows it took (Among Us, Air X, 2026-11-27). A frozen web helper is
-#     woken for it (retroforge-steam-keep full: ~5 s, no window) and frozen again. With no DevTools
-#     page, a kept client nothing uses is stopped and the file edited; any other client: Failed;
+#     second, which is how this knows it took (Among Us, Air X, 2026-11-27). With no DevTools page:
+#     Failed;
 #   - no client: the entry is written to config.vdf, the rest of the text kept byte for byte. Never under
 #     a running client: it writes its own copy over the file when it exits;
-#   - while Steam runs a game: Busy. Waking the client's UI takes memory the game may need (Air X).
+#   - while Steam runs a game: Busy.
 #
-# TEST SEAMS (tests/test-steam-tool.sh): RETROFORGE_CPUINFO, RETROFORGE_PROC, RETROFORGE_STEAM_KEEP_CLI,
+# TEST SEAMS (tests/test-steam-tool.sh): RETROFORGE_CPUINFO, RETROFORGE_PROC,
 # RETROFORGE_STEAM_DEVTOOLS_LIB (steam-install-app, whose own seams name the port and its wait),
 # RETROFORGE_STEAM_TOOL_WAIT (s to see the client's write, 5), XDG_RUNTIME_DIR (the lock),
 # RETROFORGE_DEVICE_ENV and RETROFORGE_STEAM_SAREK (needs_sarek).
@@ -87,7 +86,6 @@ SAREK_SOCS = ("SM6115", "SM4450")  # Adreno 610 and 613: steam-compat-tools' WHI
 # through its DXGI. A game can still pick DXVK-Sarek (steam-compat-tools' DXVK PER GAME).
 SAREK_DEFAULT_SOCS = ()
 PROC = os.environ.get("RETROFORGE_PROC", "/proc")
-KEEP = os.environ.get("RETROFORGE_STEAM_KEEP_CLI", "/usr/bin/retroforge-steam-keep")
 DEVTOOLS_LIB = os.environ.get("RETROFORGE_STEAM_DEVTOOLS_LIB", "/usr/lib/retroforge/steam-install-app")
 SET_WAIT = float(os.environ.get("RETROFORGE_STEAM_TOOL_WAIT", "5"))
 
@@ -595,15 +593,6 @@ def game_running():
     return False
 
 
-def keep(*args):
-    """retroforge-steam-keep ARGS: (exit status, what it printed); (None, "") when it cannot run."""
-    try:
-        res = subprocess.run([KEEP, *args], capture_output=True, text=True, timeout=90)
-    except (OSError, subprocess.SubprocessError):
-        return None, ""
-    return res.returncode, res.stdout.strip()
-
-
 def devtools():
     """steam-install-app as a module: its DevTools client (page_url, evaluate)."""
     loader = importlib.machinery.SourceFileLoader("steam_install_app", DEVTOOLS_LIB)
@@ -643,51 +632,34 @@ def write(root, appid, name):
 
 def client_call(expression, done, log, what):
     """The running client evaluates expression in its SharedJSContext page (it answers "ok" once it has
-    made the call), and done() then says whether the client did what was asked. (True when it did, whether
-    its web helper was frozen.) A frozen web helper is woken for it (retroforge-steam-keep full, held
-    while this runs) and frozen again; one that was awake, Steam's UI open, is left awake."""
-    me = str(os.getpid())
-    woke = keep("full", me)[1] == "woke"
+    made the call), and done() then says whether the client did what was asked: True when it did."""
     try:
         dt = devtools()
         url = dt.page_url()
         deadline = time.monotonic() + dt.WAIT
-        # A web helper just woken serves its page a moment before SteamClient is there ("nofn"), and a
-        # call the client did not take shows as nothing done: both are tried again until the wait is over.
+        # A UI just started serves its page a moment before SteamClient is there ("nofn"), and a call the
+        # client did not take shows as nothing done: both are tried again until the wait is over.
         while url:
             if dt.evaluate(url, expression) == "ok" and done():
-                return True, woke
+                return True
             if time.monotonic() >= deadline:
                 break
             time.sleep(0.5)
         log(f"{what}: " + ("Steam's client did not take it" if url else f"no DevTools page from Steam's UI at {dt.DEVTOOLS}"))
     except (OSError, ValueError) as err:
         log(f"{what}: DevTools: {err}")
-    finally:
-        if woke:
-            keep("minimal", me)
-    return False, woke
+    return False
 
 
 def live(root, appid, name, log):
     """The running client makes name appid's tool (see HOW A CHANGE IS MADE); Failed when it does not."""
-    took, woke = client_call(SET_JS % (appid, json.dumps(name)), lambda: settled(root, appid, name, SET_WAIT), log, f"app {appid}")
-    if took:
-        return
-    # Without the client's own call: a kept client nothing uses is stopped, and the file edited.
-    if woke and keep("stop-unused")[0] == 0:
-        for _ in range(60):
-            if not client_pid():
-                write(root, appid, name)
-                log(f"app {appid}: stopped the kept Steam to set its tool; the next launch starts it again")
-                return
-            time.sleep(0.25)
-    raise Failed("the running Steam client did not take it")
+    if not client_call(SET_JS % (appid, json.dumps(name)), lambda: settled(root, appid, name, SET_WAIT), log, f"app {appid}"):
+        raise Failed("the running Steam client did not take it")
 
 
 @contextlib.contextmanager
 def locked():
-    """One change at a time: two would each wake and freeze the client's web helper."""
+    """One change at a time."""
     path = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge-steam-tool.lock")
     with open(path, "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)

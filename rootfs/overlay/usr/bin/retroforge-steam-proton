@@ -15,9 +15,6 @@
 #   retroforge-steam-proton status   armv8 or arm64 (which build is Steam's tool here), or steam (none)
 #   retroforge-steam-proton apply    /usr/bin/steam runs this before the client starts, and
 #                                    steam-install once Steam Client is installed
-#   retroforge-steam-proton pending  exit 0 when the running client should be restarted for apply to
-#                                    set our build (/usr/bin/steam asks before a kept client gets a
-#                                    launch), 1 otherwise
 #
 # apply installs or updates the build in the background (steam-compat-tools; Steam Client's install
 # has already put it in place, see steam-install), and once it is installed and the client is not
@@ -38,14 +35,8 @@
 # game Valve leaves on its Linux build is left to Steam.
 #
 # A RUNNING CLIENT. config.vdf is the client's while it runs (it writes its own when it exits), so apply
-# leaves it alone then, and our build is set at the client's next start. A client kept running in the
-# background (/usr/bin/steam, retroforge-steam-keep) may not start again before the next boot: one
-# opened while Steam Client's install or this build's download ran never had it, and a Windows game
-# installed under it ran its first launches with Valve's Proton, which Valve recommends for it (85 over
-# the default's 75). `pending` says when set_tools would change config.vdf for an entry it has not
-# written since this boot ($XDG_RUNTIME_DIR/retroforge-steam-proton.set): /usr/bin/steam then restarts
-# a kept client nothing else uses before it hands it a launch. An entry the client dropped after we wrote
-# it is not pending again: a restart would not keep it either.
+# leaves it alone then, and our build is set at the client's next start. The client runs only for a
+# launch (/usr/bin/steam), which runs apply before it starts.
 #
 # VALVE'S PROTONS, on every board. Steam runs its driver query (d3ddriverquery64.exe, D3D11 and D3D12) in
 # each of them after it changes and after the GPU's driver does (a Mesa update, the card in another
@@ -82,7 +73,6 @@ VDF = os.path.join(STEAM_ROOT, "config", "config.vdf")
 MAPPING, EMPTY_VDF = steam_tool.MAPPING, steam_tool.EMPTY_VDF
 DEFAULT = MAPPING + ["0"]
 # The CompatToolMapping entries set_tools wrote since this boot, one key per line ("0", app ids).
-WRITTEN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge-steam-proton.set")
 
 
 # The user_settings.py of each of Valve's Protons (VALVE'S PROTONS). Proton reads user_settings from it,
@@ -192,26 +182,6 @@ def plan(name):
     return text, new, fresh, keys, added
 
 
-def written():
-    try:
-        with open(WRITTEN, encoding="utf-8") as f:
-            return set(f.read().split())
-    except OSError:
-        return set()
-
-
-def pending():
-    """See A RUNNING CLIENT."""
-    name = our_tool()
-    if not name or not installed(os.path.join(STEAM_ROOT, "compatibilitytools.d", name)):
-        return False
-    try:
-        keys = plan(name)[3]
-    except (OSError, ValueError):  # a config.vdf we cannot edit: a restart would not help
-        return False
-    return bool(set(keys) - written())
-
-
 def set_tools(name):
     """Our build as Steam's default and as the own tool of each game Steam would start with a Proton
     (see EACH GAME STEAM WOULD START WITH A PROTON TOO)."""
@@ -228,11 +198,6 @@ def set_tools(name):
     with open(VDF + ".part", "w", encoding="utf-8") as f:
         f.write(new)
     os.replace(VDF + ".part", VDF)
-    try:
-        with open(WRITTEN, "a", encoding="utf-8") as f:
-            f.write("".join(k + "\n" for k in keys))
-    except OSError:
-        pass
     if mappings(text).get("0") != name:
         log(f"Steam's default compatibility tool is now {name}")
 
@@ -270,8 +235,7 @@ def apply():
     if not installed(tool):
         log(f"{name} is not installed yet (it downloads in the background); Steam keeps its default for now")
     elif client_running():
-        log("the Steam client is running; its default tool is set at its next start (a kept client "
-            "is restarted for it before a launch that nothing else needs it during)")
+        log("the Steam client is running; its default tool is set at its next start")
     else:
         try:
             set_tools(name)
@@ -287,9 +251,7 @@ def main(argv):
     if argv[1:] == ["apply"]:
         print(apply())
         return 0
-    if argv[1:] == ["pending"]:
-        return 0 if pending() else 1
-    log("usage: retroforge-steam-proton status|apply|pending")
+    log("usage: retroforge-steam-proton status|apply")
     return 2
 
 

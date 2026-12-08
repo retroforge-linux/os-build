@@ -98,8 +98,6 @@ var _tailscale: RefCounted  # tailscale_settings.gd: Settings > Network > VPN
 var _art_fetch: RefCounted  # art_fetch.gd: new ROMs' art, fetched when their card asks for it
 var _os: Resource  # retroforge_os.gd, installed as OGUI's platform.os
 var _tool: RefCounted  # proton_tool.gd
-var _keep: RefCounted  # steam_keep.gd
-var _direct: RefCounted  # steam_direct.gd
 var _fex: RefCounted  # steam_fex.gd
 var _stores_page: RefCounted  # steam_settings.gd: Settings > Stores
 var _store_rows: RefCounted  # store_settings.gd: GOG and Epic sign-in
@@ -229,18 +227,15 @@ func _ready() -> void:
 		logger.warn("no tailscale, or OGUI network settings layout not found; no VPN section")
 	_install_os_platform()
 	_tool = load(plugin_base.path_join("proton_tool.gd")).new().setup(get_tree())
-	_keep = load(plugin_base.path_join("steam_keep.gd")).new().setup(get_tree())
-	_direct = load(plugin_base.path_join("steam_direct.gd")).new().setup(get_tree())
 	_fex = load(plugin_base.path_join("steam_fex.gd")).new().setup(get_tree())
 	if games and FileAccess.file_exists(_fex.TOOL):
 		_layout.section(games, "Steam")
 		_fex.attach(games)
 	if is_instance_valid(_emulators_screen):
-		_emulators_screen.page.steam_rows = _add_steam_rows
 		_emulators_screen.page.proton_entry = _tool.entry
 		_emulators_screen.page.proton_rows = _add_proton_rows
 	else:
-		logger.warn("no Apps screen; no Steam rows, no Proton")
+		logger.warn("no Apps screen; no Proton")
 	_stores_page = load(plugin_base.path_join("steam_settings.gd")).new().setup(get_tree(), "Stores")
 	_store_rows = load(plugin_base.path_join("store_settings.gd")).new().setup(get_tree())
 	if _stores_page.attach() and _store_rows.attach(_stores_page.box):
@@ -321,10 +316,6 @@ func unload() -> void:
 		_os.detach()
 	if _tool:
 		_tool.detach()
-	if _keep:
-		_keep.detach()
-	if _direct:
-		_direct.detach()
 	if _fex:
 		_fex.detach()
 	if _store_rows:
@@ -468,14 +459,6 @@ func _count_downloads() -> void:
 		return
 	var n: int = _downloads_screen.page.active_count()
 	_downloads_button.text = "Downloads (%d)" % n if n > 0 else "Downloads"
-
-
-## Apps > Steam Client's page ends with these, under its own rows (apps_page.gd builds the page
-## again at each visit, so this runs each time): keep Steam running, start without Steam. (The FEX
-## tool's branch is on Settings > Games.) A row whose command is missing is left out.
-func _add_steam_rows(box: Node) -> void:
-	for row in [_keep, _direct]:
-		row.attach(box)
 
 
 ## Apps > Proton's page, built at each visit: the tool with its Download / Update, which Steam, GOG

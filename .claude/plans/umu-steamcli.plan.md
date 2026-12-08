@@ -13,7 +13,7 @@ updates and Steam Cloud go through our umu-style launcher and
 
 | | Decision |
 |---|---|
-| D1 | **Client off in the background** by default (`KEEP_RUNNING` default off in retroforge-steam-keep; the boot prestart only acts when it is on). Opened on demand. |
+| D1 | **No client in the background**: opened on demand only. 2026-12-08 (user: "remove the steam in background buttons ... clean up old steam background stuff unless its needed for remote play"): Apps > Steam Client's keep-running and start-without-Steam toggles are gone, and with them the kept unit, the boot prestart, minimal/full parking, `steam-install-app --quiet`, `retroforge-steam-proton pending`, and the `KEEP_RUNNING` / `DIRECT_LAUNCH` settings. Starting without the client is always tried first. retroforge-steam-keep keeps games/end/pause/resume/follow/sweep. |
 | D2 | **Launch without any client**: retroforge-steam-direct's *built* launch, the store's command for GOG/Epic games (`<SLR4 arm64>/_v2-entry-point --verb=waitforexitandrun -- <proton>/proton waitforexitandrun <exe> <args>`) with `UMU_ID=<appid>`, `STORE=steam` (umu-protonfixes' gamefixes-steam; Proton skips steam.exe). Tried first; then Steam's logged launch; then the client. |
 | D3 | **Not umu-run itself**: it takes the program to run from its caller, so it does not answer what a Steam game runs; and docs/steam-arm64.md turned it down (second runtime copy, update check per launch, Python deps). Its conventions are used. |
 | D4 | **Launch entries from steamcli** (user's pick): `apps info --json` gains `launch` (config/launch); branch `launch-entries` in ~/Documents/GitHub/downstream/steamcli, uncommitted, for the user to send upstream (Philippe Simons' project). Until a release has it, the client's app cache serves when there is one. |
@@ -52,7 +52,7 @@ updates and Steam Cloud go through our umu-style launcher and
    -> depot manifest) into `shadercache/<appid>/fozpipelinesv6`, where shader-replay reads them; the
    gpu/driver strings captured from the client on our boards first. Replay still needs Steam's
    fossilize_replay (client installed).
-4. **Client on demand**: Remote Play / Steam UI only; its Cloud bookkeeping (remotecache.vdf) vs
+4. **Client on demand** (background machinery removed 2026-12-08, D1): Remote Play / Steam UI only; its Cloud bookkeeping (remotecache.vdf) vs
    steamcli's after a session (HW check: conflict dialog?).
 5. **Steam API** (D7).
 
@@ -60,4 +60,6 @@ updates and Steam Cloud go through our umu-style launcher and
 
 - A steamcli-installed Windows game starts from OGUI with no client installed; saves come down/up.
 - A game the client used to run with Valve's Proton now runs with our default Proton in the same prefix.
-- No client process after boot (prestart off with keep-running off).
+- No client process after boot (no prestart since 2026-12-08).
+- Remote Play: Main menu > Steam opens Big Picture, a stream starts, OGUI's Exit closes the client.
+- Pause game in menus still freezes a game the client started (retroforge-steam-keep pause).

@@ -190,8 +190,7 @@ static func install_running() -> bool:
 
 
 ## The Steam client's PID while it runs, else 0: ~/.steam/steam.pid names a live process called steam
-## (the client leaves the file behind when it ends; retroforge-steam-keep reads it the same way). By
-## line: Godot reads a whole /proc file as empty.
+## (the client leaves the file behind when it ends). By line: Godot reads a whole /proc file as empty.
 static func client_pid(home: String = "", proc: String = "/proc") -> int:
 	if home == "":
 		home = OS.get_environment("HOME")

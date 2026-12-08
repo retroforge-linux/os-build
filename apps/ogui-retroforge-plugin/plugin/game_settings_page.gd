@@ -128,7 +128,6 @@ var _labels := {}  # a row's key -> each item's label, as the row shows it
 var _game_title := ""  # the game being configured, for the notifications
 var install_manager := load("res://core/global/install_manager.tres") as InstallManager
 var _display := DisplaySettings.new()
-const DIRECT_OFF := " Used only while Apps > Steam Client > \"Steam: start games without Steam\" is on."
 
 
 ## Add the page and its button to OGUI's game settings screen. False when its layout is not
@@ -474,7 +473,7 @@ func _fill_steam(data: Dictionary) -> void:
 		else "Default (Settings > Display, %d x %d)" % [shown.x, shown.y]), mine, mine.replace("x", " x "))
 	_resolution.set_meta("about", "The size the game draws at; the display scales it to the panel. Default: its Game resolution in Steam, else Settings > Display.")
 	for row in [_tso, _launch, _resolution]:
-		row.description = str(row.get_meta("about")) + ("" if data.get("direct", "on") == "on" else DIRECT_OFF)
+		row.description = str(row.get_meta("about"))
 	_fill_row(_driver, "driver", [["default", "Default (x86 Mesa)"], ["native", "Native"], ["x86", "x86 Mesa"]], str(settings.get("driver", "default")))
 	_tso.visible = true
 	_driver.visible = data.get("x86", false) == true
@@ -573,7 +572,7 @@ func _on_game_choice(key: String, index: int) -> void:
 			return  # another game's page by now
 	var args: Array[String] = base.slice(1)
 	args.append_array(["set", key, str(values[index])])
-	# Steam's own setting: a few seconds while its client takes it (~10 s with the kept client), so the
+	# Steam's own setting: a few seconds while its client takes it, so the
 	# rows are greyed out, the one changing says so, and a notification says when Steam has it.
 	var steam_tool := key == "tool" or (key == "build" and _steam_app > 0)
 	var changing: Control = _build if key == "build" else _tool

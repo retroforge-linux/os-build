@@ -8,14 +8,14 @@ extends RefCounted
 ## A stopped process cannot act on SIGTERM, so "Exit game" would hang until it was continued:
 ## the app is continued synchronously (OS.execute) on app_stopped, which RunningApp.kill emits
 ## before it sends the signal. A Steam game is frozen differently: OGUI's tree for it holds the
-## Steam client (or a wrapper that waits on the kept one), so it is the game's own tree under
+## Steam client (or /usr/bin/steam's wrapper), so it is the game's own tree under
 ## Steam's reaper that stops, through `retroforge-steam-keep pause <appid>`, and Steam keeps
 ## running. That runs in the background (it reads /proc twice, ~0.3 s on the MANGMI Air X, too long
 ## to hold OGUI's frame), and so does its resume except before an exit; a pause and a resume started
 ## together end in the state asked for last.
 ## Steam's own UI (the Steam Client app) freezes the games started from it the same way, `pause ui`:
-## OGUI counts them as part of that app, and its own freeze stopped only the wrapper that waits on
-## the kept client, so a game started in Big Picture ran on behind the menu.
+## OGUI counts them as part of that app, and its own freeze missed them (they run under Steam's reaper,
+## not in OGUI's tree), so a game started in Big Picture ran on behind the menu.
 ## Stored in OGUI's settings, section "retroforge", key "pause_in_menus" (default on).
 ##
 ## The freeze is OGUI's own pause (RunningApp.suspend, is_suspended), so the running game card's

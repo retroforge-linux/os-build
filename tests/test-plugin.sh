@@ -627,42 +627,25 @@ grep -q 'library_manager.library_launch_item_added.connect(_drop_steam_shortcut)
   || bad "library_steam.gd is not added, or its id differs between library_steam.gd, plugin.gd and boxart_retroforge.gd"
 # Starting Steam games without the client (retroforge-steam-direct) is /usr/bin/steam's choice at each
 # launch, so a game's launch item stays `steam ... steam://rungameid/<appid>` (OGUI's Steam handling
-# keys on that argument) and the setting applies from the next launch without a rescan. Its toggle
-# is attached and detached like the other Steam toggles, after keep-running, with no separator of its
-# own (bfd3f38: the rows there draw none).
+# keys on that argument). Nothing of Steam's runs in the background, so Apps > Steam Client has no
+# toggles of its own (keep running, start without Steam: removed 2026-12-08).
 # Steam's own install returns to OGUI once Steam has queued the download (/usr/bin/steam): the
 # install's card follows it while the client runs, instead of failing when that launch ends (Dispatch,
 # MANGMI Air X, 2026-11-25).
 grep -q 'if verb == "install" and SteamApps.client_running() and (not state.is_empty() or not launched and waited < MANIFEST_WAIT):' "$SRC/library_steam.gd" \
   && ok "an install Steam has queued is followed after Steam's UI closes, while the client runs" \
   || bad "library_steam.gd fails an install once Steam's UI closes, though the client has it downloading"
-# An Install is Steam's own in the background first (nothing of Steam's shown), Steam's UI only when
-# Steam has to ask: steam-install-app --quiet, before the steam launch.
-python3 - "$SRC/library_steam.gd" <<'PY3' \
-  && ok "an Install runs steam-install-app --quiet before any Steam launch, and follows it without one when Steam queued it" \
-  || bad "library_steam.gd opens Steam's UI for every install, or follows a background install as a launch"
-import re, sys
-src = open(sys.argv[1]).read()
-body = src[src.index("func _through_steam("):src.index("func _quiet_install(")]
-quiet, launch = body.index("_quiet_install(appid)"), body.index("launch_manager.launch(steam)")
-assert quiet < launch
-assert "return await _follow(item, verb, appid, pid, base, false)" in body[quiet:launch]
-assert 'OS.execute(INSTALL_APP, ["--quiet", str(appid)])' in src
-PY3
+grep -q 'steam-install-app\|_quiet_install' "$SRC/library_steam.gd" \
+  && bad "library_steam.gd still tries a background install (it needed the kept client)" \
+  || ok "an Install while steamcli is signed out goes to Steam's own Install page"
 
 grep -q '^	item.command = "steam"$' "$SRC/library_steam.gd" && grep -q '^	item.args = SteamApps.launch_args(game\["appid"\])$' "$SRC/library_steam.gd" \
   && ok "a Steam game launches through /usr/bin/steam, which decides whether the client starts" \
-  || bad "library_steam.gd no longer launches games through steam: the start-without-Steam setting would be bypassed"
-grep -q 'load(plugin_base.path_join("steam_direct.gd")).new().setup(get_tree())' "$SRC/plugin.gd" \
-  && grep -q '_direct.detach()' "$SRC/plugin.gd" && grep -q '^const TOOL := "/usr/bin/retroforge-steam-direct"$' "$SRC/steam_direct.gd" \
-  && ok "the start-without-Steam toggle is attached and detached, and runs retroforge-steam-direct" \
-  || bad "plugin.gd does not attach steam_direct.gd, or it runs another command"
-python3 - "$SRC/steam_direct.gd" <<'PY2' && ok "steam_direct.gd turns its separator off before add_child, after the keep-running toggle" || bad "steam_direct.gd draws its own separator, or is not placed after the keep-running toggle"
-import sys
-s = open(sys.argv[1]).read()
-sep, add = s.find("_toggle.separator_visible = false"), s.find("box.add_child(_toggle)")
-sys.exit(0 if 0 <= sep < add and s.find('["RetroForgeSteamKeep", ') > 0 else 1)
-PY2
+  || bad "library_steam.gd no longer launches games through steam, which starts them without the client"
+! grep -q 'steam_keep.gd\|steam_direct.gd\|steam_rows' "$SRC/plugin.gd" "$SRC/apps_page.gd" \
+  && [ ! -e "$SRC/steam_keep.gd" ] && [ ! -e "$SRC/steam_direct.gd" ] \
+  && ok "Apps > Steam Client has no keep-running or start-without-Steam toggles" \
+  || bad "the background-Steam toggles are still there (steam_keep.gd, steam_direct.gd or steam_rows)"
 # A Steam game's compatibility tool is Steam's own setting (its Properties > Compatibility): the row
 # takes its tools from retroforge-steam-direct and makes the choice through it (`set tool`), first of a
 # Steam game's rows and never on a store game's page, and says why nothing changed while Steam runs a
@@ -747,7 +730,6 @@ python3 - "$SRC/plugin.gd" "$SRC/steam_fex.gd" <<'PY5' \
 import sys
 plugin, row = (open(p).read() for p in sys.argv[1:3])
 assert 'load(plugin_base.path_join("steam_fex.gd")).new().setup(get_tree())' in plugin and "_fex.detach()" in plugin
-assert "for row in [_keep, _direct]:" in plugin
 assert '_layout.section(games, "Steam")\n\t\t_fex.attach(games)' in plugin
 assert "page.visibility_changed.connect(_on_page_shown.bind(page))" in row
 assert 'const TOOL := "/usr/bin/retroforge-steam-fex"' in row

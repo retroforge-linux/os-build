@@ -220,35 +220,6 @@ run "$T/v80" apply
   && ok "a shard cut short: the default is still set, the shard named" || bad "rc=$RC default=$(default_of) err=$ERR"
 rm -rf "$S/steamapps" "$S/appcache" "$T/maps"
 
-# A kept client that started without our build (Steam open while Steam Client's install ran) is
-# restarted by /usr/bin/steam when `pending` says so; apply then runs before it starts again.
-CASE="pending"
-SET="$T/run/retroforge-steam-proton.set"
-rm -rf "$T/run" "$S/steamapps" "$S/appcache" "$T/apps" "$TOOLS/proton-cachyos-armv8-retroforge"; mkdir -p "$T/run"
-vdf   # the client's own default, Valve's
-run "$T/v82" pending; [ "$RC" = 1 ] && ok "a CPU with LSE atomics: never" || bad "rc=$RC err=$ERR"
-run "$T/v80" pending; [ "$RC" = 1 ] && ok "our build not installed yet: no (a restart would not set it)" || bad "rc=$RC err=$ERR"
-tool proton-cachyos-armv8-retroforge; cp "$VDF" "$T/before"
-run "$T/v80" pending
-[ "$RC" = 0 ] && cmp -s "$VDF" "$T/before" && [ ! -e "$T/started" ] \
-  && ok "installed, Steam's default not ours: a restart is due (asking writes nothing, starts nothing)" || bad "rc=$RC err=$ERR"
-run "$T/v80" apply   # the restarted client's start
-[ "$(default_of)" = proton-cachyos-armv8-retroforge ] && grep -qx 0 "$SET" && ok "apply sets it, and notes it for this boot" || bad "default=$(default_of) set=$(cat "$SET" 2>&1)"
-run "$T/v80" pending; [ "$RC" = 1 ] && ok "then nothing is due" || bad "rc=$RC"
-vdf   # the client put its own default back
-run "$T/v80" pending; [ "$RC" = 1 ] && ok "a default the client dropped after it was written: no second restart this boot" || bad "rc=$RC"
-game 2000 "Win Game" game windows; appinfo
-run "$T/v80" pending; [ "$RC" = 0 ] && ok "a Windows game installed since: due (Valve's recommended Proton would take it)" || bad "rc=$RC err=$ERR"
-run "$T/v80" apply; run "$T/v80" pending
-[ "$RC" = 1 ] && [ "$(tool_of 2000)" = "proton-cachyos-armv8-retroforge 250" ] && ok "and done once apply gave it its entry" || bad "rc=$RC 2000=$(tool_of 2000)"
-game 3100 "Mapped Game" game "windows,linux" native; mapped 3100 proton-stable; appinfo
-run "$T/v80" pending; [ "$RC" = 0 ] && ok "a game with a Linux build that Valve maps to a Proton, installed since: due too" || bad "rc=$RC err=$ERR"
-run "$T/v80" apply; run "$T/v80" pending
-[ "$RC" = 1 ] && [ "$(tool_of 3100)" = "proton-cachyos-armv8-retroforge 250" ] && ok "and done with its entry" || bad "rc=$RC 3100=$(tool_of 3100)"
-printf 'junk {' >"$VDF"; rm -f "$SET"
-run "$T/v80" pending; [ "$RC" = 1 ] && ok "a config.vdf it cannot edit: no restart (it would not help)" || bad "rc=$RC err=$ERR"
-rm -rf "$S/steamapps" "$S/appcache" "$T/apps" "$T/maps"
-
 # The SM4450's Adreno 613, on a CPU with LSE atomics: Valve's Protons carry only upstream DXVK, which
 # starts no DirectX game there, so Proton-CachyOS's own arm64 build is Steam's tool, by the same rules.
 CASE="a GPU that needs DXVK-Sarek"
@@ -260,14 +231,13 @@ run "$T/v82" apply
 [ "$OUT" = arm64 ] && grep -qx "$T/helper install" "$T/started" && cmp -s "$VDF" "$T/orig" && grep -q "$ARM64 is not installed yet" <<<"$ERR" \
   && ok "the install starts; config.vdf untouched until the arm64 build is in" || bad "out=$OUT started=$(cat "$T/started" 2>&1) err=$ERR"
 tool proton-cachyos-armv8-retroforge
-run "$T/v82" apply; run "$T/v82" pending
-[ "$RC" = 1 ] && cmp -s "$VDF" "$T/orig" && ok "the ARMv8.0 rebuild is not this board's build: nothing set, nothing due" || bad "rc=$RC $(diff "$T/orig" "$VDF")"
+run "$T/v82" apply
+[ "$RC" = 0 ] && cmp -s "$VDF" "$T/orig" && ok "the ARMv8.0 rebuild is not this board's build: nothing set" || bad "rc=$RC $(diff "$T/orig" "$VDF")"
 tool "$ARM64"
 game 2000 "Win Game" game windows
 game 3000 "Both Game" game "windows,linux" native
 game 3100 "Mapped Game" game "windows,linux" native; mapped 3100 proton-stable
 appinfo
-run "$T/v82" pending; [ "$RC" = 0 ] && cmp -s "$VDF" "$T/orig" && ok "installed, Steam's default not ours: a restart is due here too" || bad "rc=$RC err=$ERR"
 run "$T/v82" apply
 [ "$(default_of)" = "$ARM64" ] && [ "$(tool_of 2000)" = "$ARM64 250" ] && [ "$(tool_of 3100)" = "$ARM64 250" ] && [ -z "$(tool_of 3000)" ] \
   && ok "Proton-CachyOS arm64 is Steam's default and the tool of each game Steam would start with a Proton" \

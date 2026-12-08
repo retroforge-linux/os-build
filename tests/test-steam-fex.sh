@@ -12,8 +12,7 @@
 #     locked one); a tool put on another branch in Steam shows that one; and whether Steam is still to
 #     install the branch;
 #   set: only a branch on offer; through the running client's own call (SteamClient.Apps
-#     .JoinAppContentBeta, "" for public as Steam's page passes it), a frozen web helper woken for it
-#     and frozen again; it waits for Steam's install and prints the new status, or says Steam is still
+#     .JoinAppContentBeta, "" for public as Steam's page passes it); it waits for Steam's install and prints the new status, or says Steam is still
 #     at it; the branch it is on already asks nothing;
 #   never: while Steam runs a game (exit 3), or with no client running (exit 4): the manifest is not
 #     written, since Steam puts off a branch written there by hours (MANGMI Air X, 2026-11-28).
@@ -61,9 +60,6 @@ apps = {3127680: {"appinfo": {"appid": 3127680, "common": {"name": "FEX", "type"
 json.dump(apps, open(sys.argv[1], "w"))
 PY
 
-# retroforge-steam-keep: records its calls; `full` prints $T/keep.full (woke: the web helper was frozen).
-printf '#!/usr/bin/env bash\necho "$*" >>"%s/keep.calls"\n[ "$1" = full ] && cat "%s/keep.full" 2>/dev/null\nexit 0\n' "$T" "$T" >"$T/keep"; chmod +x "$T/keep"
-
 # What the client does with the page's call, by $T/dev/do: apply (the branch in the manifest, its build
 # installed), slow (the branch in the manifest, its build still to install), ignore (nothing), nofn
 # (SteamClient not there yet).
@@ -98,7 +94,7 @@ for _ in $(seq 100); do [ -s "$T/dev/port" ] && break; sleep 0.05; done
 [ -s "$T/dev/port" ] || { echo "the stand-in DevTools port did not start" >&2; exit 1; }
 
 DENV=(env -u RETROFORGE_STEAM_ROOT -u XDG_DATA_HOME -u http_proxy -u HTTP_PROXY HOME="$H" XDG_RUNTIME_DIR="$T/run"
-      RETROFORGE_PROC="$T/proc" RETROFORGE_STEAM_LIBRARY="$LIBRARY" RETROFORGE_STEAM_KEEP_CLI="$T/keep"
+      RETROFORGE_PROC="$T/proc" RETROFORGE_STEAM_LIBRARY="$LIBRARY"
       RETROFORGE_STEAM_DEVTOOLS_LIB="$DEVLIB" RETROFORGE_STEAM_DEVTOOLS="http://127.0.0.1:$(cat "$T/dev/port")"
       RETROFORGE_STEAM_DEVTOOLS_WAIT=1 RETROFORGE_STEAM_TOOL_WAIT=0.6 RETROFORGE_STEAM_FEX_WAIT=1)
 fex() {  # fex args...: OUT, ERR, RC
@@ -109,7 +105,7 @@ show() { python3 -c 'import json, sys; d = json.loads(sys.argv[1]); print(d.get(
 client() { echo 7780 >"$H/.steam/steam.pid"; mkdir -p "$T/proc/7780"; echo steam >"$T/proc/7780/comm"; }   # a client runs
 no_client() { rm -rf "$T/proc/7780"; rm -f "$H/.steam/steam.pid"; }
 calls() { cat "$1" 2>/dev/null | tr '\n' ';'; }
-reset() { rm -f "$T/keep.calls" "$T/keep.full" "$T/dev/calls"; echo apply >"$T/dev/do"; : >"$T/dev/mode"; }
+reset() { rm -f "$T/dev/calls"; echo apply >"$T/dev/do"; : >"$T/dev/mode"; }
 OFFER="public=Stable (10 Jul 2026); beta=Beta (5 Nov 2026); bleeding-edge=Bleeding edge (27 Nov 2026)"
 
 # ================================================================================================
@@ -141,21 +137,19 @@ fex status
 mv "$T/appcache.away" "$S/appcache"
 
 CASE="set"
-client; reset; echo woke >"$T/keep.full"; manifest beta 26467101 4 FEX-2611
+client; reset; manifest beta 26467101 4 FEX-2611
 fex set bleeding-edge
 [ "$RC" = 0 ] && [ "$(calls "$T/dev/calls")" = "3127680 [bleeding-edge];" ] && [ "$(show)" = "bleeding-edge | FEX-2611-112-gd663eb8 | $OFFER |  | False" ] \
   && ok "the running client joins the branch (SteamClient.Apps.JoinAppContentBeta), and the status after Steam's install is printed" \
   || bad "rc=$RC dev=$(calls "$T/dev/calls") $(show 2>&1) err=$ERR"
-grep -qE '^full [0-9]+;minimal [0-9]+;$' <<<"$(calls "$T/keep.calls")" && ok "a frozen web helper is woken for it and frozen again" || bad "keep=$(calls "$T/keep.calls")"
 grep -q "Steam's FEX tool is on bleeding-edge: FEX-2611-112-gd663eb8" <<<"$ERR" && ok "and it says what is installed now" || bad "err=$ERR"
 reset
 fex set public
 [ "$RC" = 0 ] && [ "$(calls "$T/dev/calls")" = "3127680 [];" ] && [ "$(show)" = "public | FEX-2607-76-g37265b1 | $OFFER |  | False" ] \
   && ok "Stable is the call with no name, as Steam's own page makes it" || bad "rc=$RC dev=$(calls "$T/dev/calls") $(show 2>&1)"
-grep -qE '^full [0-9]+;$' <<<"$(calls "$T/keep.calls")" && ok "a web helper that was awake is left awake" || bad "keep=$(calls "$T/keep.calls")"
 reset
 fex set public
-[ "$RC" = 0 ] && [ ! -e "$T/dev/calls" ] && [ ! -e "$T/keep.calls" ] && grep -q "^public | " <<<"$(show)" && ok "the branch it is on already: nothing is asked" || bad "rc=$RC dev=$(calls "$T/dev/calls")"
+[ "$RC" = 0 ] && [ ! -e "$T/dev/calls" ] && grep -q "^public | " <<<"$(show)" && ok "the branch it is on already: nothing is asked" || bad "rc=$RC dev=$(calls "$T/dev/calls")"
 reset; echo slow >"$T/dev/do"
 fex set beta
 [ "$RC" = 0 ] && [ "$(show)" = "beta | FEX-2607-76-g37265b1 | $OFFER |  | True" ] && grep -q "Steam is still installing it" <<<"$ERR" \
@@ -185,8 +179,8 @@ CASE="never"
 reset; mkdir -p "$T/proc/8200"; echo reaper >"$T/proc/8200/comm"
 printf '%s\0SteamLaunch\0AppId=3405340\0--\0x\0' "$S/steamrtarm64/reaper" >"$T/proc/8200/cmdline"
 fex set bleeding-edge
-[ "$RC" = 3 ] && [ ! -e "$T/dev/calls" ] && [ ! -e "$T/keep.calls" ] && cmp -s "$ACF" "$T/before.acf" && grep -q "Steam is running a game" <<<"$ERR" \
-  && ok "while Steam runs a game: exit 3, and nothing is asked of the client" || bad "rc=$RC err=$ERR keep=$(calls "$T/keep.calls")"
+[ "$RC" = 3 ] && [ ! -e "$T/dev/calls" ] && cmp -s "$ACF" "$T/before.acf" && grep -q "Steam is running a game" <<<"$ERR" \
+  && ok "while Steam runs a game: exit 3, and nothing is asked of the client" || bad "rc=$RC err=$ERR"
 rm -rf "$T/proc/8200"; no_client; reset
 fex set bleeding-edge
 [ "$RC" = 4 ] && [ ! -e "$T/dev/calls" ] && cmp -s "$ACF" "$T/before.acf" && grep -q "no Steam client runs" <<<"$ERR" \

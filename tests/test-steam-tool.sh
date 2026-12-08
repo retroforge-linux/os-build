@@ -19,9 +19,8 @@
 #     offer as it is;
 #   no client running: the entry is written to config.vdf and the rest stays byte for byte; Default
 #     removes it; a name is written as its tool spells it;
-#   a client running: the client's own call makes the change (its web helper woken and frozen again
-#     when it was frozen), and config.vdf is never written under it; with no DevTools page a kept
-#     client nothing uses is stopped first; anything else fails and says so;
+#   a client running: the client's own call makes the change, and config.vdf is never written under
+#     it; with no DevTools page, or a call the client does not take, it fails and says so;
 #   Steam running a game: nothing changes (exit 3).
 # Steam's DevTools port is a stand-in that takes the page's one call and, like the client, writes
 # config.vdf itself; the client's app cache is written by tests/lib-steam-appinfo.py.
@@ -112,19 +111,6 @@ print(f"{e.group(1)} {e.group(3)}" if e else "")
 PY
 }
 
-# retroforge-steam-keep: records its calls; `full` prints $T/keep.full (woke: the web helper was
-# frozen); `stop-unused` exits $T/keep.stop (1: left running), and stops the client when that is 0.
-cat >"$T/keep" <<EOF
-#!/usr/bin/env bash
-echo "\$*" >>"$T/keep.calls"
-case "\$1" in
-  full) cat "$T/keep.full" 2>/dev/null ;;
-  stop-unused) rc="\$(cat "$T/keep.stop" 2>/dev/null || echo 1)"; [ "\$rc" = 0 ] && rm -rf "$T/proc/7780"; exit "\$rc" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/keep"
-
 # Steam's DevTools port: /json/list names the SharedJSContext page (not in mode nopage), and the page
 # takes one Runtime.evaluate: the call is recorded, and in mode apply the tool is written to
 # config.vdf, as the client does; mode ignore answers and writes nothing; mode nofn has no SteamClient.
@@ -200,7 +186,7 @@ printf '#!/bin/sh\necho "RETROFORGE_SOC_CLASS=$(cat "%s/soc")"\n' "$T" >"$T/devi
 DENV=(env -u RETROFORGE_STEAM_ROOT -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u RETROFORGE_STEAM_DIRECT -u RETROFORGE_STEAM_SAREK
       -u http_proxy -u HTTP_PROXY HOME="$H" XDG_RUNTIME_DIR="$T/run" RETROFORGE_PROC="$T/proc" RETROFORGE_STEAM_LIBRARY="$LIBRARY"
       RETROFORGE_DEVICE_ENV="$T/device-env"
-      RETROFORGE_STEAM_KEEP_CLI="$T/keep" RETROFORGE_STEAM_DEVTOOLS_LIB="$DEVLIB" RETROFORGE_STEAM_DEVTOOLS="http://127.0.0.1:$PORT"
+      RETROFORGE_STEAM_DEVTOOLS_LIB="$DEVLIB" RETROFORGE_STEAM_DEVTOOLS="http://127.0.0.1:$PORT"
       RETROFORGE_STEAM_DEVTOOLS_WAIT=1 RETROFORGE_STEAM_TOOL_WAIT=0.6)
 direct() {  # direct <cpuinfo> [VAR=value...] args...: OUT, ERR, RC
   local cpu="$1"; shift
@@ -215,7 +201,7 @@ builds() { python3 -c 'import json, sys; t = json.loads(sys.argv[1])["tool"]; pr
 client() { echo 7780 >"$H/.steam/steam.pid"; mkdir -p "$T/proc/7780"; echo steam >"$T/proc/7780/comm"; }   # a client runs
 no_client() { rm -rf "$T/proc/7780"; rm -f "$H/.steam/steam.pid"; }
 calls() { cat "$1" 2>/dev/null | tr '\n' ';'; }
-reset() { rm -f "$T/keep.calls" "$T/keep.full" "$T/keep.stop" "$T/dev/calls"; echo apply >"$T/dev/mode"; }
+reset() { rm -f "$T/dev/calls"; echo apply >"$T/dev/mode"; }
 
 # ================================================================================================
 CASE="the list"
@@ -310,7 +296,7 @@ direct v82 game 1145360 set tool proton_11-arm64
 [ "$(diff "$T/before.vdf" "$VDF" | grep -c '^<')" = 0 ] && [ "$(diff "$T/before.vdf" "$VDF" | grep -c '^>')" = 6 ] \
   && [ "$(tool_of 0)" = "$OURS 75" ] && [ "$(tool_of 413150)" = "GE-Proton10-1 250" ] \
   && ok "the rest of config.vdf stays: the entry's six lines are all that is new" || bad "diff: $(diff "$T/before.vdf" "$VDF")"
-[ ! -e "$T/keep.calls" ] && [ ! -e "$T/dev/calls" ] && ok "nothing of the client's is asked" || bad "keep=$(calls "$T/keep.calls") dev=$(calls "$T/dev/calls")"
+[ ! -e "$T/dev/calls" ] && ok "nothing of the client's is asked" || bad "dev=$(calls "$T/dev/calls")"
 direct v82 game 1145360 set tool default
 [ "$RC" = 0 ] && cmp -s "$VDF" "$T/before.vdf" && ok "Default removes the entry: config.vdf byte for byte as before" || bad "rc=$RC diff: $(diff "$VDF" "$T/before.vdf")"
 direct v82 game 1145360 set tool default
@@ -393,42 +379,32 @@ direct v80 game 1145360 set dxvk default
 echo "$soc0" >"$T/soc"
 
 CASE="a client running"
-client; reset; vdf; echo woke >"$T/keep.full"
+client; reset; vdf
 direct v82 game 1145360 set tool proton_11-arm64
 [ "$RC" = 0 ] && [ "$(calls "$T/dev/calls")" = "1145360 proton_11-arm64;" ] && [ "$(tool_of 1145360)" = "proton_11-arm64 250" ] \
   && ok "the client's own call makes the change (SteamClient.Apps.SpecifyCompatTool), and the client writes config.vdf" \
   || bad "rc=$RC dev=$(calls "$T/dev/calls") entry=$(tool_of 1145360) err=$ERR"
-grep -qE '^full [0-9]+;minimal [0-9]+;$' <<<"$(calls "$T/keep.calls")" \
-  && ok "a frozen web helper is woken for it, held while it runs, and frozen again" || bad "keep=$(calls "$T/keep.calls")"
-reset; echo woke >"$T/keep.full"
+reset
 direct v82 game 1145360 set tool default
 [ "$RC" = 0 ] && [ "$(calls "$T/dev/calls")" = "1145360 ;" ] && [ -z "$(tool_of 1145360)" ] \
   && ok "Default is the client's call with no name, which removes the entry" || bad "rc=$RC dev=$(calls "$T/dev/calls") entry=$(tool_of 1145360)"
 reset
 direct v82 game 1145360 set tool GE-Proton10-1
-[ "$RC" = 0 ] && [ "$(tool_of 1145360)" = "GE-Proton10-1 250" ] && grep -qE '^full [0-9]+;$' <<<"$(calls "$T/keep.calls")" \
-  && ok "a web helper that was awake (Steam's UI open) is left awake" || bad "rc=$RC keep=$(calls "$T/keep.calls")"
+[ "$RC" = 0 ] && [ "$(tool_of 1145360)" = "GE-Proton10-1 250" ] \
+  && ok "another tool, the same way" || bad "rc=$RC err=$ERR"
 reset
 direct v82 game 1145360 set tool GE-Proton10-1
-[ "$RC" = 0 ] && [ ! -e "$T/dev/calls" ] && [ ! -e "$T/keep.calls" ] && ok "the tool it already has: nothing is asked" || bad "rc=$RC dev=$(calls "$T/dev/calls")"
+[ "$RC" = 0 ] && [ ! -e "$T/dev/calls" ] && ok "the tool it already has: nothing is asked" || bad "rc=$RC dev=$(calls "$T/dev/calls")"
 reset; echo ignore >"$T/dev/mode"; cp "$VDF" "$T/before.vdf"
 direct v82 game 1145360 set tool proton_11-arm64
 [ "$RC" = 1 ] && cmp -s "$VDF" "$T/before.vdf" && grep -q "the running Steam client did not take it" <<<"$ERR" \
   && ok "a client that does not take the call: config.vdf is never written under it, and it says so" || bad "rc=$RC err=$ERR diff=$(diff "$VDF" "$T/before.vdf")"
 python3 -c 'import json, sys; assert json.loads(sys.argv[1])["tool"]["choice"] == "GE-Proton10-1"' "$OUT" 2>/dev/null \
   && bad "a failed set still prints the game's choices" || ok "and prints no choices (the page shows its notice and reads them again)"
-reset; echo nopage >"$T/dev/mode"; echo woke >"$T/keep.full"; echo 0 >"$T/keep.stop"
+reset; echo nopage >"$T/dev/mode"; cp "$VDF" "$T/before.vdf"
 direct v82 game 1145360 set tool proton_11-arm64
-[ "$RC" = 0 ] && [ "$(tool_of 1145360)" = "proton_11-arm64 250" ] && grep -qE '^full [0-9]+;minimal [0-9]+;stop-unused;$' <<<"$(calls "$T/keep.calls")" \
-  && grep -q "stopped the kept Steam" <<<"$ERR" \
-  && ok "no DevTools page: a kept client nothing uses is stopped, then the file is edited" || bad "rc=$RC keep=$(calls "$T/keep.calls") err=$ERR"
-client; reset; echo nopage >"$T/dev/mode"; echo woke >"$T/keep.full"; echo 1 >"$T/keep.stop"; cp "$VDF" "$T/before.vdf"
-direct v82 game 1145360 set tool GE-Proton10-1
-[ "$RC" = 1 ] && cmp -s "$VDF" "$T/before.vdf" && ok "no DevTools page and the client in use: nothing changes" || bad "rc=$RC keep=$(calls "$T/keep.calls")"
-reset; echo nopage >"$T/dev/mode"; echo 0 >"$T/keep.stop"
-direct v82 game 1145360 set tool GE-Proton10-1
-[ "$RC" = 1 ] && cmp -s "$VDF" "$T/before.vdf" && ! grep -q stop-unused "$T/keep.calls" \
-  && ok "no DevTools page and its web helper awake (Steam's UI open): the client is not stopped" || bad "rc=$RC keep=$(calls "$T/keep.calls")"
+[ "$RC" = 1 ] && cmp -s "$VDF" "$T/before.vdf" && grep -q "no DevTools page" <<<"$ERR" \
+  && ok "no DevTools page: nothing changes, and it says so" || bad "rc=$RC err=$ERR"
 
 CASE="Steam running a game"
 reset; mkdir -p "$T/proc/8100" "$T/proc/8200"
@@ -438,8 +414,8 @@ direct v82 game 1145360 set tool GE-Proton10-1
 echo reaper >"$T/proc/8200/comm"; printf '%s\0SteamLaunch\0AppId=413150\0--\0x\0' "$S/steamrtarm64/reaper" >"$T/proc/8200/cmdline"
 reset; cp "$VDF" "$T/before.vdf"
 direct v82 game 1145360 set tool proton_11-arm64
-[ "$RC" = 3 ] && cmp -s "$VDF" "$T/before.vdf" && [ ! -e "$T/dev/calls" ] && [ ! -e "$T/keep.calls" ] && grep -q "Steam is running a game" <<<"$ERR" \
-  && ok "exit 3: nothing is asked of the client, whose web helper stays frozen beside the game" || bad "rc=$RC err=$ERR keep=$(calls "$T/keep.calls")"
+[ "$RC" = 3 ] && cmp -s "$VDF" "$T/before.vdf" && [ ! -e "$T/dev/calls" ] && grep -q "Steam is running a game" <<<"$ERR" \
+  && ok "exit 3: nothing is asked of the client" || bad "rc=$RC err=$ERR"
 no_client
 direct v82 game 1145360 set tool proton_11-arm64
 [ "$RC" = 3 ] && cmp -s "$VDF" "$T/before.vdf" && ok "nor is the file edited under a game started without the client" || bad "rc=$RC"

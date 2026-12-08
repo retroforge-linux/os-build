@@ -1,30 +1,25 @@
 #!/usr/bin/env bash
 # Offline test for /usr/bin/retroforge-steam-direct and /usr/bin/steam's "Without the client" block:
-# Steam games started without the Steam client, on by default (first for the MANGMI Air X, 3.5 GB:
+# Steam games started without the Steam client whenever they can be (first for the MANGMI Air X, 3.5 GB:
 # Hades was killed in its first room with the client, and played without it, 2026-10-22).
 #
 #   tests/test-steam-direct.sh
 #
 # WHY THIS EXISTS. Each rule below fails as a game that does not start, starts differently from how
 # Steam starts it, or a Steam that never comes back:
-#   the setting: on by default, on every board; saved
-#     beside the other Steam settings (DXVK_SAREK, KEEP_RUNNING), which stay; an override for testing;
 #   what is replayed: Steam's own newest logged launch of that game ("Game process added"), from
 #     console_log.txt or console_log.previous.txt, kept in a cache so a rotated log does not lose it;
 #     run as Steam ran it (/bin/sh -c, at oom_score_adj 900), word for word, from the launch entry's
 #     working folder, with Steam's compat variables (the game's library on an SD card too) and the
 #     launch's own environment; with the compatibility tool the game is set to in Steam now, when that
 #     is an installed Proton on the logged launch's runtime;
-#   when it is not: the setting off (silently), a client running other than the kept one in the
-#     background (a stale steam.pid is not one), a game Steam never started here, not installed or
+#   when it is not: a client running (a stale steam.pid is not one), a game Steam never started here, not installed or
 #     changing, an x86 game (Steam's FEX tool), a compat tool that is gone, a game set to a tool its
 #     logged launch cannot be given (one Steam has yet to download, its Linux build), or set back to
 #     Steam's choice since; each says why, and nothing runs;
 #   the wrapper: execs the helper for a game it can start, with the D-Bus check and DXVK-Sarek done
-#     and none of the client's own set-up; with keep-running on, the kept client beside it, minimal:
-#     started first (and signed in) when Steam has a remembered sign-in, without the game's URI; the
-#     game starts anyway when it does not sign in in time; everything else (Steam's UI, a first launch,
-#     the kept client's own run) starts the client as before.
+#     and none of the client's own set-up, no client beside it; everything else (Steam's UI, a first
+#     launch, Steam Client's install's run) starts the client.
 # Steam's programs are stubs that record how they were called; the client's binary caches are written
 # by a small encoder of Valve's binary KeyValues (as in test-steam-library.sh).
 set -uo pipefail
@@ -148,33 +143,13 @@ ran_env() { grep -m1 "^$1=" "$T/ran.env" | cut -d= -f2-; }
 reset_run() { rm -f "$T/ran.args" "$T/ran.cwd" "$T/ran.env" "$T/ran.oom" "$T/game.rc"; }
 
 # ================================================================================================
-CASE="setting"
-direct -- status
-[ "$OUT" = on ] && grep -q "the default" <<<"$ERR" && ok "on by default, on any board, and says so" || bad "out=$OUT err=$ERR"
-printf '# Steam settings, mine\nDXVK_SAREK=on\nKEEP_RUNNING=off\nDIRECT_LAUNCH=on\n' | { mkdir -p "${CONF%/*}"; cat >"$CONF"; }
-direct -- on
-[ "$OUT" = on ] && [ "$(grep -c '^DIRECT_LAUNCH=' "$CONF")" = 1 ] && grep -qx "DIRECT_LAUNCH=on" "$CONF" \
-  && grep -qx "DXVK_SAREK=on" "$CONF" && grep -qx "KEEP_RUNNING=off" "$CONF" && grep -qx "# Steam settings, mine" "$CONF" \
-  && ok "on is saved once, beside the DXVK-Sarek and keep-running settings, which stay" || bad "out=$OUT conf=$(cat "$CONF")"
-direct -- off
-[ "$OUT" = off ] && grep -qx "DIRECT_LAUNCH=off" "$CONF" && ok "off is kept over the default" || bad "out=$OUT conf=$(cat "$CONF")"
-direct -- status
-[ "$OUT" = off ] && grep -q "steam.conf" <<<"$ERR" && ok "and read back, from the file" || bad "out=$OUT err=$ERR"
-direct RETROFORGE_STEAM_DIRECT=on -- status
-[ "$OUT" = on ] && ok "RETROFORGE_STEAM_DIRECT overrides the file" || bad "out=$OUT"
-rm -f "$CONF"
-direct -- off
-[ "$OUT" = off ] && head -1 "$CONF" | grep -q '^# ' && grep -qx "DIRECT_LAUNCH=off" "$CONF" && ok "a new steam.conf gets its comment line" || bad "conf=$(cat "$CONF")"
+CASE="usage"
 direct -- sideways; [ "$RC" = 2 ] && ok "a bad invocation is exit 2" || bad "rc=$RC"
+direct -- status; [ "$RC" = 2 ] && ok "no setting any more: status is a bad invocation too" || bad "rc=$RC"
 direct -- check Hades; [ "$RC" = 2 ] && grep -q "not an app id" <<<"$ERR" && ok "an app id that is not a number is exit 2" || bad "rc=$RC err=$ERR"
 
-CASE="check: off"
-fresh_log; rm -rf "$CACHE"
-direct -- check 1145360
-[ "$RC" = 1 ] && [ -z "$ERR" ] && ok "the setting off: exit 1, silently (Steam starts the game, as always)" || bad "rc=$RC err=$ERR"
-
 CASE="check"
-rm -f "$CONF"
+fresh_log
 direct -- check 1145360
 [ "$RC" = 0 ] && [ -z "$ERR" ] && ok "a game Steam has started here: it starts without the client" || bad "rc=$RC err=$ERR"
 [ -f "$CACHE/1145360.json" ] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["logged"] == "2026-10-22 10:07:35" and d["command"] == sys.argv[2] else 1)' "$CACHE/1145360.json" "$HADES_CMD" \
@@ -187,13 +162,6 @@ CASE="check: the client"
 mkdir -p "$H/.steam" "$T/proc/7780"; echo 7780 >"$H/.steam/steam.pid"; echo steam >"$T/proc/7780/comm"
 direct -- check 1145360
 [ "$RC" = 1 ] && grep -q "the Steam client is running" <<<"$ERR" && ok "a running client gets the game (overlay, cloud, achievements, no more memory)" || bad "rc=$RC err=$ERR"
-echo "0::/user.slice/user-1000.slice/user@1000.service/app.slice/retroforge-steam.service" >"$T/proc/7780/cgroup"
-direct -- check 1145360
-[ "$RC" = 0 ] && ok "the kept client in the background (retroforge-steam.service) does not take the game: it stays beside it" || bad "rc=$RC err=$ERR"
-echo "0::/user.slice/user-1000.slice/session-3.scope" >"$T/proc/7780/cgroup"
-direct -- check 1145360
-[ "$RC" = 1 ] && ok "a client of a launch of its own (Steam's UI open) does" || bad "rc=$RC err=$ERR"
-rm -f "$T/proc/7780/cgroup"
 echo bash >"$T/proc/7780/comm"
 direct -- check 1145360
 [ "$RC" = 0 ] && ok "a steam.pid left by a killed client, its pid now another program's, is not a client" || bad "rc=$RC err=$ERR"
@@ -232,7 +200,7 @@ fresh_log
 logline "$SLOG" "2026-10-25 03:16:37" 1145360 ""
 direct -- check 1145360
 [ "$RC" = 0 ] && grep -q 'x64Vk/Hades.exe' "$CACHE/1145360.json" \
-  && ok "a game the client did not start (logged by the kept client with an empty command) is not Steam's newest launch" || bad "rc=$RC err=$ERR"
+  && ok "a game the client did not start (logged by a client with an empty command) is not Steam's newest launch" || bad "rc=$RC err=$ERR"
 
 CASE="check: the game"
 acf "$S" 1145360 Hades 1026
@@ -326,8 +294,8 @@ reset_run; echo 3 >"$T/game.rc"
 direct -- run 1145360
 [ "$RC" = 3 ] && ok "the game's exit status is the launch's (the helper becomes the launch)" || bad "rc=$RC"
 reset_run; mkdir -p "$T/proc/7780"; echo steam >"$T/proc/7780/comm"   # ~/.steam/steam.pid says 7780
-direct RETROFORGE_STEAM_DIRECT=off -- run 1145360
-[ "$RC" = 0 ] && [ -f "$T/ran.args" ] && ok "run, which /usr/bin/steam execs after a check, asks neither the setting nor for a client again" || bad "rc=$RC err=$ERR"
+direct -- run 1145360
+[ "$RC" = 0 ] && [ -f "$T/ran.args" ] && ok "run, which /usr/bin/steam execs after a check, does not ask for a client again" || bad "rc=$RC err=$ERR"
 rm -rf "$T/proc/7780"
 
 CASE="run: the tool Steam is set to now"
@@ -418,7 +386,7 @@ rm -rf "$S/compatibilitytools.d" "$S/config/config.vdf"
 CASE="run: per-game choices"
 GAMES="$H/.config/retroforge/steam-games.json"
 direct -- game 1145360
-[ "$RC" = 0 ] && python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["settings"] == {"tso": "default", "launch": "default", "resolution": "default", "driver": "default", "api": "default", "cpus": "default", "dxvk": "default"}, d; assert d["apis"] == [], d; assert d["x86"] is False, d; assert d["tso_hint"] == "0", d; assert [e["key"] for e in d["launch"]] == ["0", "1", "2", "3", "4", "15"], d; assert d["launch"][-1]["description"] == "Hades (Steam Deck)", d; assert d["direct"] in ("on", "off"), d' "$OUT" \
+[ "$RC" = 0 ] && python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["settings"] == {"tso": "default", "launch": "default", "resolution": "default", "driver": "default", "api": "default", "cpus": "default", "dxvk": "default"}, d; assert d["apis"] == [], d; assert d["x86"] is False, d; assert d["tso_hint"] == "0", d; assert [e["key"] for e in d["launch"]] == ["0", "1", "2", "3", "4", "15"], d; assert d["launch"][-1]["description"] == "Hades (Steam Deck)", d; assert "direct" not in d, d' "$OUT" \
   && ok "game: every choice at its default, and the launch entries Steam's dialog offers here, in its order" || bad "rc=$RC out=$OUT err=$ERR"
 [ -z "$ERR" ] && ok "game: the current client's app cache shards read without a word" || bad "err=$ERR"
 mkappinfo 29; ENTRIES="$OUT"
@@ -489,7 +457,7 @@ grep -q "app 1145360: prefers fast cores 4,5,6,7 (uclamp.min 285)" <<<"$ERR" && 
 rm -f "$T/fast.log"
 direct "${FAST[@]}" -- fastcores 1145360 4242 4343
 [ "$RC" = 0 ] && grep -qx "uclampset -m 285 -a -p 4242" "$T/fast.log" && grep -qx "uclampset -m 285 -a -p 4343" "$T/fast.log" \
-  && ok "fastcores: the kept client's game, every thread of each process given" || bad "rc=$RC fast=$(cat "$T/fast.log" 2>&1) err=$ERR"
+  && ok "fastcores: a game the client started, every thread of each process given" || bad "rc=$RC fast=$(cat "$T/fast.log" 2>&1) err=$ERR"
 direct -- game 1145360 set cpus default
 rm -f "$T/fast.log"
 direct "${FAST[@]}" -- fastcores 1145360 4242
@@ -745,29 +713,18 @@ cat >"$W/bootstrap" <<EOF
 mkdir -p "\$RETROFORGE_STEAM_ROOT/steamrtarm64"; cp "$W/client" "\$RETROFORGE_STEAM_ROOT/steamrtarm64/steam"
 echo "\$RETROFORGE_STEAM_ROOT/steamrtarm64/steam"
 EOF
-# The kept client: keep-running is on unless $W/keep.state says off; systemd-run fails unless
-# $W/sdrun-ok, and then starts the unit, which signs in (a line in Steam's connection log) unless
-# $W/no-signin; systemctl reports the unit active while $W/unit-active is there. Steam's running launches
-# (keep games) are $W/games.
+# retroforge-steam-keep: Steam's running launches (keep games) are $W/games. systemd-run records its calls.
 cat >"$W/keep" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >>"$W/keep.calls"
 case "\$1" in
-  status) cat "$W/keep.state" 2>/dev/null || echo on ;;
   games) cat "$W/games" 2>/dev/null ;;
 esac
 EOF
 cat >"$W/bin/systemd-run" <<EOF
 #!/usr/bin/env bash
-echo "\$*" >>"$W/sdrun.calls"; [ -e "$W/sdrun-ok" ] || exit 1
-touch "$W/unit-active"
-[ -e "$W/no-signin" ] || echo "[2026-10-25 01:35:03] [Logged On, 4, 7] [U:1:1] RecvMsgClientLogOnResponse() : processing complete" >>"$S/logs/connection_log.txt"
+echo "\$*" >>"$W/sdrun.calls"; exit 1
 EOF
-cat >"$W/bin/systemctl" <<EOF
-#!/usr/bin/env bash
-case "\$*" in *is-active*) [ -e "$W/unit-active" ] ;; esac
-EOF
-chmod +x "$W/bin/systemctl"
 cat >"$W/stub-direct" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >>"$W/direct.calls"
@@ -784,7 +741,7 @@ chmod +x "$W/client" "$W/bootstrap" "$W/keep" "$W/bin/systemd-run" "$W/stub-dire
 cp "$DIRECT" "$W/direct"; chmod +x "$W/direct"
 mkdir -p "$W/../lib/retroforge"; ln -sfn "$(cd "$(dirname "$DIRECT")/../lib/retroforge/python" && pwd)" "$W/../lib/retroforge/python"  # its modules, beside it as in the image
 # The x86 guest is on, its helper a stub that records its calls (test-steam-x86-guest.sh has the rest).
-WENV=(env -u RETROFORGE_STEAM_KEPT -u PROTON_DXVK_SAREK -u RETROFORGE_STEAM_X86_GUEST "${DENV[@]:1}" PATH="$W/bin:$PATH"
+WENV=(env -u RETROFORGE_STEAM_INSTALL_RUN -u PROTON_DXVK_SAREK -u RETROFORGE_STEAM_X86_GUEST "${DENV[@]:1}" PATH="$W/bin:$PATH"
       RETROFORGE_STEAM_BOOTSTRAP="$W/bootstrap" RETROFORGE_STEAM_X86_GUEST_HELPER="$W/guest"
       RETROFORGE_STEAM_X86_GUEST_DIR="$W/fex-guest" RETROFORGE_STEAM_KEEP_CLI="$W/keep"
       RETROFORGE_STEAM_DIRECT_CLI="$W/direct" RETROFORGE_STEAM_PROTON_CLI="$W/proton")
@@ -801,8 +758,8 @@ CASE="wrapper: a game"
 wrap DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/0/bus" -- -gamepadui -steamos3 -steampal -steamdeck -silent steam://rungameid/1145360
 [ "$WRC" = 0 ] && [ -f "$T/ran.args" ] && [ ! -e "$W/client.args" ] && ok "OGUI's launch of a game Steam started before: the game, and no client" \
   || bad "rc=$WRC client=$(cat "$W/client.args" 2>&1) err=$WERR"
-grep -qx status "$W/keep.calls" 2>/dev/null && [ ! -e "$W/sdrun.calls" ] \
-  && ok "keep-running on, but Steam has no remembered sign-in: no client beside it" || bad "keep: $(cat "$W/keep.calls" 2>&1) sdrun: $(cat "$W/sdrun.calls" 2>&1)"
+[ ! -e "$W/sdrun.calls" ] && ! grep -qv '^games ' "$W/keep.calls" 2>/dev/null \
+  && ok "no client beside it, nor a user unit" || bad "keep: $(cat "$W/keep.calls" 2>&1) sdrun: $(cat "$W/sdrun.calls" 2>&1)"
 [ ! -e "$W/guest.calls" ] && ok "nor the x86 guest (no FEX game starts this way)" || bad "guest: $(cat "$W/guest.calls")"
 [ ! -e "$W/proton.calls" ] && ok "nor our ARMv8.0 Proton (the client's, with updates in the background)" \
   || bad "proton: $(cat "$W/proton.calls")"
@@ -813,34 +770,10 @@ reset_run; echo 7 >"$T/game.rc"
 "${WENV[@]}" bash "$WRAP" -silent steam://rungameid/1145360 2>/dev/null; WRC=$?
 [ "$WRC" = 7 ] && ok "the game's exit status is the launch's" || bad "rc=$WRC"
 
-CASE="wrapper: beside the kept client"
-mkdir -p "$S/config"; printf '"users"\n{\n\t"1"\n\t{\n\t\t"RememberPassword"\t\t"1"\n\t}\n}\n' >"$S/config/loginusers.vdf"
-reset_beside() { rm -f "$W/unit-active" "$W/sdrun-ok" "$W/no-signin" "$W/keep.state" "$S/logs/connection_log.txt"; rm -rf "$CACHE"; }
-reset_beside; touch "$W/sdrun-ok"
-wrap -- -gamepadui -steamos3 -steampal -steamdeck -silent steam://rungameid/1145360
-grep -q -- "--unit=retroforge-steam" "$W/sdrun.calls" 2>/dev/null && grep -q -- "--setenv=OGUI_ID=Steam" "$W/sdrun.calls" \
-  && ok "Steam signed in from before: the kept client is started as the user unit" || bad "sdrun: $(cat "$W/sdrun.calls" 2>&1)"
-grep -q -- "$WRAP -gamepadui -steamos3 -steampal -steamdeck -silent$" "$W/sdrun.calls" \
-  && ok "with the launch's arguments but the game's URI: the client does not start the game" || bad "sdrun: $(cat "$W/sdrun.calls" 2>&1)"
-grep -qx minimal "$W/keep.calls" && [ -f "$T/ran.args" ] && [ ! -e "$W/client.args" ] \
-  && ok "it signs in, goes minimal, and the game starts without the client, beside it" || bad "keep: $(cat "$W/keep.calls") rc=$WRC err=$WERR"
-grep -q 'Stardew/x.exe' "$CACHE/413150.json" 2>/dev/null && ok "every game's last launch is kept before that client starts" || bad "kept: $(ls "$CACHE" 2>&1)"
-reset_beside; touch "$W/unit-active"
-wrap -- -silent steam://rungameid/1145360
-[ ! -e "$W/sdrun.calls" ] && grep -qx minimal "$W/keep.calls" && [ -f "$T/ran.args" ] \
-  && ok "the kept client already runs: it is only made minimal" || bad "sdrun: $(cat "$W/sdrun.calls" 2>&1) keep: $(cat "$W/keep.calls")"
-reset_beside; touch "$W/sdrun-ok" "$W/no-signin"
-wrap RETROFORGE_STEAM_SIGNIN_WAIT=1 -- -silent steam://rungameid/1145360
-grep -q "Steam did not sign in within 1 s: app 1145360 starts without it" <<<"$WERR" && grep -qx minimal "$W/keep.calls" && [ -f "$T/ran.args" ] \
-  && ok "no sign-in within RETROFORGE_STEAM_SIGNIN_WAIT s: the game starts anyway, and it is said" || bad "rc=$WRC err=$WERR"
-reset_beside; touch "$W/sdrun-ok"; echo off >"$W/keep.state"
-wrap -- -silent steam://rungameid/1145360
-[ ! -e "$W/sdrun.calls" ] && ! grep -qx minimal "$W/keep.calls" && [ -f "$T/ran.args" ] \
-  && ok "keep-running off: the game alone, as before" || bad "sdrun: $(cat "$W/sdrun.calls" 2>&1) keep: $(cat "$W/keep.calls")"
-reset_beside
+reset_beside() { rm -rf "$CACHE"; }
 
 CASE="wrapper: a game that already runs"   # started from Steam's UI, then from OGUI's library
-reset_beside; touch "$W/unit-active"; echo 4242 >"$W/games"; rm -f "$W"/*.calls; reset_run
+reset_beside; echo 4242 >"$W/games"; rm -f "$W"/*.calls; reset_run
 "${WENV[@]}" bash "$WRAP" -silent steam://rungameid/1145360 2>"$W/err" & wpid=$!
 sleep 2
 kill -0 "$wpid" 2>/dev/null && [ ! -e "$T/ran.args" ] && grep -qx "follow 1145360 $wpid" "$W/keep.calls" 2>/dev/null \
@@ -855,43 +788,17 @@ sleep 2; kill -TERM "$wpid"; wait "$wpid"; WRC=$?
   && ok "OGUI's Exit (TERM) ends the running game" || bad "rc=$WRC keep: $(cat "$W/keep.calls" 2>&1)"
 rm -f "$W/games"; reset_beside
 
-CASE="wrapper: started in the background after boot"   # retroforge-session, RETROFORGE_STEAM_PRESTART=1
-reset_beside; touch "$W/sdrun-ok"
-wrap RETROFORGE_STEAM_PRESTART=1 -- -gamepadui -steamos3 -steampal -steamdeck -silent
-[ "$WRC" = 0 ] && grep -q -- "--unit=retroforge-steam" "$W/sdrun.calls" 2>/dev/null \
-  && grep -q -- "$WRAP -gamepadui -steamos3 -steampal -steamdeck -silent$" "$W/sdrun.calls" \
-  && ok "Steam signed in from before: the kept client starts as the user unit, as a launch's would" || bad "rc=$WRC sdrun: $(cat "$W/sdrun.calls" 2>&1) err=$WERR"
-grep -qx minimal "$W/keep.calls" && [ ! -e "$W/client.args" ] && [ ! -e "$T/ran.args" ] \
-  && ok "it signs in and is left minimal; nothing runs here, no game" || bad "keep: $(cat "$W/keep.calls") client: $(cat "$W/client.args" 2>&1)"
-! grep -q -- "--setenv=RETROFORGE_STEAM_PRESTART" "$W/sdrun.calls" && ok "the unit does not carry RETROFORGE_STEAM_PRESTART into Steam" \
-  || bad "sdrun: $(cat "$W/sdrun.calls")"
-grep -q "starting the kept Steam in the background" <<<"$WERR" && ok "and it is said" || bad "err=$WERR"
-reset_beside; touch "$W/sdrun-ok" "$W/unit-active"
-wrap RETROFORGE_STEAM_PRESTART=1 -- -gamepadui -steamos3 -steampal -steamdeck -silent
-[ "$WRC" = 0 ] && [ ! -e "$W/sdrun.calls" ] && ! grep -qx minimal "$W/keep.calls" && [ ! -e "$W/client.args" ] \
-  && ok "the kept client already runs (a game or Steam's UI opened first): left as it is" || bad "rc=$WRC sdrun: $(cat "$W/sdrun.calls" 2>&1) keep: $(cat "$W/keep.calls")"
-reset_beside; touch "$W/sdrun-ok"; echo off >"$W/keep.state"
-wrap RETROFORGE_STEAM_PRESTART=1 -- -gamepadui -steamos3 -steampal -steamdeck -silent
-[ "$WRC" = 0 ] && [ ! -e "$W/sdrun.calls" ] && [ ! -e "$W/client.args" ] && ok "keep-running off: nothing" || bad "rc=$WRC sdrun: $(cat "$W/sdrun.calls" 2>&1)"
-reset_beside; touch "$W/sdrun-ok"; rm -f "$S/config/loginusers.vdf"
-wrap RETROFORGE_STEAM_PRESTART=1 -- -gamepadui -steamos3 -steampal -steamdeck -silent
-[ "$WRC" = 0 ] && [ ! -e "$W/sdrun.calls" ] && [ ! -e "$W/client.args" ] && ok "no remembered sign-in: nothing" || bad "rc=$WRC sdrun: $(cat "$W/sdrun.calls" 2>&1)"
-reset_beside
-
 CASE="wrapper: through Steam"
 wrap -- -gamepadui -steamos3 -steampal -steamdeck -silent steam://rungameid/268910
 [ "$WRC" = 0 ] && grep -qx "steam://rungameid/268910" "$W/client.args" && [ ! -e "$T/ran.args" ] \
   && grep -q "app 268910 starts through Steam" <<<"$WERR" && ok "a game Steam never started here: the client, with the launch's arguments, and why" \
   || bad "rc=$WRC client=$(cat "$W/client.args" 2>&1) err=$WERR"
-grep -q status "$W/keep.calls" 2>/dev/null && grep -qx start "$W/guest.calls" 2>/dev/null \
-  && ok "and the kept-client path and the x86 guest are taken as before" || bad "keep: $(cat "$W/keep.calls" 2>&1) guest: $(cat "$W/guest.calls" 2>&1)"
+[ ! -e "$W/sdrun.calls" ] && grep -qx start "$W/guest.calls" 2>/dev/null \
+  && ok "the client runs with the launch (no user unit), and the x86 guest is set up" || bad "sdrun: $(cat "$W/sdrun.calls" 2>&1) guest: $(cat "$W/guest.calls" 2>&1)"
 grep -qx apply "$W/proton.calls" 2>/dev/null \
   && ok "and our ARMv8.0 Proton is applied before the client starts" || bad "proton: $(cat "$W/proton.calls" 2>&1)"
 grep -q 'x64Vk/Hades.exe' "$CACHE/1145360.json" 2>/dev/null && grep -q 'Stardew/x.exe' "$CACHE/413150.json" 2>/dev/null \
   && ok "every game's last launch is kept before the client starts (it may rotate its log)" || bad "kept: $(ls "$CACHE" 2>&1)"
-wrap RETROFORGE_STEAM_DIRECT=off -- -silent steam://rungameid/1145360
-grep -qx "steam://rungameid/1145360" "$W/client.args" && [ ! -e "$T/ran.args" ] && ! grep -q retroforge-steam-direct <<<"$WERR" \
-  && ok "the setting off: the client, and nothing said" || bad "client=$(cat "$W/client.args" 2>&1) err=$WERR"
 
 CASE="wrapper: not a game"
 WENV+=(RETROFORGE_STEAM_DIRECT_CLI="$W/stub-direct")
@@ -903,9 +810,9 @@ wrap -- -gamepadui -steamos3 -steampal -steamdeck
 ! asked && [ -e "$W/client.args" ] && ok "Steam's own UI: the client" || bad "direct: $(cat "$W/direct.calls" 2>&1)"
 wrap -- steam://rungameid/12345x
 ! asked && ok "a rungameid that is not a number: not asked" || bad "direct: $(cat "$W/direct.calls")"
-wrap RETROFORGE_STEAM_KEPT=1 -- -silent steam://rungameid/1145360
+wrap RETROFORGE_STEAM_INSTALL_RUN=1 -- -silent steam://rungameid/1145360
 ! asked && grep -qx "steam://rungameid/1145360" "$W/client.args" \
-  && ok "the kept client's own run (inside its unit) is the client" || bad "direct: $(cat "$W/direct.calls" 2>&1)"
+  && ok "Steam Client's install's run of the client is the client" || bad "direct: $(cat "$W/direct.calls" 2>&1)"
 wrap -- -silent steam://rungameid/1145360
 [ "$(cat "$W/direct.calls")" = "$(printf 'check 1145360\nfex 1145360\nremember')" ] && grep -qx "steam://rungameid/1145360" "$W/client.args" \
   && ok "a game the helper refuses: asked once (and to set its graphics driver), then the client" || bad "direct: $(cat "$W/direct.calls" 2>&1)"
