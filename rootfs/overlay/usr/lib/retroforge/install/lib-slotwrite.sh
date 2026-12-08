@@ -10,7 +10,7 @@
 # shared half lives here and post-install.sh sources it.
 #
 # The functions take explicit arguments and touch nothing implicitly: the OTA path addresses a
-# running system's /esp and boot partitions, the installer addresses mountpoints under /run on a foreign disk,
+# running system's /esp, the installer addresses mountpoints under /run on a foreign disk,
 # and a primitive that reached for a global would be right for exactly one of them.
 #
 # die() and log() are the caller's if it has them -- post-install.sh's prefix [post-install.sh] and
@@ -238,8 +238,8 @@ assert_fat_valid() {  # <dev> <label-for-messages>
     || die "$what on $dev has $cl clusters, outside ${lo}..${hi} -- the firmware will refuse to mount it"
 }
 
-# Installer-only: an update never creates a filesystem on the shared ESP, it refreshes files on the
-# one that is already there.
+# Installer-only: an update never creates a filesystem on the ESP, it refreshes files on the one that
+# is already there.
 mkfs_esp() {  # <dev>
   local dev="$1"
   mkfs.vfat -F "$(fat_type_for "$dev")" -n "$ESP_FAT_LABEL" "$dev" >/dev/null \
@@ -247,21 +247,8 @@ mkfs_esp() {  # <dev>
   assert_fat_valid "$dev" "the ESP"
 }
 
-# The remaining two filesystems the installer creates and an update never does. They live here, next
-# to mkfs_esp and to the writers that fill them, so that a card and an internal install produce the
-# same objects: image/make-sdcard.sh is the other writer, and its labels are what these repeat.
-#
-# NOTHING RESOLVES A boot PARTITION BY THIS LABEL either -- the OS mounts both by their GPT names
-# from /etc/fstab. `BOOT-A`/`BOOT-B` is a human convenience on a mounted disk, and
-# it is again not the GPT name: a FAT label caps at 11 characters.
-mkfs_boot() {  # <dev> <slot>
-  local dev="$1" slot="${2^^}"
-  case "$slot" in A|B) ;; *) die "mkfs_boot: '$2' is not an image name (A or B)" ;; esac
-  mkfs.vfat -F "$(fat_type_for "$dev")" -n "BOOT-$slot" "$dev" >/dev/null \
-    || die "cannot create the boot-${slot,,} filesystem on $dev"
-  assert_fat_valid "$dev" "boot-${slot,,}"
-}
-
+# The other filesystem the installer creates and an update never does, next to mkfs_esp so that a
+# card and an internal install produce the same objects (image/make-sdcard.sh is the other writer).
 # -m0: no reserved-for-root blocks. /home is user data on a device with no admin, so the 5% default
 # is 5% of the disk nobody can ever use. make-sdcard.sh passes the same.
 mkfs_home() {  # <dev>

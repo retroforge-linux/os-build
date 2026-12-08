@@ -649,23 +649,24 @@ printf '%s\n' "$calls" | grep -q "^tar .*$FRESH_SEED_REL" \
 # install the slot entry is the byte that flips the device off the installer medium, and every
 # interruption before it leaves a device that still boots the card and can simply be re-run. The
 # spine's own order is asserted against the real run in section 17; this pins the primitive it
-# relies on: writing the slot's files to boot-a and the default to the ESP leaves no entry behind.
+# relies on: writing the slot's files and the default to the ESP leaves no entry behind.
 CASE="lib-bls: files and default alone make no entry"
 # shellcheck source=/dev/null
 . "$BLSLIB"
-besp="$T/bls-esp"; bboot="$T/bls-boot-a"; broot="$T/bls-root"
-mkdir -p "$besp" "$bboot" "$broot/boot" "$broot/usr/lib/retroforge/boot/dtbs"
+besp="$T/bls-esp"; broot="$T/bls-root"
+mkdir -p "$besp" "$broot/boot" "$broot/usr/lib/retroforge/boot/dtbs"
 printf 'version=1.0\nkernel=6.18.4\n' >"$broot/usr/lib/retroforge/boot/release"
-printf 'K\n' >"$broot/boot/vmlinuz"; printf 'I\n' >"$broot/boot/initramfs-retroforge.img"
+printf 'K\n' >"$broot/boot/vmlinuz.efi"; printf 'I\n' >"$broot/boot/initramfs-retroforge.img"
 printf 'D\n' >"$broot/usr/lib/retroforge/boot/dtbs/one.dtb"
-( bls_install_slot_files "$bboot" "$broot" && bls_set_default "$besp" A ) >/dev/null 2>&1 \
+( bls_install_slot_files "$besp" A "$broot" && bls_set_default "$besp" A ) >/dev/null 2>&1 \
   && ok "the slot's files and loader.conf are written" || bad "bls_install_slot_files/bls_set_default failed"
-[ -z "$(ls -A "$besp/loader/entries" "$bboot/loader/entries" 2>/dev/null)" ] \
+[ -z "$(ls -A "$besp/loader/entries" 2>/dev/null)" ] \
   && ok "and there is still no entry, so OpenABL would not boot this disk" \
-  || bad "an entry exists before bls_write_entry: $(ls -A "$besp/loader/entries" "$bboot/loader/entries" 2>/dev/null)"
+  || bad "an entry exists before bls_write_entry: $(ls -A "$besp/loader/entries" 2>/dev/null)"
+bboot="$besp/retroforge/a"
 [ "$(cat "$bboot/vmlinuz-6.18.4")" = K ] && [ "$(cat "$bboot/initramfs-6.18.4.img")" = I ] \
   && [ "$(cat "$bboot/dtbs/one.dtb")" = D ] \
-  && ok "kernel, initramfs and DTBs on boot-a, named by the kernel version" || bad "the slot files are wrong: $(cd "$bboot" && find . | tr '\n' ' ')"
+  && ok "kernel, initramfs and DTBs in /retroforge/a, named by the kernel version" || bad "the slot files are wrong: $(cd "$besp" && find . | tr '\n' ' ')"
 
 # --- 15. part_uuid / part_dev — the index-to-device rule (Phase 4c) ------------------------------
 # The rule every write in the install depends on: an index becomes a device path through the
@@ -788,8 +789,6 @@ fi
 [ "${SP_CARVE_RC:-0}" = 0 ] || exit "$SP_CARVE_RC"
 cat <<MAP
 RETROFORGE=3
-retroforge-boot-A=7
-retroforge-boot-B=8
 retroforge-root-A=9
 retroforge-root-B=10
 retroforge-var-A=11
@@ -853,15 +852,16 @@ EOF
   # ESP step copies, and the board table and command line the entry is written from. Pre-seeded
   # rather than produced by the mount stub, so the real primitives copy real bytes.
   local r="$SP_RUN/root-a" b="$SP_RUN/root-a/usr/lib/retroforge/boot"
-  mkdir -p "$r/boot" "$b/dtbs"
-  printf 'root-a vmlinuz\n' >"$r/boot/vmlinuz"
+  mkdir -p "$r/boot" "$b/dtbs" "$r/usr/lib/systemd/boot/efi"
+  printf 'root-a vmlinuz\n' >"$r/boot/vmlinuz.efi"
+  printf 'root-a systemd-boot\n' >"$r/usr/lib/systemd/boot/efi/systemd-bootaa64.efi"
   printf 'root-a initramfs\n'   >"$r/boot/initramfs-retroforge.img"
   for i in qcs8550-ayaneo-pocketace sm4450-anbernic-rg55g1; do
     printf '%s.dtb\n' "$i" >"$b/dtbs/$i.dtb"
   done
-  printf '# id\tname\tdtb\tmodel\tbootargs\n' >"$b/boards.tsv"
-  printf 'ayaneo-pocket-ace\tAYANEO Pocket ACE\tqcs8550-ayaneo-pocketace\tAYANEO Pocket ACE\tirqaffinity=0-2\n' >>"$b/boards.tsv"
-  printf 'anbernic-rg55g1\tAnbernic RG 55G1\tsm4450-anbernic-rg55g1\tAnbernic RG 55G1\tgpt\n' >>"$b/boards.tsv"
+  printf '# id\tname\tdtb\tmodel\tbootargs\tefi\n' >"$b/boards.tsv"
+  printf 'ayaneo-pocket-ace\tAYANEO Pocket ACE\tqcs8550-ayaneo-pocketace\tAYANEO Pocket ACE\tirqaffinity=0-2\t\n' >>"$b/boards.tsv"
+  printf 'anbernic-rg55g1\tAnbernic RG 55G1\tsm4450-anbernic-rg55g1\tAnbernic RG 55G1\tgpt\tefi\n' >>"$b/boards.tsv"
   printf 'quiet new-root-cmdline\n' >"$b/cmdline"
   printf 'version=2.0\nkernel=6.18.4\n' >"$b/release"
   # The RUNNING root's board table (the card's), which recon checks the board against, and the
@@ -872,7 +872,7 @@ EOF
 
   # The partition "devices". DEVTEST is -e in the sandbox, so a regular file stands in for a block
   # device; PARTUUID_DIR is what points part_dev at them instead of /dev.
-  for i in 3 7 8 9 10 11 12 13; do
+  for i in 3 9 10 11 12 13; do
     printf -v i12 '%012d' "$i"
     : >"$SP_PART/aaaaaaaa-bbbb-cccc-dddd-$i12"
   done
@@ -929,8 +929,8 @@ spine_run() {  # extra args passed through to the spine
       --userdata-gib 16 "$@" 2>&1
 }
 
-# The boot entries on a slot's boot partition (default boot-a), by name.
-sp_entries() { (cd "$SP_RUN/boot-${1:-a}/loader/entries" 2>/dev/null && ls | sort | tr '\n' ' ' | sed 's/ $//'); }
+# One slot's boot entries on the ESP (default A), by name.
+sp_entries() { (cd "$SP_RUN/esp/loader/entries" 2>/dev/null && ls | grep -E "^retroforge-(${1:-a}[-+.]|debug-${1:-a}\.)" | sort | tr '\n' ' ' | sed 's/ $//'); }
 
 # The order of two recorded calls, by first occurrence. Returns non-zero if either never happened,
 # which is an answer in itself for most of the cases below.
@@ -968,50 +968,50 @@ sp_before 'mkfs.vfat' 'rauc-session install' \
 sp_before 'rauc-session install' "mount .* $SP_RUN/esp" \
   && ok "the ESP is written after there is a root to boot" \
   || bad "the ESP was mounted before the root existed"
-sp_before 'rauc-session install' "mount .* $SP_RUN/boot-a" \
-  && ok "boot-a is written after there is a root to boot" \
-  || bad "boot-a was mounted before the root existed"
 
-CASE="spine: boot-a and the ESP carry what OpenABL boots"
-# Asserted against what the run actually produced: slot A's entries and the files they name on
-# boot-a, and the default on the ESP.
-esp="$SP_RUN/esp"; ba="$SP_RUN/boot-a"; rootboot="$SP_RUN/root-a/usr/lib/retroforge/boot"
-[ "$(sp_entries a)" = "retroforge-a+3.conf retroforge-debug-a.conf" ] \
-  && ok "slot A's entry, with three tries, and its debug entry" \
-  || bad "the entries on boot-a are: '$(sp_entries a)'"
-[ -z "$(sp_entries b)" ] && ok "boot-b has no entry (B is empty, as on a release card)" || bad "boot-b: '$(sp_entries b)'"
-[ ! -e "$esp/loader/entries" ] && ok "and the ESP has no entries" || bad "the ESP has entries: $(ls -A "$esp/loader/entries")"
-e="$ba/loader/entries/retroforge-a+3.conf"
+CASE="spine: the ESP carries what the loaders boot"
+# Asserted against what the run actually produced: slot A's entries and the files they name, the
+# default, systemd-boot and the Device model list, all on the ESP.
+esp="$SP_RUN/esp"; ba="$SP_RUN/esp/retroforge/a"; rootboot="$SP_RUN/root-a/usr/lib/retroforge/boot"
+[ "$(sp_entries a)" = "retroforge-a+3.conf retroforge-a-anbernic-rg55g1.conf retroforge-debug-a.conf" ] \
+  && ok "slot A's entry, with three tries, its debug entry and its stock-EFI board entry" \
+  || bad "slot A's entries are: '$(sp_entries a)'"
+[ -z "$(sp_entries b)" ] && ok "slot B has no entry (B is empty, as on a release card)" || bad "slot B: '$(sp_entries b)'"
+e="$esp/loader/entries/retroforge-a+3.conf"
 grep -qx 'title RetroForge (Slot A)' "$e" 2>/dev/null && grep -qx 'version 2.0' "$e" \
   && ok "titled RetroForge (Slot A), with the new root's build version" || bad "$(cat "$e" 2>&1)"
-grep -qx 'linux /vmlinuz-6.18.4' "$e" 2>/dev/null && grep -qx 'initrd /initramfs-6.18.4.img' "$e" \
+grep -qx 'linux /retroforge/a/vmlinuz-6.18.4' "$e" 2>/dev/null && grep -qx 'initrd /retroforge/a/initramfs-6.18.4.img' "$e" \
   && ok "it boots slot A's kernel and initramfs, by kernel version" || bad "$(cat "$e" 2>&1)"
 grep -q '^devicetree' "$e" 2>/dev/null \
-  && bad "it names a devicetree: $(grep devicetree "$e")" || ok "and no devicetree: OpenABL installs its Device model's from boot-a"
+  && bad "it names a devicetree: $(grep devicetree "$e")" || ok "and no devicetree: OpenABL installs its Device model's from slot A's folder"
 grep -qx 'options quiet new-root-cmdline irqaffinity=0-2 root=PARTUUID=aaaaaaaa-bbbb-cccc-dddd-000000000009 rootfstype=btrfs rootwait ro retroforge.var=PARTUUID=aaaaaaaa-bbbb-cccc-dddd-000000000011 retroforge.slot=A rauc.slot=A' "$e" 2>/dev/null \
   && ok "the new root's command line, with THIS disk's PARTUUIDs at the carve's indices" \
   || bad "$(grep options "$e" 2>&1)"
-d="$ba/loader/entries/retroforge-debug-a.conf"
+d="$esp/loader/entries/retroforge-debug-a.conf"
 grep -qx 'title RetroForge (Slot A, debug)' "$d" 2>/dev/null && ! grep -q '^sort-key' "$d" \
   && grep -q '^options new-root-cmdline .* loglevel=7 retroforge.splash=0 systemd.show_status=1$' "$d" \
   && ok "the debug entry: verbose, unsorted, uncounted" || bad "$(cat "$d" 2>&1)"
-cmp -s "$ba/vmlinuz-6.18.4" "$SP_RUN/root-a/boot/vmlinuz" \
+g="$esp/loader/entries/retroforge-a-anbernic-rg55g1.conf"
+grep -qx 'devicetree /retroforge/a/dtbs/sm4450-anbernic-rg55g1.dtb' "$g" 2>/dev/null && ! grep -q '^sort-key' "$g" \
+  && grep -q '^options quiet new-root-cmdline gpt root=PARTUUID=aaaaaaaa-bbbb-cccc-dddd-000000000009 ' "$g" \
+  && ok "the board entry names its DTB and carries its args, uncounted and unsorted" || bad "$(cat "$g" 2>&1)"
+cmp -s "$ba/vmlinuz-6.18.4" "$SP_RUN/root-a/boot/vmlinuz.efi" \
   && cmp -s "$ba/initramfs-6.18.4.img" "$SP_RUN/root-a/boot/initramfs-retroforge.img" \
-  && cmp -s "$ba/dtbs/qcs8550-ayaneo-pocketace.dtb" "$rootboot/dtbs/qcs8550-ayaneo-pocketace.dtb" \
-  && ok "the kernel, initramfs and DTBs on boot-a are the root's" || bad "slot A's files on boot-a are not the root's"
+  && ok "the kernel and initramfs in /retroforge/a are the root's" || bad "slot A's files are not the root's"
 grep -qx 'default retroforge-a.conf' "$esp/loader/loader.conf" 2>/dev/null \
   && ok "loader.conf defaults to A" || bad "loader.conf: $(cat "$esp/loader/loader.conf" 2>&1)"
-grep -q '^timeout' "$esp/loader/loader.conf" 2>/dev/null \
-  && bad "loader.conf holds OpenABL's menu up" || ok "and no menu timeout"
+grep -qx 'timeout menu-force' "$esp/loader/loader.conf" 2>/dev/null \
+  && ok "and forces systemd-boot's menu" || bad "loader.conf: $(cat "$esp/loader/loader.conf" 2>&1)"
 for d in qcs8550-ayaneo-pocketace sm4450-anbernic-rg55g1; do
-  cmp -s "$ba/dtbs/$d.dtb" "$rootboot/dtbs/$d.dtb" \
-    && ok "boot-a dtbs/$d.dtb is the root's, for OpenABL's Device model" \
-    || bad "boot-a dtbs/$d.dtb is missing or not the root's"
+  cmp -s "$ba/dtbs/$d.dtb" "$rootboot/dtbs/$d.dtb" && cmp -s "$esp/dtbs/$d.dtb" "$rootboot/dtbs/$d.dtb" \
+    && ok "$d.dtb is the root's, in /retroforge/a/dtbs and the Device model list" \
+    || bad "$d.dtb is missing or not the root's"
 done
-[ ! -e "$esp/dtbs" ] && ok "and the ESP carries no DTBs" || bad "the ESP carries $(cd "$esp" && find dtbs | tr '\n' ' ')"
-[ ! -e "$esp/EFI" ] && [ ! -e "$esp/SteamOS" ] && [ ! -e "$esp/retroforge" ] \
-  && ok "no /EFI, /SteamOS or /retroforge on the ESP: nothing of the chains before this one" \
-  || bad "the ESP carries $(cd "$esp" && find EFI SteamOS retroforge 2>/dev/null | tr '\n' ' ')"
+cmp -s "$esp/EFI/BOOT/BOOTAA64.EFI" "$SP_RUN/root-a/usr/lib/systemd/boot/efi/systemd-bootaa64.efi" \
+  && ok "/EFI/BOOT/BOOTAA64.EFI is the root's systemd-boot" || bad "no systemd-boot on the ESP"
+[ ! -e "$esp/SteamOS" ] && [ ! -e "$esp/retroforge/b" ] \
+  && ok "no /SteamOS, and nothing for slot B" \
+  || bad "the ESP carries $(cd "$esp" && find SteamOS retroforge/b 2>/dev/null | tr '\n' ' ')"
 grep -q '^boot: entry retroforge-a+3.conf for .AYANEO Pocket ACE., root PARTUUID aaaaaaaa-bbbb-cccc-dddd-000000000009' "$SP_RUN/record" 2>/dev/null \
   && ok "the install record says which entry it wrote" \
   || bad "the install record does not name the entry: $(grep '^boot:' "$SP_RUN/record" 2>/dev/null)"
@@ -1027,8 +1027,8 @@ CASE="spine: a new root that does not know the card's board stops before the ESP
 spine_dir rootboard
 sed -i '/AYANEO Pocket ACE/d' "$SP_RUN/root-a/usr/lib/retroforge/boot/boards.tsv"
 out="$(spine_run)" && bad "installed with no entry for this board" || ok "refuses"
-[ -z "$(sp_entries a)" ] && [ -z "$(ls -A "$SP_RUN/boot-a" 2>/dev/null)" ] \
-  && ok "and boot-a is untouched, so the device still boots the medium" \
+[ -z "$(sp_entries a)" ] && [ ! -e "$SP_RUN/esp/retroforge" ] && [ ! -e "$SP_RUN/esp/EFI" ] \
+  && ok "and the ESP is untouched, so the device still boots the medium" \
   || bad "the ESP was written: $(cd "$SP_RUN/esp" 2>/dev/null && find . | tr '\n' ' ')"
 
 CASE="spine: no process of the session user may be alive at consent"
@@ -1051,12 +1051,6 @@ grep -q '^confirm ' "$SP/calls" && bad "the consent screen was still shown" || o
 # The cases below read the happy run's sandbox.
 spine_dir happy
 out="$(spine_run)" || bad "the happy run failed on its second pass: $out"
-
-CASE="spine: boot-b is left empty"
-# Slot B has no root yet; its first update fills boot-b.
-[ -z "$(ls -A "$SP_RUN/boot-b" 2>/dev/null)" ] \
-  && ok "boot-b carries nothing" \
-  || bad "boot-b carries $(cd "$SP_RUN/boot-b" && find . -mindepth 1 | tr '\n' ' ')"
 
 CASE="spine: var-a is the handler's and var-b is never touched"
 grep -q 'rauc-session install .* var=' "$SP/calls" \
@@ -1106,11 +1100,13 @@ grep -q "mkfs.vfat .*$SP_PART/" "$SP/calls" \
 # --- the last byte -------------------------------------------------------------------------------
 CASE="spine: the slot entry is the last byte written"
 # Case 14 shows the files and the default alone make no entry. This is the same property one level
-# up, where the spine's own order decides it: everything else lands first, and only the uncounted
-# debug entry follows the slot entry (once the slot entry exists the disk boots anyway). The
-# observation is the real lib-bls.sh with its writers recording themselves into the call log.
+# up, where the spine's own order decides it: everything else lands first, and only what would flip
+# the device on its own follows the slot entry -- the debug and board entries and systemd-boot (once
+# the slot entry exists the disk boots anyway). The observation is the real lib-bls.sh with its
+# writers recording themselves into the call log.
 { printf '. %q\n' "$BLSLIB"; cat <<'EOF'
-for fn in bls_install_slot_files bls_set_default bls_write_entry bls_write_debug; do
+for fn in bls_install_slot_files bls_set_default bls_write_entry bls_write_debug \
+          bls_write_board_entries bls_install_esp_files; do
   eval "orig_$fn() $(declare -f "$fn" | tail -n +2)"
   eval "$fn() { printf 'bls %s\\n' \"$fn\" >>\"\$SP_CALLS\"; orig_$fn \"\$@\"; }"
 done
@@ -1120,13 +1116,15 @@ spine_dir esporder
 SP_BLSLIB="$T/lib-bls-observed.sh"
 out="$(spine_run)" || bad "the observed run failed: $out"
 unset SP_BLSLIB
-last="$(grep -E '^bls ' "$SP/calls" | grep -v 'bls_write_debug' | tail -1)"
+last="$(grep -E '^bls ' "$SP/calls" | grep -vE 'bls_write_debug|bls_write_board_entries|bls_install_esp_files' | tail -1)"
 [ "$last" = "bls bls_write_entry" ] \
   && ok "the slot entry is the last boot write (an interrupted install still boots the medium)" \
   || bad "the last boot write is not the entry: $last"
-sp_before 'bls bls_write_entry' 'bls bls_write_debug' \
-  && ok "the debug entry follows it, so it cannot flip the device on its own" \
-  || bad "the debug entry was written before the slot entry"
+for f in bls_write_debug bls_write_board_entries bls_install_esp_files; do
+  sp_before 'bls bls_write_entry' "bls $f" \
+    && ok "$f follows it, so it cannot flip the device on its own" \
+    || bad "$f ran before the slot entry"
+done
 sp_before 'bls bls_install_slot_files' 'bls bls_write_entry' \
   && ok "the kernel, initramfs and DTBs land before it" \
   || bad "the entry was written before the slot's files"
@@ -1544,7 +1542,7 @@ chmod +x "$SP_CONFIRM_OVERRIDE"
 out="$(spine_run)" \
   && ok "the shipped renderer's answer is accepted on the first attempt" \
   || bad "the real confirm-tty did not satisfy the gate: $out"
-[ -f "$SP_RUN/boot-a/loader/entries/retroforge-a+3.conf" ] \
+[ -f "$SP_RUN/esp/loader/entries/retroforge-a+3.conf" ] \
   && ok "and the install ran to the last byte" \
   || bad "the install did not complete"
 unset SP_CONFIRM_OVERRIDE
@@ -1571,7 +1569,7 @@ SP_CONFIRM_OVERRIDE="$ROOT/installer/confirm-ui"
 out="$(spine_run)" \
   && ok "the answer the UI collected on the pad is accepted on the first attempt" \
   || bad "the gamepad renderer did not satisfy the gate: $out"
-[ -f "$SP_RUN/boot-a/loader/entries/retroforge-a+3.conf" ] \
+[ -f "$SP_RUN/esp/loader/entries/retroforge-a+3.conf" ] \
   && ok "and the install ran to the last byte" \
   || bad "the install did not complete"
 grep -q 'consent requested for ' "$T/ui-e2e.log" \

@@ -15,7 +15,7 @@
 # set by RAUC at deploy time (needs a mount), so it is not applied here. The kernel mounts
 # it `ro` regardless (rootfstype=btrfs ... ro on the boot entry's cmdline).
 #
-# The root carries its own boot half (docs/archive/phase5.md): /boot/{vmlinuz, initramfs-retroforge.img,
+# The root carries its own boot half (docs/archive/phase5.md): /boot/{vmlinuz.efi, initramfs-retroforge.img,
 # dtbs} that the slot's boot entry boots, plus the /usr/lib/retroforge/boot mirror + the
 # /esp mountpoint the update path reads. The kernel, initramfs and DTBs reach the slot's boot
 # partition (beside its entry) through image/make-sdcard.sh on a card and the RAUC hook on an update.
@@ -42,7 +42,7 @@ VAR_SIZE_MIB="${VAR_SIZE_MIB:-256}"   # matches var-a/-b in partition-table.txt 
 
 [ -n "$BASE" ]        || { echo "usage: assemble-rootfs.sh <base-rootfs-dir>" >&2; exit 2; }
 [ -d "$BASE" ]        || { echo "no base rootfs dir: $BASE" >&2; exit 2; }
-[ -f "$OUT/vmlinuz" ] || { echo "no kernel: $OUT/vmlinuz (run kernel/build.sh first)" >&2; exit 1; }
+[ -f "$OUT/vmlinuz.efi" ] || { echo "no kernel: $OUT/vmlinuz.efi (run kernel/build.sh first)" >&2; exit 1; }
 [ -f "$OUT/initramfs.cpio.zst" ] || { echo "no initramfs: $OUT/initramfs.cpio.zst (run make initramfs)" >&2; exit 1; }
 command -v mkfs.btrfs >/dev/null 2>&1 || { echo "mkfs.btrfs not found (run inside retroforge-build)" >&2; exit 1; }
 
@@ -80,10 +80,11 @@ else cp -a "$BASE"/. "$stage"/; fi
 # and #36 for the real guard (assert every file is package-owned or declared).
 
 # STAGE kernel-boot — retroforge kernel + dtbs + initramfs under /boot. These are what the slot's boot
-# entry boots, once its writer has copied them onto the slot's boot partition as
-# /vmlinuz-<kver> and /initramfs-<kver>.img (OpenABL reads only FAT, and an entry's paths are on
-# the filesystem it sits on). The kernel is Image.gz, which OpenABL inflates (kernel/README.md).
-install -Dm0644 "$OUT/vmlinuz" "$stage/boot/vmlinuz"
+# entries boot, once their writer has copied them onto the ESP as \retroforge\<slot>\vmlinuz-<kver>
+# and initramfs-<kver>.img (the loaders read only FAT, and an entry's paths are on the filesystem it
+# sits on). The kernel is vmlinuz.efi, an EFI zboot image OpenABL and systemd-boot both start as it
+# is (kernel/build.sh).
+install -Dm0644 "$OUT/vmlinuz.efi" "$stage/boot/vmlinuz.efi"
 install -Dm0644 "$OUT/initramfs.cpio.zst" "$stage/boot/initramfs-retroforge.img"
 for dtb in "$OUT"/dtbs/*.dtb; do install -Dm0644 "$dtb" "$stage/boot/dtbs/$(basename "$dtb")"; done
 
@@ -97,11 +98,10 @@ else
   echo "  (no staged modules at ${MODROOT#"$ROOT"/} — run kernel/build.sh; built-in drivers only)"
 fi
 
-# STAGE boot-mountpoints — /esp (Phase 5). The shared ESP (p1, basic data like every FAT partition
-# here) — loader.conf, the primary slot — mounted here by /etc/fstab, its only mount definition
-# (gpt-auto never mounts a 0700 partition). The root is read-only, so the mountpoint must pre-exist. The slots'
-# boot partitions (boot-a/boot-b) are automounted under /run/retroforge/bootfs by /etc/fstab, where
-# systemd creates the mountpoints itself.
+# STAGE boot-mountpoints — /esp (Phase 5). The ESP (p1, basic data like every FAT partition here) --
+# both slots' boot entries and files, and loader.conf, the primary slot -- mounted here by
+# /etc/fstab, its only mount definition (gpt-auto never mounts a 0700 partition). The root is
+# read-only, so the mountpoint must pre-exist.
 install -dm0755 "$stage/esp"
 
 # Firmware each device's own Android partitions hold, which msm-firmware-loader serves from there, so

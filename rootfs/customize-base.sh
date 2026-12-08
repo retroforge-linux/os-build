@@ -121,7 +121,7 @@ BOOTSTRAP_PKGS=(base)
 #   btrfs-progs         `btrfstune -U` in the post-install hook, so the two slots never share an fsid.
 #   rsync               the post-install hook copies the running /var into the new slot's /var.
 #   gptfdisk            sgdisk: the internal installer reads and writes the GPT with it.
-#   dosfstools          mkfs.vfat: the installer's ESP and both boot partitions.
+#   dosfstools          mkfs.vfat: the installer's ESP.
 #   exfatprogs          mkfs.exfat and fsck.exfat: Settings > Disks formats an SD card as exFAT (what
 #                       every PC and other handheld reads), and automount.sh checks one before mounting.
 #   mtools              mdir: reads a foreign ESP's content, which is how select-target.sh recognises

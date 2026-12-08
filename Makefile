@@ -283,7 +283,7 @@ OVERLAY_DB      := work/repo/$(OVERLAY_ARCH)/retroforge.db.tar.zst
 # customize-base off a byte-identical repo.
 OVERLAY_STAMP   := work/repo/$(OVERLAY_ARCH)/.overlay.stamp
 BASE_STAMP   := work/.base.stamp
-KERNEL       := $(OUT)/vmlinuz
+KERNEL       := $(OUT)/vmlinuz.efi
 ROOTFS       := $(OUT)/images/rootfs.img
 # Sibling image the assembler emits alongside the root (see image/partition-table.txt):
 # the writable state partition, which also carries the /etc overlay upper.
@@ -421,7 +421,7 @@ all: sdcard ## Alias for `sdcard` (the full bring-up image)
 image: $(ROOTFS) ## Read-only Btrfs root only (out/images/rootfs.img)
 
 toolchain: $(BUILD_STAMP) ## Build the retroforge-build cross-compile docker image
-kernel:    $(KERNEL)       ## Build vmlinuz + all dtbs + modules (in build container)
+kernel:    $(KERNEL)       ## Build vmlinuz.efi + all dtbs + modules (in build container)
 fw-linux:  $(FW_LINUX)     ## Fetch open linux-firmware blobs (host, network)
 fw-qcom:   $(FW_QCOM)      ## Fetch device-proprietary firmware from the qcom-firmwares repo (host, network)
 overlay:   $(OVERLAY_DB)   ## Rebuild from-source overlay pkgs (patched gamescope) -> work/repo/<arch>/
@@ -807,7 +807,7 @@ $(SSHKEY_STAMP):
 	@echo "[retroforge] root SSH key: $(SSHKEY_HASH)"
 
 # $(INITRAMFS) and $(BOOTDATA) are prerequisites because the root CARRIES its own boot
-# half: /boot/{vmlinuz,initramfs-retroforge.img,dtbs} that the slot's boot entry boots, plus the
+# half: /boot/{vmlinuz.efi,initramfs-retroforge.img,dtbs} that the slot's boot entry boots, plus the
 # /usr/lib/retroforge/boot data the RAUC hook writes the slot's entry FROM.
 # That is what makes "this root and the software that boots it came from one build" true by
 # construction. No cycle: the initramfs is built from work/base, never from the assembled root.
@@ -845,7 +845,7 @@ $(SPLASH_ASSET): $(IMAGE_DIR)/mksplash.sh $(IMAGE_DIR)/png2nds1.py $(IMAGE_DIR)/
 # The board table + common cmdline. Pure text (no toolchain); the catalog and the DTS sources are
 # prerequisites because a new board row or a changed root `model` changes the table. The cmdline is
 # a co-product: make only stats boards.tsv, and the consumers check both by name.
-$(BOOTDATA): boot/gen-bls.sh boot/boards.map $(wildcard kernel/dts/qcom/*.dts kernel/dts/qcom/*.dtsi)
+$(BOOTDATA): boot/gen-bls.sh boot/boards.map boot/efi-boards.list $(wildcard kernel/dts/qcom/*.dts kernel/dts/qcom/*.dtsi)
 	bash boot/gen-bls.sh $(OUT)/boot
 
 # var.img and var-b.img are co-products of the same assembler run as rootfs.img.

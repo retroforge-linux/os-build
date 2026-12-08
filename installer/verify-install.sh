@@ -19,7 +19,7 @@
 # tmpdir, and the only block-device reads are through blkid and the mounted filesystems.
 #
 # WHAT IT CANNOT TELL YOU: that the device boots. Nothing here replaces pulling the card and
-# watching ABL hand off. It answers the narrower question of whether the eight partitions carry
+# watching ABL hand off. It answers the narrower question of whether the six partitions carry
 # what the boot chain will look for, which is the part that is silent until it is not.
 set -uo pipefail
 
@@ -72,7 +72,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-OUR_NAMES=(RETROFORGE retroforge-boot-A retroforge-boot-B retroforge-root-A retroforge-root-B \
+OUR_NAMES=(RETROFORGE retroforge-root-A retroforge-root-B \
            retroforge-var-A retroforge-var-B retroforge-home)
 
 # --- which disk ---------------------------------------------------------------------------------
@@ -93,8 +93,8 @@ fi
 
 echo "[retroforge] verifying the install on $DISK"
 
-# --- 1. the eight are there, and addressable by PARTUUID -----------------------------------------
-# The index is discovered by NAME and never by arithmetic: on an internal install the eight are
+# --- 1. the six are there, and addressable by PARTUUID -------------------------------------------
+# The index is discovered by NAME and never by arithmetic: on an internal install the six are
 # neither row order nor contiguous.
 declare -A IDX DEV
 rows="$(gpt_rows "$DISK")" || die "cannot read the partition table of $DISK"
@@ -106,12 +106,12 @@ for name in "${OUR_NAMES[@]}"; do
   if [ -b "$d" ]; then DEV["$name"]="$d"; ok "$name = p$i, addressable by partuuid"
   else bad "$name (p$i) resolves to $d, which is not a block device"; fi
 done
-[ "${#DEV[@]}" = 8 ] || { printf '\nverify-install: %d of 8 partitions unusable -- stopping\n' \
-  "$(( 8 - ${#DEV[@]} ))" >&2; exit 1; }
+[ "${#DEV[@]}" = "${#OUR_NAMES[@]}" ] || { printf '\nverify-install: %d of %d partitions unusable -- stopping\n' \
+  "$(( ${#OUR_NAMES[@]} - ${#DEV[@]} ))" "${#OUR_NAMES[@]}" >&2; exit 1; }
 
 # READ THROUGH AN EXISTING MOUNT WHEN THERE IS ONE. This script is meant to run from the installer,
 # where nothing on the target is mounted -- but it is at least as useful run on the installed system
-# afterwards, and there /esp and /run/retroforge/bootfs/a are already mounted by the running OS. `mount -o ro`
+# afterwards, and there /esp is already mounted by the running OS. `mount -o ro`
 # on a device that is already mounted fails with "would change RO state", which would report the ESP
 # as unreadable on a perfectly good install. We only ever read, so an existing mount serves.
 USE_PATH=""; USE_OURS=0
@@ -137,8 +137,6 @@ expect_fs() {  # <gpt-name> <expected type>
   [ "$got" = "$2" ] && ok "$1 is $2" || bad "$1 is '${got:-none}', expected $2"
 }
 expect_fs RETROFORGE   vfat
-expect_fs retroforge-boot-A vfat
-expect_fs retroforge-boot-B vfat
 expect_fs retroforge-root-A btrfs
 expect_fs retroforge-var-A  ext4
 expect_fs retroforge-home   ext4
@@ -192,34 +190,28 @@ else
   bad "cannot read var-A"
 fi
 
-# --- 4. the ESP and boot-a (boot entries) ---------------------------------------------------------
-# The ESP carries loader.conf (the primary slot) and nothing else. Slot A's Boot Loader
-# Specification entries live on boot-a, with the kernel, initramfs and DTBs beside them.
+# --- 4. the ESP (boot entries and files) ---------------------------------------------------------
+# The ESP carries loader.conf (the primary slot), systemd-boot, both slots' Boot Loader
+# Specification entries, and each slot's kernel, initramfs and DTBs under /retroforge/<slot>.
 echo "  3. ESP"
 if use_fs "${DEV[RETROFORGE]}" "$T/esp"; then
   esp="$USE_PATH"
   grep -qx 'default retroforge-a.conf' "$esp/loader/loader.conf" 2>/dev/null \
     && ok "loader.conf defaults to slot A" || bad "loader.conf does not default to slot A"
-  [ -e "$esp/dtbs" ] && bad "the ESP carries /dtbs -- they belong on the slots' boot partitions" \
-                     || ok "no /dtbs on the ESP"
-  [ -e "$esp/loader/entries" ] && [ -n "$(ls -A "$esp/loader/entries" 2>/dev/null)" ] \
-    && bad "the ESP carries entries -- they belong on the slots' boot partitions" || ok "no entries on the ESP"
-  for junk in /KERNEL /RETROFORGE /SteamOS /retroforge /EFI/BOOT/bootaa64.efi /EFI/steamos; do
+  [ -s "$esp/EFI/BOOT/BOOTAA64.EFI" ] && ok "/EFI/BOOT/BOOTAA64.EFI (systemd-boot) present" \
+                                      || bad "no /EFI/BOOT/BOOTAA64.EFI -- firmware without OpenABL has nothing to start"
+  ls "$esp/dtbs/"*.dtb >/dev/null 2>&1 && ok "/dtbs carries OpenABL's Device model list" \
+                                      || bad "/dtbs is empty -- OpenABL has no Device model to offer"
+  for junk in /KERNEL /RETROFORGE /SteamOS /EFI/BOOT/grubaa64.efi /EFI/steamos /boot/grub; do
     [ -e "$esp$junk" ] && bad "$junk present on the ESP" || ok "no $junk"
   done
-  release_fs
-else
-  bad "cannot read the ESP"
-fi
 
-echo "  3b. boot-a (slot A's entries and files)"
-if use_fs "${DEV[retroforge-boot-A]}" "$T/boot-a"; then
-  boota="$USE_PATH"
   # Slot A's entry with every try left, naming THIS disk's partitions. On an internal install the
   # partitions were appended to somebody else's GPT, so an entry that names a card's UUIDs (or none)
   # is a boot failure with no diagnostic, on a device with no serial console.
-  for entry in "$boota/loader/entries/retroforge-a+3.conf" "$boota/loader/entries/retroforge-debug-a.conf"; do
-    e="${entry#"$boota"}"
+  boards="$(ls "$esp/loader/entries/"retroforge-a-*.conf 2>/dev/null || true)"
+  for entry in "$esp/loader/entries/retroforge-a+3.conf" "$esp/loader/entries/retroforge-debug-a.conf" $boards; do
+    e="${entry#"$esp"}"
     if [ ! -s "$entry" ]; then bad "$e missing"; continue; fi
     ok "$e present"
     for name in retroforge-root-A retroforge-var-A; do
@@ -231,30 +223,32 @@ if use_fs "${DEV[retroforge-boot-A]}" "$T/boot-a"; then
         && ok "$e: $key=PARTUUID=$u ($name)" \
         || bad "$e does not name $name as $key=PARTUUID=$u -- it would boot another disk's partition"
     done
-    for key in linux initrd; do
+    for key in linux initrd devicetree; do
       p="$(sed -n "s|^$key ||p" "$entry")"
-      [ -n "$p" ] && [ -s "$boota$p" ] && ok "$e: $key $p is on boot-a" || bad "$e names a $key '$p' boot-a does not carry"
+      [ "$key" = devicetree ] && [ -z "$p" ] && continue
+      case "$p" in /retroforge/a/*) ;; *) bad "$e: $key '$p' is not in slot A's folder" ;; esac
+      [ -n "$p" ] && [ -s "$esp$p" ] && ok "$e: $key $p is on the ESP" || bad "$e names a $key '$p' the ESP does not carry"
     done
-    grep -q '^devicetree' "$entry" && bad "$e names a devicetree -- OpenABL's Device model should pick it" \
-                                   || ok "$e: no devicetree key"
   done
-  grep -q '^title RetroForge (Slot A)$' "$boota/loader/entries/retroforge-a+3.conf" 2>/dev/null \
+  for entry in "$esp/loader/entries/retroforge-a+3.conf" "$esp/loader/entries/retroforge-debug-a.conf"; do
+    grep -q '^devicetree' "$entry" 2>/dev/null && bad "${entry#"$esp"} names a devicetree -- OpenABL's Device model should pick it" \
+                                              || ok "${entry#"$esp"}: no devicetree key"
+  done
+  grep -q '^title RetroForge (Slot A)$' "$esp/loader/entries/retroforge-a+3.conf" 2>/dev/null \
     && ok "the entry is titled RetroForge (Slot A)" || bad "the entry's title is not 'RetroForge (Slot A)'"
-  ls "$boota/dtbs/"*.dtb >/dev/null 2>&1 \
-    && ok "/dtbs on boot-a carries the DTBs OpenABL installs and lists as Device models" \
-    || bad "/dtbs on boot-a is empty -- OpenABL has no devicetree to install for slot A"
-  release_fs
-else
-  bad "cannot read boot-a"
-fi
+  [ -n "$boards" ] && ok "$(printf '%s\n' $boards | wc -l | tr -d ' ') stock-EFI board entries for slot A" \
+                   || bad "no stock-EFI board entries for slot A"
+  ls "$esp/retroforge/a/dtbs/"*.dtb >/dev/null 2>&1 \
+    && ok "/retroforge/a/dtbs carries the DTBs OpenABL installs" \
+    || bad "/retroforge/a/dtbs is empty -- OpenABL has no devicetree to install for slot A"
 
-# B is empty after an install: an entry for it would spend boots on a slot with no root.
-if use_fs "${DEV[retroforge-boot-B]}" "$T/boot-b"; then
-  [ -z "$(ls -A "$USE_PATH/loader/entries" 2>/dev/null)" ] \
-    && ok "no entry for slot B" || bad "boot-b carries entries over an empty slot"
+  # B is empty after an install: an entry for it would spend boots on a slot with no root.
+  ls "$esp/loader/entries/" 2>/dev/null | grep -qE '^retroforge-(b[-+.]|debug-b\.)' \
+    && bad "the ESP carries entries for an empty slot B" || ok "no entry for slot B"
+  [ -e "$esp/retroforge/b" ] && bad "the ESP carries files for an empty slot B" || ok "no /retroforge/b"
   release_fs
 else
-  bad "cannot read boot-b"
+  bad "cannot read the ESP"
 fi
 
 # --- 6. the other OS ------------------------------------------------------------------------------

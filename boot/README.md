@@ -3,24 +3,30 @@
 The UEFI boot chain is one step:
 
 ```
-ABL (OpenABL)  →  kernel + initramfs + DTB of one Boot Loader Specification entry,
-                  \loader\entries\retroforge-<slot>+N.conf on that slot's boot partition,
-                  picked by the ESP's loader.conf default and the entry's boot counter
+OpenABL, or systemd-boot  →  kernel + initramfs + DTB of one Boot Loader Specification entry,
+                             \loader\entries\retroforge-<slot>+N.conf on the ESP, picked by
+                             loader.conf's default and the entry's boot counter
 ```
 
-There is no second-stage loader. OpenABL reads Boot Loader Specification Type #1 entries
+There is no RetroForge loader. OpenABL reads Boot Loader Specification Type #1 entries
 (`\loader\entries\*.conf`) and starts the kernel an entry names, with that entry's `initrd`,
-`devicetree` and `options`. Each slot has its own FAT partition for what boots it, and an entry's
-paths resolve on the partition the entry sits on:
+`devicetree` and `options`. On a board whose stock firmware starts `\EFI\BOOT\BOOTAA64.EFI` instead
+(a vendor U-Boot, Qualcomm's own UEFI: the AYN Odin 3 and Thor, the Retroid Pocket 5 and 6), that
+file is stock systemd-boot, out of the root's systemd package, which reads the same entries by the
+same rules. Both slots live on the ESP, because systemd-boot reads entries only off the partition it
+was started from, and an entry's paths resolve on the partition the entry sits on:
 
 ```
-boot-a  \loader\entries\retroforge-a+3.conf      slot A's entry, three tries left
-        \loader\entries\retroforge-debug-a.conf  slot A booted verbosely, uncounted
-        \vmlinuz-<kernel version>            slot A's kernel, initramfs and DTBs, copied out of root A
-        \initramfs-<kernel version>.img
-        \dtbs\<board>.dtb
-boot-b  the same for B
-ESP     \loader\loader.conf                    default retroforge-<primary>.conf
+\EFI\BOOT\BOOTAA64.EFI                     systemd-boot, out of the newest installed root
+\loader\loader.conf                        default retroforge-<primary>.conf, timeout menu-force
+\loader\entries\retroforge-a+3.conf        slot A's entry, three tries left
+\loader\entries\retroforge-debug-a.conf    slot A booted verbosely, uncounted
+\loader\entries\retroforge-a-<board>.conf  slot A on one stock-EFI board, for systemd-boot
+\retroforge\a\vmlinuz-<kernel version>     slot A's kernel, initramfs and DTBs, copied out of root A
+\retroforge\a\initramfs-<kernel version>.img
+\retroforge\a\dtbs\<board>.dtb
+\dtbs\<board>.dtb                          OpenABL's Device model list, out of the newest root
+... and the same for B
 ```
 
 A slot entry looks like this:
@@ -29,36 +35,36 @@ A slot entry looks like this:
 title RetroForge (Slot A)
 version <build version>
 sort-key retroforge
-linux /vmlinuz-<kernel version>
-initrd /initramfs-<kernel version>.img
+linux /retroforge/a/vmlinuz-<kernel version>
+initrd /retroforge/a/initramfs-<kernel version>.img
 options <kernel command line>
 ```
 
-An entry names no `devicetree`. OpenABL installs the DTB of its **Device model** setting, read from
-the `\dtbs` of the partition the entry it boots sits on (`HandoverPrepare` with the entry's own
-filesystem, `Efi/Models.c`), so slot A boots with boot-a's DTBs and slot B with boot-b's. Set the
-Device model in OpenABL's menu once per device.
+The slot entry names no `devicetree`. OpenABL installs the DTB of its **Device model** setting,
+found by model in the `dtbs` folder beside the entry's kernel, so slot A boots with slot A's DTBs and
+slot B with slot B's (an OpenABL without that lookup takes the Device model list's copy in `\dtbs`).
+Set the Device model in OpenABL's menu once per device; with one set, OpenABL does not read
+`loader.conf`'s timeout, so its menu stays away.
 
 The debug entry is the same with the title `RetroForge (Slot A, debug)`, no `sort-key`, no counter,
 and a verbose command line: no `quiet` or splash, `loglevel=7`, and systemd's unit status on the
-console. With no sort-key it lists after both slot entries, so it is picked by hand from OpenABL's
-menu, and is booted unattended only when neither slot has a try left.
+console. With no sort-key it lists after both slot entries, so it is picked by hand from the menu,
+and is booted unattended only when neither slot has a try left.
 
-OpenABL ranks the entries of every FAT filesystem on the boot drive as one list, as the
-specification does for an ESP plus an XBOOTLDR partition, and reads `loader.conf` from whichever of
-them has one (spycat88/openabl, branch `bls-boot-entries`). Without that, the ranking and the
-default would be per partition, and a slot out of tries would still be booted first whenever the
-firmware listed its partition first.
+systemd-boot has no Device model, so each slot also gets one **board entry** per stock-EFI board
+(`efi-boards.list`), titled `RetroForge <build> (Slot A) - <board>`, naming that board's DTB in the
+slot's `dtbs` and carrying its arguments. `timeout menu-force` shows systemd-boot's menu at every
+boot, and the player picks their board's entry. Board entries carry no counter and no sort-key, so
+they rank after every slot and debug entry and neither loader ever falls back to one on its own.
 
-The booted system mounts the ESP at `/esp` and the two boot partitions at
-`/run/retroforge/bootfs/a` and `/run/retroforge/bootfs/b`, all from `/etc/fstab` (the boot partitions
-by automount).
+The booted system mounts the ESP at `/esp` from `/etc/fstab`.
 
 | File | Purpose |
 |---|---|
-| `gen-bls.sh <out>` | Generate `boards.tsv` (id⇥name⇥dtb⇥model⇥bootargs, one row per bootable board) and `cmdline` (the args every entry carries). No toolchain — `tests/test-bls.sh` runs it directly. Both are installed in the root under `/usr/lib/retroforge/boot/`. |
+| `gen-bls.sh <out>` | Generate `boards.tsv` (id⇥name⇥dtb⇥model⇥bootargs⇥efi, one row per bootable board) and `cmdline` (the args every entry carries). No toolchain — `tests/test-bls.sh` runs it directly. Both are installed in the root under `/usr/lib/retroforge/boot/`. |
 | `boards.map` | Build-time board catalog: `id⇥name⇥dtb⇥bootargs`. Cross-checked against the runtime device profiles by `tests/test-bls.sh`. |
-| `splash-dtbs.sh <out> <dtb>...` | The DTBs with a splash region added where a tree has none: each boot partition's `dtbs\` (see below). |
+| `efi-boards.list` | The boards whose stock firmware starts systemd-boot: `gen-bls.sh` marks their rows `efi`, and every slot gets a board entry for each. |
+| `splash-dtbs.sh <out> <dtb>...` | The DTBs with a splash region added where a tree has none: each slot's `dtbs\` and the ESP's (see below). |
 
 The entries themselves are written on the device, or into the card image, by one set of functions
 in `rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh`, because what goes in them is per disk
@@ -66,10 +72,10 @@ in `rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh`, because what goes in 
 
 ## The slot state: three tries, then the other slot
 
-The A/B state is in the entry file names, as in systemd's Automatic Boot Assessment, which OpenABL
-implements. Before it boots a counted entry, OpenABL renames it: `retroforge-a+3.conf` becomes
-`retroforge-a+2-1.conf`, then `+1-2`, then `+0-3`. An entry with no tries left is "bad": OpenABL
-sorts it last and the `loader.conf` default no longer matches it, so the other slot boots.
+The A/B state is in the slot entries' file names, as in systemd's Automatic Boot Assessment, which
+OpenABL and systemd-boot implement. Before it boots a counted entry, the loader renames it: `retroforge-a+3.conf` becomes
+`retroforge-a+2-1.conf`, then `+1-2`, then `+0-3`. An entry with no tries left is "bad":
+the loader sorts it last and the `loader.conf` default no longer matches it, so the other slot boots.
 
 Every boot is counted. `retroforge-boot-good.service` confirms a healthy boot with
 `retroforge-bootctl mark-good`, which runs `rauc status mark-good booted` and so puts the booted
@@ -84,22 +90,24 @@ RAUC drives this through `bootloader=custom`, with `retroforge-bootctl` as the b
 | `set-primary X` | X's counter back to `+3`, then `default retroforge-x.conf` |
 | `get-state X` | `good` while X's entry has tries left, `bad` when it has none or there is no entry |
 | `set-state X good` | X's counter back to `+3` |
-| `set-state X bad` | X's counter to `+0`: OpenABL boots the other slot |
+| `set-state X bad` | X's counter to `+0`: the loader boots the other slot |
 | `get-current` | the booted slot, from `retroforge.slot=` on the kernel command line |
 
 ## An update
 
 RAUC writes the inactive slot's root, then runs `/usr/lib/rauc/post-install.sh`, which:
 
-1. removes the target slot's entries from its boot partition, so nothing boots a half-written slot;
+1. removes the target slot's entries (slot, debug and board) from the ESP, so nothing boots a
+   half-written slot;
 2. seeds the target's `/var`;
 3. builds the new entries from the NEW root's `boards.tsv`, `cmdline` and `release` (build and
-   kernel version), for the board the running devicetree names, and replaces the target's boot
-   partition's kernel, initramfs and DTBs with the new root's;
-4. writes the debug entry and `retroforge-<slot>+3.conf` there, and makes the slot the
-   `loader.conf` default on the ESP.
+   kernel version), for the board the running devicetree names, replaces the target's folder
+   (`\retroforge\<slot>`) with the new root's kernel, initramfs and DTBs, puts the new root's
+   systemd-boot and Device model list on the ESP, and writes the target's board entries;
+4. writes the debug entry and `retroforge-<slot>+3.conf`, and makes the slot the `loader.conf`
+   default.
 
-The new slot then gets its three tries. If none reaches `mark-good`, OpenABL falls back to the old
+The new slot then gets its three tries. If none reaches `mark-good`, the loader falls back to the old
 slot, whose entry was never touched.
 
 A root from before this boot chain has no `boards.tsv` or `release` to write an entry from, so the
@@ -109,8 +117,8 @@ the two is a reflash.
 ## A fresh card, and the board
 
 One image serves every board. So a card leaves the build with one entry per populated slot,
-`retroforge-a+3.conf` (and `retroforge-b+3.conf` only when built with `RETROFORGE_SLOT_B=1`), each with its debug entry, on that
-slot's own boot partition, and a `loader.conf` on the ESP saying `default retroforge-a.conf`. The
+`retroforge-a+3.conf` (and `retroforge-b+3.conf` only when built with `RETROFORGE_SLOT_B=1`), each
+with its debug entry and board entries, and a `loader.conf` saying `default retroforge-a.conf`. The
 entries carry only the command line every board shares; the DTB is OpenABL's Device model setting.
 The first healthy boot's `mark-good` then rewrites the booted slot's entry and debug entry with the
 board's own arguments added (looked up by the running devicetree's `model` in `boards.tsv`), in
@@ -120,7 +128,7 @@ the boot anyway.
 The internal installer and the update hook run on a device that has already booted, so they read
 the board off the running devicetree and write the board's entries straight away.
 
-The boot partitions' `\dtbs` are also what OpenABL lists its Device models from (the name, the
+The `\dtbs` on the ESP are what OpenABL lists its Device models from (the name, the
 panel rotation). They are the real DTBs plus a `/reserved-memory/splash_region` where a tree has
 none, because OpenABL 1.2 powers the display down at the hand-over when the tree it installed has no
 splash region.

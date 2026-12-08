@@ -404,7 +404,7 @@ for f in usr/bin/rauc etc/rauc/keyring.pem etc/rauc/system.conf \
          usr/lib/systemd/system/retroforge-boot-bad.service \
          usr/lib/retroforge/boot/boards.tsv usr/lib/retroforge/boot/cmdline \
          usr/lib/retroforge/boot/release \
-         boot/vmlinuz boot/initramfs-retroforge.img \
+         boot/vmlinuz.efi boot/initramfs-retroforge.img \
          usr/lib/rauc/post-install.sh \
          usr/lib/retroforge/install/lib-slotwrite.sh \
          usr/lib/retroforge/install/lib-bls.sh; do
@@ -470,8 +470,8 @@ unset keyring project_ca img_mode
 # recovery medium, which writes an ESP that does not exist yet: the constants it cannot mint on the
 # device, out of the root whose boot chain they belong to.
 #
-# The DTBs the installer (and the update hook) copy onto the slot's boot partition, which OpenABL
-# lists and installs as its Device models. One per DTB the root boots.
+# The DTBs the installer (and the update hook) copy into the slot's folder on the ESP and its Device
+# model list, which OpenABL lists and installs as its Device models. One per DTB the root boots.
 # A missing directory is a count of 0, not an exit: find fails on it, and under pipefail that would
 # end the guard here with every later assertion unrun.
 n_esp_dtbs=$({ find "$STAGE/usr/lib/retroforge/boot/dtbs" -maxdepth 1 -name '*.dtb' 2>/dev/null || true; } | wc -l | tr -d ' ')
@@ -480,6 +480,14 @@ if [ "$n_esp_dtbs" -gt 0 ] && [ "$n_esp_dtbs" = "$n_dtbs" ]; then
   echo "    ok  installer artifacts: $n_esp_dtbs slot DTBs for OpenABL's Device models"
 else
   bad "/usr/lib/retroforge/boot/dtbs has $n_esp_dtbs DTBs for $n_dtbs in /boot/dtbs — OpenABL could not list every board"
+fi
+# systemd-boot, which every writer puts on the ESP as \EFI\BOOT\BOOTAA64.EFI for boards whose stock
+# firmware starts it (lib-bls.sh). Out of this root, so a trim that dropped it would leave those
+# boards with nothing to boot on the next update.
+if [ -s "$STAGE/usr/lib/systemd/boot/efi/systemd-bootaa64.efi" ]; then
+  echo "    ok  installer artifacts: systemd-bootaa64.efi for stock-EFI boards"
+else
+  bad "/usr/lib/systemd/boot/efi/systemd-bootaa64.efi is missing — stock-EFI boards would have no loader"
 fi
 
 # var-seed.tar.zst is the /var a freshly installed slot starts from. The OTA path has no use for it

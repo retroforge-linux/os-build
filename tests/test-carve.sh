@@ -12,7 +12,7 @@
 #                 partition is ever written. Attacked directly below: each fixture's foreign rows
 #                 are compared before and after, byte for byte.
 #   REFUSAL IS FREE  a carve that refuses must leave the disk EXACTLY as it found it. A run that
-#                 deleted userdata and then discovered our eight would not fit is the failure this
+#                 deleted userdata and then discovered our six would not fit is the failure this
 #                 suite exists to prevent, so every refusal case asserts the table is unchanged.
 #
 # Like test-select-target.sh this runs under `make test-disk`, not `make test`: it needs sgdisk.
@@ -41,8 +41,9 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export RETROFORGE_SELECT_FIXTURE=1
 . "$ROOT/tests/lib-gptfixture.sh"
 
-OUR_NAMES=(RETROFORGE retroforge-boot-A retroforge-boot-B retroforge-root-A retroforge-root-B \
+OUR_NAMES=(RETROFORGE retroforge-root-A retroforge-root-B \
            retroforge-var-A retroforge-var-B retroforge-home)
+N_OURS=${#OUR_NAMES[@]}
 BOARDS=("AYANEO Pocket S2" "AYANEO Pocket ACE" "AYN Odin 2" "KONKR Pocket FIT" "MANGMI Pocket Max")
 
 carve()  { bash "$CARVE" "$@" 2>&1; }
@@ -61,10 +62,10 @@ board_img() {  # <board> -> path to a freshly rebuilt sda fixture
 }
 
 # --- 1. a fresh carve on every captured board -------------------------------------------------------
-# The headline claim, on real geometry rather than a synthetic disk: all five boards carve, our eight
+# The headline claim, on real geometry rather than a synthetic disk: all five boards carve, our six
 # land after the shrunk userdata, and NOTHING ELSE ON THE DISK MOVES. The Odin 2 earns its place --
 # userdata is p17 there, with sixteen partitions in front of it that must come out untouched.
-CASE="a fresh carve lands the eight and moves nothing else"
+CASE="a fresh carve lands the six and moves nothing else"
 for board in "${BOARDS[@]}"; do
   img="$(board_img "$board")" || { bad "$board: could not rebuild the captured GPT"; continue; }
   before="$(foreign "$img")"; ud_type_before="$(udfield "$img" 'Partition GUID code')"
@@ -76,9 +77,9 @@ for board in "${BOARDS[@]}"; do
     bad "$board: refused a disk select-target accepts: $out"; continue
   fi
 
-  [ "$(ours "$img")" = 8 ] \
-    && ok "$board: all eight created" \
-    || bad "$board: $(ours "$img") of our partitions exist, expected 8"
+  [ "$(ours "$img")" = "$N_OURS" ] \
+    && ok "$board: all six created" \
+    || bad "$board: $(ours "$img") of our partitions exist, expected $N_OURS"
   [ "$(foreign "$img")" = "$before" ] \
     && ok "$board: every foreign partition is byte-identical after the carve" \
     || bad "$board: a partition outside userdata's span MOVED -- containment is broken"
@@ -88,10 +89,10 @@ for board in "${BOARDS[@]}"; do
   [ "$(udfield "$img" 'First sector')" = "$ud_start_before" ] \
     && ok "$board: userdata still starts where it did" \
     || bad "$board: userdata moved to $(udfield "$img" 'First sector'), was $ud_start_before"
-  # The map is the output contract: eight name=index lines the spine resolves its partitions by.
-  [ "$(printf '%s\n' "$out" | grep -cE '^(RETROFORGE|retroforge-[a-z]+-?[AB]?)=[0-9]+$')" = 8 ] \
-    && ok "$board: emitted eight name=index lines" \
-    || bad "$board: the name=index map is not eight lines"
+  # The map is the output contract: six name=index lines the spine resolves its partitions by.
+  [ "$(printf '%s\n' "$out" | grep -cE '^(RETROFORGE|retroforge-[a-z]+-?[AB]?)=[0-9]+$')" = "$N_OURS" ] \
+    && ok "$board: emitted six name=index lines" \
+    || bad "$board: the name=index map is not six lines"
 done
 
 # --- 1b. the OLD filesystem must not survive the shrink ---------------------------------------------
@@ -109,7 +110,7 @@ ud_start="$(rows "$wipe" | awk '$4=="userdata" {print $2}')"
 floor=$(( ud_start + 33 * (1073741824 / 512) ))   # fixtures are 512-byte sectors; 33 GiB of them
 # A superblock-shaped marker across the head of userdata, and another inside the ESP we are about
 # to create -- 2 MiB in, NOT at the floor itself. wipe_our_heads deliberately clears the first MiB
-# of each of our eight (stale signatures make udev refuse the partition outright), so a probe at
+# of each of our six (stale signatures make udev refuse the partition outright), so a probe at
 # the floor now reads as zero for a reason that has nothing to do with this claim. Past that MiB
 # the only thing that could write is a userdata wipe that overran, which is what this asserts.
 probe=$(( floor + 4096 ))                          # 2 MiB in, in 512-byte fixture sectors
@@ -151,11 +152,11 @@ else
   bad "uninstall refused a disk it had just carved"
 fi
 
-# --- 2. our eight are inside the freed span, on the board where something FOLLOWS userdata -----------
+# --- 2. our six are inside the freed span, on the board where something FOLLOWS userdata -----------
 # The Pocket FIT is the only capture with a partition after userdata, so it is the one that can catch
 # a home that runs past the ceiling into a neighbour. On the other three the ceiling is the end of the
 # disk and this case cannot fail.
-CASE="the eight stay inside the window"
+CASE="the six stay inside the window"
 fit="$(board_img "KONKR Pocket FIT")"
 # Two passes, and deliberately so: read userdata's end FIRST and hand it to awk as a number. Done in
 # one pass the variable is still unset while the earlier rows stream past, and `$2 > ""` is a STRING
@@ -169,7 +170,7 @@ ud_end="$(udfield "$fit" 'Last sector')"
 outside="$(rows "$fit" | grep -E " ($(IFS='|'; echo "${OUR_NAMES[*]}"))$" \
            | awk -v lo="$ud_end" -v hi="$next_start" '$2 <= lo || $3 >= hi {print}')"
 [ -z "$outside" ] \
-  && ok "every one of the eight lies strictly between userdata and the next partition" \
+  && ok "every one of the six lies strictly between userdata and the next partition" \
   || bad "a partition escaped the window: $outside"
 
 # --- 3. a refusal costs nothing -----------------------------------------------------------------------
@@ -237,9 +238,9 @@ out="$(carve reinstall "$re")"
 [ "$(rows "$re")" = "$snap" ] \
   && ok "the table is byte-identical after a reinstall" \
   || bad "reinstall modified the partition table"
-[ "$(printf '%s\n' "$out" | grep -cE '=[0-9]+$')" = 8 ] \
-  && ok "reinstall still reports where the eight are" \
-  || bad "reinstall did not emit the eight-line map"
+[ "$(printf '%s\n' "$out" | grep -cE '=[0-9]+$')" = "$N_OURS" ] \
+  && ok "reinstall still reports where the six are" \
+  || bad "reinstall did not emit the six-line map"
 # A partial set is an interrupted install: it cannot be repaired in place, because re-laying the
 # missing ones moves the floor and takes /home with it. Refuse and say so.
 part="$T/partial.img"; cp --sparse=always "$re" "$part"
@@ -273,14 +274,14 @@ stock_gib="$(printf '%s\n' "$plan_stock" | sed -n 's/^RETROFORGE_GIB=//p')"
   && ok "and quotes a real figure ($stock_gib GiB)" \
   || bad "plan reported no usable RETROFORGE_GIB: $plan_stock"
 
-# THE CASE THAT WAS BROKEN. Carve it for real, then ask plan again: the disk now carries our eight,
+# THE CASE THAT WAS BROKEN. Carve it for real, then ask plan again: the disk now carries our six,
 # which is exactly the shape where select-target's CEIL collapses to userdata's own end.
 carve fresh "$pl" 33 >/dev/null 2>&1
 ours_before="$(rows "$pl")"
 plan_ours="$(carve plan "$pl" 33)"
 [ "$(rows "$pl")" = "$ours_before" ] \
   && ok "plan on a disk that is already ours also wrote nothing" \
-  || bad "plan modified a disk that already carries our eight"
+  || bad "plan modified a disk that already carries our six"
 printf '%s\n' "$plan_ours" | grep -qx 'REPLACES_OURS=1' \
   && ok "and reports that an existing install -- and its /home -- is being replaced" \
   || bad "REPLACES_OURS is not 1 on a disk we already own: $plan_ours"
@@ -289,7 +290,7 @@ ours_gib="$(printf '%s\n' "$plan_ours" | sed -n 's/^RETROFORGE_GIB=//p')"
   && ok "and the figure is NOT zero ($ours_gib GiB) -- the whole point of the mode" \
   || bad "plan reported '$ours_gib' GiB on a disk we own; this is the 0 GiB bug"
 [ "$ours_gib" = "$stock_gib" ] \
-  && ok "and it matches the stock answer, because deleting our eight restores the same span" \
+  && ok "and it matches the stock answer, because deleting our six restores the same span" \
   || bad "plan disagrees with itself across a carve: $stock_gib then $ours_gib"
 
 CASE="plan names every partition it will destroy, for the pre-flight screen"
@@ -305,9 +306,9 @@ printf '%s\n' "$stock_destroy" | grep -qx "DESTROY=$ud_idx userdata data-erased"
   && ok "and it is userdata, by its real index, marked as losing its data" \
   || bad "userdata is not the partition named: $stock_destroy"
 ours_destroy="$(printf '%s\n' "$plan_ours" | grep '^DESTROY=' || true)"
-[ "$(printf '%s\n' "$ours_destroy" | grep -c .)" -eq 9 ] \
-  && ok "a disk that already carries our eight loses nine -- userdata and all eight of ours" \
-  || bad "the list on a disk we own is not userdata plus our eight: $ours_destroy"
+[ "$(printf '%s\n' "$ours_destroy" | grep -c .)" -eq $(( N_OURS + 1 )) ] \
+  && ok "a disk that already carries our six loses seven -- userdata and all six of ours" \
+  || bad "the list on a disk we own is not userdata plus our six: $ours_destroy"
 printf '%s\n' "$ours_destroy" | grep -q 'retroforge-home replaced' \
   && ok "and /home is named on it, which is the one a user has to see before consenting" \
   || bad "/home is missing from the destroy list on a disk we own"
@@ -335,8 +336,8 @@ fi
 [ "$(( ( $(udfield "$rz" 'Last sector') - $(udfield "$rz" 'First sector') + 1 ) / 2097152 ))" = 64 ] \
   && ok "userdata is 64 GiB afterwards" \
   || bad "userdata is $(( ( $(udfield "$rz" 'Last sector') - $(udfield "$rz" 'First sector') + 1 ) / 2097152 )) GiB, expected 64"
-[ "$(ours "$rz")" = 8 ] \
-  && ok "still exactly eight of ours, not sixteen" \
+[ "$(ours "$rz")" = "$N_OURS" ] \
+  && ok "still exactly six of ours, not twelve" \
   || bad "$(ours "$rz") of our partitions exist after a resize"
 [ "$(foreign "$rz")" = "$before" ] \
   && ok "the resize moved no foreign partition either" \
@@ -348,17 +349,17 @@ fi
 # --- 7. an interrupted carve is completed by re-running --------------------------------------------------
 # There is no undo and no backup (rule 10), so "re-run it" is the entire recovery story for a carve
 # that died halfway. Simulate the state a SIGPIPE or a pulled card leaves -- some of ours deleted,
-# userdata already shrunk -- and assert a second run lands all eight.
+# userdata already shrunk -- and assert a second run lands all six.
 CASE="re-running completes an interrupted carve"
 ip="$T/interrupted.img"; cp --sparse=always "$(board_img "AYANEO Pocket S2")" "$ip"
 carve fresh "$ip" 33 >/dev/null 2>&1
 for n in retroforge-home retroforge-var-B retroforge-root-B; do
   sgdisk -d "$(rows "$ip" | awk -v w="$n" '$4==w {print $1}')" "$ip" >/dev/null 2>&1
 done
-[ "$(ours "$ip")" = 5 ] || bad "the interrupted fixture is not in the state the case assumes"
+[ "$(ours "$ip")" = $(( N_OURS - 3 )) ] || bad "the interrupted fixture is not in the state the case assumes"
 if carve fresh "$ip" 33 >/dev/null 2>&1; then
-  [ "$(ours "$ip")" = 8 ] \
-    && ok "a second run lays all eight over a half-carved disk" \
+  [ "$(ours "$ip")" = "$N_OURS" ] \
+    && ok "a second run lays all six over a half-carved disk" \
     || bad "re-running left $(ours "$ip") of our partitions"
 else
   bad "a half-carved disk could not be carved again -- there is no other recovery"
@@ -373,7 +374,7 @@ foreign_before="$(foreign "$un")"
 carve fresh "$un" 33 >/dev/null 2>&1
 carve uninstall "$un" >/dev/null 2>&1
 [ "$(ours "$un")" = 0 ] \
-  && ok "none of our eight remain" \
+  && ok "none of ours remain" \
   || bad "$(ours "$un") of our partitions survived an uninstall"
 [ "$(( $(udfield "$un" 'Last sector') - $(udfield "$un" 'First sector') + 1 ))" -ge "$span_before" ] \
   && ok "userdata is at least as large as it was before the install" \
@@ -429,7 +430,7 @@ for delta in 0 -1; do
   snap="$(rows "$img")"
   out="$(carve fresh "$img" 33)"
   if [ "$delta" = 0 ]; then
-    { [ "$(ours "$img")" = 8 ] \
+    { [ "$(ours "$img")" = "$N_OURS" ] \
       && [ "$(rows "$img" | awk '$4=="retroforge-home" {print $3}')" = "$(( oem_start - 1 ))" ] \
       && [ "$(rows "$img" | grep ' oem-late$')" = "$(printf '%s\n' "$snap" | grep ' oem-late$')" ]; } \
       && ok "a window that is EXACTLY the minimum -> carves, home ends one sector before oem-late" \
@@ -462,7 +463,7 @@ out="$(carve fresh "$img" 33)"
 #
 # Two things have to hold, and the first is the one a scan-only fix would have missed. sgdisk
 # disowns a zeroed entry when asked about it and still refuses to allocate its sectors, so reading
-# past the residue is not enough -- carve has to drop it, and the eight partitions that follow are
+# past the residue is not enough -- carve has to drop it, and the six partitions that follow are
 # the proof it did.
 CASE="a disk a foreign uninstaller left behind can be carved"
 res="$T/ace-post-uninstall.img"
@@ -471,8 +472,8 @@ if rows_for 'AYANEO Pocket ACE (after a ROCKNIX uninstall)' /dev/sda \
   before_oem="$(rows "$res" | awk '$1+0 <= 10')"
   out="$(carve fresh "$res" 8)"
 
-  [ "$(ours "$res")" = 8 ] \
-    && ok "all eight are laid down where the residue used to be" \
+  [ "$(ours "$res")" = "$N_OURS" ] \
+    && ok "all six are laid down where the residue used to be" \
     || bad "carve left $(ours "$res") of ours on a post-uninstall disk: $out"
 
   # The residue is gone rather than merely ignored -- and nothing else went with it. `foreign` is
@@ -490,7 +491,7 @@ if rows_for 'AYANEO Pocket ACE (after a ROCKNIX uninstall)' /dev/sda \
     && ok "userdata is handed back the Android vendor type ROCKNIX had overwritten" \
     || bad "userdata came back typed $(udfield "$res" 'Partition GUID code')"
 
-  # A GPT ENTRY IS NOT A FILESYSTEM, and a re-carve is where that bites. The sectors our eight
+  # A GPT ENTRY IS NOT A FILESYSTEM, and a re-carve is where that bites. The sectors our six
   # occupy were somebody else's one layout ago, so a new partition inherits their superblocks.
   # MEASURED on the Pocket ACE 2026-08-22: the new boot-B carried a stale vfat signature at 0x0 and
   # a stale btrfs one at 0x10040; libblkid calls two conflicting signatures ambiguous and refuses,
@@ -509,9 +510,9 @@ if rows_for 'AYANEO Pocket ACE (after a ROCKNIX uninstall)' /dev/sda \
     printf '_BHRfS_M' | dd of="$res" bs=1 seek=$(( pstart * 512 + 65600 )) conv=notrunc status=none
     planted=$(( planted + 1 ))
   done < <(rows "$res")
-  [ "$planted" = 8 ] \
-    && ok "planted stale signatures at 0x0 and 0x10040 of all eight" \
-    || bad "planted $planted markers, expected 8 -- the case below would prove nothing"
+  [ "$planted" = "$N_OURS" ] \
+    && ok "planted stale signatures at 0x0 and 0x10040 of all six" \
+    || bad "planted $planted markers, expected $N_OURS -- the case below would prove nothing"
 
   carve fresh "$res" 8 >/dev/null 2>&1
   dirty=""
@@ -524,10 +525,39 @@ if rows_for 'AYANEO Pocket ACE (after a ROCKNIX uninstall)' /dev/sda \
     done
   done < <(rows "$res")
   [ -z "$dirty" ] \
-    && ok "every one of the eight comes back with a zeroed head -- nothing for libblkid to find" \
+    && ok "every one of the six comes back with a zeroed head -- nothing for libblkid to find" \
     || bad "stale bytes survived the re-carve on:$dirty"
 else
   bad "could not rebuild the post-uninstall capture"
+fi
+
+# --- the older layout: per-slot boot partitions ------------------------------------------------------
+# Installs from before both slots' boot files moved onto the ESP carry retroforge-boot-A/B and a
+# 128M ESP. They are still ours to delete -- a fresh carve and an uninstall take them with the rest --
+# and a reinstall over them is refused, because the ESP beside them is too small.
+CASE="an install of the older layout"
+old="$(board_img "AYANEO Pocket ACE")"
+carve fresh "$old" 33 >/dev/null 2>&1
+hidx="$(rows "$old" | awk '$4=="retroforge-home" {print $1}')"
+hstart="$(rows "$old" | awk '$4=="retroforge-home" {print $2}')"
+hend="$(rows "$old" | awk '$4=="retroforge-home" {print $3}')"
+sgdisk -d "$hidx" "$old" >/dev/null 2>&1
+sgdisk -n "0:$hstart:+64M" -c 0:retroforge-boot-A -t 0:0700 \
+       -n "0:0:+64M" -c 0:retroforge-boot-B -t 0:0700 \
+       -n "0:0:$hend" -c 0:retroforge-home -t 0:8302 "$old" >/dev/null 2>&1
+[ "$(rows "$old" | grep -cE ' retroforge-boot-[AB]$')" = 2 ] || bad "could not build the older layout"
+snap="$(rows "$old")"
+out="$(carve reinstall "$old")" && bad "reinstalled over the older layout" || ok "a reinstall over it is refused"
+grep -q 'older layout' <<<"$out" && ok "and says why" || bad "no reason given: $out"
+[ "$(rows "$old")" = "$snap" ] && ok "and writes nothing" || bad "the table changed"
+pout="$(carve plan "$old" 33)"
+[ "$(printf '%s\n' "$pout" | grep -cE '^DESTROY=[0-9]+ retroforge-boot-[AB] replaced$')" = 2 ] \
+  && ok "plan lists both boot partitions among those it destroys" || bad "plan: $(printf '%s\n' "$pout" | grep DESTROY | tr '\n' ' ')"
+if carve fresh "$old" 33 >/dev/null 2>&1; then
+  [ "$(ours "$old")" = "$N_OURS" ] && [ -z "$(rows "$old" | grep -E ' retroforge-boot-[AB]$')" ] \
+    && ok "a fresh carve removes them and lays the six" || bad "after a fresh carve: $(rows "$old" | awk '{print $4}' | tr '\n' ' ')"
+else
+  bad "a fresh carve over the older layout failed"
 fi
 
 printf '\ntest-carve.sh: %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"

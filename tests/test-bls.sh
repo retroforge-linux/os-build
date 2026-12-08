@@ -148,14 +148,28 @@ fi
 TSV="$T/boot/boards.tsv"
 rows=$(grep -vc '^#' "$TSV" 2>/dev/null || echo 0)
 [ "$rows" -eq "$ndtb" ] && ok "boards.tsv has $rows rows, one per DTB" || bad "boards.tsv has $rows rows, expected $ndtb"
-while IFS=$'\t' read -r id name dtb model args; do
+while IFS=$'\t' read -r id name dtb model args efi; do
   [[ $id == \#* ]] && continue
   [ -n "$model" ] || { bad "$id has no model"; continue; }
   [ -f "$DTS/$dtb.dts" ] || bad "$id names $dtb, which has no .dts"
   nf=$(awk -F'\t' -v i="$id" '$1==i {print NF}' "$TSV")
-  [ "$nf" = 5 ] || bad "$id has $nf fields, not 5"
+  [ "$nf" = 6 ] || bad "$id has $nf fields, not 6"
+  case "$efi" in ''|efi) ;; *) bad "$id: efi column '$efi'" ;; esac
 done <"$TSV"
-ok "every row has five fields, a model and a real DTB"
+ok "every row has six fields, a model and a real DTB"
+# The stock-EFI column: exactly the listed boards, and a derived row follows its parent.
+EFILIST="$ROOT/boot/efi-boards.list"
+want_efi="$(sed -e 's/#.*//' -e 's/[[:space:]]//g' "$EFILIST" | grep -v '^$' | sort)"
+for id in $want_efi; do
+  [ "$(awk -F'\t' -v i="$id" '$1==i {print $6}' "$TSV")" = efi ] && ok "$id is marked efi" || bad "$id is listed but not marked efi"
+done
+got_efi="$(awk -F'\t' '/^#/ {next} $6=="efi" {print $1}' "$TSV" | sort)"
+for id in $got_efi; do
+  grep -qxF "$id" <<<"$want_efi" && continue
+  [ "${id%-top-dpad}" != "$id" ] && grep -qx "$(awk -F'\t' -v d="${id%-top-dpad}" '$3==d {print $1}' "$TSV")" <<<"$want_efi" \
+    && { ok "$id is efi with its parent"; continue; }
+  bad "$id is marked efi but not listed"
+done
 for id in "${!pids[@]}"; do
   want=$(awk -F'\t' -v i="$id" '$1==i {print $4}' "$BOARDS")
   got=$(awk -F'\t' -v i="$id" '$1==i {print $5}' "$TSV")
@@ -181,12 +195,19 @@ for a in root= rauc.slot= retroforge.slot=; do
   grep -q -- "$a" <<<"$CMD" && bad "cmdline carries $a, which is per slot" || ok "cmdline carries no $a"
 done
 mkdir -p "$T/badroot/boot" "$T/badroot/kernel"
-cp "$GEN" "$T/badroot/boot/gen-bls.sh"; ln -s "$DTS/.." "$T/badroot/kernel/dts"
+cp "$GEN" "$EFILIST" "$T/badroot/boot/"; ln -s "$DTS/.." "$T/badroot/kernel/dts"
 { cat "$BOARDS"; printf 'bogus-board\tBogus\tqcs-nonexistent\t\n'; } >"$T/badroot/boot/boards.map"
 if bash "$T/badroot/boot/gen-bls.sh" "$T/badout" >/dev/null 2>"$T/baderr"; then
   bad "a catalog row naming a missing DTB was accepted"
 else
   grep -q 'bogus-board names DTB qcs-nonexistent' "$T/baderr" && ok "a catalog row naming a missing DTB fails the build" \
+    || bad "failed for another reason: $(head -2 "$T/baderr")"
+fi
+cp "$BOARDS" "$T/badroot/boot/boards.map"; printf 'no-such-board\n' >>"$T/badroot/boot/efi-boards.list"
+if bash "$T/badroot/boot/gen-bls.sh" "$T/badout" >/dev/null 2>"$T/baderr"; then
+  bad "an efi-boards.list id with no catalog row was accepted"
+else
+  grep -q 'names no-such-board' "$T/baderr" && ok "an efi-boards.list id with no catalog row fails the build" \
     || bad "failed for another reason: $(head -2 "$T/baderr")"
 fi
 
@@ -227,21 +248,29 @@ printf 'version=1 2\n' >"$T/release-bad"
 ( bls_release "$T/release-bad" version ) >/dev/null 2>&1 && bad "accepted a version with a space" || ok "a version that is not plain is fatal"
 
 CASE="bls_entry_text"
-e="$(bls_entry_text 'RetroForge (Slot B)' 1.2.3 6.18.4 'quiet root=PARTUUID=r' retroforge)"
-want=$'title RetroForge (Slot B)\nversion 1.2.3\nsort-key retroforge\nlinux /vmlinuz-6.18.4\ninitrd /initramfs-6.18.4.img\noptions quiet root=PARTUUID=r'
-[ "$e" = "$want" ] && ok "title, version, sort-key, linux, initrd, options -- in that order, and no devicetree" || bad "$e"
-e="$(bls_entry_text 'RetroForge (Slot B, debug)' 1.2.3 6.18.4 'o')"
+e="$(bls_entry_text 'RetroForge (Slot B)' 1.2.3 6.18.4 'quiet root=PARTUUID=r' B retroforge)"
+want=$'title RetroForge (Slot B)\nversion 1.2.3\nsort-key retroforge\nlinux /retroforge/b/vmlinuz-6.18.4\ninitrd /retroforge/b/initramfs-6.18.4.img\noptions quiet root=PARTUUID=r'
+[ "$e" = "$want" ] && ok "title, version, sort-key, linux, initrd, options -- in that order, in the slot's folder, no devicetree" || bad "$e"
+e="$(bls_entry_text 'RetroForge (Slot B, debug)' 1.2.3 6.18.4 'o' B)"
 grep -q '^sort-key' <<<"$e" && bad "an entry without a sort-key got one" || ok "no sort-key unless one is given"
+e="$(bls_entry_text 'T' 1.2.3 6.18.4 'o' a '' qcs8550-ayn-thor)"
+want=$'title T\nversion 1.2.3\nlinux /retroforge/a/vmlinuz-6.18.4\ninitrd /retroforge/a/initramfs-6.18.4.img\ndevicetree /retroforge/a/dtbs/qcs8550-ayn-thor.dtb\noptions o'
+[ "$e" = "$want" ] && ok "a board entry names its DTB in the slot's dtbs, after the initrd" || bad "$e"
+( bls_entry_text 'T' 1 2 'o' C ) >/dev/null 2>&1 && bad "an entry for slot C" || ok "slot C is refused"
+
+CASE="bls_loader_conf_text"
+c="$(bls_loader_conf_text B | grep -v '^#')"
+[ "$c" = $'default retroforge-b.conf\ntimeout menu-force' ] && ok "the default and menu-force, nothing else" || bad "$c"
 
 CASE="bls_device_entry"
 mkdir -p "$T/dev-boot"
-printf '# id\tname\tdtb\tmodel\tbootargs\none\tOne\tdtb-one\tModel One\targ=1\n' >"$T/dev-boot/boards.tsv"
+printf '# id\tname\tdtb\tmodel\tbootargs\tefi\none\tOne\tdtb-one\tModel One\targ=1\t\nthor\tAYN Thor\tdtb-thor\tAYN Thor\tirq=0-2\tefi\nrp5\tRP 5\tdtb-rp5\tRP 5\t\tefi\n' >"$T/dev-boot/boards.tsv"
 printf 'quiet common\n' >"$T/dev-boot/cmdline"
 printf 'version=9.9\nkernel=6.18.4\n' >"$T/dev-boot/release"
 printf 'Model One\0' >"$T/model"
 e="$(DT_MODEL="$T/model" bls_device_entry "$T/dev-boot" A r v)"
 grep -qx 'title RetroForge (Slot A)' <<<"$e" && grep -qx 'version 9.9' <<<"$e" \
-  && grep -qx 'sort-key retroforge' <<<"$e" && grep -qx 'linux /vmlinuz-6.18.4' <<<"$e" \
+  && grep -qx 'sort-key retroforge' <<<"$e" && grep -qx 'linux /retroforge/a/vmlinuz-6.18.4' <<<"$e" \
   && ! grep -q '^devicetree' <<<"$e" && grep -q '^options quiet common arg=1 root=PARTUUID=r ' <<<"$e" \
   && ok "the running model's row, from the given root's table and release" || bad "$e"
 e="$(DT_MODEL="$T/model" bls_device_entry "$T/dev-boot" A r v debug)"
@@ -266,71 +295,93 @@ for pair in 'retroforge-a+3.conf:3' 'retroforge-a+2-1.conf:2' 'retroforge-a+0-3.
   [ "$got" = "$want" ] && ok "$n -> '${want}'" || bad "$n -> '$got', expected '$want'"
 done
 
-# The ESP and each slot's own boot partition, as directories.
-E="$T/esp"; FA="$T/boot-a"; FB="$T/boot-b"
-fresh() { rm -rf "$E" "$FA" "$FB"; mkdir -p "$E/loader" "$FA/loader/entries" "$FB/loader/entries"; }
+# The ESP, as a directory: both slots' entries and files.
+E="$T/esp"; EN="$E/loader/entries"
+fresh() { rm -rf "$E"; mkdir -p "$E/loader/entries"; }
 
 CASE="bls_state / bls_primary"
 fresh
-[ "$(bls_state "$FA" A)" = bad ] && ok "no entry is bad" || bad "no entry: $(bls_state "$FA" A)"
-: >"$FA/loader/entries/retroforge-a+1-2.conf"; : >"$FB/loader/entries/retroforge-b+0-3.conf"
-[ "$(bls_state "$FA" A)" = good ] && [ "$(bls_state "$FB" B)" = bad ] && ok "+1 good, +0 bad" || bad "A=$(bls_state "$FA" A) B=$(bls_state "$FB" B)"
-[ "$(bls_state "$FB" A)" = bad ] && ok "a slot's state is read off its own partition only" || bad "A read off boot-b: $(bls_state "$FB" A)"
+[ "$(bls_state "$E" A)" = bad ] && ok "no entry is bad" || bad "no entry: $(bls_state "$E" A)"
+: >"$EN/retroforge-a+1-2.conf"; : >"$EN/retroforge-b+0-3.conf"
+[ "$(bls_state "$E" A)" = good ] && [ "$(bls_state "$E" B)" = bad ] && ok "+1 good, +0 bad" || bad "A=$(bls_state "$E" A) B=$(bls_state "$E" B)"
+: >"$EN/retroforge-b-thor.conf"; : >"$EN/retroforge-debug-b.conf"
+[ "$(bls_state "$E" B)" = bad ] && ok "a board or debug entry is not the slot's entry" || bad "B=$(bls_state "$E" B)"
 printf 'default retroforge-b.conf\n' >"$E/loader/loader.conf"
 [ "$(bls_default "$E")" = B ] && ok "the default is read off the ESP" || bad "default=$(bls_default "$E")"
-[ "$(bls_primary "$E" "$FA" "$FB")" = A ] && ok "a bad default falls through to the good slot, as OpenABL does" || bad "primary=$(bls_primary "$E" "$FA" "$FB")"
-rm "$FA/loader/entries/retroforge-a+1-2.conf"
-bls_primary "$E" "$FA" "$FB" >/dev/null && bad "named a primary with no good slot" || ok "no good slot: status 1"
+[ "$(bls_primary "$E")" = A ] && ok "a bad default falls through to the good slot, as the loaders do" || bad "primary=$(bls_primary "$E")"
+rm "$EN/retroforge-a+1-2.conf"
+bls_primary "$E" >/dev/null && bad "named a primary with no good slot" || ok "no good slot: status 1"
 
 CASE="bls_set_tries"
 fresh
-printf 'BODY\n' >"$FA/loader/entries/retroforge-a+0-3.conf"
-bls_set_tries "$FA" A 3
-[ "$(ls "$FA/loader/entries")" = "retroforge-a+3.conf" ] && [ "$(cat "$FA/loader/entries/retroforge-a+3.conf")" = BODY ] \
-  && ok "a rename to +3, content kept" || bad "$(ls "$FA/loader/entries")"
-bls_set_tries "$FB" B 3 && bad "renamed an entry that does not exist" || ok "no entry: status 1"
+printf 'BODY\n' >"$EN/retroforge-a+0-3.conf"; : >"$EN/retroforge-a-thor.conf"
+bls_set_tries "$E" A 3
+[ "$(ls "$EN" | tr '\n' ' ')" = "retroforge-a+3.conf retroforge-a-thor.conf " ] && [ "$(cat "$EN/retroforge-a+3.conf")" = BODY ] \
+  && ok "a rename to +3, content kept, the board entry untouched" || bad "$(ls "$EN" | tr '\n' ' ')"
+bls_set_tries "$E" B 3 && bad "renamed an entry that does not exist" || ok "no entry: status 1"
 
 CASE="bls_write_entry / bls_write_debug / bls_set_default / bls_remove"
 fresh
-: >"$FB/loader/entries/retroforge-b+1-2.conf"; : >"$FB/loader/entries/retroforge-b.conf"
-bls_write_entry "$FB" B $'title new\n'
-[ "$(ls "$FB/loader/entries")" = "retroforge-b+3.conf" ] && ok "replaces every entry the slot had, armed with three tries" \
-  || bad "$(ls "$FB/loader/entries" | tr '\n' ' ')"
-bls_write_debug "$FB" B $'title debug\n'
-[ "$(cat "$FB/loader/entries/retroforge-debug-b.conf")" = "title debug" ] && ok "the debug entry, uncounted" \
-  || bad "$(ls "$FB/loader/entries" | tr '\n' ' ')"
-bls_write_entry "$FA" A $'title a\n' 0
-[ -f "$FA/loader/entries/retroforge-a+0.conf" ] && ok "an explicit counter is honoured" || bad "$(ls "$FA/loader/entries" | tr '\n' ' ')"
+: >"$EN/retroforge-b+1-2.conf"; : >"$EN/retroforge-b.conf"; : >"$EN/retroforge-b-thor.conf"
+bls_write_entry "$E" B $'title new\n'
+[ "$(ls "$EN" | grep -v -- '-thor' | tr '\n' ' ')" = "retroforge-b+3.conf " ] && ok "replaces every entry the slot had, armed with three tries" \
+  || bad "$(ls "$EN" | tr '\n' ' ')"
+[ -e "$EN/retroforge-b-thor.conf" ] && ok "and leaves its board entries" || bad "the board entry went"
+bls_write_debug "$E" B $'title debug\n'
+[ "$(cat "$EN/retroforge-debug-b.conf")" = "title debug" ] && ok "the debug entry, uncounted" \
+  || bad "$(ls "$EN" | tr '\n' ' ')"
+bls_write_entry "$E" A $'title a\n' 0
+[ -f "$EN/retroforge-a+0.conf" ] && ok "an explicit counter is honoured" || bad "$(ls "$EN" | tr '\n' ' ')"
 bls_set_default "$E" B
-[ "$(grep -v '^#' "$E/loader/loader.conf")" = "default retroforge-b.conf" ] && ok "default retroforge-b.conf, nothing else" \
-  || bad "$(cat "$E/loader/loader.conf")"
-bls_set_default "$E" A 5
-grep -qx 'timeout 5' "$E/loader/loader.conf" && grep -qx 'default retroforge-a.conf' "$E/loader/loader.conf" \
-  && ok "a timeout is written when asked" || bad "$(cat "$E/loader/loader.conf")"
-[ -z "$(find "$E" "$FA" "$FB" -name '*.new')" ] && ok "no temporary file left behind" || bad "$(find "$E" "$FA" "$FB" -name '*.new')"
-bls_remove "$FB" B
-[ -z "$(ls "$FB/loader/entries")" ] && ok "bls_remove takes the entry and the debug entry" \
-  || bad "$(ls "$FB/loader/entries" | tr '\n' ' ')"
-[ -e "$FA/loader/entries/retroforge-a+0.conf" ] && ok "and nothing of the other slot" || bad "$(ls "$FA/loader/entries" | tr '\n' ' ')"
+[ "$(grep -v '^#' "$E/loader/loader.conf")" = $'default retroforge-b.conf\ntimeout menu-force' ] \
+  && ok "default retroforge-b.conf and menu-force, nothing else" || bad "$(cat "$E/loader/loader.conf")"
+[ -z "$(find "$E" -name '*.new')" ] && ok "no temporary file left behind" || bad "$(find "$E" -name '*.new')"
+bls_remove "$E" B
+[ "$(ls "$EN" | tr '\n' ' ')" = "retroforge-a+0.conf " ] && ok "bls_remove takes the entry, the debug entry and the board entries" \
+  || bad "$(ls "$EN" | tr '\n' ' ')"
+[ -e "$EN/retroforge-a+0.conf" ] && ok "and nothing of the other slot" || bad "$(ls "$EN" | tr '\n' ' ')"
 
-CASE="bls_install_slot_files"
-R="$T/root"; rm -rf "$R"; mkdir -p "$R/boot" "$R/usr/lib/retroforge/boot/dtbs"
-printf 'version=2.0\nkernel=6.19.1\n' >"$R/usr/lib/retroforge/boot/release"
-printf 'K' >"$R/boot/vmlinuz"; printf 'I' >"$R/boot/initramfs-retroforge.img"
-printf 'D1' >"$R/usr/lib/retroforge/boot/dtbs/one.dtb"; printf 'D2' >"$R/usr/lib/retroforge/boot/dtbs/two.dtb"
+CASE="bls_write_board_entries"
 fresh
-mkdir -p "$FB/dtbs"; : >"$FB/vmlinuz-6.18.4"; : >"$FB/initramfs-6.18.4.img"; : >"$FB/dtbs/gone.dtb"
-bls_slot_files_present "$FA" && bad "an empty partition has slot files" || ok "an empty partition has no slot files"
-( bls_install_slot_files "$FB" "$R" ) && ok "installs" || bad "failed"
+printf 'version=9.9\nkernel=6.18.4\n' >"$T/dev-boot/release"
+: >"$EN/retroforge-a-dropped.conf"; : >"$EN/retroforge-b-dropped.conf"; : >"$EN/retroforge-a+3.conf"
+bls_write_board_entries "$E" A "$T/dev-boot" r v
+[ "$(ls "$EN" | tr '\n' ' ')" = "retroforge-a+3.conf retroforge-a-rp5.conf retroforge-a-thor.conf retroforge-b-dropped.conf " ] \
+  && ok "one per efi row; a board the table dropped loses its entry; the slot entry and the other slot's left" \
+  || bad "$(ls "$EN" | tr '\n' ' ')"
+e="$(cat "$EN/retroforge-a-thor.conf")"
+want=$'title RetroForge 9.9 (Slot A) - AYN Thor\nversion 9.9\nlinux /retroforge/a/vmlinuz-6.18.4\ninitrd /retroforge/a/initramfs-6.18.4.img\ndevicetree /retroforge/a/dtbs/dtb-thor.dtb\noptions quiet common irq=0-2 root=PARTUUID=r rootfstype=btrfs rootwait ro retroforge.var=PARTUUID=v retroforge.slot=A rauc.slot=A'
+[ "$e" = "$want" ] && ok "titled with the build, its DTB, its args, no sort-key, no counter" || bad "$e"
+[ "$(bls_state "$E" A)" = good ] && [ "$(bls_entry_file "$E" A)" = "$EN/retroforge-a+3.conf" ] \
+  && ok "the slot's state still reads its own entry" || bad "$(bls_entry_file "$E" A)"
+
+CASE="bls_install_slot_files / bls_install_esp_files"
+R="$T/root"; rm -rf "$R"; mkdir -p "$R/boot" "$R/usr/lib/retroforge/boot/dtbs" "$R/usr/lib/systemd/boot/efi"
+printf 'version=2.0\nkernel=6.19.1\n' >"$R/usr/lib/retroforge/boot/release"
+printf 'K' >"$R/boot/vmlinuz.efi"; printf 'I' >"$R/boot/initramfs-retroforge.img"
+printf 'D1' >"$R/usr/lib/retroforge/boot/dtbs/one.dtb"; printf 'D2' >"$R/usr/lib/retroforge/boot/dtbs/two.dtb"
+printf 'SDB' >"$R/usr/lib/systemd/boot/efi/systemd-bootaa64.efi"
+fresh
+mkdir -p "$E/retroforge/b/dtbs" "$E/retroforge/a"
+: >"$E/retroforge/b/vmlinuz-6.18.4"; : >"$E/retroforge/b/initramfs-6.18.4.img"; : >"$E/retroforge/b/dtbs/gone.dtb"
+printf 'A-K' >"$E/retroforge/a/vmlinuz-6.18.4"
+bls_slot_files_present "$E" B && ok "slot B's old files are seen" || bad "missed B's files"
+( bls_install_slot_files "$E" B "$R" ) && ok "installs" || bad "failed"
+FB="$E/retroforge/b"
 [ "$(cat "$FB/vmlinuz-6.19.1")" = K ] && [ "$(cat "$FB/initramfs-6.19.1.img")" = I ] \
-  && ok "the kernel and initramfs, named by the root's kernel version" || bad "$(ls "$FB" | tr '\n' ' ')"
+  && ok "the root's vmlinuz.efi and initramfs, named by its kernel version" || bad "$(ls "$FB" | tr '\n' ' ')"
 [ "$(cat "$FB/dtbs/one.dtb")$(cat "$FB/dtbs/two.dtb")" = D1D2 ] && ok "the root's DTBs" || bad "$(ls "$FB/dtbs" | tr '\n' ' ')"
 [ ! -e "$FB/vmlinuz-6.18.4" ] && [ ! -e "$FB/initramfs-6.18.4.img" ] && [ ! -e "$FB/dtbs/gone.dtb" ] \
   && ok "the older build's files are gone" || bad "$(find "$FB" -type f | tr '\n' ' ')"
-[ -z "$(find "$FB" -name '*.new')" ] && ok "no temporary file left behind" || bad "$(find "$FB" -name '*.new')"
-bls_slot_files_present "$FB" && ok "the slot's files are seen" || bad "bls_slot_files_present missed them"
-rm "$R/boot/vmlinuz"
-( bls_install_slot_files "$FA" "$R" ) >/dev/null 2>&1 && bad "installed from a root with no kernel" || ok "a root with no kernel is fatal"
+[ "$(cat "$E/retroforge/a/vmlinuz-6.18.4")" = A-K ] && ok "and the other slot's are untouched" || bad "slot A's kernel changed"
+[ -z "$(find "$E" -name '*.new')" ] && ok "no temporary file left behind" || bad "$(find "$E" -name '*.new')"
+( bls_install_esp_files "$E" "$R" ) && ok "the shared files install" || bad "bls_install_esp_files failed"
+[ "$(cat "$E/EFI/BOOT/BOOTAA64.EFI")" = SDB ] && ok "systemd-boot is BOOTAA64.EFI" || bad "no BOOTAA64.EFI"
+[ "$(cat "$E/dtbs/one.dtb")$(cat "$E/dtbs/two.dtb")" = D1D2 ] && ok "and the Device model list" || bad "$(ls "$E/dtbs" | tr '\n' ' ')"
+rm "$R/boot/vmlinuz.efi"
+( bls_install_slot_files "$E" A "$R" ) >/dev/null 2>&1 && bad "installed from a root with no kernel" || ok "a root with no kernel is fatal"
+rm "$R/usr/lib/systemd/boot/efi/systemd-bootaa64.efi"
+( bls_install_esp_files "$E" "$R" ) >/dev/null 2>&1 && bad "installed from a root with no systemd-boot" || ok "a root with no systemd-boot is fatal"
 
 # --- 7. the shipped config hands the state to this backend ---------------------------------------
 CASE="rauc + systemd"

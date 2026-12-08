@@ -34,20 +34,9 @@ mkdir -p "$stage/etc"
 # downstream can notice.
 if ! grep -q '/dev/retroforge/RETROFORGE' "$stage/etc/fstab" 2>/dev/null; then
   printf '%s\n' \
-    '# retroforge shared ESP — loader.conf (the primary slot). Mounted at /esp; it is typed basic' \
-    '# data, which gpt-auto never auto-mounts.' \
+    '# retroforge ESP — both slots boot entries, kernels and DTBs, and loader.conf (the primary' \
+    '# slot). Mounted at /esp; it is typed basic data, which gpt-auto never auto-mounts.' \
     '/dev/retroforge/RETROFORGE  /esp  vfat  defaults,nofail,noatime  0 2' \
-    >>"$stage/etc/fstab"
-fi
-# Both slots' boot partitions, where each slot's boot entries, kernel and DTBs live (lib-bls.sh).
-# retroforge-bootctl reads and writes the slot state there, for the slot it did NOT boot as much as
-# for the one it did, so both are reachable at fixed paths. Automounted: nothing touches them on a
-# normal boot until RAUC or mark-good asks. systemd creates the mountpoints under /run itself.
-if ! grep -q '/dev/retroforge/retroforge-boot-A' "$stage/etc/fstab" 2>/dev/null; then
-  printf '%s\n' \
-    '# retroforge per-slot boot partitions: each slot BLS entries, kernel, initramfs and DTBs.' \
-    '/dev/retroforge/retroforge-boot-A  /run/retroforge/bootfs/a  vfat  noauto,x-systemd.automount,nofail,noatime  0 0' \
-    '/dev/retroforge/retroforge-boot-B  /run/retroforge/bootfs/b  vfat  noauto,x-systemd.automount,nofail,noatime  0 0' \
     >>"$stage/etc/fstab"
 fi
 if ! grep -q '/dev/retroforge/retroforge-home' "$stage/etc/fstab" 2>/dev/null; then

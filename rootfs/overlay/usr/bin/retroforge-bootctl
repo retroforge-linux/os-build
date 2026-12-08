@@ -2,11 +2,11 @@
 # retroforge-bootctl — RAUC's bootloader backend, the boot-health confirmation, and a by-hand view
 # of the slot state.
 #
-# The slot state is the Boot Loader Specification entries OpenABL boots, each on its slot's own
-# boot partition (rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh has the whole layout): each
-# slot's entry carries a +N boot counter in its file name, and the ESP's \loader\loader.conf
-# `default` names the primary slot. /etc/rauc/system.conf says bootloader=custom with this file as the backend, so RAUC calls
-# the first five commands below itself, with the slot's bootname (A or B).
+# The slot state is the Boot Loader Specification entries on the ESP that OpenABL (or systemd-boot)
+# boots (rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh has the whole layout): each slot's
+# entry carries a +N boot counter in its file name, and \loader\loader.conf's `default` names the
+# primary slot. /etc/rauc/system.conf says bootloader=custom with this file as the backend, so RAUC
+# calls the first five commands below itself, with the slot's bootname (A or B).
 #
 #   get-current      the slot this system booted (A|B), from the initramfs handoff.
 #   get-primary      the slot OpenABL boots next: the loader.conf default if it has tries left,
@@ -47,9 +47,8 @@ set -euo pipefail
 # TEST SEAMS. BOOTINFO is the initramfs handoff (image/initramfs/init writes it on every boot,
 # including degraded ones); mark-good uses it to tell a slot boot from a cmdline-fallback boot.
 # SESSION_MARKER is the ready marker retroforge-boot-good.path watches. RAUC is the one external
-# tool. ESP is the shared ESP, BOOTPARTS where the two slots' boot partitions are mounted (<BOOTPARTS>/a
-# and /b, automounted by /etc/fstab), BOOTDIR this root's boot payload (board table, command line,
-# release, OpenABL's DTBs), and DEVDIR the boot disk's partition links the slot entries' PARTUUIDs
+# tool. ESP is the ESP, which carries both slots' entries and files, BOOTDIR this root's boot
+# payload (board table, command line, release, OpenABL's DTBs), and DEVDIR the boot disk's partition links the slot entries' PARTUUIDs
 # are read from. lib-bls.sh adds two of its own: BLKID and DT_MODEL. PROC is where --same-session
 # looks for the marker's gamescope.
 BOOTINFO=${BOOTINFO:-/run/retroforge/boot}
@@ -57,7 +56,6 @@ SESSION_MARKER=${SESSION_MARKER:-/run/retroforge/session/ready}
 PROC=${PROC:-/proc}
 RAUC=${RAUC:-rauc}
 ESP=${ESP:-/esp}
-BOOTPARTS=${BOOTPARTS:-/run/retroforge/bootfs}
 BOOTDIR=${BOOTDIR:-/usr/lib/retroforge/boot}
 DEVDIR=${DEVDIR:-/dev/retroforge}
 
@@ -100,14 +98,7 @@ session_pid() {  # -> the PID of the gamescope the session marker names, while i
   echo "$pid"
 }
 
-slotfs() {  # <A|B> -> where that slot's boot partition is mounted
-  local d; d="$BOOTPARTS/$(bls_lc "$1")"
-  ls "$d" >/dev/null 2>&1 || true          # trigger the fstab automount
-  [ -d "$d" ] || die "slot $1's boot partition is not mounted at $d"
-  printf '%s\n' "$d"
-}
-
-primary() { bls_primary "$ESP" "$(slotfs A)" "$(slotfs B)"; }
+primary() { bls_primary "$ESP"; }
 
 # --- slot state ---------------------------------------------------------------------------------
 
@@ -126,19 +117,20 @@ get_primary() {
 
 get_state() {  # <self|A|B>
   local s; s=$(resolve_slot "${1:-}")
-  bls_state "$(slotfs "$s")" "$s"
+  esp_ready
+  bls_state "$ESP" "$s"
 }
 
 set_state() {  # <self|A|B> <good|bad>
-  local s fs; s=$(resolve_slot "${1:-}")
-  fs=$(slotfs "$s")
+  local s; s=$(resolve_slot "${1:-}")
+  esp_ready
   case ${2:-} in
     good)
-      bls_set_tries "$fs" "$s" "$BLS_TRIES" \
-        || die "slot $s has no boot entry on $fs -- it cannot be good" ;;
+      bls_set_tries "$ESP" "$s" "$BLS_TRIES" \
+        || die "slot $s has no boot entry on $ESP -- it cannot be good" ;;
     bad)
       # No entry is already as bad as it gets.
-      bls_set_tries "$fs" "$s" 0 || log "slot $s has no boot entry; nothing to demote" ;;
+      bls_set_tries "$ESP" "$s" 0 || log "slot $s has no boot entry; nothing to demote" ;;
     *) die "bad slot state value '${2:-}' (expected good or bad)" ;;
   esac
 }
@@ -146,14 +138,14 @@ set_state() {  # <self|A|B> <good|bad>
 set_primary() {  # <self|A|B>
   local s; s=$(resolve_slot "${1:-}")
   esp_ready
-  bls_set_tries "$(slotfs "$s")" "$s" "$BLS_TRIES" \
+  bls_set_tries "$ESP" "$s" "$BLS_TRIES" \
     || log "slot $s has no boot entry yet; only the default moves"
   bls_set_default "$ESP" "$s"
 }
 
 # --- the booted slot's entries ------------------------------------------------------------------
 # A card leaves the build with one entry per slot that every board boots: the shared command line,
-# and the DTB OpenABL's Device model setting picks off the slot's partition (lib-bls.sh). What only
+# and the DTB OpenABL's Device model setting picks out of the slot's folder (lib-bls.sh). What only
 # this board needs -- its own kernel arguments out of boards.tsv -- is known once it is running, so a
 # confirmed boot rewrites the booted slot's entry and debug entry to what an update would write for
 # this board, whenever they say anything else. After the first boot this is a comparison and nothing
@@ -162,8 +154,7 @@ set_primary() {  # <self|A|B>
 # It is an improvement, never a condition: a board this root does not know, or a write that fails,
 # is a warning, and the boot is confirmed on the entry it came up on.
 refresh_booted() {  # <booted-slot>
-  local s="$1" fs root var text debug cur
-  fs=$(slotfs "$s")
+  local s="$1" fs="$ESP" root var text debug cur
   root=$(bls_dev_partuuid "$DEVDIR/retroforge-root-$s")
   var=$(bls_dev_partuuid "$DEVDIR/retroforge-var-$s")
   text=$(bls_device_entry "$BOOTDIR" "$s" "$root" "$var")$'\n' || exit 1
@@ -266,19 +257,18 @@ mark_good() {
 # --- diagnostics --------------------------------------------------------------------------------
 
 status() {
-  local f s fs
+  local f s
   echo "booted slot: $(booted_slot || true)"
   ls "$ESP" >/dev/null 2>&1 || true
   for s in A B; do
-    fs="$BOOTPARTS/$(bls_lc "$s")"
-    ls "$fs" >/dev/null 2>&1 || true
-    echo "slot $s:      $(bls_state "$fs" "$s")  ($fs/$BLS_ENTRIES)"
-    for f in "$fs/$BLS_ENTRIES"/*.conf; do
-      [ -e "$f" ] && echo "  ${f##*/}"
-    done
+    echo "slot $s:      $(bls_state "$ESP" "$s")  ($ESP/$(bls_slot_dir "$s"))"
+  done
+  echo "entries:     ($ESP/$BLS_ENTRIES)"
+  for f in "$ESP/$BLS_ENTRIES"/*.conf; do
+    [ -e "$f" ] && echo "  ${f##*/}"
   done
   echo "default:     $(bls_default "$ESP")"
-  echo "next boot:   $(bls_primary "$ESP" "$BOOTPARTS/a" "$BOOTPARTS/b" 2>/dev/null || echo '<undetermined>')"
+  echo "next boot:   $(bls_primary "$ESP" 2>/dev/null || echo '<undetermined>')"
 }
 
 usage() {

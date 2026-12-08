@@ -30,7 +30,7 @@ PASS=0; FAIL=0; CASE=""; SB=""; RC=0; OUT=""
 ok()  { PASS=$((PASS+1)); printf '  ok   %s -- %s\n' "$CASE" "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL %s -- %s\n' "$CASE" "$1"; }
 
-NAMES=(RETROFORGE retroforge-boot-A retroforge-boot-B retroforge-root-A retroforge-root-B
+NAMES=(RETROFORGE retroforge-root-A retroforge-root-B
        retroforge-var-A retroforge-var-B retroforge-home)
 
 sandbox() {
@@ -55,8 +55,8 @@ sandbox() {
     done
     printf 'DEVNAME=%s\nDEVTYPE=disk\n' "$disk" >"$SB/sys/devices/platform/mmc/block/$disk/uevent"
   done
-  # The boot disk: p1 ESP, p6/p7 var-A/B, p8 home. The decoy card gets look-alike content everywhere.
-  ESP="$SB/fs/mmcblk0p1"; VA="$SB/fs/mmcblk0p6"; VB="$SB/fs/mmcblk0p7"; HOME_FS="$SB/fs/mmcblk0p8"
+  # The boot disk: p1 ESP, p4/p5 var-A/B, p6 home. The decoy card gets look-alike content everywhere.
+  ESP="$SB/fs/mmcblk0p1"; VA="$SB/fs/mmcblk0p4"; VB="$SB/fs/mmcblk0p5"; HOME_FS="$SB/fs/mmcblk0p6"
   mkdir -p "$ESP/retroforge" "$ESP/loader"
   printf 'default retroforge-a.conf\n' >"$ESP/loader/loader.conf"
   for v in "$VA" "$VB"; do
@@ -76,8 +76,8 @@ sandbox() {
   printf 'x\n'     >"$HOME_FS/player/.bash_history"
   printf 'log\n'   >"$HOME_FS/.retroforge/offload/var/log/journal"
   for d in "$SB"/fs/mmcblk1p*; do printf 'DECOY %s\n' "${d##*/}" >"$d/decoy"; done
-  mkdir -p "$SB/fs/mmcblk1p1/retroforge" "$SB/fs/mmcblk1p8/player/roms"
-  printf 'decoy-rom\n' >"$SB/fs/mmcblk1p8/player/roms/other.nds"
+  mkdir -p "$SB/fs/mmcblk1p1/retroforge" "$SB/fs/mmcblk1p6/player/roms"
+  printf 'decoy-rom\n' >"$SB/fs/mmcblk1p6/player/roms/other.nds"
 
   # The /var seed, as rootfs/assemble-rootfs.sh packs it (no lib/retroforge/slot inside).
   mkdir -p "$SB/seed/lib/overlays/etc/upper" "$SB/seed/lib/overlays/etc/work" "$SB/seed/lib/pacman/local" "$SB/seed/tmp"
@@ -132,7 +132,7 @@ tree() { (cd "$1" && find . -mindepth 1 | LC_ALL=C sort | tr '\n' ' '); }
 decoy_untouched() {
   local d bad_=""
   for d in "$SB"/fs/mmcblk1p*; do grep -qx "DECOY ${d##*/}" "$d/decoy" 2>/dev/null || bad_="$bad_ ${d##*/}"; done
-  [ -f "$SB/fs/mmcblk1p8/player/roms/other.nds" ] || bad_="$bad_ decoy-rom"
+  [ -f "$SB/fs/mmcblk1p6/player/roms/other.nds" ] || bad_="$bad_ decoy-rom"
   grep -q 'mmcblk1' "$SB/log/calls" && bad_="$bad_ (a call named mmcblk1)"
   [ -z "$bad_" ]
 }
@@ -144,7 +144,7 @@ var_is_seed() {  # <var fs dir> <slot>
 
 # =================================================================================================
 t "no request"
-run --var-dev /dev/mmcblk0p6
+run --var-dev /dev/mmcblk0p4
 [ "$RC" = 0 ] && ! grep -q mkfs "$SB/log/calls" && [ -f "$HOME_FS/player/.ssh/authorized_keys" ] \
   && [ -f "$VA/lib/overlays/etc/upper/machine-id" ] \
   && ok "exit 0, nothing formatted or removed" || bad "rc=$RC $OUT"
@@ -155,13 +155,13 @@ done_
 # =================================================================================================
 t "soft reset"
 request 'level=soft\nnonce=n1\n'
-run --var-dev /dev/mmcblk0p6
+run --var-dev /dev/mmcblk0p4
 [ "$RC" = 0 ] && ok "exit 0" || bad "rc=$RC $OUT"
 [ "$(tree "$HOME_FS")" = "./lost+found ./player ./player/.config ./player/.local ./player/.local/share ./player/bios ./player/bios/bios7.bin ./player/roms ./player/roms/nds ./player/roms/nds/game.nds ./player/saves ./player/saves/nds ./player/saves/nds/game.sav ./player/states ./player/states/nds ./player/states/nds/game.st1 " ] \
   && ok "home: the four shares kept with their files, a fresh .config/.local/share, nothing else" \
   || bad "home left: $(tree "$HOME_FS")"
 [ "$(stat -c %a "$HOME_FS/player")" = 700 ] && ok "the player home is 0700 again (stage_player_home)" || bad "mode $(stat -c %a "$HOME_FS/player")"
-! grep -q "mkfs.ext4 .*mmcblk0p8" "$SB/log/calls" && ok "home is not reformatted" || bad "home was reformatted"
+! grep -q "mkfs.ext4 .*mmcblk0p6" "$SB/log/calls" && ok "home is not reformatted" || bad "home was reformatted"
 var_is_seed "$VA" A && var_is_seed "$VB" B && ok "var-A and var-B are the seed, slot files A and B, Wi-Fi and pairings gone" \
   || bad "var-A: $(tree "$VA") var-B: $(tree "$VB")"
 [ ! -e "$ESP/retroforge/factory-reset" ] && [ -f "$ESP/loader/loader.conf" ] \
@@ -174,9 +174,9 @@ done_
 # =================================================================================================
 t "hard reset"
 request 'level=hard\nnonce=n2\n'
-run --var-dev /dev/mmcblk0p6
+run --var-dev /dev/mmcblk0p4
 [ "$RC" = 0 ] && ok "exit 0" || bad "rc=$RC $OUT"
-grep -q "^mkfs.ext4 -q -F -L retroforge-home -m0 $SB/dev/mmcblk0p8\$" "$SB/log/calls" \
+grep -q "^mkfs.ext4 -q -F -L retroforge-home -m0 $SB/dev/mmcblk0p6\$" "$SB/log/calls" \
   && ok "home reformatted with the installer's mkfs_home" || bad "calls: $(grep mkfs "$SB/log/calls" | tr '\n' '|')"
 [ "$(tree "$HOME_FS")" = "./player ./player/.config ./player/.local ./player/.local/share " ] \
   && ok "home: an empty staged player home, ROMs included gone" || bad "home left: $(tree "$HOME_FS")"
@@ -188,15 +188,15 @@ done_
 # =================================================================================================
 t "interrupted, then resumed"
 request 'level=soft\nnonce=n3\n'
-: >"$SB/fail-mkfs-mmcblk0p7"     # var-B cannot be formatted: the power-cut stand-in
-run --var-dev /dev/mmcblk0p6
+: >"$SB/fail-mkfs-mmcblk0p5"     # var-B cannot be formatted: the power-cut stand-in
+run --var-dev /dev/mmcblk0p4
 [ "$RC" = 1 ] && ok "a failing step: exit 1" || bad "rc=$RC $OUT"
 [ -f "$ESP/retroforge/factory-reset" ] && grep -qx 'tries=1' "$ESP/retroforge/factory-reset" \
   && grep -qx 'level=soft' "$ESP/retroforge/factory-reset" && grep -qx 'nonce=n3' "$ESP/retroforge/factory-reset" \
   && ok "the request stays, its try counted, level and nonce kept" || bad "request: $(cat "$ESP/retroforge/factory-reset" 2>&1)"
 [ ! -L "$SB/run/reset/esp" ] && ok "the ESP is unmounted on the failure path too" || bad "ESP left mounted"
-rm -f "$SB/fail-mkfs-mmcblk0p7"
-run --var-dev /dev/mmcblk0p6
+rm -f "$SB/fail-mkfs-mmcblk0p5"
+run --var-dev /dev/mmcblk0p4
 [ "$RC" = 0 ] && var_is_seed "$VA" A && var_is_seed "$VB" B && [ ! -e "$ESP/retroforge/factory-reset" ] \
   && [ -f "$HOME_FS/player/roms/nds/game.nds" ] && [ ! -e "$HOME_FS/player/.ssh" ] \
   && ok "the next boot redoes the reset to the end" || bad "rc=$RC $OUT"
@@ -205,7 +205,7 @@ done_
 # =================================================================================================
 t "give up after 3 tries"
 request 'level=hard\nnonce=n4\ntries=3\n'
-run --var-dev /dev/mmcblk0p6
+run --var-dev /dev/mmcblk0p4
 [ "$RC" = 3 ] && ! grep -q mkfs "$SB/log/calls" && [ -f "$HOME_FS/player/roms/nds/game.nds" ] \
   && grep -qx 'tries=3' "$ESP/retroforge/factory-reset" \
   && ok "exit 3, nothing touched, the request left as it was" || bad "rc=$RC $OUT"
@@ -214,15 +214,15 @@ done_
 # =================================================================================================
 t "refusals"
 request 'level=everything\n'
-run --var-dev /dev/mmcblk0p6
+run --var-dev /dev/mmcblk0p4
 [ "$RC" = 1 ] && ! grep -q mkfs "$SB/log/calls" && [ -f "$HOME_FS/player/.ssh/authorized_keys" ] \
   && [ ! -e "$ESP/retroforge/factory-reset" ] \
   && ok "an unknown level: nothing reset, the request removed (it would log every boot)" || bad "rc=$RC $OUT"
 request 'level=hard\n'
 run --var-dev /dev/nosuchdev
 [ "$RC" = 1 ] && ! grep -q mkfs "$SB/log/calls" && ok "a var device sysfs does not know: refused, nothing touched" || bad "rc=$RC $OUT"
-rm "$SB/sys/devices/platform/mmc/block/mmcblk0/mmcblk0p8/partition"
-run --var-dev /dev/mmcblk0p6
+rm "$SB/sys/devices/platform/mmc/block/mmcblk0/mmcblk0p6/partition"
+run --var-dev /dev/mmcblk0p4
 [ "$RC" = 1 ] && ! grep -q mkfs "$SB/log/calls" && [[ $OUT == *"no retroforge-home on the disk"* ]] \
   && ok "no home on the boot disk: refused, never the second card's" || bad "rc=$RC $OUT"
 run

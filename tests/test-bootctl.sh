@@ -12,10 +12,9 @@
 # THE CONTRACT IS THE EXIT STATUS, and every legal call exits 0, including no-ops.
 #
 # HOW IT WORKS: the real, shipped retroforge-bootctl is executed -- not a copy. It exposes the seams
-# BOOTINFO, SESSION_MARKER, RAUC, ESP, BOOTPARTS, BOOTDIR and DEVDIR, and lib-bls.sh adds BLKID and
-# DT_MODEL, documented at the top of each. The ESP and the two slots' boot partitions are plain
-# directories laid out as OpenABL reads them (ESP: loader/loader.conf; bootfs/<slot>: loader/entries,
-# vmlinuz-<kver>, ...). `rauc` and `blkid` are stubbed on
+# BOOTINFO, SESSION_MARKER, RAUC, ESP, BOOTDIR and DEVDIR, and lib-bls.sh adds BLKID and DT_MODEL,
+# documented at the top of each. The ESP is a plain directory laid out as the loaders read it
+# (loader/loader.conf, loader/entries, retroforge/<slot>/vmlinuz-<kver>, ...). `rauc` and `blkid` are stubbed on
 # disk: the rauc stub does what RAUC's custom backend does (src/bootchooser.c: mark-good is
 # set-state <slot> good, mark-bad set-state bad, mark-active set-primary then set-state good) by
 # calling bootctl back, and logs every call; the blkid stub prints the UUID stored in the "device".
@@ -62,7 +61,7 @@ MODEL="ACME Handheld One"
 # --- sandbox ------------------------------------------------------------------------------------
 sandbox() {
   SB="$(mktemp -d)"
-  mkdir -p "$SB/bin" "$SB/esp/loader" "$SB/bootfs/a/loader/entries" "$SB/bootfs/b/loader/entries" \
+  mkdir -p "$SB/bin" "$SB/esp/loader/entries" \
            "$SB/run" "$SB/boot/dtbs" "$SB/dev"
   printf '%s\n' "$RAUC_STUB" >"$SB/bin/rauc"
   printf '%s\n' "$BLKID_STUB" >"$SB/bin/blkid"
@@ -80,11 +79,11 @@ sandbox() {
     for p in root var boot; do
       printf '%s-%s-uuid\n' "$p" "${s,,}" >"$SB/dev/retroforge-$p-$s"
     done
-    mkdir -p "$SB/bootfs/${s,,}/dtbs"
-    printf 'kernel-%s' "$s" >"$SB/bootfs/${s,,}/vmlinuz-6.18.4"
+    mkdir -p "$SB/esp/retroforge/${s,,}/dtbs"
+    printf 'kernel-%s' "$s" >"$SB/esp/retroforge/${s,,}/vmlinuz-6.18.4"
   done
-  printf 'title A\n' >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
-  printf 'title B\n' >"$SB/bootfs/b/loader/entries/retroforge-b+3.conf"
+  printf 'title A\n' >"$SB/esp/loader/entries/retroforge-a+2-1.conf"
+  printf 'title B\n' >"$SB/esp/loader/entries/retroforge-b+3.conf"
   printf 'default retroforge-a.conf\n' >"$SB/esp/loader/loader.conf"
   seed_boot A
 }
@@ -99,13 +98,13 @@ ENVS=()
 run() {  # <args...> -- the real bootctl against the sandbox; sets OUT and RC
   OUT="$(env SB="$SB" BOOTCTL="$BOOTCTL" PATH="$SB/bin:$PATH" \
             BOOTINFO="$SB/run/boot" SESSION_MARKER="$SB/marker" PROC="$SB/proc" \
-            RAUC=rauc ESP="$SB/esp" BOOTPARTS="$SB/bootfs" BOOTDIR="$SB/boot" DEVDIR="$SB/dev" \
+            RAUC=rauc ESP="$SB/esp" BOOTDIR="$SB/boot" DEVDIR="$SB/dev" \
             BLKID=blkid DT_MODEL="$SB/model" \
             bash "$BOOTCTL" "$@" 2>&1)"
   RC=$?
 }
-# Every entry on both slots' partitions, by name.
-entries() { (cd "$SB/bootfs" && ls a/loader/entries b/loader/entries 2>/dev/null | grep '\.conf$' | sort | tr '\n' ' ' | sed 's/ $//'); }
+# Every entry on the ESP, by name.
+entries() { (ls "$SB/esp/loader/entries" 2>/dev/null | grep '\.conf$' | sort | tr '\n' ' ' | sed 's/ $//'); }
 default_() { sed -n 's/^default //p' "$SB/esp/loader/loader.conf"; }
 rauc_calls() { cat "$SB/rauc.log" 2>/dev/null; }
 
@@ -123,10 +122,10 @@ done_
 t "get-primary"
 run get-primary
 [ "$RC" = 0 ] && [ "$OUT" = A ] && ok "the default with tries left (A, +2-1)" || bad "rc=$RC out='$OUT'"
-mv "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf" "$SB/bootfs/a/loader/entries/retroforge-a+0-3.conf"
+mv "$SB/esp/loader/entries/retroforge-a+2-1.conf" "$SB/esp/loader/entries/retroforge-a+0-3.conf"
 run get-primary
 [ "$OUT" = B ] && ok "the default ran out of tries: the other slot" || bad "out='$OUT'"
-mv "$SB/bootfs/b/loader/entries/retroforge-b+3.conf" "$SB/bootfs/b/loader/entries/retroforge-b+0-3.conf"
+mv "$SB/esp/loader/entries/retroforge-b+3.conf" "$SB/esp/loader/entries/retroforge-b+0-3.conf"
 run get-primary
 [ "$RC" != 0 ] && ok "no slot with tries left is an error (rc=$RC)" || bad "answered '$OUT' with no good slot"
 done_
@@ -134,12 +133,12 @@ done_
 t "get-state"
 run get-state A
 [ "$RC" = 0 ] && [ "$OUT" = good ] && ok "a slot with tries left is good" || bad "rc=$RC out='$OUT'"
-mv "$SB/bootfs/b/loader/entries/retroforge-b+3.conf" "$SB/bootfs/b/loader/entries/retroforge-b+0-3.conf"
+mv "$SB/esp/loader/entries/retroforge-b+3.conf" "$SB/esp/loader/entries/retroforge-b+0-3.conf"
 run get-state B
 [ "$OUT" = bad ] && ok "+0 is bad" || bad "out='$OUT'"
-rm "$SB/bootfs/b/loader/entries/retroforge-b+0-3.conf"; run get-state B
+rm "$SB/esp/loader/entries/retroforge-b+0-3.conf"; run get-state B
 [ "$RC" = 0 ] && [ "$OUT" = bad ] && ok "no entry is bad" || bad "rc=$RC out='$OUT'"
-printf 'x' >"$SB/bootfs/b/loader/entries/retroforge-b.conf"; run get-state B
+printf 'x' >"$SB/esp/loader/entries/retroforge-b.conf"; run get-state B
 [ "$OUT" = good ] && ok "an uncounted entry is good" || bad "out='$OUT'"
 run get-state self
 [ "$OUT" = good ] && ok "self resolves to the booted slot" || bad "out='$OUT'"
@@ -156,11 +155,11 @@ run set-state self bad
 run set-state A good
 [ "$(entries)" = "retroforge-a+3.conf retroforge-b+3.conf" ] && ok "good puts the counter back to +3" \
   || bad "entries: $(entries)"
-grep -qx 'title A' "$SB/bootfs/a/loader/entries/retroforge-a+3.conf" && ok "a rename: the entry's content is untouched" \
+grep -qx 'title A' "$SB/esp/loader/entries/retroforge-a+3.conf" && ok "a rename: the entry's content is untouched" \
   || bad "the entry's content changed"
 run set-state A sideways
 [ "$RC" != 0 ] && ok "a bad state value is refused" || bad "accepted 'sideways'"
-rm "$SB/bootfs/b/loader/entries/retroforge-b+3.conf"
+rm "$SB/esp/loader/entries/retroforge-b+3.conf"
 run set-state B bad
 [ "$RC" = 0 ] && ok "bad on a slot with no entry is a no-op, exit 0" || bad "rc=$RC: $OUT"
 run set-state B good
@@ -171,12 +170,12 @@ t "set-primary"
 run set-primary B
 [ "$RC" = 0 ] && [ "$(default_)" = retroforge-b.conf ] && ok "loader.conf default retroforge-b.conf" \
   || bad "rc=$RC default='$(default_)': $OUT"
-mv "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf" "$SB/bootfs/a/loader/entries/retroforge-a+0-3.conf"
+mv "$SB/esp/loader/entries/retroforge-a+2-1.conf" "$SB/esp/loader/entries/retroforge-a+0-3.conf"
 run set-primary A
 [ "$(entries)" = "retroforge-a+3.conf retroforge-b+3.conf" ] && [ "$(default_)" = retroforge-a.conf ] \
   && ok "a slot made primary gets its three tries back" || bad "entries: $(entries) default=$(default_)"
 ls "$SB/esp/loader" | grep -q '\.new$' && bad "a temporary file was left behind" || ok "no temporary file left behind"
-rm "$SB/bootfs/b/loader/entries/retroforge-b+3.conf"
+rm "$SB/esp/loader/entries/retroforge-b+3.conf"
 run set-primary B
 [ "$RC" = 0 ] && [ "$(default_)" = retroforge-b.conf ] && ok "a slot with no entry yet only moves the default" \
   || bad "rc=$RC default='$(default_)': $OUT"
@@ -184,11 +183,11 @@ done_
 
 t "rauc through the backend"
 run get-primary >/dev/null
-OUT="$(env SB="$SB" BOOTCTL="$BOOTCTL" PATH="$SB/bin:$PATH" BOOTINFO="$SB/run/boot" ESP="$SB/esp" BOOTPARTS="$SB/bootfs" \
+OUT="$(env SB="$SB" BOOTCTL="$BOOTCTL" PATH="$SB/bin:$PATH" BOOTINFO="$SB/run/boot" ESP="$SB/esp" \
           BOOTDIR="$SB/boot" DEVDIR="$SB/dev" rauc status mark-active rootfs.1 2>&1)"; RC=$?
 [ "$RC" = 0 ] && [ "$(default_)" = retroforge-b.conf ] && ok "mark-active rootfs.1 makes B the default" \
   || bad "rc=$RC default='$(default_)': $OUT"
-OUT="$(env SB="$SB" BOOTCTL="$BOOTCTL" PATH="$SB/bin:$PATH" BOOTINFO="$SB/run/boot" ESP="$SB/esp" BOOTPARTS="$SB/bootfs" \
+OUT="$(env SB="$SB" BOOTCTL="$BOOTCTL" PATH="$SB/bin:$PATH" BOOTINFO="$SB/run/boot" ESP="$SB/esp" \
           BOOTDIR="$SB/boot" DEVDIR="$SB/dev" rauc status mark-bad booted 2>&1)"; RC=$?
 [ "$RC" = 0 ] && [ "$(entries)" = "retroforge-a+0.conf retroforge-b+3.conf" ] && ok "mark-bad booted zeroes A" \
   || bad "rc=$RC entries: $(entries)"
@@ -205,27 +204,27 @@ run mark-good
   || bad "rauc saw: $(rauc_calls | tr '\n' ';')"
 [ "$(entries)" = "retroforge-a+3.conf retroforge-b+3.conf retroforge-debug-a.conf" ] \
   && ok "the booted slot's counter is back to +3, and it has a debug entry" || bad "entries: $(entries)"
-grep -qx 'title B' "$SB/bootfs/b/loader/entries/retroforge-b+3.conf" && ok "the other slot's entry is left alone" \
+grep -qx 'title B' "$SB/esp/loader/entries/retroforge-b+3.conf" && ok "the other slot's entry is left alone" \
   || bad "mark-good rewrote B's entry"
 [ ! -e "$SB/esp/dtbs" ] && ok "writes nothing to the ESP but loader.conf" || bad "the ESP got $(ls "$SB/esp")"
 [ "$(default_)" = retroforge-a.conf ] && ok "the default is untouched" || bad "default='$(default_)'"
 done_
 
 t "mark-good brings a fresh card's entry up to this board"
-rm -f "$SB"/bootfs/[ab]/loader/entries/*.conf
+rm -f "$SB"/esp/loader/entries/*.conf
 printf 'title RetroForge (Slot A)\nversion 1.2.3\nsort-key retroforge\nlinux /vmlinuz-6.18.4\ninitrd /initramfs-6.18.4.img\noptions quiet console=tty0 root=PARTUUID=root-a-uuid rootfstype=btrfs rootwait ro retroforge.var=PARTUUID=var-a-uuid retroforge.slot=A rauc.slot=A\n' \
-  >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
+  >"$SB/esp/loader/entries/retroforge-a+2-1.conf"
 run mark-good
 [ "$RC" = 0 ] && ok "exits 0" || bad "rc=$RC: $OUT"
 [ "$(entries)" = "retroforge-a+3.conf retroforge-debug-a.conf" ] && ok "slot A's entry and debug entry, nothing for slot B" \
   || bad "entries: $(entries)"
-e="$SB/bootfs/a/loader/entries/retroforge-a+3.conf"
-for l in 'title RetroForge (Slot A)' 'version 1.2.3' 'sort-key retroforge' 'linux /vmlinuz-6.18.4' 'initrd /initramfs-6.18.4.img'; do
+e="$SB/esp/loader/entries/retroforge-a+3.conf"
+for l in 'title RetroForge (Slot A)' 'version 1.2.3' 'sort-key retroforge' 'linux /retroforge/a/vmlinuz-6.18.4' 'initrd /retroforge/a/initramfs-6.18.4.img'; do
   grep -qxF "$l" "$e" && ok "$l" || bad "no '$l' in: $(cat "$e")"
 done
 grep -qxF "$A_OPTS" "$e" && ok "the common args, the board's args and this disk's PARTUUIDs" || bad "$(grep options "$e")"
 grep -q '^devicetree' "$e" && bad "the entry names a devicetree" || ok "no devicetree: OpenABL's Device model picks it"
-d="$SB/bootfs/a/loader/entries/retroforge-debug-a.conf"
+d="$SB/esp/loader/entries/retroforge-debug-a.conf"
 grep -qx 'title RetroForge (Slot A, debug)' "$d" && ! grep -q '^sort-key' "$d" \
   && ok "the debug entry: its own title, no sort-key so it lists after the slots" || bad "$(cat "$d")"
 grep -qx 'options console=tty0 irqaffinity=0-2 root=PARTUUID=root-a-uuid rootfstype=btrfs rootwait ro retroforge.var=PARTUUID=var-a-uuid retroforge.slot=A rauc.slot=A loglevel=7 retroforge.splash=0 systemd.show_status=1' "$d" \
@@ -235,17 +234,17 @@ done_
 
 t "mark-good leaves entries that already match"
 run mark-good
-: >"$SB/rauc.log"; touch -d '2 minutes ago' "$SB"/bootfs/a/loader/entries/*.conf
-before="$(cd "$SB/bootfs/a/loader/entries" && stat -c '%i %Y %n' ./*.conf)"
+: >"$SB/rauc.log"; touch -d '2 minutes ago' "$SB"/esp/loader/entries/*.conf
+before="$(cd "$SB/esp/loader/entries" && stat -c '%i %Y %n' ./*.conf)"
 run mark-good
 [ "$RC" = 0 ] && ok "exits 0" || bad "rc=$RC: $OUT"
-[ "$(cd "$SB/bootfs/a/loader/entries" && stat -c '%i %Y %n' ./*.conf)" = "$before" ] && ok "nothing rewritten" \
+[ "$(cd "$SB/esp/loader/entries" && stat -c '%i %Y %n' ./*.conf)" = "$before" ] && ok "nothing rewritten" \
   || bad "an entry that already matched was rewritten: $OUT"
 printf '%s' "$OUT" | grep -q 'rewritten\|written' && bad "says it wrote: $OUT" || ok "and says nothing about it"
 done_
 
 t "mark-good writes a missing entry for the booted slot"
-rm -f "$SB/bootfs/a/loader/entries/"*.conf
+rm -f "$SB/esp/loader/entries/"retroforge-a*.conf "$SB/esp/loader/entries/"retroforge-debug-a.conf
 run mark-good
 [ "$RC" = 0 ] && [ "$(entries)" = "retroforge-a+3.conf retroforge-b+3.conf retroforge-debug-a.conf" ] \
   && ok "A's entry and debug entry written" || bad "rc=$RC entries: $(entries): $OUT"
@@ -254,9 +253,9 @@ done_
 t "mark-good on slot B"
 seed_boot B
 run mark-good
-grep -q 'root=PARTUUID=root-b-uuid .*rauc.slot=B$' "$SB/bootfs/b/loader/entries/retroforge-b+3.conf" \
-  && ok "B's entry names B's partitions" || bad "$(cat "$SB/bootfs/b/loader/entries/retroforge-b+3.conf")"
-grep -qx 'title A' "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf" && ok "and A's is left alone" || bad "entries: $(entries)"
+grep -q 'root=PARTUUID=root-b-uuid .*rauc.slot=B$' "$SB/esp/loader/entries/retroforge-b+3.conf" \
+  && ok "B's entry names B's partitions" || bad "$(cat "$SB/esp/loader/entries/retroforge-b+3.conf")"
+grep -qx 'title A' "$SB/esp/loader/entries/retroforge-a+2-1.conf" && ok "and A's is left alone" || bad "entries: $(entries)"
 done_
 
 t "mark-good on an unknown board"
@@ -264,7 +263,7 @@ printf 'Somebody Else\0' >"$SB/model"
 run mark-good
 [ "$RC" = 0 ] && ok "still confirms the boot (rc=0): the board's args are an improvement, not a condition" || bad "rc=$RC: $OUT"
 printf '%s' "$OUT" | grep -q 'WARNING' && ok "and warns" || bad "out='$OUT'"
-[ "$(entries)" = "retroforge-a+3.conf retroforge-b+3.conf" ] && grep -qx 'title A' "$SB/bootfs/a/loader/entries/retroforge-a+3.conf" \
+[ "$(entries)" = "retroforge-a+3.conf retroforge-b+3.conf" ] && grep -qx 'title A' "$SB/esp/loader/entries/retroforge-a+3.conf" \
   && ok "the entry it came up on is kept, counter reset" || bad "entries: $(entries)"
 [ "$(rauc_calls)" = "status mark-good booted" ] && ok "and RAUC confirms it" || bad "rauc saw: $(rauc_calls | tr '\n' ';')"
 done_
@@ -290,7 +289,7 @@ t "mark-good --wait"
 run mark-good --wait soon
 [ "$RC" != 0 ] && ok "a non-number is refused" || bad "accepted --wait soon"
 ( env SB="$SB" BOOTCTL="$BOOTCTL" PATH="$SB/bin:$PATH" BOOTINFO="$SB/run/boot" SESSION_MARKER="$SB/marker" \
-      RAUC=rauc ESP="$SB/esp" BOOTPARTS="$SB/bootfs" BOOTDIR="$SB/boot" DEVDIR="$SB/dev" BLKID=blkid DT_MODEL="$SB/model" \
+      RAUC=rauc ESP="$SB/esp" BOOTDIR="$SB/boot" DEVDIR="$SB/dev" BLKID=blkid DT_MODEL="$SB/model" \
       bash "$BOOTCTL" mark-good --wait 30 >"$SB/wait.out" 2>&1 &
   pid=$!
   sleep 1
@@ -305,7 +304,7 @@ done_
 # --same-session: the marker holds gamescope's PID; $SB/proc/<pid> stands in for a running one.
 bg_mark() {  # <args...> -- mark-good in the background, its output in $SB/bg.out, its rc in $SB/bg.rc
   ( env SB="$SB" BOOTCTL="$BOOTCTL" PATH="$SB/bin:$PATH" BOOTINFO="$SB/run/boot" SESSION_MARKER="$SB/marker" PROC="$SB/proc" \
-        RAUC=rauc ESP="$SB/esp" BOOTPARTS="$SB/bootfs" BOOTDIR="$SB/boot" DEVDIR="$SB/dev" BLKID=blkid DT_MODEL="$SB/model" \
+        RAUC=rauc ESP="$SB/esp" BOOTDIR="$SB/boot" DEVDIR="$SB/dev" BLKID=blkid DT_MODEL="$SB/model" \
         bash "$BOOTCTL" mark-good "$@" >"$SB/bg.out" 2>&1; echo $? >"$SB/bg.rc" ) &
   BG=$!
 }
@@ -352,7 +351,7 @@ run status
 [ "$RC" = 0 ] && ok "exits 0" || bad "rc=$RC"
 printf '%s\n' "$OUT" | grep -qx '  retroforge-a+2-1.conf' && printf '%s\n' "$OUT" | grep -qx 'default:     A' \
   && ok "shows the entries and the default" || bad "out='$OUT'"
-mv "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf" "$SB/bootfs/a/loader/entries/retroforge-a+0-3.conf"
+mv "$SB/esp/loader/entries/retroforge-a+2-1.conf" "$SB/esp/loader/entries/retroforge-a+0-3.conf"
 run status
 printf '%s\n' "$OUT" | grep -q '^next boot:   B$' && ok "and what boots next" || bad "out='$OUT'"
 done_

@@ -37,7 +37,7 @@ sandbox() {
   local disk i n
   for disk in mmcblk0 mmcblk1; do
     i=0
-    for n in RETROFORGE retroforge-boot-A retroforge-boot-B retroforge-root-A retroforge-root-B \
+    for n in RETROFORGE retroforge-root-A retroforge-root-B \
              retroforge-var-A retroforge-var-B retroforge-home; do
       i=$((i + 1))
       local p="$SB/sys/devices/mmc/block/$disk/${disk}p$i"

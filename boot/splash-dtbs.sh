@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# retroforge: the DTBs each slot's boot partition carries in \dtbs.
+# retroforge: the DTBs each slot's folder on the ESP carries in dtbs\, and the ESP's \dtbs.
 #
 #   boot/splash-dtbs.sh <outdir> <dtb>...
 #

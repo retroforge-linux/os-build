@@ -6,7 +6,7 @@
 # target disk/image. Prints the script to stdout; with a target it also applies it.
 # Side-effect-free unless a target is given.
 #
-#   image/genpart.sh                  # print sgdisk script (zap + create p1..p8)
+#   image/genpart.sh                  # print sgdisk script (zap + create p1..p6)
 #   image/genpart.sh --min            # print only the minimum target size in MiB
 #   image/genpart.sh <target>         # also apply to <target> (disk or image file)
 #   image/genpart.sh --append         # print the APPEND script (no zap; indices discovered)
@@ -54,7 +54,7 @@ if [ "$TARGET" = "--min" ]; then
   exit 0
 fi
 
-# --- create mode: our 8 partitions ARE the disk -------------------------------------------------
+# --- create mode: our 6 partitions ARE the disk -------------------------------------------------
 # One sgdisk -n/-t/-c per row; 'rest' -> 0:0 (fills the disk). A row's 'attrs' column adds one
 # --attributes per GPT bit, applied after the partition exists. Indices are the row order, which is
 # true here and ONLY here -- see the append mode below.
@@ -78,7 +78,7 @@ emit() {
   echo 'sgdisk -p "$DISK"   # print resulting table'
 }
 
-# --- append mode: our 8 join an EXISTING GPT ----------------------------------------------------
+# --- append mode: our 6 join an EXISTING GPT ----------------------------------------------------
 # For the dual-boot internal install, the OEM's partitions stay and ours are added after them. Three
 # things differ from create mode, and each was verified against sgdisk rather than assumed:
 #
@@ -87,9 +87,9 @@ emit() {
 #   INDICES ARE NOT ROW ORDER, and are not even contiguous. `sgdisk -n 0:...` uses the first free
 #   partition NUMBER, while start sector 0 uses the first sector of the LARGEST FREE BLOCK -- two
 #   different rules. On a GPT with a hole at index 2, a partition created with 0 becomes p2 while
-#   sitting physically last. So the index of each of our eight is DISCOVERED after creation, by GPT
+#   sitting physically last. So the index of each of our six is DISCOVERED after creation, by GPT
 #   name, and the name=index map is this mode's output. The installer resolves each partition (and
-#   the PARTUUIDs its boot entry names) through that map -- on this disk nothing can assume 1..8.
+#   the PARTUUIDs its boot entry names) through that map -- on this disk nothing can assume 1..6.
 #
 #   ATTRIBUTES CANNOT USE INDEX 0. `sgdisk --attributes=0:set:63` in its own invocation exits 4 and
 #   sets nothing: 0 resolves to the first free number again, which after creation is the NEXT one.
@@ -190,7 +190,7 @@ while read -r nd_idx nd_start nd_end _; do
   fi
 done < <(gpt_rows "$DISK")
 
-# Which index did a just-created partition get? Asked by GPT name, which is unique across our eight.
+# Which index did a just-created partition get? Asked by GPT name, which is unique across our six.
 # Through gpt_rows for the same reason as the containment check: a residue row carries no name at
 # all, so a positional read of `sgdisk -p` would take the wrong field on it. It also answers in one
 # process rather than one `sgdisk -i` per partition per lookup.

@@ -1,0 +1,9 @@
+# Boards whose stock bootloader starts \EFI\BOOT\BOOTAA64.EFI (a vendor U-Boot, Qualcomm's UEFI):
+# boot/gen-bls.sh marks their boards.tsv rows `efi`, and every slot gets a systemd-boot entry
+# naming each one's DTB (rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh). One boards.map id a
+# line. A derived row (the RP6 top-dpad) follows its parent.
+ayn-odin-3
+ayn-thor
+retroid-pocket-5
+retroid-pocket-5-visionox
+retroid-pocket-6

@@ -433,7 +433,6 @@ PHASES = [
     ("filesystems", "Creating filesystems"),
     ("root slot", "Installing RetroForge"),
     ("/home", "Setting up /home"),
-    ("boot-a / boot-b", "Writing the boot slots"),
     ("ESP", "Writing the boot partition"),
     ("done", "Done"),
 ]
@@ -655,7 +654,7 @@ class ProgressScreen:
                 note = "Checking the install -- leave the SD card in."
             elif self.verify == "ok":
                 note = DONE_NOTE
-                blocks = blocks + [("Checked", "The eight partitions carry what the boot chain "
+                blocks = blocks + [("Checked", "The six partitions carry what the boot chain "
                                                "looks for. This does not prove the device boots -- "
                                                "that is the next thing to try.")]
             elif self.verify == "unrunnable":

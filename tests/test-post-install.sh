@@ -53,45 +53,48 @@ MODEL="ACME Handheld One"
 # write visibly wrong contents rather than passing.
 #
 # Layout in play, mirroring the device:
-#   $SB/esp      = the shared ESP, mounted at $ESP: loader/loader.conf
-#   $SB/bootfs/<s>  = slot <s>'s boot partition ($BOOTPARTS/<s>): loader/entries/, vmlinuz-<kver>, ...
+#   $SB/esp      = the ESP, mounted at $ESP: loader/loader.conf, loader/entries/ (both slots),
+#                  retroforge/<s>/vmlinuz-<kver>, ..., EFI/BOOT/BOOTAA64.EFI, dtbs/
 #   $SB/var      = the RUNNING /var
 #   $SB/run/boot = the initramfs handoff ($BOOTINFO)
 #   $SB/model    = the running devicetree's model ($DT_MODEL)
-#   $SB/fs/retroforge-root-<s>, retroforge-var-<s>, retroforge-boot-<s> = the six slot filesystems
+#   $SB/fs/retroforge-root-<s>, retroforge-var-<s> = the four slot filesystems
 
 sandbox() {
   SB="$(mktemp -d)"
-  mkdir -p "$SB"/{bin,dev,fs,log,run,var,mnt} "$SB/esp/loader" \
-           "$SB/bootfs/a/loader/entries" "$SB/bootfs/b/loader/entries"
+  mkdir -p "$SB"/{bin,dev,fs,log,run,var,mnt} "$SB/esp/loader/entries" "$SB/esp/EFI/BOOT" "$SB/esp/dtbs"
   : >"$SB/log/calls"
-  touch "$SB"/dev/retroforge-{root,var,boot}-{A,B}
+  touch "$SB"/dev/retroforge-{root,var}-{A,B}
   printf '%s\0' "$MODEL" >"$SB/model"
   local s r b
   for s in A B; do
     r="$SB/fs/retroforge-root-$s"
     b="$r/usr/lib/retroforge/boot"
-    mkdir -p "$r/boot" "$b/dtbs" "$SB/fs/retroforge-boot-$s" "$SB/fs/retroforge-var-$s/lib/retroforge"
+    mkdir -p "$r/boot" "$b/dtbs" "$r/usr/lib/systemd/boot/efi" "$SB/fs/retroforge-var-$s/lib/retroforge"
     # Each file names the root it came from, so an assertion says which root a copy was taken from.
-    printf 'ROOT-%s vmlinuz\n' "$s" >"$r/boot/vmlinuz"
+    printf 'ROOT-%s vmlinuz\n' "$s" >"$r/boot/vmlinuz.efi"
+    printf 'ROOT-%s systemd-boot\n' "$s" >"$r/usr/lib/systemd/boot/efi/systemd-bootaa64.efi"
     printf 'ROOT-%s initramfs\n'   "$s" >"$r/boot/initramfs-retroforge.img"
     printf 'ROOT-%s one.dtb\n' "$s" >"$b/dtbs/qcs8550-acme-one.dtb"
     printf 'ROOT-%s two.dtb\n' "$s" >"$b/dtbs/qcs8550-acme-two.dtb"
-    printf '# id\tname\tdtb\tmodel\tbootargs\n' >"$b/boards.tsv"
-    printf 'acme-one\tACME One %s\tqcs8550-acme-one\t%s\tirqaffinity=0-2\n' "$s" "$MODEL" >>"$b/boards.tsv"
-    printf 'acme-two\tACME Two\tqcs8550-acme-two\tACME Handheld Two\t\n' >>"$b/boards.tsv"
+    printf '# id\tname\tdtb\tmodel\tbootargs\tefi\n' >"$b/boards.tsv"
+    printf 'acme-one\tACME One %s\tqcs8550-acme-one\t%s\tirqaffinity=0-2\t\n' "$s" "$MODEL" >>"$b/boards.tsv"
+    printf 'acme-two\tACME Two\tqcs8550-acme-two\tACME Handheld Two\tirqaffinity=0-1\tefi\n' >>"$b/boards.tsv"
     printf 'quiet root-%s-cmdline\n' "$s" >"$b/cmdline"
     printf 'version=2.0-%s\nkernel=6.18.4\n' "${s,,}" >"$b/release"
     # Stale state on the target /var, so a missing reformat is visible rather than invisible.
     printf 'stale\n' >"$SB/fs/retroforge-var-$s/lib/retroforge/leftover-from-the-last-install"
-    # What the ESP carries for each slot from the build before.
-    # What each slot's boot partition carries from the build before: an older kernel version.
-    mkdir -p "$SB/bootfs/${s,,}/dtbs"
-    printf 'OLD-%s vmlinuz\n' "$s" >"$SB/bootfs/${s,,}/vmlinuz-6.1.0"
-    printf 'OLD-%s initramfs\n'   "$s" >"$SB/bootfs/${s,,}/initramfs-6.1.0.img"
-    printf 'OLD-%s gone.dtb\n'    "$s" >"$SB/bootfs/${s,,}/dtbs/qcs8550-gone.dtb"
-    printf 'OLD-%s-DEBUG\n'       "$s" >"$SB/bootfs/${s,,}/loader/entries/retroforge-debug-${s,,}.conf"
+    # What the ESP carries for each slot from the build before: an older kernel version, its debug
+    # entry and a board entry, one of them for a board the new table no longer has.
+    mkdir -p "$SB/esp/retroforge/${s,,}/dtbs"
+    printf 'OLD-%s vmlinuz\n' "$s" >"$SB/esp/retroforge/${s,,}/vmlinuz-6.1.0"
+    printf 'OLD-%s initramfs\n'   "$s" >"$SB/esp/retroforge/${s,,}/initramfs-6.1.0.img"
+    printf 'OLD-%s gone.dtb\n'    "$s" >"$SB/esp/retroforge/${s,,}/dtbs/qcs8550-gone.dtb"
+    printf 'OLD-%s-DEBUG\n'       "$s" >"$SB/esp/loader/entries/retroforge-debug-${s,,}.conf"
+    printf 'OLD-%s-BOARD\n'       "$s" >"$SB/esp/loader/entries/retroforge-${s,,}-acme-gone.conf"
   done
+  printf 'OLD systemd-boot\n' >"$SB/esp/EFI/BOOT/BOOTAA64.EFI"
+  printf 'OLD gone.dtb\n' >"$SB/esp/dtbs/qcs8550-gone.dtb"
   boot_from A
   seed_var
   write_stubs
@@ -105,9 +108,9 @@ boot_from() {  # <A|B>
   local booted="$1" target=A
   [ "$booted" = A ] && target=B
   printf 'slot=%s\nsource=bls\n' "$booted" >"$SB/run/boot"
-  rm -f "$SB"/bootfs/[ab]/loader/entries/retroforge-[ab]*.conf
-  printf 'RUNNING-%s-ENTRY\n' "$booted" >"$SB/bootfs/${booted,,}/loader/entries/retroforge-${booted,,}+3.conf"
-  printf 'OLD-%s-ENTRY\n' "$target"     >"$SB/bootfs/${target,,}/loader/entries/retroforge-${target,,}+3.conf"
+  rm -f "$SB"/esp/loader/entries/retroforge-[ab]+*.conf
+  printf 'RUNNING-%s-ENTRY\n' "$booted" >"$SB/esp/loader/entries/retroforge-${booted,,}+3.conf"
+  printf 'OLD-%s-ENTRY\n' "$target"     >"$SB/esp/loader/entries/retroforge-${target,,}+3.conf"
   printf 'default retroforge-%s.conf\n' "${target,,}" >"$SB/esp/loader/loader.conf"
 }
 
@@ -126,7 +129,7 @@ seed_var() {
 write_stubs() {
   cat >"$SB/bin/mount" <<'EOF'
 #!/bin/sh
-echo "mount $* entries=[$(ls "$SB/bootfs/a/loader/entries" "$SB/bootfs/b/loader/entries" | grep '^retroforge-[ab]+.*conf$' | sort | tr '\n' ' ')]" >>"$SB/log/calls"
+echo "mount $* entries=[$(ls "$SB/esp/loader/entries" | grep '^retroforge-[ab]+.*conf$' | sort | tr '\n' ' ')]" >>"$SB/log/calls"
 [ -e "$SB/fail-mount" ] && exit 32
 prev=; last=
 for a in "$@"; do prev=$last; last=$a; done
@@ -152,7 +155,7 @@ mkdir -p "$SB/fs/${last##*/}"
 EOF
   cat >"$SB/bin/btrfstune" <<'EOF'
 #!/bin/sh
-echo "btrfstune $* entries=[$(ls "$SB/bootfs/a/loader/entries" "$SB/bootfs/b/loader/entries" | grep '^retroforge-[ab]+.*conf$' | sort | tr '\n' ' ')]" >>"$SB/log/calls"
+echo "btrfstune $* entries=[$(ls "$SB/esp/loader/entries" | grep '^retroforge-[ab]+.*conf$' | sort | tr '\n' ' ')]" >>"$SB/log/calls"
 [ -e "$SB/fail-btrfstune" ] && exit 1
 exit 0
 EOF
@@ -178,7 +181,6 @@ EOF
 for a in "$@"; do p=$a; done
 case "$p" in
   */esp)   [ -e "$SB/fail-esp" ] && exit 1 ;;
-  */bootfs/*) [ -e "$SB/fail-boot-${p##*/}" ] && exit 1 ;;
 esac
 exit 0
 EOF
@@ -200,7 +202,7 @@ run() { # [KEY=VAL ...]  -- leading assignments are passed to the hook
   while [ $# -gt 0 ] && [[ $1 == *=* ]]; do env_extra+=("$1"); shift; done
   [ -n "$RAUC_SLOTS" ] && env_extra+=(RAUC_TARGET_SLOTS="$RAUC_SLOTS")
   OUT=$(env PATH="$SB/bin:$PATH" SB="$SB" \
-            ESP="$SB/esp" BOOTPARTS="$SB/bootfs" MNT="$SB/mnt" VAR="$SB/var" \
+            ESP="$SB/esp" MNT="$SB/mnt" VAR="$SB/var" \
             DEVDIR="$SB/dev" DEVTEST=-e BOOTINFO="$SB/run/boot" \
             BLKID=blkid DT_MODEL="$SB/model" \
             "${env_extra[@]}" bash "$HOOK" 2>&1)
@@ -240,7 +242,7 @@ expect_said_order() {  # <earlier> <later> -- over the hook's own log lines
 }
 
 # The slot state on the ESP.
-entries() { ls "$SB/bootfs/a/loader/entries" "$SB/bootfs/b/loader/entries" | grep '^retroforge-[ab]+.*\.conf$' | sort | tr '\n' ' ' | sed 's/ $//'; }
+entries() { ls "$SB/esp/loader/entries" | grep '^retroforge-[ab]+.*\.conf$' | sort | tr '\n' ' ' | sed 's/ $//'; }
 default_() { sed -n 's/^default //p' "$SB/esp/loader/loader.conf"; }
 expect_entries() {  # <space-separated names>
   [ "$(entries)" = "$1" ] && ok "entries: $1" || bad "entries: expected '$1', got '$(entries)'"
@@ -259,7 +261,7 @@ expect_absent() {
   [ -e "$1" ] && bad "must not exist: ${1#"$SB/"}" || ok "absent: ${1#"$SB/"}"
 }
 expect_esp() { expect_file "$SB/esp/$1" "$2"; }
-expect_boot() { expect_file "$SB/bootfs/$1/$2" "$3"; }  # <a|b> <path> <content>
+expect_boot() { expect_file "$SB/esp/retroforge/$1/$2" "$3"; }  # <a|b> <path> <content>
 # Nothing destructive happened and RAUC's own arming is exactly as it left it.
 expect_untouched() {
   expect_no_call 'btrfstune'
@@ -270,8 +272,8 @@ expect_untouched() {
 }
 # The target has no entry, so OpenABL boots the running slot.
 expect_nothing_armed() {
-  [ -z "$(ls "$SB/bootfs/b/loader/entries" | grep 'conf$')" ] && ok "slot B's partition has no entry" \
-    || bad "slot B still has an entry: $(entries)"
+  [ -z "$(ls "$SB/esp/loader/entries" | grep -E '^retroforge-(b[-+.]|debug-b\.)')" ] && ok "slot B has no entry of any kind" \
+    || bad "slot B still has an entry: $(ls "$SB/esp/loader/entries" | tr '\n' ' ')"
   expect_hasnt 're-armed for a trial boot'
 }
 
@@ -299,7 +301,7 @@ expect_call 'mkfs.ext4 .*retroforge-var-A'
 expect_boot a vmlinuz-6.18.4 'ROOT-A vmlinuz'
 expect_boot b vmlinuz-6.1.0 'OLD-B vmlinuz'
 expect_default retroforge-a.conf
-expect_file "$SB/bootfs/b/loader/entries/retroforge-b+3.conf" 'RUNNING-B-ENTRY'
+expect_file "$SB/esp/loader/entries/retroforge-b+3.conf" 'RUNNING-B-ENTRY'
 expect_no_call 'retroforge-root-B'
 expect_no_call 'retroforge-var-B'
 done_
@@ -320,8 +322,7 @@ run
 expect_rc 0
 expect_no_call 'retroforge-var-A'
 expect_no_call 'retroforge-root-A'
-expect_no_call 'retroforge-boot-A'
-expect_file "$SB/bootfs/a/loader/entries/retroforge-a+3.conf" 'RUNNING-A-ENTRY'
+expect_file "$SB/esp/loader/entries/retroforge-a+3.conf" 'RUNNING-A-ENTRY'
 expect_boot a vmlinuz-6.1.0 'OLD-A vmlinuz'
 expect_boot a initramfs-6.1.0.img 'OLD-A initramfs'
 done_
@@ -384,15 +385,6 @@ expect_untouched
 done_
 
 echo "== preflight: everything the entry needs is asserted before step 0 =="
-
-t "a-boot-partition-that-is-not-mounted-dies-before-anything-destructive"
-# The automount failed (or the partition is missing): nothing to disarm, nothing to re-arm.
-touch "$SB/fail-boot-b"
-run
-expect_rc 1
-expect_has "slot B's boot partition is not mounted"
-expect_untouched
-done_
 
 t "unreadable-partuuids-die-before-anything-destructive"
 touch "$SB/fail-blkid"
@@ -539,36 +531,50 @@ expect_boot b vmlinuz-6.18.4 'ROOT-B vmlinuz'
 expect_boot b initramfs-6.18.4.img 'ROOT-B initramfs'
 expect_boot b dtbs/qcs8550-acme-one.dtb 'ROOT-B one.dtb'
 expect_boot b dtbs/qcs8550-acme-two.dtb 'ROOT-B two.dtb'
-expect_absent "$SB/bootfs/b/dtbs/qcs8550-gone.dtb"
-expect_absent "$SB/bootfs/b/vmlinuz-6.1.0"
-expect_absent "$SB/bootfs/b/initramfs-6.1.0.img"
-[ -z "$(find "$SB/bootfs/b" -name '*.new')" ] && ok "no temporary file left on boot-b" || bad "$(find "$SB/bootfs/b" -name '*.new')"
+expect_absent "$SB/esp/retroforge/b/dtbs/qcs8550-gone.dtb"
+expect_absent "$SB/esp/retroforge/b/vmlinuz-6.1.0"
+expect_absent "$SB/esp/retroforge/b/initramfs-6.1.0.img"
+[ -z "$(find "$SB/esp" -name '*.new')" ] && ok "no temporary file left on the ESP" || bad "$(find "$SB/esp" -name '*.new')"
 done_
 
-t "the-esp-gets-nothing-but-the-default"
+t "the-shared-files-come-out-of-the-new-root"
+# systemd-boot and OpenABL's Device model list serve both slots; the newest root writes them.
 run
 expect_rc 0
-[ "$(ls -A "$SB/esp")" = loader ] && [ "$(ls -A "$SB/esp/loader")" = loader.conf ] \
-  && ok "the ESP holds loader.conf alone" || bad "the ESP holds $(cd "$SB/esp" && find . -mindepth 1 | tr '\n' ' ')"
+expect_esp EFI/BOOT/BOOTAA64.EFI 'ROOT-B systemd-boot'
+expect_esp dtbs/qcs8550-acme-one.dtb 'ROOT-B one.dtb'
+done_
+
+t "the-board-entries-are-the-new-roots"
+# One uncounted entry per stock-EFI board for the target, naming its DTB in the target's folder; a
+# board the new table dropped loses its entry; the running slot's are untouched.
+run
+expect_rc 0
+e="$SB/esp/loader/entries/retroforge-b-acme-two.conf"
+want=$'title RetroForge 2.0-b (Slot B) - ACME Two\nversion 2.0-b\nlinux /retroforge/b/vmlinuz-6.18.4\ninitrd /retroforge/b/initramfs-6.18.4.img\ndevicetree /retroforge/b/dtbs/qcs8550-acme-two.dtb\noptions quiet root-B-cmdline irqaffinity=0-1 root=PARTUUID=retroforge-root-b rootfstype=btrfs rootwait ro retroforge.var=PARTUUID=retroforge-var-b retroforge.slot=B rauc.slot=B'
+[ "$(cat "$e" 2>/dev/null)" = "$want" ] && ok "acme-two: its DTB, its args, slot B's partitions, no counter" || bad "$(cat "$e" 2>/dev/null)"
+expect_absent "$SB/esp/loader/entries/retroforge-b-acme-one.conf"
+expect_absent "$SB/esp/loader/entries/retroforge-b-acme-gone.conf"
+expect_file "$SB/esp/loader/entries/retroforge-a-acme-gone.conf" 'OLD-A-BOARD'
 done_
 
 t "the-entry-is-written-for-this-board-from-the-new-root"
 run
 expect_rc 0
-e="$SB/bootfs/b/loader/entries/retroforge-b+3.conf"
+e="$SB/esp/loader/entries/retroforge-b+3.conf"
 grep -qx 'title RetroForge (Slot B)' "$e" && ok "titled RetroForge (Slot B)" || bad "$(cat "$e")"
 grep -qx 'version 2.0-b' "$e" && ok "the new root's build version" || bad "$(cat "$e")"
 grep -qx 'sort-key retroforge' "$e" && ok "sorts with the slot entries" || bad "$(cat "$e")"
-grep -qx 'linux /vmlinuz-6.18.4' "$e" && ok "the new root's kernel, by version" || bad "$(cat "$e")"
-grep -qx 'initrd /initramfs-6.18.4.img' "$e" && ok "the new root's initramfs, by version" || bad "$(cat "$e")"
+grep -qx 'linux /retroforge/b/vmlinuz-6.18.4' "$e" && ok "the new root's kernel, by version" || bad "$(cat "$e")"
+grep -qx 'initrd /retroforge/b/initramfs-6.18.4.img' "$e" && ok "the new root's initramfs, by version" || bad "$(cat "$e")"
 grep -q '^devicetree' "$e" && bad "names a devicetree: $(grep devicetree "$e")" || ok "no devicetree: OpenABL's Device model picks it"
 grep -qx 'options quiet root-B-cmdline irqaffinity=0-2 root=PARTUUID=retroforge-root-b rootfstype=btrfs rootwait ro retroforge.var=PARTUUID=retroforge-var-b retroforge.slot=B rauc.slot=B' "$e" \
   && ok "the new root's command line, the board's args and slot B's PARTUUIDs" || bad "$(grep options "$e")"
-d="$SB/bootfs/b/loader/entries/retroforge-debug-b.conf"
+d="$SB/esp/loader/entries/retroforge-debug-b.conf"
 grep -qx 'title RetroForge (Slot B, debug)' "$d" && ok "the debug entry is titled RetroForge (Slot B, debug)" || bad "$(cat "$d")"
 grep -q '^sort-key' "$d" && bad "the debug entry has a sort-key: it would rank with the slot entries" \
                          || ok "the debug entry has no sort-key, so it lists after the slot entries"
-grep -qx 'linux /vmlinuz-6.18.4' "$d" && ok "the debug entry boots the same kernel" || bad "$(cat "$d")"
+grep -qx 'linux /retroforge/b/vmlinuz-6.18.4' "$d" && ok "the debug entry boots the same kernel" || bad "$(cat "$d")"
 grep -qx 'options root-B-cmdline irqaffinity=0-2 root=PARTUUID=retroforge-root-b rootfstype=btrfs rootwait ro retroforge.var=PARTUUID=retroforge-var-b retroforge.slot=B rauc.slot=B loglevel=7 retroforge.splash=0 systemd.show_status=1' "$d" \
   && ok "the debug entry drops quiet and boots verbosely" || bad "$(grep options "$d")"
 done_
@@ -579,7 +585,7 @@ run
 expect_rc 1
 expect_has "is not a board that root knows"
 expect_boot b vmlinuz-6.1.0 'OLD-B vmlinuz'
-expect_file "$SB/bootfs/a/loader/entries/retroforge-a+3.conf" 'RUNNING-A-ENTRY'
+expect_file "$SB/esp/loader/entries/retroforge-a+3.conf" 'RUNNING-A-ENTRY'
 expect_nothing_armed
 done_
 
@@ -595,10 +601,10 @@ expect_nothing_armed
 done_
 
 t "a-root-with-no-kernel-is-fatal"
-rm -f "$SB/fs/retroforge-root-B/boot/vmlinuz"
+rm -f "$SB/fs/retroforge-root-B/boot/vmlinuz.efi"
 run
 expect_rc 1
-expect_has "has no /boot/vmlinuz"
+expect_has "has no /boot/vmlinuz.efi"
 expect_boot b vmlinuz-6.1.0 'OLD-B vmlinuz'
 expect_nothing_armed
 done_
@@ -620,13 +626,13 @@ expect_rc 0
 expect_entries "retroforge-a+3.conf retroforge-b+3.conf"
 expect_default retroforge-b.conf
 expect_has "re-armed for a trial boot"
-ls "$SB/esp/loader" "$SB/bootfs/b/loader/entries" | grep -q '\.new$' && bad "a temporary file was left on the ESP" \
+ls "$SB/esp/loader" "$SB/esp/loader/entries" | grep -q '\.new$' && bad "a temporary file was left on the ESP" \
   || ok "no temporary file left on the ESP"
 expect_absent "$SB/mnt/usr"
 done_
 
 t "a-target-that-had-run-out-of-tries-gets-them-back"
-mv "$SB/bootfs/b/loader/entries/retroforge-b+3.conf" "$SB/bootfs/b/loader/entries/retroforge-b+0-3.conf"
+mv "$SB/esp/loader/entries/retroforge-b+3.conf" "$SB/esp/loader/entries/retroforge-b+0-3.conf"
 run
 expect_rc 0
 expect_entries "retroforge-a+3.conf retroforge-b+3.conf"

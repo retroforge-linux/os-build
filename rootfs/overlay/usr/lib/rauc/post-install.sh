@@ -3,21 +3,23 @@
 #
 # Runs after RAUC has written and unmounted the target slot. A freshly written slot is NOT usable
 # until this has run: the bytes are an exact copy of the running slot, so it shares an fsid, it has
-# no per-slot identity in /var, and its boot partition still carries the OLD build's kernel.
+# no per-slot identity in /var, and its folder on the ESP still carries the OLD build's kernel.
 #
 # Order is load-bearing:
 #
 #   0. disarm     -- RAUC armed the target BEFORE calling us; take that back until it is real: every
-#                    entry on the target's boot partition goes.
+#                    entry of the target's (slot, debug and board entries) goes.
 #   1. fsid       -- MUST come before anything mounts the target. Until btrfstune has run, the
 #                    target and the running root share an fsid AND devid=1, which is the pair
 #                    btrfs keys its in-kernel device list on: the second one scanned is treated as
 #                    the first having MOVED, so mounting the target can silently hand you the
 #                    RUNNING root. Every later step here mounts the target, so this is step 1.
 #   2. /var       -- per-slot identity. Without it the updated slot boots as a different device.
-#   3. boot files -- the target root's kernel, initramfs and DTBs go onto the target's boot partition.
+#   3. boot files -- the target root's kernel, initramfs and DTBs go into the target's folder on the
+#                    ESP (\retroforge\<slot>), and its systemd-boot and Device model DTBs onto the
+#                    ESP; the target's stock-EFI board entries are written.
 #   4. re-arm     -- the target's debug entry, then its boot entry, written for this device's board
-#                    with all three tries, and the ESP loader.conf's default moved to it.
+#                    with all three tries, and loader.conf's default moved to it.
 #
 # WHY THE BOOT FILES COME OUT OF THE NEW ROOT AND NOT THE BUNDLE: the kernel, the initramfs, the
 # DTBs, the board table, the command line and the versions the entry is written from all ship inside the rootfs
@@ -25,10 +27,11 @@
 # construction -- there is no bundle layout to keep in sync, and no way to install a root whose
 # entry does not boot it.
 #
-# THE SLOT STATE IS THE BOOT ENTRIES (lib-bls.sh): each slot's entry, on its own boot partition,
-# carries a +N boot counter that OpenABL counts down, and the ESP loader.conf's default is the primary. RAUC drives it through its custom
-# backend, retroforge-bootctl; this hook writes it with the same library directly, because RAUC is
-# mid-install and cannot be asked. It only ever touches the TARGET's boot partition and the default.
+# THE SLOT STATE IS THE BOOT ENTRIES (lib-bls.sh): each slot's entry on the ESP carries a +N boot
+# counter that the loader counts down, and loader.conf's default is the primary. RAUC drives it
+# through its custom backend, retroforge-bootctl; this hook writes it with the same library
+# directly, because RAUC is mid-install and cannot be asked. It only ever touches the TARGET's
+# entries and folder, the default, and the files both slots share (systemd-boot, \dtbs).
 #
 # WHO AM I: the booted slot is the initramfs handoff's slot= (retroforge.slot= on the command line
 # the booted entry carries), and the target is the other one. RAUC's exported slot names are used
@@ -53,8 +56,7 @@ die()  { printf '[%s] ERROR: %s\n' "$PROG" "$1" >&2; exit 1; }
 # invocation uses. DEVTEST is the one assertion the sandbox cannot keep: an unprivileged test has
 # no block devices to offer, so it relaxes -b to -e. Everything a wrong answer here would destroy
 # lives behind DEVDIR, so treat both as the pair they are. lib-bls.sh adds BLKID and DT_MODEL.
-ESP=${ESP:-/esp}              # the shared ESP (loader.conf, OpenABL's DTBs); mounted by fstab
-BOOTPARTS=${BOOTPARTS:-/run/retroforge/bootfs}   # <BOOTPARTS>/a and /b: the slots' boot partitions (fstab automounts)
+ESP=${ESP:-/esp}              # the ESP: both slots' entries and files; mounted by fstab
 MNT=${MNT:-/run/retroforge/rauc-target}
 VAR=${VAR:-/var}
 # /dev/retroforge/, NOT /dev/disk/by-partlabel/: the same GPT names exist on every retroforge medium, so
@@ -110,13 +112,10 @@ fi
 
 dev_root=$DEVDIR/retroforge-root-$target
 dev_var=$DEVDIR/retroforge-var-$target
-dev_boot=$DEVDIR/retroforge-boot-$target
 # shellcheck disable=SC2086  # DEVTEST is a predicate, not a path
 [ $DEVTEST "$dev_root" ] || die "no block device at $dev_root"
 # shellcheck disable=SC2086
 [ $DEVTEST "$dev_var" ]  || die "no block device at $dev_var"
-# shellcheck disable=SC2086
-[ $DEVTEST "$dev_boot" ] || die "no block device at $dev_boot"
 log "target slot $target ($dev_root)"
 
 # What the entry is written from, asserted HERE -- before step 0, ahead of everything destructive --
@@ -124,11 +123,8 @@ log "target slot $target ($dev_root)"
 # reformatted, so a failure would leave the slot unbootable with a run that cannot be retried cleanly.
 # Fail while nothing has been touched.
 
-ls "$ESP" >/dev/null 2>&1 || true         # trigger the fstab automounts if they are not up
+ls "$ESP" >/dev/null 2>&1 || true         # trigger the fstab automount if it is not up
 mountpoint -q "$ESP" || die "the ESP is not mounted at $ESP"
-TFS="$BOOTPARTS/${target,,}"
-ls "$TFS" >/dev/null 2>&1 || true
-mountpoint -q "$TFS" || die "slot $target's boot partition is not mounted at $TFS"
 # The partition UUIDs the entry names. The partitions are this disk's and an update never changes
 # the GPT, so these are read now and are what they will be at step 4.
 uuid_root=$(bls_dev_partuuid "$dev_root")
@@ -142,14 +138,14 @@ uuid_var=$(bls_dev_partuuid "$dev_var")
 # it calls the backend's set-primary (the target's counter to three tries, loader.conf's default
 # to it) and only THEN starts the post-install handler. So on entry the ESP says "boot the target
 # next" while the target is not yet bootable -- its /var is the previous install's or freshly
-# mkfs'd, and the kernel on its boot partition is the other build's.
+# mkfs'd, and the kernel in its folder is the other build's.
 #
 # So: take the target's entry away for the duration of the work, and write a fresh one at the very
 # end once the slot is genuinely bootable. An interrupted post-install then leaves nothing pointing
 # at a half-prepared slot: with no entry for the target, loader.conf's default matches nothing and
 # OpenABL boots the running slot, and the failure mode becomes "the install failed, run it again"
 # instead of "three bad boots, then the fall-back".
-bls_remove "$TFS" "$target"
+bls_remove "$ESP" "$target"
 log "disarmed slot $target for the duration of the install (re-armed at the end)"
 
 # --- 1. fsid ------------------------------------------------------------------------------------
@@ -173,7 +169,7 @@ log "fsid randomised, label set to retroforge-root-${target^^}"
 # because on a fresh disk there is no running system whose /var describes the device).
 seed_var "$dev_var" "$target" "$MNT" "$VAR"
 
-# --- 3. boot files: the target's kernel onto its boot partition ----------------------------------
+# --- 3. boot files: the target's kernel into its folder on the ESP ------------------------------
 # Safe to mount the root now: the fsid was re-randomised in step 1, so this cannot alias the
 # running root.
 mount -o ro "$dev_root" "$MNT" || die "cannot mount the target root to read its boot files"
@@ -188,9 +184,15 @@ BOOTDIR="$MNT/usr/lib/retroforge/boot"
 entry=$(bls_device_entry "$BOOTDIR" "$target" "$uuid_root" "$uuid_var")
 debug=$(bls_device_entry "$BOOTDIR" "$target" "$uuid_root" "$uuid_var" debug)
 
-mountpoint -q "$TFS" || die "slot $target's boot partition is not mounted at $TFS"
-bls_install_slot_files "$TFS" "$MNT"
-log "kernel, initramfs and DTBs of slot $target installed in $TFS"
+mountpoint -q "$ESP" || die "the ESP is not mounted at $ESP"
+bls_install_slot_files "$ESP" "$target" "$MNT"
+log "kernel, initramfs and DTBs of slot $target installed in $ESP/$(bls_slot_dir "$target")"
+# The files both slots share: the newest root's systemd-boot and Device model DTBs. Either serves
+# both slots, so the running slot loses nothing if the target never comes up.
+bls_install_esp_files "$ESP" "$MNT"
+# The stock-EFI board entries, uncounted: written now the files they name are in place, and never
+# picked unattended, so they need no disarm/re-arm of their own.
+bls_write_board_entries "$ESP" "$target" "$BOOTDIR" "$uuid_root" "$uuid_var"
 
 umount "$MNT"; trap - EXIT
 
@@ -199,8 +201,8 @@ umount "$MNT"; trap - EXIT
 # run outside RAUC has no such step, and the default is the one thing the next boot reads first. A
 # fresh entry has all three tries: whatever the target counted before belongs to the root that was
 # there.
-bls_write_debug "$TFS" "$target" "$debug"$'\n'
-bls_write_entry "$TFS" "$target" "$entry"$'\n'
+bls_write_debug "$ESP" "$target" "$debug"$'\n'
+bls_write_entry "$ESP" "$target" "$entry"$'\n'
 bls_set_default "$ESP" "$target"
 
 log "slot $target re-armed for a trial boot ($BLS_ENTRIES/$(bls_entry_name "$target" "$BLS_TRIES")); reboot to try it"

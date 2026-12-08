@@ -33,13 +33,14 @@
 #                      user their Android data
 #   ------------------ everything above is reversible; nothing below is
 #   CONFIRM            §4d. The last point at which the disk is untouched
-#   carve              userdata shrinks, its stale superblock is invalidated, our eight are appended
-#   mkfs               esp, boot-a, boot-b, home. NOT var-a (seed_var reformats it) and NOT var-b
+#   carve              userdata shrinks, its stale superblock is invalidated, our six are appended
+#   mkfs               esp, home. NOT var-a (seed_var reformats it) and NOT var-b
 #   rauc               root-a streamed and verified; the handler randomises its fsid and seeds var-a
 #   /home              the empty player home, staged into the partition just created exactly as
 #                      the card stages it
-#   ESP                loader.conf; then slot A's kernel, initramfs and DTBs on boot-a
-#   slot A's entry     THE FILE THAT FLIPS THE DEVICE (its debug entry follows it). See below
+#   ESP                loader.conf; then slot A's kernel, initramfs and DTBs in \retroforge\a
+#   slot A's entry     THE FILE THAT FLIPS THE DEVICE (its debug and board entries and systemd-boot
+#                      follow it). See below
 #
 # WHY THE ENTRY IS LAST, and it is a hardware finding rather than a convention. The bootloader's
 # test is CONTENT-based: OpenABL boots what it finds on the internal disk's filesystems -- a Boot
@@ -636,7 +637,7 @@ carve() {
     PART["$name"]="$idx"
   done <<<"$map"
 
-  for name in RETROFORGE retroforge-boot-A retroforge-boot-B retroforge-root-A retroforge-root-B \
+  for name in RETROFORGE retroforge-root-A retroforge-root-B \
               retroforge-var-A retroforge-var-B retroforge-home; do
     [ -n "${PART[$name]:-}" ] || die "the carve did not report an index for $name"
   done
@@ -678,7 +679,7 @@ carve() {
     wait_for_dev "${DEV[$name]}" \
       || die "${DEV[$name]} ($name) is not a block device"
   done
-  log "eight partitions resolved by partuuid"
+  log "six partitions resolved by partuuid"
 }
 
 # =================================================================================================
@@ -694,8 +695,6 @@ carve() {
 make_filesystems() {
   step "filesystems"
   mkfs_esp "${DEV[RETROFORGE]}";           log "esp    ${DEV[RETROFORGE]}"
-  mkfs_boot "${DEV[retroforge-boot-A]}" A;       log "boot-a  ${DEV[retroforge-boot-A]}"
-  mkfs_boot "${DEV[retroforge-boot-B]}" B;       log "boot-b  ${DEV[retroforge-boot-B]}"
   if [ "$INTENT" = fresh ] || [ "$ERASE_HOME" = 1 ]; then
     mkfs_home "${DEV[retroforge-home]}";       log "home   ${DEV[retroforge-home]} (recreated)"
   else
@@ -807,20 +806,21 @@ seed_home() {
 }
 
 # =================================================================================================
-# 10. the ESP and boot-a, and the last file
+# 10. the ESP, and the last file
 # =================================================================================================
 # THE FILES COME OUT OF THE ROOT WE JUST WROTE, never off the card: the kernel, initramfs and DTBs
 # the entry names, and the board table and command line it is written from, all ship inside that
 # rootfs, so there is no way to install a root whose entry does not boot it.
 #
-# Slot A only. B stays empty, as on a release card, and has no entry, so OpenABL never tries it; the
-# first OTA writes B's root, its files and its entries on boot-b.
+# Slot A only. B stays empty, as on a release card, and has no entry, so the loader never tries it;
+# the first OTA writes B's root, its files and its entries.
 #
 # Ordered inside the step as carefully as the steps are ordered against each other:
-#   ESP           loader.conf `default retroforge-a.conf`
-#   boot-a         slot A's kernel, initramfs and DTBs
-#   entry         boot-a's \loader\entries\retroforge-a+3.conf -- the file that flips the bootloader
-#                 from the card to this disk -- and after it the debug entry, which would flip it too.
+#   loader.conf   `default retroforge-a.conf`
+#   files         slot A's kernel, initramfs and DTBs in \retroforge\a
+#   entry         \loader\entries\retroforge-a+3.conf -- the file that flips the bootloader from the
+#                 card to this disk -- and after it the debug and board entries and systemd-boot,
+#                 each of which would flip it too.
 ROOTMNT=""
 mount_new_root() {
   ROOTMNT="$RUNDIR/root-a"
@@ -831,7 +831,7 @@ mount_new_root() {
 
 arm_esp() {
   step "ESP"
-  local esp="$RUNDIR/esp" boota="$RUNDIR/boot-a" bootdir="$ROOTMNT/usr/lib/retroforge/boot" entry debug
+  local esp="$RUNDIR/esp" bootdir="$ROOTMNT/usr/lib/retroforge/boot" entry debug
   local u_root u_var
   u_root="$(part_uuid "$DISK" "${PART[retroforge-root-A]}")"
   u_var="$(part_uuid "$DISK" "${PART[retroforge-var-A]}")"
@@ -841,20 +841,19 @@ arm_esp() {
 
   mount_at "${DEV[RETROFORGE]}" "$esp"
   bls_set_default "$esp" A
-  sync
-  unmount_at "$esp"
   log "the ESP has a loader.conf defaulting to A"
 
-  mount_at "${DEV[retroforge-boot-A]}" "$boota"
-  bls_install_slot_files "$boota" "$ROOTMNT"
-  log "slot A's kernel, initramfs and DTBs on boot-a"
+  bls_install_slot_files "$esp" A "$ROOTMNT"
+  log "slot A's kernel, initramfs and DTBs in \\retroforge\\a"
 
-  # THE WRITE THAT FLIPS THE DEVICE. The debug entry comes after it, not before: it is uncounted and
-  # bootable too, so written first it would flip the device on its own.
-  bls_write_entry "$boota" A "$entry"$'\n'
-  bls_write_debug "$boota" A "$debug"$'\n'
+  # THE WRITE THAT FLIPS THE DEVICE. The debug and board entries and systemd-boot come after it, not
+  # before: each is bootable too, so written first it would flip the device on its own.
+  bls_write_entry "$esp" A "$entry"$'\n'
+  bls_write_debug "$esp" A "$debug"$'\n'
+  bls_write_board_entries "$esp" A "$bootdir" "$u_root" "$u_var"
+  bls_install_esp_files "$esp" "$ROOTMNT"
   sync
-  unmount_at "$boota"
+  unmount_at "$esp"
   unmount_at "$ROOTMNT"
   record "boot: entry $(bls_entry_name A "$BLS_TRIES") for '$(bls_running_model)', root PARTUUID $u_root"
   record "esp: slot A's boot entry written; the device now boots internally"

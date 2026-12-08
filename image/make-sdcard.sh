@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 # retroforge SD-card image builder.
 #
-# Lays the FULL SteamOS-style 8-partition GPT from image/partition-table.txt and populates
-# ESP + boot-a + rootfs-a + var-a + home. The B partitions stay empty (see below).
+# Lays the full 6-partition GPT from image/partition-table.txt and populates ESP + rootfs-a +
+# var-a + home. The B partitions stay empty (see below).
 #
 # The boot chain this card boots:
 #
-#   OpenABL -> a Boot Loader Specification entry in \loader\entries on the slot's boot partition
-#           -> the kernel, initramfs and DTB beside it on that partition
+#   OpenABL (or systemd-boot, on firmware without it) -> a Boot Loader Specification entry in
+#           \loader\entries on the ESP -> the kernel, initramfs and DTB in \retroforge\<slot>
 #
 # rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh has the layout and the A/B state. A FRESH
 # CARD carries one OS entry per populated slot (plus its debug entry), the same on every board: the
-# command line common to all of them, and the DTB OpenABL's Device model setting picks off the
-# slot's partition. The first healthy boot rewrites the booted slot's entries with the board's own
+# command line common to all of them, and the DTB OpenABL's Device model setting picks out of the
+# slot's folder. Beside them, uncounted, one entry per stock-EFI board for systemd-boot's menu. The first healthy boot rewrites the booted slot's entries with the board's own
 # arguments added (retroforge-bootctl mark-good), and every update writes them that way.
 #
-# WHY B IS EMPTY, ON A DEV CARD AND A RELEASE CARD ALIKE. boot-b, rootfs-b and var-b are left
-# empty (boot-b has only an empty /loader/entries), and the first update writes them.
+# WHY B IS EMPTY, ON A DEV CARD AND A RELEASE CARD ALIKE. rootfs-b and var-b are left empty, slot B
+# has no files or entries on the ESP, and the first update writes them.
 # RETROFORGE_SLOT_B=1 populates B anyway, for proving a slot switch by hand without an update first.
 # Dev cards populated B by default until 2026-11-10, so a dev card looked like no device in the field.
 #
@@ -38,9 +38,10 @@
 # Run inside the build image (needs sgdisk + mkfs.vfat + mtools + mkfs.ext4 + fdtput):
 #   docker run --rm -v "$PWD":/src -w /src retroforge-build image/make-sdcard.sh
 #
-# Prereqs: boot/gen-bls.sh (-> out/boot/{boards.tsv, cmdline}), kernel/build.sh (-> out/vmlinuz,
+# Prereqs: boot/gen-bls.sh (-> out/boot/{boards.tsv, cmdline}), kernel/build.sh (-> out/vmlinuz.efi,
 # out/dtbs), image/mkinitramfs.sh (-> out/initramfs.cpio.zst) and rootfs/build-image.sh
-# (-> out/images/{rootfs,var}.img, and out/boot/release from rootfs/lib-assemble-boot.sh) have run.
+# (-> out/images/{rootfs,var}.img, and out/boot/{release,systemd-bootaa64.efi} from
+# rootfs/lib-assemble-boot.sh) have run.
 set -euo pipefail
 export MTOOLS_SKIP_CHECK=1   # mtools on a file image has no geometry; silence the warning
 
@@ -62,11 +63,12 @@ TABLE="$ROOT/image/partition-table.txt"
 # Boot artifacts. The kernel and initramfs are the same files rootfs/assemble-rootfs.sh puts in the
 # root's /boot, and the board table and command line the ones it puts in /usr/lib/retroforge/boot,
 # so the card's entries are what an update hook would write for this build.
-KERNEL="$OUT/vmlinuz"
+KERNEL="$OUT/vmlinuz.efi"
 INITRAMFS="$OUT/initramfs.cpio.zst"
 BOARDS_TSV="$BOOT/boards.tsv"           # boot/gen-bls.sh: model -> DTB + board args
 CMDLINE="$BOOT/cmdline"                 # boot/gen-bls.sh: the args every entry carries
 RELEASE="$BOOT/release"                 # rootfs/lib-assemble-boot.sh: build + kernel version
+SDBOOT="$BOOT/systemd-bootaa64.efi"     # rootfs/lib-assemble-boot.sh: the root's systemd-boot
 # The entry builders, shared with every on-device writer.
 # shellcheck source=../rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh
 . "$ROOT/rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh"
@@ -89,6 +91,7 @@ for f in "$BOARDS_TSV" "$CMDLINE"; do
   [ -f "$f" ] || { echo "no boot artifact: ${f#"$ROOT"/} (run boot/gen-bls.sh)" >&2; exit 1; }
 done
 [ -f "$RELEASE" ] || { echo "no boot artifact: ${RELEASE#"$ROOT"/} (run rootfs/build-image.sh)" >&2; exit 1; }
+[ -f "$SDBOOT" ] || { echo "no boot artifact: ${SDBOOT#"$ROOT"/} (run rootfs/build-image.sh)" >&2; exit 1; }
 BLS_VERSION="$(bls_release "$RELEASE" version)"
 BLS_KVER="$(bls_release "$RELEASE" kernel)"
 [ -f "$KERNEL" ] || { echo "no kernel: ${KERNEL#"$ROOT"/} (run kernel/build.sh)" >&2; exit 1; }
@@ -103,13 +106,12 @@ part_mib()  { awk -v n="$1" '/^[[:space:]]*#/||/^[[:space:]]*$/{next}
   $1==n { s=$2; u=substr(s,length(s),1); v=substr(s,1,length(s)-1)
           if (u=="G") print v*1024; else if (u=="M") print v; else print 0; exit }' "$TABLE"; }
 
-P_ESP=$(part_num esp);    P_BOOTA=$(part_num boot-a); P_BOOTB=$(part_num boot-b)
+P_ESP=$(part_num esp)
 P_ROOTA=$(part_num rootfs-a); P_VARA=$(part_num var-a)
 P_ROOTB=$(part_num rootfs-b); P_VARB=$(part_num var-b)
 P_HOME=$(part_num home)
 
 ESP_SIZE_MIB=$(part_mib esp)
-BOOT_SIZE_MIB=$(part_mib boot-a)
 
 # Every populated filesystem must fit the slot the table declares for it. A silently truncated
 # dd would produce a card that boots into a corrupt filesystem, so fail loudly here instead.
@@ -137,7 +139,7 @@ homestage="$(mktemp -d)"
 # early exit (a `fits` check failing, say) would otherwise die inside the trap on an unset variable
 # and mask the real error. The previous fix for that was a block of empty pre-assignments carrying
 # a comment pointing at a line number, which is a trap of its own.
-trap 'rm -f "${esp:-}" "${boot_a:-}" "${boot_b:-}" "${home:-}" "${ROOTFS_B:-}" "${flag:-}"; rm -rf "${homestage:-}" "${slotdtbs:-}" "${entries:-}"' EXIT
+trap 'rm -f "${esp:-}" "${home:-}" "${ROOTFS_B:-}" "${flag:-}"; rm -rf "${homestage:-}" "${slotdtbs:-}" "${entries:-}"' EXIT
 stage_player_home "$homestage"
 
 # Dev cards carry the developer tools pack (rootfs/lib-assemble-devpack.sh) under the level it was
@@ -204,7 +206,7 @@ truncate -s "${total_mib}M" "$IMG"
 "$ROOT/image/genpart.sh" "$IMG" >/dev/null
 sgdisk -p "$IMG"
 
-# 4b. The ESP and the slots' boot partitions (FAT32).
+# 4b. The ESP (FAT32 on the card's 512-byte sectors), with everything both slots boot from.
 #
 # mtools has no mkdir -p: create each directory level (an existing dir is fine to re-touch).
 fatdir() {  # <img> <msdos path, no leading '::'>
@@ -215,19 +217,19 @@ fatdir() {  # <img> <msdos path, no leading '::'>
   done
 }
 #
-#   ESP    /loader/loader.conf       `default retroforge-a.conf`
-#   boot-a  /loader/entries/retroforge-a+3.conf, retroforge-debug-a.conf
-#                                    slot A's OS entry (3 tries) and its debug entry
-#          /vmlinuz-<kver>, /initramfs-<kver>.img, /dtbs/
-#                                    slot A's kernel, initramfs and DTBs; the DTBs are also
-#                                    OpenABL's Device model list (boot/splash-dtbs.sh)
-#   boot-b  /loader/entries/, plus the same entries and files for slot B when this card populates
-#          B; an empty entries directory otherwise, which the first update fills
+#   /EFI/BOOT/BOOTAA64.EFI                systemd-boot, for firmware without OpenABL
+#   /loader/loader.conf                   `default retroforge-a.conf`, `timeout menu-force`
+#   /loader/entries/retroforge-a+3.conf   slot A's entry (3 tries), retroforge-debug-a.conf its
+#                                         debug entry, retroforge-a-<board>.conf a stock-EFI board's
+#   /retroforge/a/vmlinuz-<kver>, initramfs-<kver>.img, dtbs/
+#                                         slot A's kernel, initramfs and DTBs
+#   /dtbs/                                OpenABL's Device model list (boot/splash-dtbs.sh)
+#   ... and the same for B when this card populates it; nothing for B otherwise, which the first
+#   update fills
 #
-# NOTHING RESOLVES THESE BY LABEL. OpenABL reads every FAT filesystem on the boot drive and the OS
-# mounts them by PARTLABEL from /etc/fstab. The labels are a human convenience on a mounted card.
-# The ESP's is its GPT name, RETROFORGE; the boot partitions' are short (BOOT-A/BOOT-B), because a
-# FAT label caps at 11 characters.
+# NOTHING RESOLVES IT BY LABEL. The loaders read every FAT filesystem on the boot drive (OpenABL) or
+# the one they started from (systemd-boot), and the OS mounts it by PARTLABEL from /etc/fstab. The
+# label, RETROFORGE, is a human convenience on a mounted card.
 #
 # The entries name root and var by PARTUUID, read here off the GPT genpart.sh just laid: they
 # are this card's, and an update never rewrites the partition table, so they stay right.
@@ -239,52 +241,51 @@ uuid_root_b=$(uuid_of "$P_ROOTB"); uuid_var_b=$(uuid_of "$P_VARB")
 [ -n "$uuid_root_a" ] && [ -n "$uuid_var_a" ] && [ -n "$uuid_root_b" ] && [ -n "$uuid_var_b" ] \
   || { echo "cannot read the slots' partition UUIDs back from ${IMG#"$ROOT"/}" >&2; exit 1; }
 
-mkfat() {  # <img> <size-mib> <label>
-  truncate -s "${2}M" "$1"
-  mkfs.vfat -F 32 -n "$3" "$1" >/dev/null
-}
 slotdtbs="$(mktemp -d)"
 "$ROOT/boot/splash-dtbs.sh" "$slotdtbs" "$OUT"/dtbs/*.dtb >/dev/null
 
 esp="$(mktemp)"
-mkfat "$esp" "$ESP_SIZE_MIB" RETROFORGE
-fatdir "$esp" /loader
+truncate -s "${ESP_SIZE_MIB}M" "$esp"
+mkfs.vfat -F 32 -n RETROFORGE "$esp" >/dev/null
+fatdir "$esp" /EFI/BOOT
+fatdir "$esp" /loader/entries
+fatdir "$esp" /dtbs
+mcopy -i "$esp" "$SDBOOT" ::/EFI/BOOT/BOOTAA64.EFI
+mcopy -i "$esp" "$slotdtbs"/*.dtb ::/dtbs/
 entries="$(mktemp -d)"
 bls_loader_conf_text A >"$entries/loader.conf"
 mcopy -i "$esp" "$entries/loader.conf" ::/loader/loader.conf
 
-# A slot's own files, named by kernel version as bls_install_slot_files names them on a device,
-# and its two entries: the OS entry with all its tries, and the debug entry. The command line is
-# the one every board shares; the first healthy boot adds the board's own arguments.
+# A slot's own files, named by kernel version as bls_install_slot_files names them on a device, and
+# its entries: the OS entry with all its tries, the debug entry, and the board entries
+# (bls_write_board_entries writes them into a staging folder, which is copied in whole). The OS
+# entry's command line is the one every board shares; the first healthy boot adds the board's own.
 common="$(head -1 "$CMDLINE")"
-slot_files() {  # <img> <A|B> <root-uuid> <var-uuid>
-  local img="$1" slot="$2" cmd
-  fatdir "$img" /dtbs
-  mcopy -i "$img" "$KERNEL" "::/vmlinuz-$BLS_KVER"
-  mcopy -i "$img" "$INITRAMFS" "::/initramfs-$BLS_KVER.img"
-  mcopy -i "$img" "$slotdtbs"/*.dtb ::/dtbs/
-  cmd="$(bls_cmdline "$common" "" "$slot" "$3" "$4")"
-  bls_entry_text "$(bls_title "$slot")" "$BLS_VERSION" "$BLS_KVER" "$cmd" "$BLS_SORT_KEY" \
-    >"$entries/$(bls_entry_name "$slot" "$BLS_TRIES")"
-  bls_entry_text "$(bls_title "$slot" debug)" "$BLS_VERSION" "$BLS_KVER" "$(bls_debug_cmdline "$cmd")" \
-    >"$entries/$(bls_debug_name "$slot")"
-  mcopy -i "$img" "$entries/$(bls_entry_name "$slot" "$BLS_TRIES")" "$entries/$(bls_debug_name "$slot")" \
-    ::/loader/entries/
+slot_files() {  # <A|B> <root-uuid> <var-uuid>
+  local slot="$1" dir cmd stage
+  dir="/$(bls_slot_dir "$slot")"
+  fatdir "$esp" "$dir/dtbs"
+  mcopy -i "$esp" "$KERNEL" "::$dir/vmlinuz-$BLS_KVER"
+  mcopy -i "$esp" "$INITRAMFS" "::$dir/initramfs-$BLS_KVER.img"
+  mcopy -i "$esp" "$slotdtbs"/*.dtb "::$dir/dtbs/"
+  cmd="$(bls_cmdline "$common" "" "$slot" "$2" "$3")"
+  stage="$entries/$slot"
+  mkdir -p "$stage/$BLS_ENTRIES"
+  bls_entry_text "$(bls_title "$slot")" "$BLS_VERSION" "$BLS_KVER" "$cmd" "$slot" "$BLS_SORT_KEY" \
+    >"$stage/$BLS_ENTRIES/$(bls_entry_name "$slot" "$BLS_TRIES")"
+  bls_entry_text "$(bls_title "$slot" debug)" "$BLS_VERSION" "$BLS_KVER" "$(bls_debug_cmdline "$cmd")" "$slot" \
+    >"$stage/$BLS_ENTRIES/$(bls_debug_name "$slot")"
+  bls_write_board_entries "$stage" "$slot" "$BOOT" "$2" "$3"
+  mcopy -i "$esp" "$stage/$BLS_ENTRIES"/*.conf ::/loader/entries/
 }
-boot_a="$(mktemp)"; boot_b="$(mktemp)"
-mkfat "$boot_a" "$BOOT_SIZE_MIB" BOOT-A
-mkfat "$boot_b" "$BOOT_SIZE_MIB" BOOT-B
-# Both get the directory, so the layout is the same whether or not a slot is populated.
-fatdir "$boot_a" /loader/entries
-fatdir "$boot_b" /loader/entries
-slot_files "$boot_a" A "$uuid_root_a" "$uuid_var_a"
+slot_files A "$uuid_root_a" "$uuid_var_a"
 # B gets files and entries only when B is populated: an entry for an empty slot would be a try spent
 # on a root that is not there, and the first update writes B's files with its entries.
-[ "$SLOT_B" = 1 ] && slot_files "$boot_b" B "$uuid_root_b" "$uuid_var_b"
-echo "  esp    loader.conf (default slot A)"
-echo "  boot-a  slot A's entry + debug entry, kernel $BLS_KVER"
-if [ "$SLOT_B" = 1 ]; then echo "  boot-b  slot B's entry + debug entry, kernel $BLS_KVER"
-else echo "  boot-b  empty entries directory"; fi
+[ "$SLOT_B" = 1 ] && slot_files B "$uuid_root_b" "$uuid_var_b"
+n_board=$(bls_efi_rows "$BOARDS_TSV" | grep -c . || true)
+echo "  esp    loader.conf (default slot A), systemd-boot, $n_board stock-EFI board entries per slot"
+echo "  esp    slot A's entries, kernel $BLS_KVER"
+[ "$SLOT_B" = 1 ] && echo "  esp    slot B's entries, kernel $BLS_KVER"
 
 # 5. write each filesystem into its partition's byte offset (notrunc; no loop device).
 write_part() {  # <partnum> <file> <label>
@@ -293,9 +294,7 @@ write_part() {  # <partnum> <file> <label>
   dd if="$2" of="$IMG" bs=512 seek="$start" conv=notrunc status=none
   echo "  p$1  $3"
 }
-write_part "$P_ESP"   "$esp"    "RETROFORGE (loader.conf)"
-write_part "$P_BOOTA"  "$boot_a"  "retroforge-boot-A (slot A's entries + kernel)"
-write_part "$P_BOOTB"  "$boot_b"  "retroforge-boot-B ($([ "$SLOT_B" = 1 ] && echo "slot B's entries + kernel" || echo "no entries yet"))"
+write_part "$P_ESP"   "$esp"    "RETROFORGE (loader.conf, systemd-boot, the slots' entries + kernels)"
 write_part "$P_ROOTA" "$ROOTFS"   "retroforge-root-A (btrfs, ro)"
 write_part "$P_VARA"  "$VARIMG" "retroforge-var-A (ext4)"
 if [ "$SLOT_B" = 1 ]; then
@@ -323,16 +322,15 @@ OpenABL, or systemd-boot on a firmware without it, boots the Boot Loader Specifi
 /home (last partition) holds the player home and grows to fill the card.
 $([ "$SLOT_B" = 1 ] \
   && echo "Both slots carry a full system, so a switch is testable: retroforge-bootctl set-primary B" \
-  || echo "The B slots are empty and have no entry, so OpenABL only ever boots A. The first update
+  || echo "The B slots are empty and have no entry, so the loader only ever boots A. The first update
 writes B and its entry.")
 
 One OS entry per slot, the same on every board: set OpenABL's Device model to this device so it
-loads the right DTB off the slot's partition. Once the first boot is confirmed healthy, the booted
-slot's entries are rewritten with this board's own kernel arguments.
+loads the right DTB out of the slot's folder. Once the first boot is confirmed healthy, the booted
+slot's entries are rewritten with this board's own kernel arguments. On firmware without OpenABL,
+systemd-boot shows its menu at every boot: pick this device's entry.
 
-ESP:   /loader/loader.conf
-boot-a: /loader/entries/*.conf, /vmlinuz-$BLS_KVER, /initramfs-$BLS_KVER.img, /dtbs/$([ "$SLOT_B" = 1 ] && echo '
-boot-b: the same files, with the entries for slot B' || echo '
-boot-b: /loader/entries/ (empty until the first update)')
-Filesystem labels: ESP RETROFORGE | boot-A BOOT-A | boot-B BOOT-B (cosmetic; nothing resolves by them)
+ESP: /EFI/BOOT/BOOTAA64.EFI, /loader/loader.conf, /loader/entries/*.conf, /dtbs/,
+     /retroforge/a/{vmlinuz-$BLS_KVER, initramfs-$BLS_KVER.img, dtbs/}$([ "$SLOT_B" = 1 ] && echo ', and the same for b')
+Filesystem label: RETROFORGE (cosmetic; nothing resolves by it)
 EOF

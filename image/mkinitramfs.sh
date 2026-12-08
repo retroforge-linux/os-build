@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # retroforge initramfs builder -> out/initramfs.cpio.zst (installed as /boot/initramfs-retroforge.img
-# by rootfs/assemble-rootfs.sh and copied to the slot's boot partition, where its BLS entry
+# by rootfs/assemble-rootfs.sh and copied into the slot's folder on the ESP, where its BLS entry
 # boots it via `initrd`).
 #
 # Stages a handful of aarch64 binaries out of the base rootfs, resolves their shared

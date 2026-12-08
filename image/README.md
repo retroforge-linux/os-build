@@ -27,9 +27,9 @@ kernel (`kernel/build.sh`), fetched firmware (`firmware/fetch-qcom-fw.sh` +
 
 | File | Purpose |
 |---|---|
-| `make-sdcard.sh` | Lay the **full** GPT from the table and populate slot A, leaving B empty for the first update (Phase 5): the ESP carries `loader/loader.conf`; boot-a carries slot A's kernel, initramfs, DTBs and its Boot Loader Specification entry (three tries) and debug entry; boot-b carries an empty `/loader/entries` (the same as slot A's when built with `RETROFORGE_SLOT_B=1`); root-A/B + var-A/B + home. `/home` is pre-seeded with the native arm64 Steam client. → `out/images/sdcard.img`. Unprivileged (mtools + sgdisk + `dd`, no loop). |
+| `make-sdcard.sh` | Lay the **full** GPT from the table and populate slot A, leaving B empty for the first update (Phase 5): the ESP carries `loader/loader.conf`, systemd-boot as `EFI/BOOT/BOOTAA64.EFI`, OpenABL's Device model list in `dtbs/`, slot A's kernel, initramfs and DTBs in `retroforge/a/`, and its Boot Loader Specification entry (three tries), debug entry and stock-EFI board entries (slot B's too when built with `RETROFORGE_SLOT_B=1`); root-A/B + var-A/B + home. `/home` is pre-seeded with the native arm64 Steam client. → `out/images/sdcard.img`. Unprivileged (mtools + sgdisk + `dd`, no loop). |
 | `lib-homestage.sh` | Sourced, never executed. The player user's `/home`, built once and used by two writers — `make-sdcard.sh` at build time and `installer/retroforge-install` on the device — because the two must produce the same tree. The parts that drift silently are the `~/.steam` compat symlinks: a missing sdk64 does not stop Steam starting, it makes an x86 title's `SteamAPI_Init()` fail at launch, on that medium only. |
-| `verify-card.sh` | Read the built card back and assert what actually landed: the GPT against the table, the ESP's loader.conf, each slot's entries and slot files. `make verify-card`. |
+| `verify-card.sh` | Read the built card back and assert what actually landed: the GPT against the table, the ESP's loader.conf and systemd-boot, each slot's entries and slot files. `make verify-card`. |
 | `card-meta.sh` | Emit the card's own metadata (version, git, mode, sizes) for the release workflows. |
 
 ## End-to-end
@@ -51,12 +51,11 @@ the build image, so run them there:
 docker run --rm -v "$PWD":/src -w /src retroforge-build image/make-sdcard.sh
 ```
 
-**Done:** partition layout, read-only Btrfs root, Boot Loader Specification boot (OpenABL boots
-the slot entry on that slot's boot partition, counting three tries per slot and falling back to
-the other), slot A populated by `make-sdcard.sh` (B is written by the first update), and the offline suites in `make test`
+**Done:** partition layout, read-only Btrfs root, Boot Loader Specification boot (OpenABL, or systemd-boot on stock-EFI firmware,
+boots the slot entry on the ESP, counting three tries per slot and falling back to the other), slot A populated by `make-sdcard.sh` (B is written by the first update), and the offline suites in `make test`
 (`tests/test-bls.sh`, `tests/test-units.sh`, `tests/test-bootctl.sh`,
 `tests/test-post-install.sh`) plus `make verify-card` against the built image.
-**Not yet validated on hardware:** the BLS chain end to end — the first boot's rewrite of the
+**Not yet validated on hardware:** the BLS chain end to end, systemd-boot on stock-EFI firmware — the first boot's rewrite of the
 booted entry with the board's args, a slot switch after an update, and the fall-back after three failed
 boots. The GRUB chain it replaces was HW-validated as of 2026-08-02 (`docs/archive/phase5.md`).
 `steamos-atomupd` remains out of scope.

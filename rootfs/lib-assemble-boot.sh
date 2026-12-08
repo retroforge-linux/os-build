@@ -26,11 +26,12 @@
 #      boards.tsv   the board table (boot/gen-bls.sh): model -> DTB and board arguments
 #      cmdline      the arguments every entry carries
 #      release      the build version and kernel version an entry names
-#      dtbs/        the DTBs with a splash region (boot/splash-dtbs.sh), which the writers copy onto
-#                   the slot's boot partition as \dtbs, where OpenABL installs its Device model's
+#      dtbs/        the DTBs with a splash region (boot/splash-dtbs.sh), which the writers copy into
+#                   the slot's folder on the ESP (\retroforge\<slot>\dtbs), where OpenABL installs
+#                   its Device model's, and into \dtbs, OpenABL's Device model list
 #
-#    The kernel and initramfs the entry names are this root's /boot, copied onto the slot's boot
-#    partition the same way.
+#    The kernel and initramfs the entry names are this root's /boot, copied into the slot's folder
+#    the same way, and systemd-boot is this root's own.
 CA_SRC="$ROOT/ota/rauc/retroforge-ca.pem"
 BOOTDIR_SRC="$OUT/boot"
 [ -f "$CA_SRC" ] || { echo "no RAUC CA at ${CA_SRC#"$ROOT"/} (run ota/gen-signing-ca.sh)" >&2; exit 1; }
@@ -42,7 +43,7 @@ install -d -m0755 "$stage/usr/lib/retroforge/boot"
 install -D -m0444 "$BOOTDIR_SRC/boards.tsv"       "$stage/usr/lib/retroforge/boot/boards.tsv"
 install -D -m0444 "$BOOTDIR_SRC/cmdline"          "$stage/usr/lib/retroforge/boot/cmdline"
 # release: the build version every entry carries as its `version`, and the kernel version its kernel
-# and initramfs are named by on the slot's partition (vmlinuz-<kernel>). The kernel version is the
+# and initramfs are named by in the slot's folder (vmlinuz-<kernel>). The kernel version is the
 # one modules_install laid down, else the pinned source's; the build version is the stamp written to
 # /etc/retroforge-release above. Also left in out/boot for image/make-sdcard.sh, which writes a card's
 # entries without mounting this root.
@@ -52,6 +53,12 @@ bls_version="$(sed -n 's/^RETROFORGE_VERSION=//p' "$stage/etc/retroforge-release
 [ -n "$bls_kver" ] && [ -n "$bls_version" ] || { echo "cannot name the kernel or build version for the boot entries" >&2; exit 1; }
 printf 'version=%s\nkernel=%s\n' "$bls_version" "$bls_kver" >"$BOOTDIR_SRC/release"
 install -D -m0444 "$BOOTDIR_SRC/release"          "$stage/usr/lib/retroforge/boot/release"
+# systemd-boot, which the ESP carries as \EFI\BOOT\BOOTAA64.EFI for firmware without OpenABL
+# (lib-bls.sh). The writers on a device take it from the root they install; make-sdcard.sh, which
+# does not mount the root, takes this copy, so a card's is the root's too.
+bls_sdboot="$stage/usr/lib/systemd/boot/efi/systemd-bootaa64.efi"
+[ -f "$bls_sdboot" ] || { echo "the root has no ${bls_sdboot#"$stage"} -- the ESP's systemd-boot comes from there" >&2; exit 1; }
+install -D -m0444 "$bls_sdboot" "$BOOTDIR_SRC/systemd-bootaa64.efi"
 # OpenABL's Device model list and the slots' own DTBs (boot/splash-dtbs.sh says why these are not
 # simply /boot/dtbs).
 "$ROOT/boot/splash-dtbs.sh" "$stage/usr/lib/retroforge/boot/dtbs" "$OUT"/dtbs/*.dtb

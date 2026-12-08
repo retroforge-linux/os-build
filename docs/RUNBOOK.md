@@ -42,25 +42,24 @@ dead card. That is a setting, not a fault.
 
 | # | Partition | Size | FS | Label |
 |---|---|---|---|---|
-| 1 | `esp` | 128M | vfat | `RETROFORGE` |
-| 2 | `boot-a` | 128M | vfat | `retroforge-boot-A` |
-| 3 | `boot-b` | 128M | vfat | `retroforge-boot-B` |
-| 4 | `rootfs-a` | 2G | btrfs | `retroforge-root-A` |
-| 5 | `rootfs-b` | 2G | btrfs | `retroforge-root-B` |
-| 6 | `var-a` | 256M | ext4 | `retroforge-var-A` |
-| 7 | `var-b` | 256M | ext4 | `retroforge-var-B` |
-| 8 | `home` | rest | ext4 | `retroforge-home` |
+| 1 | `esp` | 256M | vfat | `RETROFORGE` |
+| 2 | `rootfs-a` | 2G | btrfs | `retroforge-root-A` |
+| 3 | `rootfs-b` | 2G | btrfs | `retroforge-root-B` |
+| 4 | `var-a` | 256M | ext4 | `retroforge-var-A` |
+| 5 | `var-b` | 256M | ext4 | `retroforge-var-B` |
+| 6 | `home` | rest | ext4 | `retroforge-home` |
 
 <!-- END AUTO-GENERATED -->
 
 `image/partition-table.txt` is the single source of truth for sizes, typecodes and labels;
 `image/genpart.sh` emits the `sgdisk` script from it. Three facts drive most of what follows:
 
-- **Each slot boots from its own boot partition.** boot-a/boot-b carry that slot's Boot Loader
-  Specification entry (`/loader/entries/retroforge-<slot>+N.conf`, `+N` being its tries left), its
-  debug entry, its kernel, initramfs and DTBs. OpenABL reads the entries of every partition of the
-  disk as one list; the shared ESP carries only `/loader/loader.conf`, whose `default` names the
-  primary slot. A slot gets three tries, then OpenABL boots the other one ([boot/README.md](../boot/README.md)).
+- **Both slots boot from the ESP.** It carries each slot's Boot Loader Specification entry
+  (`/loader/entries/retroforge-<slot>+N.conf`, `+N` being its tries left), its debug entry and its
+  stock-EFI board entries, each slot's kernel, initramfs and DTBs under `/retroforge/<slot>/`,
+  `/loader/loader.conf`, whose `default` names the primary slot, and systemd-boot as
+  `/EFI/BOOT/BOOTAA64.EFI` for boards whose stock firmware starts it. A slot gets three tries, then
+  the loader boots the other one ([boot/README.md](../boot/README.md)).
 - **`/var` is per-slot, and `/etc` rides on it** (an overlayfs whose upper dir is
   `/var/lib/overlays/etc/upper`). A slot switch therefore carries `/etc` with it.
 - **`/home` is shared and survives everything** — including the paired SSH keys in
@@ -139,16 +138,17 @@ cat work/repo/aarch64/.stamps/gamescope.hash  # what was built, vs. inputhash.sh
 
 `make-sdcard.sh` lays the **full** GPT — ESP + root-A/-B + var-A/-B + home, with `/home` carrying an
 empty `player` home (`image/lib-homestage.sh`, shared with the internal installer) that grows to fill
-the card on first boot. boot-a carries slot A's kernel, initramfs and DTBs and its two entries
-(`retroforge-a+3.conf` and `retroforge-debug-a.conf`); boot-b carries the same for B when B is
-populated, and an empty `/loader/entries` otherwise; the ESP carries `/loader/loader.conf`
-(`default retroforge-a.conf`). Every FAT partition is typed Microsoft basic data, so Windows mounts
-and browses the ESP like the boot partitions.
+the card on first boot. The ESP carries slot A's kernel, initramfs and DTBs in `/retroforge/a/`
+and its entries (`retroforge-a+3.conf`, `retroforge-debug-a.conf` and one `retroforge-a-<board>.conf`
+per stock-EFI board); the same for B when B is populated, and nothing for B otherwise;
+`/loader/loader.conf` (`default retroforge-a.conf`, `timeout menu-force`); systemd-boot; and
+OpenABL's Device model list in `/dtbs/`. It is typed Microsoft basic data, so Windows mounts and
+browses it.
 
-**Slot B is empty on every card, dev and release alike**: boot-b holds only an empty
-`/loader/entries`, and rootfs-b and var-b are blank. B would be a byte-identical copy of an
+**Slot B is empty on every card, dev and release alike**: the ESP holds nothing for it, and rootfs-b
+and var-b are blank. B would be a byte-identical copy of an
 already-compressed root, surviving release compression whole, for a failover window that closes the
-first time RAUC writes the slot. With no entry, OpenABL never tries it. The first update writes B's
+first time RAUC writes the slot. With no entry, the loader never tries it. The first update writes B's
 root, files and entries. To prove a slot switch by hand without an update first, build with
 `RETROFORGE_SLOT_B=1`, which populates B with a distinct btrfs fsid.
 
@@ -326,9 +326,9 @@ through rauc's D-Bus service and its open bus policy, which is why it works as `
 
 RAUC drives the slot state through its custom backend (`bootloader=custom`, with
 `retroforge-bootctl` as the backend), so the two agree by construction. The state is the entry file
-names on each slot's boot partition, plus the ESP's `loader.conf` default:
+names on the ESP, plus `loader.conf`'s default:
 
-- **The counter** — `retroforge-a+3.conf` has three tries left. OpenABL renames it before every
+- **The counter** — `retroforge-a+3.conf` has three tries left. The loader renames it before every
   boot of that slot (`+2-1`, `+1-2`, `+0-3`), and at `+0` it boots the other slot. `mark-good` puts
   it back to `+3` after a healthy session, so mask `retroforge-boot-good.{path,service}` before a
   test reboot if you want to watch it count.
@@ -339,7 +339,7 @@ names on each slot's boot partition, plus the ESP's `loader.conf` default:
 > **What that means in practice.** A slot that boots but comes up broken IS demoted — the health
 > unit fails and the next boot goes to the other slot. A slot that never gets far enough to run
 > systemd at all is skipped after its third try. Each slot also has an uncounted
-> `RetroForge (Slot X, debug)` entry in OpenABL's menu, which boots it verbosely.
+> `RetroForge (Slot X, debug)` entry in the loader's menu, which boots it verbosely.
 
 ## Recovery: when it does not boot
 
@@ -347,7 +347,7 @@ There is no serial console. Power off, pull the card, and read it on your workst
 
 **If the device has an internal Linux install, an inserted card will NOT boot — pick "force
 external" in the bootloader.** ABL's Linux mode tries internal storage first and only falls
-through to the card when no internal drive carries a boot entry (ours are on boot-a/boot-b),
+through to the card when no internal drive carries a boot entry (ours are on the ESP),
 `/EFI/BOOT/bootaa64.efi` or `/KERNEL`. So on a
 device installed to internal storage — ours, or **ROCKNIX**, or another distribution's —
 inserting a card and rebooting changes nothing, which reads exactly like a dead card or a bricked
@@ -372,7 +372,7 @@ installer's unit stops. Full procedure, including what an install destroys and w
 slots:
 
 ```sh
-sudo mount /dev/sdX8 /mnt                     # retroforge-home
+sudo mount /dev/sdX6 /mnt                     # retroforge-home
 sudo journalctl -D /mnt/.retroforge/offload/var/log/journal -e
 ```
 
@@ -385,12 +385,11 @@ sudo journalctl -D /mnt/.retroforge/offload/var/log/journal --list-boots
 sudo journalctl -D /mnt/.retroforge/offload/var/log/journal _BOOT_ID=<id>
 ```
 
-The boot partitions and the ESP carry the slot state that decided the boot:
+The ESP carries the slot state that decided the boot:
 
 ```sh
-sudo mount /dev/sdX2 /mnt-a                   # retroforge-boot-A
-ls /mnt-a/loader/entries                      # retroforge-a+N-M.conf: N tries left, M used
 sudo mount /dev/sdX1 /mnt-esp                 # RETROFORGE
+ls /mnt-esp/loader/entries                    # retroforge-a+N-M.conf: N tries left, M used
 cat /mnt-esp/loader/loader.conf               # default retroforge-<primary>.conf
 ```
 

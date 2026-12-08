@@ -6,17 +6,18 @@
 # the ESP contents, or the filesystem identities the A/B switch depends on. This closes that gap
 # for the parts a slot switch can be silently wrong about.
 #
-# The card boots OpenABL → a Boot Loader Specification entry on a slot's boot partition → the kernel
-# beside it. So beyond the filesystem identities this asserts the boot partitions: one OS entry and
-# one debug entry per populated slot (counted, naming that slot's PARTUUIDs), a loader.conf that
-# defaults to slot A, each populated slot's kernel/initramfs/DTBs, and nothing else on the ESP.
+# The card boots OpenABL (or systemd-boot) → a Boot Loader Specification entry on the ESP → the
+# kernel in the slot's folder. So beyond the filesystem identities this asserts the ESP: per
+# populated slot one OS entry and one debug entry (naming that slot's PARTUUIDs, the OS entry
+# counted) and one board entry per stock-EFI board, a loader.conf that defaults to slot A, each
+# populated slot's kernel/initramfs/DTBs, systemd-boot, and OpenABL's Device model list.
 #
 # It matters most for one thing that is invisible until hardware contradicts you: the two roots
 # are content-identical by design, so if they also share a btrfs fsid then mounting slot B can
 # hand you slot A, and every slot test after that is meaningless. That check is why this exists.
 #
 # Everything here is unprivileged — dd out a superblock and ask blkid, read ext4 with debugfs,
-# read the ESP/boot partitions with mtools. No loop mounts, no root.
+# read the ESP with mtools. No loop mounts, no root.
 #
 # Run inside the build image (needs sgdisk, blkid, debugfs, mtools, cpio, zstd):
 #   docker run --rm -v "$PWD":/src -w /src retroforge-build image/verify-card.sh
@@ -54,7 +55,6 @@ start()    { sgdisk -i "$1" "$IMG" | sed -n 's/^First sector: \([0-9]*\).*/\1/p'
 part_uuid() { sgdisk -i "$1" "$IMG" | sed -n 's/^Partition unique GUID: \(.*\)/\1/p' | tr '[:upper:]' '[:lower:]'; }
 
 P_ESP=$(part_num esp)
-P_BOOTA=$(part_num boot-a); P_BOOTB=$(part_num boot-b)
 P_ROOTA=$(part_num rootfs-a); P_ROOTB=$(part_num rootfs-b)
 P_VARA=$(part_num var-a);     P_VARB=$(part_num var-b)
 
@@ -119,13 +119,10 @@ check_slot "$P_VARA" A
 [ "$SLOT_B" = 1 ] && check_slot "$P_VARB" B
 
 # ----------------------------------------------------------------------------------------------
-# 3. The ESP and the slots' boot partitions: the boot entries OpenABL reads, and the files they name.
+# 3. The ESP: the boot entries both loaders read, systemd-boot, and the files the entries name.
 # ----------------------------------------------------------------------------------------------
-echo "  3. ESP (loader.conf)"
+echo "  3. ESP"
 espoff=$(( $(start "$P_ESP") * 512 ))
-need_file() {  # <msdos path> <what>
-  mtype -i "$IMG@@$espoff" "$1" >"$T/f" 2>/dev/null && ok "$2 present" || bad "$2 missing"
-}
 # The FAT label. Nothing in the boot chain RESOLVES by it, which is exactly why it is worth
 # asserting: when it did matter, it drifted and nothing failed.
 # mlabel, not blkid: a FAT32 volume label lives in a root-directory entry out in the data area,
@@ -138,99 +135,114 @@ esp_fslabel=$(mlabel -i "$IMG@@$espoff" -s :: 2>/dev/null \
   && ok "ESP FAT label '$esp_fslabel' (<= 11 chars)" \
   || bad "ESP FAT label is empty or over the 11-char FAT limit: '$esp_fslabel'"
 
-# Nothing of the GRUB chain or the ones before it: OpenABL would boot \EFI\BOOT\BOOTAA64.EFI only when
-# no entry ran, and an old loader there would be a boot path nothing maintains.
-for f in ::/EFI/BOOT/bootaa64.efi ::/EFI/steamos ::/KERNEL ::/SteamOS; do
-  mdir -i "$IMG@@$espoff" "$f" >/dev/null 2>&1 && bad "${f#::} present on the card" || ok "no ${f#::}"
-done
-
-# The fresh-card loader.conf: slot A first, and no menu held up.
-mtype -i "$IMG@@$espoff" ::/loader/loader.conf >"$T/loader.conf" 2>/dev/null || true
-grep -qx 'default retroforge-a.conf' "$T/loader.conf" && ok "loader.conf defaults to slot A" \
-                                                     || bad "loader.conf does not say 'default retroforge-a.conf'"
-grep -q '^timeout' "$T/loader.conf" && bad "loader.conf sets a timeout -- a fresh card would stop at the menu" \
-                                     || ok "loader.conf sets no timeout"
-mdir -i "$IMG@@$espoff" ::/loader/entries >/dev/null 2>&1 && bad "the ESP carries entries -- they belong on the slots' boot partitions" \
-                                                          || ok "no entries on the ESP"
-
-echo "  3b. boot-a / boot-b (each slot's entries and the files they name)"
-efiaoff=$(( $(start "$P_BOOTA") * 512 )); efiboff=$(( $(start "$P_BOOTB") * 512 ))
 BOOTDIR="$ROOT/out/boot"
 KVER=$(sed -n 's/^kernel=//p' "$BOOTDIR/release" 2>/dev/null)
 VERSION=$(sed -n 's/^version=//p' "$BOOTDIR/release" 2>/dev/null)
 [ -n "$KVER" ] && [ -n "$VERSION" ] && ok "out/boot/release: version $VERSION, kernel $KVER" \
   || bad "out/boot/release does not name a version and a kernel"
 
-# One OS entry and one debug entry per populated slot, each on that slot's own boot partition, each
-# naming that slot's partitions and no DTB (OpenABL installs its Device model's from the same
-# partition's /dtbs). Nothing else: one image serves every board, so no entry names one.
-check_slot_entries() {  # <A|B> <offset> <root-uuid> <var-uuid>
-  local S="$1" s off="$2" e d
+# systemd-boot is the firmware's default file, for boards whose stock bootloader starts it; nothing
+# of the GRUB chain or the ones before it.
+mtype -i "$IMG@@$espoff" ::/EFI/BOOT/BOOTAA64.EFI >"$T/sdboot" 2>/dev/null || true
+cmp -s "$T/sdboot" "$BOOTDIR/systemd-bootaa64.efi" && ok "/EFI/BOOT/BOOTAA64.EFI is the root's systemd-boot" \
+                                                    || bad "/EFI/BOOT/BOOTAA64.EFI is missing or not the root's systemd-boot"
+for f in ::/EFI/BOOT/grubaa64.efi ::/EFI/steamos ::/boot/grub ::/KERNEL ::/SteamOS; do
+  mdir -i "$IMG@@$espoff" "$f" >/dev/null 2>&1 && bad "${f#::} present on the card" || ok "no ${f#::}"
+done
+
+# The fresh-card loader.conf: slot A first, and systemd-boot's menu forced (OpenABL ignores it
+# while a Device model is set).
+mtype -i "$IMG@@$espoff" ::/loader/loader.conf >"$T/loader.conf" 2>/dev/null || true
+grep -qx 'default retroforge-a.conf' "$T/loader.conf" && ok "loader.conf defaults to slot A" \
+                                                     || bad "loader.conf does not say 'default retroforge-a.conf'"
+grep -qx 'timeout menu-force' "$T/loader.conf" && ok "loader.conf forces systemd-boot's menu" \
+                                               || bad "loader.conf does not say 'timeout menu-force'"
+
+mdir -b -i "$IMG@@$espoff" ::/loader/entries 2>/dev/null | sed 's|.*/||' | grep '\.conf$' | sort >"$T/entries"
+efi_ids=$(awk -F'\t' '/^#/ { next } $6 == "efi" { print $1 }' "$BOOTDIR/boards.tsv")
+
+# Per populated slot: one OS entry and one debug entry, naming that slot's partitions and no DTB
+# (OpenABL installs its Device model's from the slot's folder), and one uncounted entry per stock-EFI
+# board naming its DTB. One image serves every board, so the OS entry names none.
+check_slot_entries() {  # <A|B> <root-uuid> <var-uuid>
+  local S="$1" s e d f id want
   s=$(printf '%s' "$S" | tr 'AB' 'ab')
   e="retroforge-$s+3.conf"; d="retroforge-debug-$s.conf"
-  mdir -b -i "$IMG@@$off" ::/loader/entries 2>/dev/null | sed 's|.*/||' | grep '\.conf$' | sort >"$T/entries-$s"
-  printf '%s\n' "$d" "$e" | sort | cmp -s - "$T/entries-$s" \
-    && ok "boot-$s: exactly $e and $d" \
-    || bad "boot-$s entries are not exactly $e and $d: $(tr '\n' ' ' <"$T/entries-$s")"
-  mtype -i "$IMG@@$off" "::/loader/entries/$e" >"$T/e-$s" 2>/dev/null || true
-  mtype -i "$IMG@@$off" "::/loader/entries/$d" >"$T/d-$s" 2>/dev/null || true
+  { printf '%s\n' "$e" "$d"; for id in $efi_ids; do echo "retroforge-$s-$id.conf"; done; } | sort >"$T/want-$s"
+  grep -E "^retroforge-(${s}[-+.]|debug-${s}\.)" "$T/entries" | sort | cmp -s - "$T/want-$s" \
+    && ok "slot $S: $e, $d and $(echo $efi_ids | wc -w | tr -d ' ') board entries" \
+    || bad "slot $S's entries are not what they should be: $(grep -E "^retroforge-(${s}[-+.]|debug-${s}\.)" "$T/entries" | tr '\n' ' ')"
+  mtype -i "$IMG@@$espoff" "::/loader/entries/$e" >"$T/e-$s" 2>/dev/null || true
+  mtype -i "$IMG@@$espoff" "::/loader/entries/$d" >"$T/d-$s" 2>/dev/null || true
   grep -qx "title RetroForge (Slot $S)" "$T/e-$s" && ok "$e: titled RetroForge (Slot $S)" \
                                                   || bad "$e: $(grep '^title' "$T/e-$s")"
   grep -qx "title RetroForge (Slot $S, debug)" "$T/d-$s" && ok "$d: titled RetroForge (Slot $S, debug)" \
                                                          || bad "$d: $(grep '^title' "$T/d-$s")"
-  for f in "$T/e-$s" "$T/d-$s"; do
-    for want in "root=PARTUUID=$3" "retroforge.var=PARTUUID=$4" "retroforge.slot=$S" "rauc.slot=$S"; do
-      grep -q "^options .*$want" "$f" || bad "boot-$s ${f##*/}: no $want"
-    done
-    for want in "version $VERSION" "linux /vmlinuz-$KVER" "initrd /initramfs-$KVER.img"; do
-      grep -qx "$want" "$f" || bad "boot-$s ${f##*/}: does not say '$want'"
-    done
-    grep -q '^devicetree' "$f" && bad "boot-$s ${f##*/} names a devicetree -- OpenABL's Device model should pick it"
+  for id in $efi_ids; do
+    mtype -i "$IMG@@$espoff" "::/loader/entries/retroforge-$s-$id.conf" >"$T/b-$s-$id" 2>/dev/null || true
   done
-  ok "boot-$s entries name slot $S's partitions, this build's kernel and no devicetree"
+  for f in "$T/e-$s" "$T/d-$s" "$T/b-$s-"*; do
+    [ -e "$f" ] || continue
+    for want in "root=PARTUUID=$2" "retroforge.var=PARTUUID=$3" "retroforge.slot=$S" "rauc.slot=$S"; do
+      grep -q "^options .*$want" "$f" || bad "slot $S ${f##*/}: no $want"
+    done
+    for want in "version $VERSION" "linux /retroforge/$s/vmlinuz-$KVER" "initrd /retroforge/$s/initramfs-$KVER.img"; do
+      grep -qx "$want" "$f" || bad "slot $S ${f##*/}: does not say '$want'"
+    done
+  done
+  for f in "$T/e-$s" "$T/d-$s"; do
+    grep -q '^devicetree' "$f" && bad "slot $S ${f##*/} names a devicetree -- OpenABL's Device model should pick it"
+  done
+  for id in $efi_ids; do
+    want="devicetree /retroforge/$s/dtbs/$(awk -F'\t' -v i="$id" '$1 == i { print $3 }' "$BOOTDIR/boards.tsv").dtb"
+    grep -qx "$want" "$T/b-$s-$id" || bad "slot $S's $id entry does not say '$want'"
+    grep -q '^sort-key' "$T/b-$s-$id" && bad "slot $S's $id entry has a sort-key -- it would rank with the slot entries"
+  done
+  ok "slot $S's entries name its partitions and this build's kernel; the board entries their DTBs"
 }
-mdir -i "$IMG@@$efiboff" ::/loader/entries >/dev/null 2>&1 && ok "boot-b has /loader/entries" \
-                                                           || bad "boot-b has no /loader/entries"
-check_slot_entries A "$efiaoff" "$(part_uuid "$P_ROOTA")" "$(part_uuid "$P_VARA")"
+check_slot_entries A "$(part_uuid "$P_ROOTA")" "$(part_uuid "$P_VARA")"
 if [ "$SLOT_B" = 1 ]; then
-  check_slot_entries B "$efiboff" "$(part_uuid "$P_ROOTB")" "$(part_uuid "$P_VARB")"
+  check_slot_entries B "$(part_uuid "$P_ROOTB")" "$(part_uuid "$P_VARB")"
 else
-  mdir -b -i "$IMG@@$efiboff" ::/loader/entries 2>/dev/null | grep -q '\.conf$' \
-    && bad "boot-b carries entries over an empty slot B" || ok "no entries on boot-b (slot B empty)"
+  grep -qE '^retroforge-(b[-+.]|debug-b\.)' "$T/entries" \
+    && bad "the ESP carries entries for an empty slot B" || ok "no entries for slot B (slot B empty)"
 fi
 
-# Each populated slot's files, byte-identical to this build's.
-check_slot_files() {  # <a|b> <offset>
-  mtype -i "$IMG@@$2" "::/vmlinuz-$KVER" >"$T/k-$1" 2>/dev/null || true
-  cmp -s "$T/k-$1" "$ROOT/out/vmlinuz" && ok "boot-$1 /vmlinuz-$KVER is out/vmlinuz" \
-                                         || bad "boot-$1 /vmlinuz-$KVER is missing or not this build's kernel"
-  mtype -i "$IMG@@$2" "::/initramfs-$KVER.img" >"$T/i-$1" 2>/dev/null || true
-  cmp -s "$T/i-$1" "$INITRAMFS" && ok "boot-$1 /initramfs-$KVER.img is this build's initramfs" \
-                                || bad "boot-$1 /initramfs-$KVER.img is missing or not this build's initramfs"
-}
-check_slot_files a "$efiaoff"
-if [ "$SLOT_B" = 1 ]; then
-  check_slot_files b "$efiboff"
-else
-  mdir -b -i "$IMG@@$efiboff" :: 2>/dev/null | grep -v '/loader' | grep -q . \
-    && bad "boot-b carries files over an empty slot B" || ok "boot-b holds no files (slot B empty)"
-fi
-
-# The DTBs on boot-a are what OpenABL installs and lists as Device models: one per shipped board,
-# each with the splash region that keeps OpenABL 1.2 from powering the panel down (boot/splash-dtbs.sh).
-n_boot_dtbs=$(mdir -b -i "$IMG@@$efiaoff" ::/dtbs 2>/dev/null | grep -c '\.dtb$' || true)
+# Each populated slot's files, byte-identical to this build's, and every DTB with it: the slot's
+# own copies are what OpenABL installs (by model) and what the board entries name.
 n_dtbs=$(find "$ROOT/out/dtbs" -maxdepth 1 -name '*.dtb' 2>/dev/null | wc -l | tr -d ' ')
-[ "$n_boot_dtbs" -gt 0 ] && [ "$n_boot_dtbs" = "$n_dtbs" ] \
-  && ok "boot-a /dtbs carries all $n_dtbs DTBs" \
-  || bad "boot-a /dtbs carries $n_boot_dtbs DTBs, out/dtbs has $n_dtbs"
-mdir -i "$IMG@@$espoff" ::/dtbs >/dev/null 2>&1 && bad "the ESP carries /dtbs -- they belong on the slots' boot partitions" \
-                                                || ok "no /dtbs on the ESP"
+check_slot_files() {  # <a|b>
+  local n
+  mtype -i "$IMG@@$espoff" "::/retroforge/$1/vmlinuz-$KVER" >"$T/k-$1" 2>/dev/null || true
+  cmp -s "$T/k-$1" "$ROOT/out/vmlinuz.efi" && ok "/retroforge/$1/vmlinuz-$KVER is out/vmlinuz.efi" \
+                                             || bad "/retroforge/$1/vmlinuz-$KVER is missing or not this build's kernel"
+  mtype -i "$IMG@@$espoff" "::/retroforge/$1/initramfs-$KVER.img" >"$T/i-$1" 2>/dev/null || true
+  cmp -s "$T/i-$1" "$INITRAMFS" && ok "/retroforge/$1/initramfs-$KVER.img is this build's initramfs" \
+                                || bad "/retroforge/$1/initramfs-$KVER.img is missing or not this build's initramfs"
+  n=$(mdir -b -i "$IMG@@$espoff" "::/retroforge/$1/dtbs" 2>/dev/null | grep -c '\.dtb$' || true)
+  [ "$n" -gt 0 ] && [ "$n" = "$n_dtbs" ] && ok "/retroforge/$1/dtbs carries all $n_dtbs DTBs" \
+                                         || bad "/retroforge/$1/dtbs carries $n DTBs, out/dtbs has $n_dtbs"
+}
+check_slot_files a
+if [ "$SLOT_B" = 1 ]; then
+  check_slot_files b
+else
+  mdir -i "$IMG@@$espoff" ::/retroforge/b >/dev/null 2>&1 \
+    && bad "the ESP carries files for an empty slot B" || ok "no /retroforge/b (slot B empty)"
+fi
+
+# OpenABL's Device model list: one per shipped board, each with the splash region that keeps
+# OpenABL 1.2 from powering the panel down (boot/splash-dtbs.sh).
+n_esp_dtbs=$(mdir -b -i "$IMG@@$espoff" ::/dtbs 2>/dev/null | grep -c '\.dtb$' || true)
+[ "$n_esp_dtbs" -gt 0 ] && [ "$n_esp_dtbs" = "$n_dtbs" ] \
+  && ok "/dtbs (OpenABL's Device model list) carries all $n_dtbs DTBs" \
+  || bad "/dtbs carries $n_esp_dtbs DTBs, out/dtbs has $n_dtbs"
 
 # ----------------------------------------------------------------------------------------------
 # 4. The initramfs actually carries what the boot path needs. The phase-5 init mounts root (ro) +
 # var (inside the btrfs root, so the mount survives switch_root), stacks the /etc overlay and
 # hands off to systemd. No FAT partition is mounted here: the booted system mounts the ESP at /esp
-# and the slots' boot partitions at /run/retroforge/bootfs/{a,b} from /etc/fstab.
+# from /etc/fstab.
 # ----------------------------------------------------------------------------------------------
 echo "  4. initramfs"
 if [ -f "$INITRAMFS" ]; then

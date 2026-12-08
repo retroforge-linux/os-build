@@ -1,20 +1,20 @@
 # retroforge A/B image partition table.
 #
 # SteamOS-style atomic-update layout (cf. the steamos-teardown reference):
-# a shared ESP, A/B boot partitions, A/B read-only Btrfs roots, A/B /var, and a shared
-# /home. RAUC writes the inactive rootfs/var slot, then the bootloader switches on success.
+# a shared ESP, A/B read-only Btrfs roots, A/B /var, and a shared /home. RAUC writes the
+# inactive rootfs/var slot, then the bootloader switches on success.
 #
-# boot-a/boot-b are each a slot's BOOT partition: its Boot Loader Specification entries
-# (\loader\entries\retroforge-<slot>+N.conf and a debug entry), the kernel and initramfs they name,
-# and the DTBs OpenABL picks its Device model's from, copied out of the slot's root. OpenABL ranks
-# the entries of every FAT filesystem on the boot drive as one list, so a slot with no tries left
-# falls behind the other slot's entry whichever partition is scanned first. The shared ESP keeps
-# only what is per-disk rather than per-slot: loader.conf (the primary slot). A slot's tree is ~30M; these are 128M for a
-# filesystem reason, not a capacity one -- see the FAT block near the rows.
+# THE ESP CARRIES BOTH SLOTS' BOOT FILES: the Boot Loader Specification entries
+# (\loader\entries\retroforge-<slot>+N.conf, a debug entry, and the stock-EFI board entries),
+# loader.conf (the primary slot), and under \retroforge\<slot> the kernel, initramfs and DTBs each
+# slot's entries name, copied out of that slot's root; and systemd-boot as \EFI\BOOT\BOOTAA64.EFI
+# for firmware without OpenABL. One partition, not a boot partition per slot, because systemd-boot
+# reads entries only off the partition it was started from
+# (rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh has the whole layout).
 #
-# All 8 partitions mirror the SteamOS layout exactly (esp, boot-A/B, rootfs-A/B, var-A/B, home).
+# Six partitions: SteamOS's layout (esp, rootfs-A/B, var-A/B, home) without its boot-A/B.
 #
-#   p8 home  — the player user's home. Two build-time choices, neither a layout divergence:
+#   p6 home  — the player user's home. Two build-time choices, neither a layout divergence:
 #              it is created with an empty player home (image/lib-homestage.sh), and Settings >
 #              General > Factory reset empties it again (soft: all but roms/bios/saves/states;
 #              hard: a new filesystem), along with both var slots, at the next boot
@@ -86,9 +86,12 @@
 # with different logical sector sizes:
 #
 #                       512-byte sectors        4096-byte sectors
-#   esp  256M (was)     516190 clusters  FAT32   65376 clusters  too few for FAT32
-#   esp, boot 128M      258078 clusters  FAT32   32672 clusters  too few for FAT32
+#   esp  256M           516190 clusters  FAT32   65376 clusters  too few for FAT32
+#   esp, boot 128M (was) 258078 clusters FAT32   32672 clusters  too few for FAT32
 #   boot  64M (was)     129022 clusters  FAT32   16320 clusters  too few for FAT32
+#
+# (A cluster count here is at one sector per cluster, the FAT32 question. As FAT16, mkfs.fat picks
+# larger clusters: the 256M ESP at 4Kn is 16378 of 16K, mid-range; tests/test-partition-table.sh.)
 #
 # Every SD card is 512e and every internal UFS in this fleet is 4Kn, so a forced -F 32 produced a
 # valid filesystem on every card ever flashed and an invalid one on every internal install. Nothing
@@ -106,19 +109,14 @@
 # Both are the same defect. The fix is the filesystem TYPE, not the partition size: growing the ESP
 # to 512M also worked, and was reverted, because it wasted space to buy what FAT16 gives for free.
 #
-# The ESP is 128M too: it holds only loader.conf now (each slot's DTBs are on its boot partition),
-# and 128M is the smallest size this table already proves at both sector sizes.
-#
-# boot-a/boot-b ARE 128M rather than 64M, and that IS about size: at 64M/4Kn even FAT16 lands 7
-# clusters above the FAT12 boundary, which is a margin decided by mkfs.fat's reserved-sector
-# arithmetic rather than by us. 128M gives 8188 -- twice the floor. The content is ~30M either way.
+# The ESP is 256M again, and that IS about size: it holds both slots' trees (~30M each), an update
+# writes one while the other is in use, and the Device model DTBs and systemd-boot sit beside them.
+# 256M is the size the measurement above already proved as FAT16 at 4Kn.
 #
 # tests/test-partition-table.sh asserts all of this against the table alone, at both sector sizes.
 #
 # name      size  typecode  fs        label            attrs
-esp         128M  0700      vfat      RETROFORGE         -
-boot-a      128M  0700      vfat      retroforge-boot-A  -
-boot-b      128M  0700      vfat      retroforge-boot-B  -
+esp         256M  0700      vfat      RETROFORGE         -
 rootfs-a    2G    8300      btrfs     retroforge-root-A  -
 rootfs-b    2G    8300      btrfs     retroforge-root-B  -
 var-a       256M  8300      ext4      retroforge-var-A   -

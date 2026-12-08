@@ -2,10 +2,10 @@
 # retroforge internal-install carve — the DESTRUCTIVE half, Phase 3/4 of
 # .claude/plans/internal-install.plan.md.
 #
-#   installer/carve.sh fresh     <disk> <userdata-gib>   # shrink userdata, append our eight
+#   installer/carve.sh fresh     <disk> <userdata-gib>   # shrink userdata, append our six
 #   installer/carve.sh plan      <disk> <userdata-gib>   # writes NOTHING; what `fresh` WOULD do
-#   installer/carve.sh reinstall <disk>                  # writes NOTHING; reports where the eight are
-#   installer/carve.sh uninstall <disk>                  # remove our eight, give userdata its span back
+#   installer/carve.sh reinstall <disk>                  # writes NOTHING; reports where the six are
+#   installer/carve.sh uninstall <disk>                  # remove our six, give userdata its span back
 #
 # `plan` is `fresh` up to but not including the first delete. It answers the two questions the
 # consent screen cannot answer for itself -- how much space RetroForge ends up with, and whether an
@@ -15,7 +15,7 @@
 # On success it prints the name=index map on stdout and exits 0 -- the same shape genpart.sh emits,
 # because that map is how the installer finds the partitions whose PARTUUIDs the boot entry names:
 # on this disk nothing can assume 1..8. Every mode produces it, so the caller does not branch to find its
-# partitions; `uninstall` prints `userdata=<index>` instead, there being no eight left to name.
+# partitions; `uninstall` prints `userdata=<index>` instead, there being no six left to name.
 #
 # THE MODE IS THE USER'S INTENT AND IT IS AN ARGUMENT, never inferred. The disk only distinguishes
 # "ours" from "not ours" (select-target.sh's MODE=), and all three operations below are reachable
@@ -27,9 +27,9 @@
 #   fresh      Android's data (userdata is recreated at a new size) AND /home, because every
 #              partition is chained from a floor that has moved. This is also the mode for "I want a
 #              different split" on a disk we already own -- there is no in-place resize.
-#   reinstall  nothing. It opens no partition table at all. The eight are already where they belong,
+#   reinstall  nothing. It opens no partition table at all. The six are already where they belong,
 #              so a repair rewrites filesystems, not the GPT.
-#   uninstall  our eight, and Android's data a second time -- userdata changes size, so its
+#   uninstall  our six, and Android's data a second time -- userdata changes size, so its
 #              filesystem cannot survive it.
 set -euo pipefail
 
@@ -68,11 +68,15 @@ if [ -z "$LIBGPT" ]; then
   done
 fi
 
-# The GPT names of our eight, in layout order. Deletion is BY NAME and only by name: an index is
+# The GPT names of our six, in layout order. Deletion is BY NAME and only by name: an index is
 # never trusted from a caller or from arithmetic, because the difference between deleting p9 and
 # deleting p8 is the difference between our ESP and somebody's `abl`.
-OUR_NAMES=(RETROFORGE retroforge-boot-A retroforge-boot-B retroforge-root-A retroforge-root-B \
+OUR_NAMES=(RETROFORGE retroforge-root-A retroforge-root-B \
            retroforge-var-A retroforge-var-B retroforge-home)
+# Ours from an older layout, never laid any more: the per-slot boot partitions, before both slots'
+# boot files moved onto the ESP. Still ours to delete (a fresh carve or an uninstall removes them
+# with the rest), and a reinstall over them is refused: the ESP beside them is too small.
+RETIRED_NAMES=(retroforge-boot-A retroforge-boot-B)
 
 ANDROID_FLOOR_GIB="${ANDROID_FLOOR_GIB:-1}"
 
@@ -113,7 +117,7 @@ field() { printf '%s\n' "$1" | sed -n "s/^$2=//p"; }
 
 is_ours() {  # <gpt-name>
   local n
-  for n in "${OUR_NAMES[@]}"; do [ "$1" = "$n" ] && return 0; done
+  for n in "${OUR_NAMES[@]}" "${RETIRED_NAMES[@]}"; do [ "$1" = "$n" ] && return 0; done
   return 1
 }
 
@@ -188,12 +192,12 @@ wipe_our_heads() {
        conv=notrunc,fsync status=none \
       || die "could not clear the head of $name (p$idx)"
   done
-  say "  stale filesystem signatures cleared from the head of all eight (${WIPE_HEAD_MIB} MiB each)"
+  say "  stale filesystem signatures cleared from the head of all six (${WIPE_HEAD_MIB} MiB each)"
 }
 
 delete_ours() {  # deletes every partition of ours that exists, by name; prints what it removed
   local name idx removed=0
-  for name in "${OUR_NAMES[@]}"; do
+  for name in "${OUR_NAMES[@]}" "${RETIRED_NAMES[@]}"; do
     idx="$(index_of "$name")"
     [ -n "$idx" ] || continue
     sgdisk -d "$idx" "$DISK" >/dev/null || die "cannot delete $name (p$idx)"
@@ -324,16 +328,21 @@ MIN_MIB="$("$GENPART" --min)"
 # --- the three modes --------------------------------------------------------------------------------
 case "$INTENT" in
   reinstall)
-    # Writes nothing. Its job is to hand the caller the map and to refuse loudly if the eight are not
+    # Writes nothing. Its job is to hand the caller the map and to refuse loudly if the six are not
     # all there -- a partial set is an interrupted install, which cannot be repaired in place because
-    # the missing ones would have to be re-laid, which moves the floor and takes /home with it.
+    # the missing ones would have to be re-laid, which moves the floor and takes /home with it. An
+    # install of the older layout (per-slot boot partitions, a 128M ESP) is refused the same way.
+    for name in "${RETIRED_NAMES[@]}"; do
+      [ -z "$(index_of "$name")" ] \
+        || die "an install of an older layout ($name is still there) -- run a fresh install instead"
+    done
     missing=""
     for name in "${OUR_NAMES[@]}"; do
       [ -n "$(index_of "$name")" ] || missing="$missing $name"
     done
     [ -z "$missing" ] \
       || die "not a complete retroforge install, missing:$missing -- run a fresh install instead"
-    say "[carve] reinstall: the eight are present, no partition table is written"
+    say "[carve] reinstall: the six are present, no partition table is written"
     for name in "${OUR_NAMES[@]}"; do printf '%s=%s\n' "$name" "$(index_of "$name")"; done
     ;;
 
@@ -343,7 +352,7 @@ case "$INTENT" in
     case "$GIB" in *[!0-9]*|'') die "userdata size must be a whole number of GiB, got '$GIB'" ;; esac
 
     # Everything is checked before the first delete. The alternative is a disk whose userdata is
-    # already gone when we discover our eight will not fit after it.
+    # already gone when we discover our six will not fit after it.
     [ "$GIB" -ge "$ANDROID_FLOOR_GIB" ] \
       || die "userdata must keep at least ${ANDROID_FLOOR_GIB} GiB for Android, asked for ${GIB}"
     NEW_END=$(( UD_START + GIB * PER_GIB - 1 ))
@@ -384,9 +393,9 @@ case "$INTENT" in
       # cannot act on.
       printf 'DESTROY=%s userdata data-erased\n' "$UD_INDEX"
       # An `if`, not `[ -n "$_idx" ] && printf`: under `set -e` an AND-list whose left side fails is
-      # a failing command, and on a stock disk (where none of our eight exists) every iteration
+      # a failing command, and on a stock disk (where none of ours exists) every iteration
       # would take that branch and kill the plan on the first one.
-      for _name in "${OUR_NAMES[@]}"; do
+      for _name in "${OUR_NAMES[@]}" "${RETIRED_NAMES[@]}"; do
         _idx="$(index_of "$_name")"
         if [ -n "$_idx" ]; then
           printf 'DESTROY=%s %s replaced\n' "$_idx" "$_name"
