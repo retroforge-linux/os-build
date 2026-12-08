@@ -530,3 +530,29 @@ patches). Bodies identical; both apply at fuzz 0 on top of 0003-0045.
   maintenance non-coherent memory needs stays. Not measured here.
 
 Drop either when mesa takes an equivalent change.
+
+## Tessellation past the tess BO on A8xx (0048), added 2026-12-08
+
+- **0048-tu-freedreno-program-pc-tf-buffer-size-per-draw-on-a8xx.patch** — Nova-Deck's `0016`
+  (#164, cab016214b), not upstream; mesa main still writes `PC_TF_BUFFER_SIZE` once. Body identical;
+  applies at fuzz 0 on top of 0003-0047, and needs neither 0046/0047 nor Nova-Deck's `0015` (the
+  freedreno half of the hull shader fix, which we do not carry).
+
+  On a8xx a tess draw longer than one subdraw is split in two, and the hardware starts the second
+  part's patch IDs at about `(PC_TF_BUFFER_SIZE / 2) / tess factor stride`, not at the subdraw size
+  the driver programs. Turnip and freedreno write the register once, at `0x4040`, so the second
+  part starts around patch 294 for quads, 411 for triangles and 685 for isolines. Times the TCS
+  output stride, the TCS writes and TES reads land past the end of the `tess` BO: on the Odin 3 that
+  is Turnip's GPU-read-only command-stream BO right after it (`WRITE`/`PERMISSION` faults) or
+  unmapped space (`TRANSLATION`); a writable neighbour would take the writes silently. A draw that
+  fits in one subdraw never faults. This writes the register with each tess draw, next to
+  `CP_SET_SUBDRAW_SIZE`, as 2 × subdraw patches × factor stride, so the second part starts at the
+  subdraw size. Turnip's own comment says the blob sets it per draw. A8xx only.
+
+  Found and proved by Nova-Deck on 2026-11-29 on the Odin 3 (A830): with a subdraw forced to 200
+  patches, 200 are clean and 201 fault; the first fault sits exactly on patch 294 (quads) and 685
+  (isolines); with the register per draw, 0 faults in all three domains from 124 to 4096 patches and
+  in the full Vulkan tess suite at 257 and 1024 patches (without it: 10 faults, +104 suppressed).
+  The freedreno (GL) half is the same change: a draw whose TCS writes no outputs (Turnip computes a
+  subdraw of 0 there) gets `0x4040` back, so it doesn't inherit an earlier draw's smaller size.
+  Not measured here. Drop when mesa programs the register per draw.
