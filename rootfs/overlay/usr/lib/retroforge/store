@@ -160,7 +160,8 @@
 # (a browser command instead of the set-up Chromium), RETROFORGE_STORE_SCALE (its scale instead of the
 # screen's), RETROFORGE_STORE_API (a server every https:// request goes to instead,
 # as <it>/<host>/<path>), RETROFORGE_GAME_PROFILE (the gamepad profile declaration's path),
-# RETROFORGE_STEAMCLI (steamcli's command), RETROFORGE_STEAM_LIBRARY_CLI (steam-library), RETROFORGE_STEAM_DIRECT_CLI.
+# RETROFORGE_STEAMCLI (steamcli's command), RETROFORGE_STEAM_LIBRARY_CLI (steam-library), RETROFORGE_STEAM_DIRECT_CLI,
+# RETROFORGE_TIMESYNC_DIR (/run/systemd/timesync) and RETROFORGE_CLOCK_WAIT (s, 30): the clock's sync.
 import base64
 import csv
 import hashlib
@@ -1844,6 +1845,27 @@ STEAM_UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "re
 GAME_PATTERN = os.environ.get("RETROFORGE_STEAM_GAME_PATTERN", "waitforexitandrun")
 
 
+# Steam's TLS needs the clock. A fresh card starts at systemd-timesyncd's saved clock, as old as the image
+# (Nov 28 on the Retroid Pocket Duo, 2026-12-08), until it has synced over the network: a sign-in at 82 s
+# after boot failed "invalid peer certificate: certificate not valid yet", and the clock synced at 85 s.
+# timesyncd writes <its runtime folder>/synchronized once it has; no such folder: nothing to wait for.
+TIMESYNC_DIR = os.environ.get("RETROFORGE_TIMESYNC_DIR", "/run/systemd/timesync")
+CLOCK_WAIT = float(os.environ.get("RETROFORGE_CLOCK_WAIT", "30"))
+CLOCK_NOT_SET = "the clock is not set yet (it is set over the network): try again in a moment"
+
+
+def clock_set():
+    """True once the clock is synced, waiting CLOCK_WAIT s at most for it."""
+    if not os.path.isdir(TIMESYNC_DIR):
+        return True
+    deadline = time.monotonic() + CLOCK_WAIT
+    while not os.path.exists(os.path.join(TIMESYNC_DIR, "synchronized")):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.5)
+    return True
+
+
 def steamcli_credentials():
     config = os.environ.get("STEAMCLI_CONFIG_DIR") or os.path.join(CONFIG_HOME, "steamcli")
     return os.path.join(config, "credentials.json")
@@ -1855,6 +1877,8 @@ def steamcli(args, on_event=None, library=False, stop_fd=None, timeout=None):
     chunks in flight). Its `error` raises: NotReady when it is not signed in, Offline without the network."""
     if not shutil.which(STEAMCLI):
         raise NotReady("steamcli is not installed")
+    if not clock_set():
+        raise Offline(CLOCK_NOT_SET)
     cmd = [STEAMCLI, "--json"] + (["--library", STEAM_ROOT] if library else []) + list(args)
     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, env=dict(os.environ, STEAMCLI_TOKEN_STORE="file"), start_new_session=True)
@@ -1907,6 +1931,8 @@ def steamcli(args, on_event=None, library=False, stop_fd=None, timeout=None):
         code, message = str(error.get("code", "")), str(error.get("message") or error.get("code"))
         if code in ("not_logged_in", "auth", "credential_store"):
             raise NotReady(f"not signed in to Steam: {message}")
+        if "certificate not valid yet" in message or "certificate expired" in message:
+            raise Offline(CLOCK_NOT_SET)
         if code in ("network", "no_content_servers"):
             raise Offline(f"could not reach Steam: {message}")
         raise Failed("cancelled" if code in ("cancelled", "stopped") else message)

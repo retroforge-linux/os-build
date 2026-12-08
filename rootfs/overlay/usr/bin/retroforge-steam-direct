@@ -1394,11 +1394,33 @@ def prepare_prefix(appid, launch, env):
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False, preexec_fn=game_child)
 
 
+# Steam's TLS needs the clock, which a fresh card has only once timesyncd has synced (the store helper's
+# clock_set says how): a sync before then fails "certificate not valid yet", and the game would start
+# without its saves from Steam Cloud. TEST SEAMS: RETROFORGE_TIMESYNC_DIR, RETROFORGE_CLOCK_WAIT (s, 30).
+TIMESYNC_DIR = os.environ.get("RETROFORGE_TIMESYNC_DIR", "/run/systemd/timesync")
+CLOCK_WAIT = float(os.environ.get("RETROFORGE_CLOCK_WAIT", "30"))
+
+
+def clock_set():
+    """True once the clock is synced (or nothing syncs it), waiting CLOCK_WAIT s at most."""
+    if not os.path.isdir(TIMESYNC_DIR):
+        return True
+    deadline = time.monotonic() + CLOCK_WAIT
+    while not os.path.exists(os.path.join(TIMESYNC_DIR, "synchronized")):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.5)
+    return True
+
+
 def cloud_sync(appid, lib):
     """`steamcli cloud sync` of appid's Windows saves in lib: True when it synced; False (logged) when it
     did not (a conflict, offline, an error), or when steamcli is not signed in."""
     if not steamcli_signed_in():
         log(f"app {appid}: no Steam Cloud sync, steamcli is not signed in")
+        return False
+    if not clock_set():
+        log(f"app {appid}: no Steam Cloud sync, the clock is not set yet")
         return False
     data = steamcli_json(["--library", lib, "cloud", "sync", str(appid), "--os", "windows"], SYNC_WAIT)
     if not isinstance(data, dict) or "error" in data:
