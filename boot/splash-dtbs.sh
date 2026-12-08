@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# retroforge: the DTBs each slot's folder on the ESP carries in dtbs\, and the ESP's \dtbs.
+# retroforge: the DTBs the ESP carries in \dtbs.
 #
 #   boot/splash-dtbs.sh <outdir> <dtb>...
 #
 # OpenABL builds its Device model list from the root `model` of the .dtb files on the boot drive,
 # and installs the chosen model's DTB from the partition of the entry it boots (the entries name no
-# devicetree). So these are both what OpenABL draws its own menu with (the name, the panel rotation
-# its menu follows) and what Linux boots with. They are the real DTBs, plus one addition where a
+# devicetree); a stock U-Boot installs its fdtfile out of the same folder. So these are both what
+# OpenABL draws its own menu with (the name, the panel rotation its menu follows) and what Linux
+# boots with. They are the real DTBs, plus one addition where a
 # tree lacks it:
 #
 # A SPLASH REGION. OpenABL 1.2 keeps the display on at ExitBootServices only when the tree it

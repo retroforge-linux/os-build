@@ -1,9 +1,21 @@
-# Boards whose stock bootloader starts \EFI\BOOT\BOOTAA64.EFI (a vendor U-Boot, Qualcomm's UEFI):
-# boot/gen-bls.sh marks their boards.tsv rows `efi`, and every slot gets a systemd-boot entry
-# naming each one's DTB (rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh). One boards.map id a
-# line. A derived row (the RP6 top-dpad) follows its parent.
-ayn-odin-3
-ayn-thor
-retroid-pocket-5
-retroid-pocket-5-visionox
-retroid-pocket-6
+# Boards whose stock firmware boots \EFI\BOOT\BOOTAA64.EFI (systemd-boot) instead of OpenABL, and the
+# devicetree file their stock U-Boot loads from the ESP: one `<boards.map id> <fdtfile>` a line.
+#
+# AYN's stock ABL boots U-Boot out of the loader_a/b partitions ("Loader Mode"; read from the Odin 2
+# Portal's 2025-03-12 firmware). Its bootcmd is `bootefi bootmgr`, which starts BOOTAA64.EFI off the
+# medium and installs `fdtfile` from that ESP's /dtb, /, /dtb/current or /dtbs (lib/efi_loader/
+# efi_fdt.c), or its own built-in tree when none is there. U-Boot makes fdtfile from ITS OWN tree's
+# compatibles, `qcom/<soc>-<vendor>-<board>.dtb`, so the name is whatever that device's U-Boot was
+# built for -- the Portal's says `qcom/sm8550-ayn-odin2.dtb` -- and has to be read off the device
+# (`printenv fdtfile`) or its firmware, never guessed.
+#
+# boot/gen-bls.sh puts fdtfile in boards.tsv's sixth column, and every writer copies the board's DTB to
+# \dtbs\<fdtfile> on the ESP (lib-bls.sh), so systemd-boot boots the ordinary slot entry with it.
+# One fdtfile names one DTB: two boards whose U-Boot asks for the same name fail the build.
+#
+# Names owed (from each device's firmware):
+#   ayn-odin-3
+#   ayn-thor
+#   retroid-pocket-5
+#   retroid-pocket-5-visionox
+#   retroid-pocket-6

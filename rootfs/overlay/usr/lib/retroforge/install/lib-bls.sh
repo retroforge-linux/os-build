@@ -5,38 +5,31 @@
 #
 # THE BOOT CHAIN IS ONE STEP. OpenABL reads \loader\entries\*.conf (Boot Loader Specification
 # Type #1) and starts the kernel an entry names, with that entry's initrd and command line. On a
-# device whose firmware starts \EFI\BOOT\BOOTAA64.EFI instead (a vendor U-Boot, Qualcomm's own UEFI),
-# that file is stock systemd-boot, which reads the same entries by the same rules: OpenABL orders,
-# picks the default and counts tries as systemd-boot does. There is no RetroForge loader logic.
+# device whose stock firmware starts \EFI\BOOT\BOOTAA64.EFI instead (AYN's stock ABL boots a U-Boot
+# that does), that file is stock systemd-boot, which reads the same entries by the same rules:
+# OpenABL orders, picks the default and counts tries as systemd-boot does. Neither is modified, and
+# there is no RetroForge loader logic.
 #
 # EVERYTHING IS ON THE ESP, both slots included, because systemd-boot reads entries only off the
 # partition it was started from (and one XBOOTLDR partition), and an entry's paths resolve on the
 # partition the entry sits on:
 #
 #   \EFI\BOOT\BOOTAA64.EFI                     systemd-boot, out of the newest installed root
-#   \loader\loader.conf                        `default retroforge-<primary>.conf`, `timeout menu-force`
+#   \loader\loader.conf                        `default retroforge-<primary>.conf`
 #   \loader\entries\retroforge-a+3.conf        slot A's entry; +3 is its boot counter
 #   \loader\entries\retroforge-debug-a.conf    slot A, booted verbosely (uncounted)
-#   \loader\entries\retroforge-a-<board>.conf  slot A for one stock-EFI board (see below)
-#   \retroforge\a\vmlinuz-<kernel version>     slot A's kernel, initramfs and DTBs, out of root A
+#   \retroforge\a\vmlinuz-<kernel version>     slot A's kernel and initramfs, out of root A
 #   \retroforge\a\initramfs-<kernel version>.img
-#   \retroforge\a\dtbs\<board>.dtb
-#   \dtbs\<board>.dtb                          OpenABL's Device model list, out of the newest root
-#   ... and the same for B.
+#   \dtbs\<board>.dtb                          the DTBs, out of the newest installed root
+#   \dtbs\<fdtfile>                            a stock-EFI board's DTB, under the name its U-Boot loads
+#   ... and the same for B, but for the DTBs, which both slots share.
 #
-# THE SLOT ENTRY NAMES NO DEVICETREE. OpenABL installs the devicetree of its Device model setting,
-# looked up by model in the dtbs folder beside the entry's kernel, so slot A boots with slot A's
-# DTBs and slot B with slot B's. (An OpenABL without that lookup takes the Device model list's copy
-# in \dtbs, which the newest root wrote.) Its menu stays away: with a Device model set, OpenABL
-# does not read loader.conf's timeout.
-#
-# THE BOARD ENTRIES are for systemd-boot, which has no Device model: one per stock-EFI board
-# (boards.tsv's sixth column says `efi`) and slot, naming that board's DTB and carrying its
-# arguments. loader.conf's `timeout menu-force` shows systemd-boot's menu at every boot, and the
-# player picks their board's entry for the slot they want. They carry no counter and no sort-key,
-# so both loaders rank them after every slot entry and debug entry (no sort-key: by id, newest
-# first, and "retroforge-debug-*" is newer than "retroforge-a-*"): neither loader falls back to one
-# on its own, which on another board would boot the wrong devicetree.
+# NO ENTRY NAMES A DEVICETREE. The loader brings it: OpenABL installs its Device model setting's,
+# found by model in \dtbs (its Device model list), and the stock U-Boot installs its `fdtfile` from
+# the ESP before it starts systemd-boot, which hands it on (boot/efi-boards.list). So one entry per
+# slot serves every board, with no menu on either loader. The DTBs are shared by both slots and come
+# from whichever root was installed last: a kernel boots a devicetree from another build, so the
+# other slot's kernel booting the newer DTBs (a fall-back after a failed update) is fine.
 #
 # THE A/B STATE IS THE SLOT ENTRIES' FILE NAMES, as in systemd's Automatic Boot Assessment, which
 # OpenABL and systemd-boot both implement:
@@ -49,7 +42,7 @@
 # Every boot is counted, not just the first one after an update: retroforge-bootctl mark-good (a
 # healthy boot, confirmed) puts the counter back to +3. Three boots in a row that never got that far
 # and the other slot takes over. systemd-bless-boot, which would drop the counter instead and stop
-# the counting for good, is masked. A board entry is not counted: picked by hand, every time.
+# the counting for good, is masked.
 #
 # THE DEBUG ENTRIES carry no counter and no sort-key, so the loaders list them after every slot
 # entry: they are picked by hand from the menu, and booted unattended only when neither slot has a
@@ -69,7 +62,7 @@
 # boot rewrites the booted slot's entries with the board's own arguments added (refresh_booted in
 # retroforge-bootctl, run by mark-good). The update hook and the internal installer run on a device
 # that has already booted, so they read the board off the running devicetree and write the board's
-# entries straight away. The board entries are the same on every device, card or not.
+# entries straight away.
 #
 # WHAT AN ENTRY SAYS comes from the root it boots, out of /usr/lib/retroforge/boot (rootfs/
 # lib-assemble-boot.sh): boards.tsv and cmdline (boot/gen-bls.sh), and `release`, which names the
@@ -92,13 +85,13 @@ BLS_TRIES=3
 # path separator themselves, and the specification writes them this way.
 BLS_ENTRIES=loader/entries
 BLS_LOADER_CONF=loader/loader.conf
-BLS_SLOTS=retroforge                 # <BLS_SLOTS>/a, <BLS_SLOTS>/b: each slot's kernel, initramfs, DTBs
+BLS_SLOTS=retroforge                 # <BLS_SLOTS>/a, <BLS_SLOTS>/b: each slot's kernel and initramfs
 BLS_FALLBACK=EFI/BOOT/BOOTAA64.EFI   # systemd-boot, for firmware without OpenABL
-BLS_MODELS=dtbs                      # OpenABL's Device model list
+BLS_MODELS=dtbs                      # the DTBs: OpenABL's Device model list, U-Boot's fdtfile
 # Where a root carries systemd-boot.
 BLS_SDBOOT=usr/lib/systemd/boot/efi/systemd-bootaa64.efi
 
-# Slot entries sort under one key, ahead of everything without one (debug and board entries).
+# Slot entries sort under one key, ahead of everything without one (the debug entries).
 BLS_SORT_KEY=retroforge
 
 bls_lc() {  # <A|B> -> a|b
@@ -127,7 +120,7 @@ bls_slot_dir() {  # <A|B> -> retroforge/a, relative to the ESP
 
 # The board row for a devicetree model, from the board table boot/gen-bls.sh generated. Empty when
 # the model is not a board this build knows.
-bls_board_row() {  # <boards.tsv> <model> -> id<TAB>name<TAB>dtb<TAB>model<TAB>bootargs<TAB>efi
+bls_board_row() {  # <boards.tsv> <model> -> id<TAB>name<TAB>dtb<TAB>model<TAB>bootargs<TAB>fdtfile
   [ -r "$1" ] || die "no board table at $1"
   awk -F'\t' -v m="$2" '/^#/ { next } $4 == m { print; exit }' "$1"
 }
@@ -137,10 +130,10 @@ bls_board_by_id() {  # <boards.tsv> <id> -> the row
   awk -F'\t' -v i="$2" '/^#/ { next } $1 == i { print; exit }' "$1"
 }
 
-# The rows of the boards that may start from a stock EFI loader (systemd-boot), in table order.
-bls_efi_rows() {  # <boards.tsv>
+# The rows of the boards whose stock U-Boot loads a DTB off the ESP (a sixth field other than -).
+bls_fdtfile_rows() {  # <boards.tsv>
   [ -r "$1" ] || die "no board table at $1"
-  awk -F'\t' '/^#/ { next } $6 == "efi" { print }' "$1"
+  awk -F'\t' '/^#/ { next } $6 != "" && $6 != "-" { print }' "$1"
 }
 
 bls_field() {  # <row> <1-6>
@@ -197,16 +190,9 @@ bls_title() {  # <A|B> [debug]
   else printf 'RetroForge (Slot %s)\n' "${1^^}"; fi
 }
 
-# A board entry's title carries the build, since the player tells the two slots' entries for their
-# board apart by it in systemd-boot's menu.
-bls_board_title() {  # <A|B> <build-version> <board name>
-  printf 'RetroForge %s (Slot %s) - %s\n' "$2" "${1^^}" "$3"
-}
-
 # One Type #1 entry. The paths are on the ESP, under the slot's folder. <sort-key> is empty for an
-# entry that sorts after all of them (debug, board). <dtb> is a board entry's devicetree, a DTB name
-# (no .dtb) in the slot's dtbs folder; the slot and debug entries name none (see the header).
-bls_entry_text() {  # <title> <build-version> <kernel-version> <cmdline> <A|B> [sort-key] [dtb]
+# entry that sorts after all of them (debug). No devicetree: the loader brings it (see the header).
+bls_entry_text() {  # <title> <build-version> <kernel-version> <cmdline> <A|B> [sort-key]
   local dir
   dir="/$(bls_slot_dir "$5")" || return 1
   printf 'title %s\n' "$1"
@@ -214,18 +200,13 @@ bls_entry_text() {  # <title> <build-version> <kernel-version> <cmdline> <A|B> [
   [ -z "${6:-}" ] || printf 'sort-key %s\n' "$6"
   printf 'linux %s/vmlinuz-%s\n' "$dir" "$3"
   printf 'initrd %s/initramfs-%s.img\n' "$dir" "$3"
-  [ -z "${7:-}" ] || printf 'devicetree %s/dtbs/%s.dtb\n' "$dir" "$7"
   printf 'options %s\n' "$4"
 }
 
-# loader.conf. `timeout menu-force` is for systemd-boot, which has no Device model and so asks for
-# the board at every boot; OpenABL does not read it while its Device model is set.
+# loader.conf. No timeout: both loaders boot the default at once, and show their menu when asked.
 bls_loader_conf_text() {  # [A|B]
   printf '# retroforge. The default is the primary slot; RAUC moves it through retroforge-bootctl.\n'
-  printf '# menu-force: systemd-boot shows its menu so the board can be picked (OpenABL skips it when\n'
-  printf '# a Device model is set).\n'
   [ -z "${1:-}" ] || printf 'default retroforge-%s.conf\n' "$(bls_lc "$1")"
-  printf 'timeout menu-force\n'
 }
 
 bls_entry_name() {  # <A|B> <tries-left> -> retroforge-a+3.conf
@@ -236,14 +217,9 @@ bls_debug_name() {  # <A|B> -> retroforge-debug-a.conf
   printf 'retroforge-debug-%s.conf\n' "$(bls_lc "$1")"
 }
 
-bls_board_name() {  # <A|B> <board id> -> retroforge-a-<id>.conf
-  printf 'retroforge-%s-%s.conf\n' "$(bls_lc "$1")" "$2"
-}
-
 # --- reading the state --------------------------------------------------------------------------
 
-# The slot's entry file, whichever counter it carries. Status 1 when there is none. A board entry
-# (retroforge-a-<id>.conf) is not it: its name has a '-' where the counter's '+' would be.
+# The slot's entry file, whichever counter it carries. Status 1 when there is none.
 bls_entry_file() {  # <esp> <A|B>
   local esp="$1" lc f
   lc="$(bls_lc "$2")" || exit 1
@@ -314,19 +290,15 @@ bls_set_tries() {  # <esp> <A|B> <left>
   bls_sync "$esp/$BLS_ENTRIES"
 }
 
-# Takes away everything that boots the slot: its entry, its debug entry and its board entries, so
-# nothing boots the slot's folder while it is being rewritten. The other slot's are not touched.
+# Takes away everything that boots the slot: its entry and its debug entry, so nothing boots the
+# slot's folder while it is being rewritten. The other slot's are not touched.
 bls_remove() {  # <esp> <A|B>
-  local esp="$1" lc f
-  lc="$(bls_lc "$2")" || exit 1
+  local esp="$1" f
+  bls_lc "$2" >/dev/null || exit 1
   while f="$(bls_entry_file "$esp" "$2")"; do
     rm -f "$f" || die "cannot remove ${f##*/}"
   done
   rm -f "$esp/$BLS_ENTRIES/$(bls_debug_name "$2")" || die "cannot remove slot $2's debug entry"
-  for f in "$esp/$BLS_ENTRIES/retroforge-$lc-"*.conf; do
-    [ -e "$f" ] || continue
-    rm -f "$f" || die "cannot remove ${f##*/}"
-  done
   bls_sync "$esp/$BLS_ENTRIES"
 }
 
@@ -362,31 +334,24 @@ bls_set_default() {  # <esp> <A|B>
   bls_put "$1/$BLS_LOADER_CONF" "$(bls_loader_conf_text "$2")"$'\n'
 }
 
-# The slot's kernel, initramfs and DTBs, out of a mounted root, into the slot's folder on the ESP,
-# named by the kernel version the root's `release` gives. The kernel is the root's vmlinuz.efi, an EFI
-# zboot image both loaders start as it is (kernel/build.sh). <rootmnt> is the root being installed --
-# never the running one -- so a root and the files that boot it come from one build. The DTBs are
-# /usr/lib/retroforge/boot/dtbs, the copies with a splash region where the board's tree has none
-# (boot/splash-dtbs.sh says why OpenABL needs one), not the bare /boot/dtbs.
+# The slot's kernel and initramfs, out of a mounted root, into the slot's folder on the ESP, named by
+# the kernel version the root's `release` gives. The kernel is the root's vmlinuz.efi, an EFI zboot
+# image both loaders start as it is (kernel/build.sh). <rootmnt> is the root being installed --
+# never the running one -- so a root and the files that boot it come from one build.
 #
 # The CALLER takes the slot's entries away first (bls_remove): the files are replaced, and an entry
 # pointing at them in the meantime would be a try spent on files that are not there. The folder is
 # emptied first, so it holds one build, and the ESP never holds two builds of one slot.
 bls_install_slot_files() {  # <esp> <A|B> <rootmnt>
-  local esp="$1" rootmnt="$3" dir kver d
+  local esp="$1" rootmnt="$3" dir kver
   dir="$esp/$(bls_slot_dir "$2")" || exit 1
   kver="$(bls_release "$rootmnt/usr/lib/retroforge/boot/release" kernel)"
   [ -f "$rootmnt/boot/vmlinuz.efi" ] || die "the root at $rootmnt has no /boot/vmlinuz.efi"
   [ -f "$rootmnt/boot/initramfs-retroforge.img" ] || die "the root at $rootmnt has no /boot/initramfs-retroforge.img"
-  compgen -G "$rootmnt/usr/lib/retroforge/boot/dtbs/*.dtb" >/dev/null \
-    || die "the root at $rootmnt has no DTBs in /usr/lib/retroforge/boot/dtbs"
   rm -rf "$dir" || die "cannot clear the old boot files out of $dir"
-  mkdir -p "$dir/dtbs" || die "cannot create $dir/dtbs"
+  mkdir -p "$dir" || die "cannot create $dir"
   cp "$rootmnt/boot/vmlinuz.efi" "$dir/vmlinuz-$kver.new" || die "cannot copy the kernel to $dir"
   cp "$rootmnt/boot/initramfs-retroforge.img" "$dir/initramfs-$kver.img.new" || die "cannot copy the initramfs to $dir"
-  for d in "$rootmnt"/usr/lib/retroforge/boot/dtbs/*.dtb; do
-    cp "$d" "$dir/dtbs/" || die "cannot copy ${d##*/} to $dir"
-  done
   bls_sync "$dir"
   mv -f "$dir/vmlinuz-$kver.new" "$dir/vmlinuz-$kver" || die "cannot move the kernel into place"
   mv -f "$dir/initramfs-$kver.img.new" "$dir/initramfs-$kver.img" || die "cannot move the initramfs into place"
@@ -398,24 +363,50 @@ bls_slot_files_present() {  # <esp> <A|B>
 }
 
 # What the ESP carries for both slots, out of a mounted root: systemd-boot as the firmware's default
-# file, and OpenABL's Device model list. Whichever root was installed last wrote them, and either
-# serves both slots: systemd-boot reads only the entries, and OpenABL takes a list file only for the
-# model's name when the slot's own dtbs folder has its DTB. Each file is replaced through a
-# temporary name, so a cut leaves the old file or the new one.
+# file, and the DTBs. The DTBs are /usr/lib/retroforge/boot/dtbs, the copies with a splash region
+# where the board's tree has none (boot/splash-dtbs.sh says why OpenABL needs one), not the bare
+# /boot/dtbs: flat in \dtbs, which OpenABL lists its Device models from and installs the chosen one's
+# out of, and once more under each stock-EFI board's fdtfile, which its U-Boot loads (boards.tsv's
+# sixth field). OpenABL lists a model once however many files carry it. Each file is replaced through
+# a temporary name, so a cut leaves the old file or the new one.
+#
+# Two halves, because the installer orders them apart: the DTBs before the slot entry it flips the
+# device with (the entry boots with them), systemd-boot after it (bootable on its own, it would flip
+# the device too).
 bls_install_esp_files() {  # <esp> <rootmnt>
-  local esp="$1" rootmnt="$2" d
+  bls_install_dtbs "$1" "$2"
+  bls_install_sdboot "$1" "$2"
+}
+
+bls_install_sdboot() {  # <esp> <rootmnt>
+  local esp="$1" rootmnt="$2"
   [ -f "$rootmnt/$BLS_SDBOOT" ] || die "the root at $rootmnt has no /$BLS_SDBOOT"
-  compgen -G "$rootmnt/usr/lib/retroforge/boot/dtbs/*.dtb" >/dev/null \
-    || die "the root at $rootmnt has no DTBs in /usr/lib/retroforge/boot/dtbs"
-  mkdir -p "$esp/${BLS_FALLBACK%/*}" "$esp/$BLS_MODELS" || die "cannot create the ESP's folders"
-  cp "$rootmnt/$BLS_SDBOOT" "$esp/$BLS_FALLBACK.new" || die "cannot copy systemd-boot to the ESP"
-  bls_sync "$esp/$BLS_FALLBACK.new"
-  mv -f "$esp/$BLS_FALLBACK.new" "$esp/$BLS_FALLBACK" || die "cannot move systemd-boot into place"
-  for d in "$rootmnt"/usr/lib/retroforge/boot/dtbs/*.dtb; do
-    cp "$d" "$esp/$BLS_MODELS/${d##*/}.new" || die "cannot copy ${d##*/} to the ESP"
-    mv -f "$esp/$BLS_MODELS/${d##*/}.new" "$esp/$BLS_MODELS/${d##*/}" || die "cannot move ${d##*/} into place"
+  bls_put_file "$rootmnt/$BLS_SDBOOT" "$esp/$BLS_FALLBACK"
+  bls_sync "$esp/${BLS_FALLBACK%/*}"
+}
+
+bls_install_dtbs() {  # <esp> <rootmnt>
+  local esp="$1" rootmnt="$2" dtbs="$2/usr/lib/retroforge/boot/dtbs" d row dtb f
+  compgen -G "$dtbs/*.dtb" >/dev/null || die "the root at $rootmnt has no DTBs in /usr/lib/retroforge/boot/dtbs"
+  mkdir -p "$esp/$BLS_MODELS" || die "cannot create $esp/$BLS_MODELS"
+  for d in "$dtbs"/*.dtb; do
+    bls_put_file "$d" "$esp/$BLS_MODELS/${d##*/}"
   done
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    dtb="$(bls_field "$row" 3)"; f="$(bls_field "$row" 6)"
+    [ -f "$dtbs/$dtb.dtb" ] || die "board $(bls_field "$row" 1)'s DTB $dtb is not in the root at $rootmnt"
+    bls_put_file "$dtbs/$dtb.dtb" "$esp/$BLS_MODELS/$f"
+  done < <(bls_fdtfile_rows "$rootmnt/usr/lib/retroforge/boot/boards.tsv")
   bls_sync "$esp/$BLS_MODELS"
+}
+
+# A copy of <src> at <dst> through a temporary name, making <dst>'s folder.
+bls_put_file() {  # <src> <dst>
+  mkdir -p "${2%/*}" || die "cannot create ${2%/*}"
+  cp "$1" "$2.new" || die "cannot copy ${1##*/} to ${2%/*}"
+  bls_sync "$2.new"
+  mv -f "$2.new" "$2" || die "cannot move ${2##*/} into place"
 }
 
 # --- on a running device ------------------------------------------------------------------------
@@ -456,31 +447,4 @@ bls_device_entry() {  # <bootdir> <A|B> <root-uuid> <var-uuid> [debug]
   else
     bls_entry_text "$(bls_title "$slot")" "$version" "$kver" "$cmd" "$slot" "$BLS_SORT_KEY"
   fi
-}
-
-# One slot's board entries, for every stock-EFI board <bootdir>'s table names, replacing whatever
-# board entries the slot had (a board the new table dropped loses its entry). Not tied to the
-# running board: a card or an install may be moved to another device.
-bls_write_board_entries() {  # <esp> <A|B> <bootdir> <root-uuid> <var-uuid>
-  local esp="$1" slot="${2^^}" bootdir="$3" root="$4" var="$5" lc version kver common row id f
-  local keep=" "
-  lc="$(bls_lc "$slot")" || exit 1
-  version="$(bls_release "$bootdir/release" version)"
-  kver="$(bls_release "$bootdir/release" kernel)"
-  common="$(head -1 "$bootdir/cmdline")"
-  while IFS= read -r row; do
-    [ -n "$row" ] || continue
-    id="$(bls_field "$row" 1)"
-    bls_put "$esp/$BLS_ENTRIES/$(bls_board_name "$slot" "$id")" "$(bls_entry_text \
-      "$(bls_board_title "$slot" "$version" "$(bls_field "$row" 2)")" "$version" "$kver" \
-      "$(bls_cmdline "$common" "$(bls_field "$row" 5)" "$slot" "$root" "$var")" "$slot" "" \
-      "$(bls_field "$row" 3)")"$'\n'
-    keep="$keep$(bls_board_name "$slot" "$id") "
-  done < <(bls_efi_rows "$bootdir/boards.tsv")
-  for f in "$esp/$BLS_ENTRIES/retroforge-$lc-"*.conf; do
-    [ -e "$f" ] || continue
-    case "$keep" in *" ${f##*/} "*) continue ;; esac
-    rm -f "$f" || die "cannot remove ${f##*/}"
-  done
-  bls_sync "$esp/$BLS_ENTRIES"
 }

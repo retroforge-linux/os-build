@@ -27,8 +27,8 @@
 #      cmdline      the arguments every entry carries
 #      release      the build version and kernel version an entry names
 #      dtbs/        the DTBs with a splash region (boot/splash-dtbs.sh), which the writers copy into
-#                   the slot's folder on the ESP (\retroforge\<slot>\dtbs), where OpenABL installs
-#                   its Device model's, and into \dtbs, OpenABL's Device model list
+#                   the ESP's \dtbs: OpenABL's Device model list, and each stock-EFI board's again
+#                   under its U-Boot fdtfile (boards.tsv)
 #
 #    The kernel and initramfs the entry names are this root's /boot, copied into the slot's folder
 #    the same way, and systemd-boot is this root's own.
@@ -59,8 +59,7 @@ install -D -m0444 "$BOOTDIR_SRC/release"          "$stage/usr/lib/retroforge/boo
 bls_sdboot="$stage/usr/lib/systemd/boot/efi/systemd-bootaa64.efi"
 [ -f "$bls_sdboot" ] || { echo "the root has no ${bls_sdboot#"$stage"} -- the ESP's systemd-boot comes from there" >&2; exit 1; }
 install -D -m0444 "$bls_sdboot" "$BOOTDIR_SRC/systemd-bootaa64.efi"
-# OpenABL's Device model list and the slots' own DTBs (boot/splash-dtbs.sh says why these are not
-# simply /boot/dtbs).
+# The ESP's DTBs (boot/splash-dtbs.sh says why these are not simply /boot/dtbs).
 "$ROOT/boot/splash-dtbs.sh" "$stage/usr/lib/retroforge/boot/dtbs" "$OUT"/dtbs/*.dtb
 chmod 0444 "$stage/usr/lib/retroforge/boot/dtbs"/*.dtb
 

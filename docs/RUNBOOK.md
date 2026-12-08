@@ -55,10 +55,11 @@ dead card. That is a setting, not a fault.
 `image/genpart.sh` emits the `sgdisk` script from it. Three facts drive most of what follows:
 
 - **Both slots boot from the ESP.** It carries each slot's Boot Loader Specification entry
-  (`/loader/entries/retroforge-<slot>+N.conf`, `+N` being its tries left), its debug entry and its
-  stock-EFI board entries, each slot's kernel, initramfs and DTBs under `/retroforge/<slot>/`,
+  (`/loader/entries/retroforge-<slot>+N.conf`, `+N` being its tries left) and its debug entry,
+  each slot's kernel and initramfs under `/retroforge/<slot>/`, the DTBs under `/dtbs/`,
   `/loader/loader.conf`, whose `default` names the primary slot, and systemd-boot as
-  `/EFI/BOOT/BOOTAA64.EFI` for boards whose stock firmware starts it. A slot gets three tries, then
+  `/EFI/BOOT/BOOTAA64.EFI` for boards whose stock firmware starts it. No entry names a devicetree:
+  OpenABL installs its Device model's, a stock U-Boot its `fdtfile`, both out of `/dtbs/`. A slot gets three tries, then
   the loader boots the other one ([boot/README.md](../boot/README.md)).
 - **`/var` is per-slot, and `/etc` rides on it** (an overlayfs whose upper dir is
   `/var/lib/overlays/etc/upper`). A slot switch therefore carries `/etc` with it.
@@ -138,11 +139,10 @@ cat work/repo/aarch64/.stamps/gamescope.hash  # what was built, vs. inputhash.sh
 
 `make-sdcard.sh` lays the **full** GPT — ESP + root-A/-B + var-A/-B + home, with `/home` carrying an
 empty `player` home (`image/lib-homestage.sh`, shared with the internal installer) that grows to fill
-the card on first boot. The ESP carries slot A's kernel, initramfs and DTBs in `/retroforge/a/`
-and its entries (`retroforge-a+3.conf`, `retroforge-debug-a.conf` and one `retroforge-a-<board>.conf`
-per stock-EFI board); the same for B when B is populated, and nothing for B otherwise;
-`/loader/loader.conf` (`default retroforge-a.conf`, `timeout menu-force`); systemd-boot; and
-OpenABL's Device model list in `/dtbs/`. It is typed Microsoft basic data, so Windows mounts and
+the card on first boot. The ESP carries slot A's kernel and initramfs in `/retroforge/a/` and its
+entries (`retroforge-a+3.conf` and `retroforge-debug-a.conf`); the same for B when B is populated,
+and nothing for B otherwise; `/loader/loader.conf` (`default retroforge-a.conf`); systemd-boot; and
+the DTBs in `/dtbs/`, each stock-EFI board's again under its U-Boot `fdtfile`. It is typed Microsoft basic data, so Windows mounts and
 browses it.
 
 **Slot B is empty on every card, dev and release alike**: the ESP holds nothing for it, and rootfs-b
@@ -305,8 +305,8 @@ so budget minutes of SD-card writes for a one-package bump.
 
 The post-install hook makes the freshly written slot bootable: it re-randomises the target's btrfs
 fsid (both slots otherwise share an fsid *and* `devid=1`, and mounting one can hand you the other),
-copies `/var` across, replaces the target's boot partition's kernel, initramfs and DTBs with the new
-root's, writes its debug entry and its entry with three tries, and makes it the ESP `loader.conf`
+copies `/var` across, replaces the target's kernel and initramfs on the ESP, and the shared DTBs and
+systemd-boot, with the new root's, writes its debug entry and its entry with three tries, and makes it the ESP `loader.conf`
 default. Reboot to land on the new slot.
 
 ## Read and steer the boot state

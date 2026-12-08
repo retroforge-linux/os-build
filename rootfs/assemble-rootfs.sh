@@ -17,8 +17,8 @@
 #
 # The root carries its own boot half (docs/archive/phase5.md): /boot/{vmlinuz.efi, initramfs-retroforge.img,
 # dtbs} that the slot's boot entry boots, plus the /usr/lib/retroforge/boot mirror + the
-# /esp mountpoint the update path reads. The kernel, initramfs and DTBs reach the slot's boot
-# partition (beside its entry) through image/make-sdcard.sh on a card and the RAUC hook on an update.
+# /esp mountpoint the update path reads. The kernel and initramfs reach the slot's folder on the ESP,
+# and the DTBs the ESP's \dtbs, through image/make-sdcard.sh on a card and the RAUC hook on an update.
 #
 #   rootfs/assemble-rootfs.sh <base-rootfs-dir>
 #   BASE_ROOTFS=<dir> rootfs/assemble-rootfs.sh

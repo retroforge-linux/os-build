@@ -38,9 +38,9 @@
 #   rauc               root-a streamed and verified; the handler randomises its fsid and seeds var-a
 #   /home              the empty player home, staged into the partition just created exactly as
 #                      the card stages it
-#   ESP                loader.conf; then slot A's kernel, initramfs and DTBs in \retroforge\a
-#   slot A's entry     THE FILE THAT FLIPS THE DEVICE (its debug and board entries and systemd-boot
-#                      follow it). See below
+#   ESP                loader.conf; then slot A's kernel and initramfs in \retroforge\a, the DTBs
+#   slot A's entry     THE FILE THAT FLIPS THE DEVICE (its debug entry and systemd-boot follow it).
+#                      See below
 #
 # WHY THE ENTRY IS LAST, and it is a hardware finding rather than a convention. The bootloader's
 # test is CONTENT-based: OpenABL boots what it finds on the internal disk's filesystems -- a Boot
@@ -808,8 +808,8 @@ seed_home() {
 # =================================================================================================
 # 10. the ESP, and the last file
 # =================================================================================================
-# THE FILES COME OUT OF THE ROOT WE JUST WROTE, never off the card: the kernel, initramfs and DTBs
-# the entry names, and the board table and command line it is written from, all ship inside that
+# THE FILES COME OUT OF THE ROOT WE JUST WROTE, never off the card: the kernel and initramfs the
+# entry names, the DTBs, and the board table and command line it is written from, all ship inside that
 # rootfs, so there is no way to install a root whose entry does not boot it.
 #
 # Slot A only. B stays empty, as on a release card, and has no entry, so the loader never tries it;
@@ -817,10 +817,11 @@ seed_home() {
 #
 # Ordered inside the step as carefully as the steps are ordered against each other:
 #   loader.conf   `default retroforge-a.conf`
-#   files         slot A's kernel, initramfs and DTBs in \retroforge\a
+#   files         slot A's kernel and initramfs in \retroforge\a, and the DTBs in \dtbs, which the
+#                 entry boots with
 #   entry         \loader\entries\retroforge-a+3.conf -- the file that flips the bootloader from the
-#                 card to this disk -- and after it the debug and board entries and systemd-boot,
-#                 each of which would flip it too.
+#                 card to this disk -- and after it the debug entry and systemd-boot, either of
+#                 which would flip it too.
 ROOTMNT=""
 mount_new_root() {
   ROOTMNT="$RUNDIR/root-a"
@@ -844,14 +845,14 @@ arm_esp() {
   log "the ESP has a loader.conf defaulting to A"
 
   bls_install_slot_files "$esp" A "$ROOTMNT"
-  log "slot A's kernel, initramfs and DTBs in \\retroforge\\a"
+  bls_install_dtbs "$esp" "$ROOTMNT"
+  log "slot A's kernel and initramfs in \\retroforge\\a, the DTBs in \\dtbs"
 
-  # THE WRITE THAT FLIPS THE DEVICE. The debug and board entries and systemd-boot come after it, not
-  # before: each is bootable too, so written first it would flip the device on its own.
+  # THE WRITE THAT FLIPS THE DEVICE. The debug entry and systemd-boot come after it, not before:
+  # each is bootable too, so written first it would flip the device on its own.
   bls_write_entry "$esp" A "$entry"$'\n'
   bls_write_debug "$esp" A "$debug"$'\n'
-  bls_write_board_entries "$esp" A "$bootdir" "$u_root" "$u_var"
-  bls_install_esp_files "$esp" "$ROOTMNT"
+  bls_install_sdboot "$esp" "$ROOTMNT"
   sync
   unmount_at "$esp"
   unmount_at "$ROOTMNT"

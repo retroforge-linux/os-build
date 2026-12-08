@@ -77,21 +77,19 @@ sandbox() {
     printf 'ROOT-%s initramfs\n'   "$s" >"$r/boot/initramfs-retroforge.img"
     printf 'ROOT-%s one.dtb\n' "$s" >"$b/dtbs/qcs8550-acme-one.dtb"
     printf 'ROOT-%s two.dtb\n' "$s" >"$b/dtbs/qcs8550-acme-two.dtb"
-    printf '# id\tname\tdtb\tmodel\tbootargs\tefi\n' >"$b/boards.tsv"
-    printf 'acme-one\tACME One %s\tqcs8550-acme-one\t%s\tirqaffinity=0-2\t\n' "$s" "$MODEL" >>"$b/boards.tsv"
-    printf 'acme-two\tACME Two\tqcs8550-acme-two\tACME Handheld Two\tirqaffinity=0-1\tefi\n' >>"$b/boards.tsv"
+    printf '# id\tname\tdtb\tmodel\tbootargs\tfdtfile\n' >"$b/boards.tsv"
+    printf 'acme-one\tACME One %s\tqcs8550-acme-one\t%s\tirqaffinity=0-2\t-\n' "$s" "$MODEL" >>"$b/boards.tsv"
+    printf 'acme-two\tACME Two\tqcs8550-acme-two\tACME Handheld Two\tirqaffinity=0-1\tqcom/sm8550-acme-two.dtb\n' >>"$b/boards.tsv"
     printf 'quiet root-%s-cmdline\n' "$s" >"$b/cmdline"
     printf 'version=2.0-%s\nkernel=6.18.4\n' "${s,,}" >"$b/release"
     # Stale state on the target /var, so a missing reformat is visible rather than invisible.
     printf 'stale\n' >"$SB/fs/retroforge-var-$s/lib/retroforge/leftover-from-the-last-install"
-    # What the ESP carries for each slot from the build before: an older kernel version, its debug
-    # entry and a board entry, one of them for a board the new table no longer has.
-    mkdir -p "$SB/esp/retroforge/${s,,}/dtbs"
+    # What the ESP carries for each slot from the build before: an older kernel version and its
+    # debug entry.
+    mkdir -p "$SB/esp/retroforge/${s,,}"
     printf 'OLD-%s vmlinuz\n' "$s" >"$SB/esp/retroforge/${s,,}/vmlinuz-6.1.0"
     printf 'OLD-%s initramfs\n'   "$s" >"$SB/esp/retroforge/${s,,}/initramfs-6.1.0.img"
-    printf 'OLD-%s gone.dtb\n'    "$s" >"$SB/esp/retroforge/${s,,}/dtbs/qcs8550-gone.dtb"
     printf 'OLD-%s-DEBUG\n'       "$s" >"$SB/esp/loader/entries/retroforge-debug-${s,,}.conf"
-    printf 'OLD-%s-BOARD\n'       "$s" >"$SB/esp/loader/entries/retroforge-${s,,}-acme-gone.conf"
   done
   printf 'OLD systemd-boot\n' >"$SB/esp/EFI/BOOT/BOOTAA64.EFI"
   printf 'OLD gone.dtb\n' >"$SB/esp/dtbs/qcs8550-gone.dtb"
@@ -523,39 +521,30 @@ done_
 echo "== the shared ESP =="
 
 t "the-slot-files-come-out-of-the-new-root"
-# Not out of the bundle: the kernel, initramfs and DTBs ship inside the rootfs, so taking them from
-# the root makes the pairing true by construction.
+# Not out of the bundle: the kernel and initramfs ship inside the rootfs, so taking them from the
+# root makes the pairing true by construction.
 run
 expect_rc 0
 expect_boot b vmlinuz-6.18.4 'ROOT-B vmlinuz'
 expect_boot b initramfs-6.18.4.img 'ROOT-B initramfs'
-expect_boot b dtbs/qcs8550-acme-one.dtb 'ROOT-B one.dtb'
-expect_boot b dtbs/qcs8550-acme-two.dtb 'ROOT-B two.dtb'
-expect_absent "$SB/esp/retroforge/b/dtbs/qcs8550-gone.dtb"
+expect_absent "$SB/esp/retroforge/b/dtbs"
 expect_absent "$SB/esp/retroforge/b/vmlinuz-6.1.0"
 expect_absent "$SB/esp/retroforge/b/initramfs-6.1.0.img"
 [ -z "$(find "$SB/esp" -name '*.new')" ] && ok "no temporary file left on the ESP" || bad "$(find "$SB/esp" -name '*.new')"
 done_
 
 t "the-shared-files-come-out-of-the-new-root"
-# systemd-boot and OpenABL's Device model list serve both slots; the newest root writes them.
+# systemd-boot and the DTBs serve both slots; the newest root writes them. A stock-EFI board's DTB
+# goes once more under the name its U-Boot loads.
 run
 expect_rc 0
 expect_esp EFI/BOOT/BOOTAA64.EFI 'ROOT-B systemd-boot'
 expect_esp dtbs/qcs8550-acme-one.dtb 'ROOT-B one.dtb'
-done_
-
-t "the-board-entries-are-the-new-roots"
-# One uncounted entry per stock-EFI board for the target, naming its DTB in the target's folder; a
-# board the new table dropped loses its entry; the running slot's are untouched.
-run
-expect_rc 0
-e="$SB/esp/loader/entries/retroforge-b-acme-two.conf"
-want=$'title RetroForge 2.0-b (Slot B) - ACME Two\nversion 2.0-b\nlinux /retroforge/b/vmlinuz-6.18.4\ninitrd /retroforge/b/initramfs-6.18.4.img\ndevicetree /retroforge/b/dtbs/qcs8550-acme-two.dtb\noptions quiet root-B-cmdline irqaffinity=0-1 root=PARTUUID=retroforge-root-b rootfstype=btrfs rootwait ro retroforge.var=PARTUUID=retroforge-var-b retroforge.slot=B rauc.slot=B'
-[ "$(cat "$e" 2>/dev/null)" = "$want" ] && ok "acme-two: its DTB, its args, slot B's partitions, no counter" || bad "$(cat "$e" 2>/dev/null)"
-expect_absent "$SB/esp/loader/entries/retroforge-b-acme-one.conf"
-expect_absent "$SB/esp/loader/entries/retroforge-b-acme-gone.conf"
-expect_file "$SB/esp/loader/entries/retroforge-a-acme-gone.conf" 'OLD-A-BOARD'
+expect_esp dtbs/qcs8550-acme-two.dtb 'ROOT-B two.dtb'
+expect_esp dtbs/qcom/sm8550-acme-two.dtb 'ROOT-B two.dtb'
+[ "$(ls "$SB/esp/loader/entries" | tr '\n' ' ')" = "retroforge-a+3.conf retroforge-b+3.conf retroforge-debug-a.conf retroforge-debug-b.conf " ] \
+  && ok "no board entries: the two slot entries and the two debug entries" || bad "$(ls "$SB/esp/loader/entries" | tr '\n' ' ')"
+grep -q '^devicetree' "$SB/esp/loader/entries/retroforge-b+3.conf" && bad "the entry names a devicetree" || ok "the entry names no devicetree"
 done_
 
 t "the-entry-is-written-for-this-board-from-the-new-root"

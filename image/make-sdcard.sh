@@ -218,12 +218,13 @@ fatdir() {  # <img> <msdos path, no leading '::'>
 }
 #
 #   /EFI/BOOT/BOOTAA64.EFI                systemd-boot, for firmware without OpenABL
-#   /loader/loader.conf                   `default retroforge-a.conf`, `timeout menu-force`
+#   /loader/loader.conf                   `default retroforge-a.conf`
 #   /loader/entries/retroforge-a+3.conf   slot A's entry (3 tries), retroforge-debug-a.conf its
-#                                         debug entry, retroforge-a-<board>.conf a stock-EFI board's
-#   /retroforge/a/vmlinuz-<kver>, initramfs-<kver>.img, dtbs/
-#                                         slot A's kernel, initramfs and DTBs
-#   /dtbs/                                OpenABL's Device model list (boot/splash-dtbs.sh)
+#                                         debug entry
+#   /retroforge/a/vmlinuz-<kver>, initramfs-<kver>.img
+#                                         slot A's kernel and initramfs
+#   /dtbs/                                the DTBs (boot/splash-dtbs.sh): OpenABL's Device model
+#                                         list, and each stock-EFI board's under its U-Boot fdtfile
 #   ... and the same for B when this card populates it; nothing for B otherwise, which the first
 #   update fills
 #
@@ -252,22 +253,29 @@ fatdir "$esp" /loader/entries
 fatdir "$esp" /dtbs
 mcopy -i "$esp" "$SDBOOT" ::/EFI/BOOT/BOOTAA64.EFI
 mcopy -i "$esp" "$slotdtbs"/*.dtb ::/dtbs/
+n_uboot=0
+while IFS= read -r row; do
+  [ -n "$row" ] || continue
+  f="$(bls_field "$row" 6)"; d="$(bls_field "$row" 3)"
+  [ -f "$slotdtbs/$d.dtb" ] || { echo "board $(bls_field "$row" 1)'s DTB $d was not built" >&2; exit 1; }
+  case "$f" in */*) fatdir "$esp" "/dtbs/${f%/*}" ;; esac
+  mcopy -i "$esp" "$slotdtbs/$d.dtb" "::/dtbs/$f"
+  n_uboot=$((n_uboot + 1))
+done < <(bls_fdtfile_rows "$BOARDS_TSV")
 entries="$(mktemp -d)"
 bls_loader_conf_text A >"$entries/loader.conf"
 mcopy -i "$esp" "$entries/loader.conf" ::/loader/loader.conf
 
 # A slot's own files, named by kernel version as bls_install_slot_files names them on a device, and
-# its entries: the OS entry with all its tries, the debug entry, and the board entries
-# (bls_write_board_entries writes them into a staging folder, which is copied in whole). The OS
-# entry's command line is the one every board shares; the first healthy boot adds the board's own.
+# its entries: the OS entry with all its tries, and the debug entry. The OS entry's command line is
+# the one every board shares; the first healthy boot adds the board's own.
 common="$(head -1 "$CMDLINE")"
 slot_files() {  # <A|B> <root-uuid> <var-uuid>
   local slot="$1" dir cmd stage
   dir="/$(bls_slot_dir "$slot")"
-  fatdir "$esp" "$dir/dtbs"
+  fatdir "$esp" "$dir"
   mcopy -i "$esp" "$KERNEL" "::$dir/vmlinuz-$BLS_KVER"
   mcopy -i "$esp" "$INITRAMFS" "::$dir/initramfs-$BLS_KVER.img"
-  mcopy -i "$esp" "$slotdtbs"/*.dtb "::$dir/dtbs/"
   cmd="$(bls_cmdline "$common" "" "$slot" "$2" "$3")"
   stage="$entries/$slot"
   mkdir -p "$stage/$BLS_ENTRIES"
@@ -275,15 +283,13 @@ slot_files() {  # <A|B> <root-uuid> <var-uuid>
     >"$stage/$BLS_ENTRIES/$(bls_entry_name "$slot" "$BLS_TRIES")"
   bls_entry_text "$(bls_title "$slot" debug)" "$BLS_VERSION" "$BLS_KVER" "$(bls_debug_cmdline "$cmd")" "$slot" \
     >"$stage/$BLS_ENTRIES/$(bls_debug_name "$slot")"
-  bls_write_board_entries "$stage" "$slot" "$BOOT" "$2" "$3"
   mcopy -i "$esp" "$stage/$BLS_ENTRIES"/*.conf ::/loader/entries/
 }
 slot_files A "$uuid_root_a" "$uuid_var_a"
 # B gets files and entries only when B is populated: an entry for an empty slot would be a try spent
 # on a root that is not there, and the first update writes B's files with its entries.
 [ "$SLOT_B" = 1 ] && slot_files B "$uuid_root_b" "$uuid_var_b"
-n_board=$(bls_efi_rows "$BOARDS_TSV" | grep -c . || true)
-echo "  esp    loader.conf (default slot A), systemd-boot, $n_board stock-EFI board entries per slot"
+echo "  esp    loader.conf (default slot A), systemd-boot, DTBs ($n_uboot under a stock U-Boot's name)"
 echo "  esp    slot A's entries, kernel $BLS_KVER"
 [ "$SLOT_B" = 1 ] && echo "  esp    slot B's entries, kernel $BLS_KVER"
 
@@ -318,7 +324,7 @@ Done. Write it to the card (replace sdX with your device, ALL DATA LOST):
   gzip -dc ${IMG#"$ROOT"/} | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
 (balenaEtcher and Raspberry Pi Imager take the .img.gz as is.)
 OpenABL, or systemd-boot on a firmware without it, boots the Boot Loader Specification entries in
-/loader/entries on the ESP; each slot's kernel, initramfs and DTBs sit in /retroforge/<slot>.
+/loader/entries on the ESP; each slot's kernel and initramfs sit in /retroforge/<slot>.
 /home (last partition) holds the player home and grows to fill the card.
 $([ "$SLOT_B" = 1 ] \
   && echo "Both slots carry a full system, so a switch is testable: retroforge-bootctl set-primary B" \
@@ -326,11 +332,11 @@ $([ "$SLOT_B" = 1 ] \
 writes B and its entry.")
 
 One OS entry per slot, the same on every board: set OpenABL's Device model to this device so it
-loads the right DTB out of the slot's folder. Once the first boot is confirmed healthy, the booted
-slot's entries are rewritten with this board's own kernel arguments. On firmware without OpenABL,
-systemd-boot shows its menu at every boot: pick this device's entry.
+loads the right DTB out of /dtbs (a stock U-Boot loads its own fdtfile from there). Once the first
+boot is confirmed healthy, the booted slot's entries are rewritten with this board's own kernel
+arguments.
 
 ESP: /EFI/BOOT/BOOTAA64.EFI, /loader/loader.conf, /loader/entries/*.conf, /dtbs/,
-     /retroforge/a/{vmlinuz-$BLS_KVER, initramfs-$BLS_KVER.img, dtbs/}$([ "$SLOT_B" = 1 ] && echo ', and the same for b')
+     /retroforge/a/{vmlinuz-$BLS_KVER, initramfs-$BLS_KVER.img}$([ "$SLOT_B" = 1 ] && echo ', and the same for b')
 Filesystem label: RETROFORGE (cosmetic; nothing resolves by it)
 EOF

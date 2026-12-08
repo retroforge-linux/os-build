@@ -5,10 +5,10 @@
 # inactive rootfs/var slot, then the bootloader switches on success.
 #
 # THE ESP CARRIES BOTH SLOTS' BOOT FILES: the Boot Loader Specification entries
-# (\loader\entries\retroforge-<slot>+N.conf, a debug entry, and the stock-EFI board entries),
-# loader.conf (the primary slot), and under \retroforge\<slot> the kernel, initramfs and DTBs each
-# slot's entries name, copied out of that slot's root; and systemd-boot as \EFI\BOOT\BOOTAA64.EFI
-# for firmware without OpenABL. One partition, not a boot partition per slot, because systemd-boot
+# (\loader\entries\retroforge-<slot>+N.conf and a debug entry), loader.conf (the primary slot),
+# and under \retroforge\<slot> the kernel and initramfs each slot's entries name, copied out of
+# that slot's root; the DTBs in \dtbs; and systemd-boot as \EFI\BOOT\BOOTAA64.EFI for firmware
+# without OpenABL. One partition, not a boot partition per slot, because systemd-boot
 # reads entries only off the partition it was started from
 # (rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh has the whole layout).
 #
@@ -110,7 +110,7 @@
 # to 512M also worked, and was reverted, because it wasted space to buy what FAT16 gives for free.
 #
 # The ESP is 256M again, and that IS about size: it holds both slots' trees (~30M each), an update
-# writes one while the other is in use, and the Device model DTBs and systemd-boot sit beside them.
+# writes one while the other is in use, and the DTBs and systemd-boot sit beside them.
 # 256M is the size the measurement above already proved as FAT16 at 4Kn.
 #
 # tests/test-partition-table.sh asserts all of this against the table alone, at both sector sizes.

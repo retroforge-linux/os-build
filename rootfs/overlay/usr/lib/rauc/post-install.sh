@@ -8,16 +8,15 @@
 # Order is load-bearing:
 #
 #   0. disarm     -- RAUC armed the target BEFORE calling us; take that back until it is real: every
-#                    entry of the target's (slot, debug and board entries) goes.
+#                    entry of the target's (slot and debug) goes.
 #   1. fsid       -- MUST come before anything mounts the target. Until btrfstune has run, the
 #                    target and the running root share an fsid AND devid=1, which is the pair
 #                    btrfs keys its in-kernel device list on: the second one scanned is treated as
 #                    the first having MOVED, so mounting the target can silently hand you the
 #                    RUNNING root. Every later step here mounts the target, so this is step 1.
 #   2. /var       -- per-slot identity. Without it the updated slot boots as a different device.
-#   3. boot files -- the target root's kernel, initramfs and DTBs go into the target's folder on the
-#                    ESP (\retroforge\<slot>), and its systemd-boot and Device model DTBs onto the
-#                    ESP; the target's stock-EFI board entries are written.
+#   3. boot files -- the target root's kernel and initramfs go into the target's folder on the ESP
+#                    (\retroforge\<slot>), and its systemd-boot and DTBs onto the ESP.
 #   4. re-arm     -- the target's debug entry, then its boot entry, written for this device's board
 #                    with all three tries, and loader.conf's default moved to it.
 #
@@ -186,13 +185,11 @@ debug=$(bls_device_entry "$BOOTDIR" "$target" "$uuid_root" "$uuid_var" debug)
 
 mountpoint -q "$ESP" || die "the ESP is not mounted at $ESP"
 bls_install_slot_files "$ESP" "$target" "$MNT"
-log "kernel, initramfs and DTBs of slot $target installed in $ESP/$(bls_slot_dir "$target")"
-# The files both slots share: the newest root's systemd-boot and Device model DTBs. Either serves
-# both slots, so the running slot loses nothing if the target never comes up.
+log "kernel and initramfs of slot $target installed in $ESP/$(bls_slot_dir "$target")"
+# The files both slots share: the newest root's systemd-boot and DTBs. Either serves both slots (a
+# kernel boots a devicetree from another build), so the running slot loses nothing if the target
+# never comes up.
 bls_install_esp_files "$ESP" "$MNT"
-# The stock-EFI board entries, uncounted: written now the files they name are in place, and never
-# picked unattended, so they need no disarm/re-arm of their own.
-bls_write_board_entries "$ESP" "$target" "$BOOTDIR" "$uuid_root" "$uuid_var"
 
 umount "$MNT"; trap - EXIT
 

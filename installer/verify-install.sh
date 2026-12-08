@@ -192,7 +192,7 @@ fi
 
 # --- 4. the ESP (boot entries and files) ---------------------------------------------------------
 # The ESP carries loader.conf (the primary slot), systemd-boot, both slots' Boot Loader
-# Specification entries, and each slot's kernel, initramfs and DTBs under /retroforge/<slot>.
+# Specification entries, each slot's kernel and initramfs under /retroforge/<slot>, and the DTBs.
 echo "  3. ESP"
 if use_fs "${DEV[RETROFORGE]}" "$T/esp"; then
   esp="$USE_PATH"
@@ -200,8 +200,8 @@ if use_fs "${DEV[RETROFORGE]}" "$T/esp"; then
     && ok "loader.conf defaults to slot A" || bad "loader.conf does not default to slot A"
   [ -s "$esp/EFI/BOOT/BOOTAA64.EFI" ] && ok "/EFI/BOOT/BOOTAA64.EFI (systemd-boot) present" \
                                       || bad "no /EFI/BOOT/BOOTAA64.EFI -- firmware without OpenABL has nothing to start"
-  ls "$esp/dtbs/"*.dtb >/dev/null 2>&1 && ok "/dtbs carries OpenABL's Device model list" \
-                                      || bad "/dtbs is empty -- OpenABL has no Device model to offer"
+  ls "$esp/dtbs/"*.dtb >/dev/null 2>&1 && ok "/dtbs carries the DTBs (OpenABL's Device model list)" \
+                                      || bad "/dtbs is empty -- the loader has no devicetree to install"
   for junk in /KERNEL /RETROFORGE /SteamOS /EFI/BOOT/grubaa64.efi /EFI/steamos /boot/grub; do
     [ -e "$esp$junk" ] && bad "$junk present on the ESP" || ok "no $junk"
   done
@@ -209,8 +209,7 @@ if use_fs "${DEV[RETROFORGE]}" "$T/esp"; then
   # Slot A's entry with every try left, naming THIS disk's partitions. On an internal install the
   # partitions were appended to somebody else's GPT, so an entry that names a card's UUIDs (or none)
   # is a boot failure with no diagnostic, on a device with no serial console.
-  boards="$(ls "$esp/loader/entries/"retroforge-a-*.conf 2>/dev/null || true)"
-  for entry in "$esp/loader/entries/retroforge-a+3.conf" "$esp/loader/entries/retroforge-debug-a.conf" $boards; do
+  for entry in "$esp/loader/entries/retroforge-a+3.conf" "$esp/loader/entries/retroforge-debug-a.conf"; do
     e="${entry#"$esp"}"
     if [ ! -s "$entry" ]; then bad "$e missing"; continue; fi
     ok "$e present"
@@ -223,24 +222,18 @@ if use_fs "${DEV[RETROFORGE]}" "$T/esp"; then
         && ok "$e: $key=PARTUUID=$u ($name)" \
         || bad "$e does not name $name as $key=PARTUUID=$u -- it would boot another disk's partition"
     done
-    for key in linux initrd devicetree; do
+    for key in linux initrd; do
       p="$(sed -n "s|^$key ||p" "$entry")"
-      [ "$key" = devicetree ] && [ -z "$p" ] && continue
       case "$p" in /retroforge/a/*) ;; *) bad "$e: $key '$p' is not in slot A's folder" ;; esac
       [ -n "$p" ] && [ -s "$esp$p" ] && ok "$e: $key $p is on the ESP" || bad "$e names a $key '$p' the ESP does not carry"
     done
   done
   for entry in "$esp/loader/entries/retroforge-a+3.conf" "$esp/loader/entries/retroforge-debug-a.conf"; do
-    grep -q '^devicetree' "$entry" 2>/dev/null && bad "${entry#"$esp"} names a devicetree -- OpenABL's Device model should pick it" \
+    grep -q '^devicetree' "$entry" 2>/dev/null && bad "${entry#"$esp"} names a devicetree -- the loader should bring it" \
                                               || ok "${entry#"$esp"}: no devicetree key"
   done
   grep -q '^title RetroForge (Slot A)$' "$esp/loader/entries/retroforge-a+3.conf" 2>/dev/null \
     && ok "the entry is titled RetroForge (Slot A)" || bad "the entry's title is not 'RetroForge (Slot A)'"
-  [ -n "$boards" ] && ok "$(printf '%s\n' $boards | wc -l | tr -d ' ') stock-EFI board entries for slot A" \
-                   || bad "no stock-EFI board entries for slot A"
-  ls "$esp/retroforge/a/dtbs/"*.dtb >/dev/null 2>&1 \
-    && ok "/retroforge/a/dtbs carries the DTBs OpenABL installs" \
-    || bad "/retroforge/a/dtbs is empty -- OpenABL has no devicetree to install for slot A"
 
   # B is empty after an install: an entry for it would spend boots on a slot with no root.
   ls "$esp/loader/entries/" 2>/dev/null | grep -qE '^retroforge-(b[-+.]|debug-b\.)' \
