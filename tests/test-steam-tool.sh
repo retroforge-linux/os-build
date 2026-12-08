@@ -64,7 +64,7 @@ acf 4628740 "Proton 11.0 (ARM64)" 4; acf 1070560 SteamLinuxRuntime 4; acf 442731
 mkdir -p "$S/steamapps/common/Proton 11.0 (ARM64)" "$S/steamapps/common/SteamLinuxRuntime" "$S/steamapps/common/Proton Experimental (ARM64)"
 
 # The app cache: a Windows-only game, one with a Linux build, two with a Linux build that Valve maps to
-# a Proton all the same (Hollow Knight in its list of games, SuperTux in its Deck test result), and
+# a Proton all the same (Hollow Knight in its list of games, SuperTux in its Steam Frame test result, which counts before its Deck one), and
 # Steam's two tool lists as the client has them (MANGMI Air X, 2026-11-27), cut to one tool of each kind.
 python3 - "$T/apps.json" <<'PY' && python3 "$ROOT/tests/lib-steam-appinfo.py" shards "$S" "$T/apps.json"
 import json, sys
@@ -75,7 +75,8 @@ apps = {
     367520: {"appinfo": {"appid": 367520, "common": {"name": "Hollow Knight", "type": "Game", "oslist": "windows,macos,linux",
         "steam_deck_compatibility": {"category": 3, "configuration": {"recommended_runtime": "native"}}}}},
     1572920: {"appinfo": {"appid": 1572920, "common": {"name": "SuperTux", "type": "Game", "oslist": "windows,macos,linux",
-        "steam_deck_compatibility": {"category": 2, "configuration": {"recommended_runtime": "proton-10.0-3RC"}}}}},
+        "steam_deck_compatibility": {"category": 3, "configuration": {"recommended_runtime": "native"}},
+        "steam_frame_compatibility": {"category": 2, "configuration": {"recommended_runtime": "proton-10.0-3RC"}}}}},
     3043620: {"appinfo": {"appid": 3043620, "common": {"name": "Steam Frame ARM64 Compat List", "type": "Config"}, "extended": {"compat_tools": {
         "lepton": {"aliases": "lepton-stable", "appid": 3029110, "display_name": "Lepton", "from_oslist": "android", "to_oslist": "linux"},
         "proton-experimental-arm64": {"aliases": "proton-experimental", "appid": 4427310, "display_name": "Proton Experimental (ARM64)", "from_oslist": "windows", "to_oslist": "linux"},
@@ -242,7 +243,7 @@ direct v80 game 367520
 [ "$(builds)" = "windows | windows windows windows linux | " ] && ok "there Default runs the Windows build, the Linux runtime the Linux one" || bad "builds=$(builds 2>&1)"
 direct v80 game 1572920
 [ "$(tools)" = "default | Default (Proton-CachyOS ARMv8.0) | GE-Proton10-1=GE-Proton10-1; proton-experimental-arm64=Proton Experimental (ARM64), slower on this CPU, not installed; proton_11-arm64=Proton 11.0-3 (ARM64), slower on this CPU; steamlinuxruntime=Steam Linux Runtime 1.0, the game's Linux build through FEX | " ] \
-  && ok "and one whose Deck test result names a Proton (SuperTux)" || bad "tools=$(tools 2>&1)"
+  && ok "and one whose Steam Frame test result names a Proton, though its Deck one says native (SuperTux)" || bad "tools=$(tools 2>&1)"
 echo SM4450 >"$T/soc"
 direct v82 game 1145360
 [ "$(tools)" = "default | Default (Steam's choice) | GE-Proton10-1=GE-Proton10-1; $OURS=Proton-CachyOS ARMv8.0; proton-experimental-arm64=Proton Experimental (ARM64), not installed; proton_11-arm64=Proton 11.0-3 (ARM64) | " ] \
