@@ -1,0 +1,34 @@
+# steamcli — a headless Steam client: sign-in (QR code or password), installs and updates of Steam
+# games into Steam's own library, and Steam Cloud save sync, without Valve's client.
+#
+# WHY IT IS HERE: in PKGS (rootfs/customize-base.sh), so on every image. Steam games install, update
+# and launch without Valve's client, which stays an opt-in download for what only it does (Remote
+# Play): .claude/plans/umu-steamcli.plan.md. The store helper (/usr/lib/retroforge/store steam ...)
+# drives it with --json and --library ~/.local/share/Steam.
+#
+# WHY THE RELEASE BINARY: upstream (retroforge-linux/steamcli, MIT) ships a static aarch64 musl build
+# with each release, checked here by sha256 against the release's SHA256SUMS. Building it would add a
+# Rust toolchain to the overlay build for the same bytes. It has no LSE atomics (182 LL/SC sequences,
+# 0 LSE in 0.1.0, 2026-12-08), so it runs on ARMv8.0 (SM6115) without kernel patch 0025. Its only
+# runtime need is the system CA bundle (ca-certificates, in the base).
+#
+# To bump: pkgver, and sha256sums from the release's SHA256SUMS (the aarch64-linux-musl line).
+
+pkgname=steamcli
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Headless Steam client: install and update games, sync Steam Cloud saves'
+arch=('aarch64')
+url='https://github.com/retroforge-linux/steamcli'
+license=('MIT')
+depends=('ca-certificates')
+options=('!strip' '!debug')
+_dir="${pkgname}-${pkgver}-aarch64-linux-musl"
+source=("${_dir}.tar.gz::${url}/releases/download/v${pkgver}/${_dir}.tar.gz")
+sha256sums=('f0b73451143d3762aa56ecae162a2ae1172dbb94d906bce295fe832eb1dbd25a')
+
+package() {
+  cd "${_dir}"
+  install -Dm755 steamcli "${pkgdir}/usr/bin/steamcli"
+  install -Dm644 LICENSE LICENSE-SteamInRust NOTICE -t "${pkgdir}/usr/share/licenses/${pkgname}"
+}

@@ -1,0 +1,11 @@
+# steamcli — the release binary of retroforge-linux/steamcli via a retroforge-owned PKGBUILD
+# (packages/steamcli/PKGBUILD), NOT fetched from the holo monorepo: steamcli is in no repo, so there
+# is no repo row to resolve and no holo PKGBUILD to pull. Same "local PKGBUILD" form as
+# packages/upterm/source.pin.
+#
+# In PKGS (rootfs/customize-base.sh), so on every image and in rootfs/manifest.lock.
+#
+# Version: 0.1.0, upstream's first release (2026-12-08). See the PKGBUILD header to bump.
+name: steamcli
+pkgbuild_local: PKGBUILD
+pkgrel_suffix: 1

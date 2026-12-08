@@ -1,0 +1,46 @@
+# umu-steamcli: Steam games without Valve's client
+
+Branch `umu-steamcli` (from main ba69d371, 2026-12-08).
+
+## Goal (user, 2026-12-08)
+
+Valve's Steam client is no longer what runs Steam games, nor what downloads them: it is an opt-in
+download, opened on demand for what only it does (Remote Play, Steam's own UI). Launches, installs,
+updates and Steam Cloud go through our umu-style launcher and
+[steamcli](https://github.com/retroforge-linux/steamcli). Nothing of Steam's runs in the background.
+
+## Decisions
+
+| | Decision |
+|---|---|
+| D1 | **Client off in the background** by default (`KEEP_RUNNING` default off in retroforge-steam-keep; the boot prestart only acts when it is on). Opened on demand. |
+| D2 | **Launch without any client**: retroforge-steam-direct's *built* launch, the store's command for GOG/Epic games (`<SLR4 arm64>/_v2-entry-point --verb=waitforexitandrun -- <proton>/proton waitforexitandrun <exe> <args>`) with `UMU_ID=<appid>`, `STORE=steam` (umu-protonfixes' gamefixes-steam; Proton skips steam.exe). Tried first; then Steam's logged launch; then the client. |
+| D3 | **Not umu-run itself**: it takes the program to run from its caller, so it does not answer what a Steam game runs; and docs/steam-arm64.md turned it down (second runtime copy, update check per launch, Python deps). Its conventions are used. |
+| D4 | **Launch entries from steamcli** (user's pick): `apps info --json` gains `launch` (config/launch); branch `launch-entries` in ~/Documents/GitHub/downstream/steamcli, uncommitted, for the user to send upstream (Philippe Simons' project). Until a release has it, the client's app cache serves when there is one. |
+| D5 | **steamcli packaged from its release binary** (packages/steamcli, sha256 from SHA256SUMS; 0 LSE atomics). |
+| D6 | **Steam's own library** for steamcli installs (`--library ~/.local/share/Steam`): OGUI, compatdata, shadercache and the opt-in client share it. |
+| D7 | **Steam API without a client** (achievements, stats, playtime): later. Plan: games that ship a Steam API library get Valve's minimal client beside them; longer term SteamInRust's steamclient crate (MIT) as our own steamclient + a `steamcli serve` relay. No SteamStub support either way. |
+
+## Phases
+
+1. **Launch** (this branch, done in the tree, not HW-tested): packages/steamcli; built launch in
+   retroforge-steam-direct (prefix set-up, `steamcli cloud sync` before and after, conflicts sync
+   nothing); /usr/bin/steam starts a built launch before the client's bootstrap; keep-running off.
+   tests: test-steam-direct (199), test-steam (221).
+2. **Installs and sign-in**: OGUI's Install / Update / Uninstall through `steamcli --json`
+   (`install <id> --os windows --library <Steam>`), its progress events on the bar; a steamcli sign-in
+   (its QR code, `qr_png`) in Settings; the library list from `steamcli apps list` when the client's
+   cache is absent; prefetch `apps info` at install so a first launch is offline-ready.
+3. **Shader caches**: `steamcli shaders fetch` (Shader.GetBucketManifest(appid, gpu_desc, driver_desc)
+   -> depot manifest) into `shadercache/<appid>/fozpipelinesv6`, where shader-replay reads them; the
+   gpu/driver strings captured from the client on our boards first. Replay still needs Steam's
+   fossilize_replay (client installed).
+4. **Client on demand**: Remote Play / Steam UI only; its Cloud bookkeeping (remotecache.vdf) vs
+   steamcli's after a session (HW check: conflict dialog?).
+5. **Steam API** (D7).
+
+## Open checks (hardware)
+
+- A steamcli-installed Windows game starts from OGUI with no client installed; saves come down/up.
+- A game the client used to run with Valve's Proton now runs with our default Proton in the same prefix.
+- No client process after boot (prestart off with keep-running off).
