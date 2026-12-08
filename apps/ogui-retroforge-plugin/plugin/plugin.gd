@@ -62,6 +62,8 @@ var _emulators_screen: Control
 var _steam_button: Control  # Main menu > Steam (_add_menu_button)
 var _playtogether_button: Control  # Main menu > Play Together
 var _playtogether_screen: Control  # apps_screen.gd with playtogether_page.gd
+var _downloads_button: Control  # Main menu > Downloads
+var _downloads_screen: Control  # apps_screen.gd with downloads_page.gd
 var _game_settings_page: Control
 var _hardware_card: Control
 ## Input boost (see _input): how long the UI renders every frame after the last input.
@@ -270,7 +272,8 @@ func unload() -> void:
 	_tabs.clear()
 	if main_menu_state.state_entered.is_connected(_show_app_buttons):
 		main_menu_state.state_entered.disconnect(_show_app_buttons)
-	for node in [_emulators_button, _emulators_screen, _steam_button, _playtogether_button, _playtogether_screen]:
+	for node in [_emulators_button, _emulators_screen, _steam_button, _playtogether_button, _playtogether_screen,
+			_downloads_button, _downloads_screen]:
 		if is_instance_valid(node):
 			node.queue_free()
 	if is_instance_valid(_game_settings_page):
@@ -394,6 +397,7 @@ func _add_emulators_screen() -> void:
 		buttons.move_child(_emulators_button, library_button.get_index() + 1)
 	_steam_button = _add_menu_button(buttons, "RetroForgeSteamButton", "Steam", _emulators_button, _open_steam)
 	_add_playtogether_screen(buttons, holder)
+	_add_downloads_screen(buttons, holder)
 	main_menu_state.state_entered.connect(_show_app_buttons)
 	_show_app_buttons(null)
 	var focus_group := buttons.find_child("FocusGroup", false, false)
@@ -441,6 +445,31 @@ func _add_playtogether_screen(buttons: Node, holder: Node) -> void:
 	logger.info("Main menu > Play Together added")
 
 
+## Main menu > Downloads, under Play Together (or Steam, or Apps): the Apps screen's layout with three
+## entries, Downloading, Steam updates and Finished (downloads_page.gd). The entry counts what is going
+## on: "Downloads (2)".
+func _add_downloads_screen(buttons: Node, holder: Node) -> void:
+	var screen_state := State.new()
+	screen_state.name = "retroforge_downloads"
+	_downloads_screen = load(plugin_base.path_join("apps_screen.gd")).new()
+	_downloads_screen.setup(screen_state, load(plugin_base.path_join("downloads_page.gd")),
+		"Downloads", "RetroForgeDownloadsScreen")
+	holder.add_child(_downloads_screen)
+	_downloads_button = _screen_button("RetroForgeDownloadsButton", "Downloads", screen_state)
+	buttons.add_child(_downloads_button)
+	var after: Control = _playtogether_button if _playtogether_button else _steam_button
+	buttons.move_child(_downloads_button, after.get_index() + 1)
+	_downloads_screen.page.activity_changed.connect(_count_downloads)
+	logger.info("Main menu > Downloads added")
+
+
+func _count_downloads() -> void:
+	if not is_instance_valid(_downloads_button):
+		return
+	var n: int = _downloads_screen.page.active_count()
+	_downloads_button.text = "Downloads (%d)" % n if n > 0 else "Downloads"
+
+
 ## Apps > Steam Client's page ends with these, under its own rows (apps_page.gd builds the page
 ## again at each visit, so this runs each time): keep Steam running, start without Steam. (The FEX
 ## tool's branch is on Settings > Games.) A row whose command is missing is left out.
@@ -476,6 +505,7 @@ func _add_menu_button(buttons: Node, node_name: String, text: String, after: Con
 
 func _show_app_buttons(_from: State) -> void:
 	_steam_button.visible = SteamApps.client_installed(SteamApps.steam_root()) and not SteamApps.install_running()
+	_count_downloads()
 
 
 func _open_steam() -> void:

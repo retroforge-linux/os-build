@@ -18,7 +18,7 @@
 #   store <gog|epic> game <id> [set KEY VALUE]
 #                                      print (JSON) an installed game's own choices (Game settings >
 #                                      RetroForge, GAME CHOICES below) and what each can be, after saving one
-#   store steam status|sign-in|sign-out|games|install <id>|uninstall <id>|update
+#   store steam status|sign-in|sign-out|games|install <id>|uninstall <id>|update|update-now|update-stop
 #                                      Steam through steamcli (STEAM below); sign-in shows a QR code
 #   store browser status               {"ready": bool, "binary": path|null}: the sign-in's Chromium (no network)
 #   store browser setup                that Chromium, into the player's home; N% lines (BROWSER below)
@@ -146,7 +146,11 @@
 # `update` is `steamcli update --all`, which retroforge-session runs in the background (15 min after the
 # shell, then every 6 h): not while a Proton game plays, and a game started during it stops it, as its
 # pid is in <runtime>/retroforge/steam-update.pid (retroforge-steam-direct, which then holds the game's
-# steamcli lock while it runs). The next run picks up where it stopped.
+# steamcli lock while it runs). The next run picks up where it stopped. Each run writes what it does to
+# <state>/retroforge/steam-update.json (state running|done|failed|stopped|skipped, started, finished,
+# current {name, percent}, updated, failed, message), which Main menu > Downloads shows; `update-now`
+# starts one in the same user unit (retroforge-steam-update) as retroforge-session's, `update-stop`
+# stops it.
 #
 # TEST SEAMS (tests/test-store.sh, tests/test-store-browser.sh): RETROFORGE_STORE_DATA (for <data>/retroforge/stores),
 # RETROFORGE_STORE_PINS, RETROFORGE_STORE_TOOL_<NAME> (a tool's command, instead of the set-up one),
@@ -1828,6 +1832,13 @@ STEAM_DIRECT = os.environ.get("RETROFORGE_STEAM_DIRECT_CLI", "/usr/bin/retroforg
 STEAM_OWNED = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
                            "retroforge", "steamcli-owned.json")
 STEAM_OWNED_AGE = 6 * 3600
+STEAM_UPDATE_STATUS = os.path.join(STATE_DIR, "steam-update.json")
+STEAM_UPDATE_UNIT = "retroforge-steam-update"
+# How update-now starts the unit, and update-stop stops it (tests: other commands).
+STEAM_UPDATE_START = os.environ.get("RETROFORGE_STEAM_UPDATE_START",
+                                    f"systemd-run --user --quiet --collect --unit={STEAM_UPDATE_UNIT} "
+                                    "-p Nice=10 -p IOSchedulingClass=idle --")
+STEAM_UPDATE_STOP = os.environ.get("RETROFORGE_STEAM_UPDATE_STOP", f"systemctl --user stop {STEAM_UPDATE_UNIT}")
 STEAM_UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "steam-update.pid")
 # A Proton game, through the client or not: its runtime's command line (Steam's, ours).
 GAME_PATTERN = os.environ.get("RETROFORGE_STEAM_GAME_PATTERN", "waitforexitandrun")
@@ -1882,6 +1893,8 @@ def steamcli(args, on_event=None, library=False, stop_fd=None, timeout=None):
             continue
         if ev.get("type") == "result":
             result = ev.get("data")
+            if on_event:  # update: its per-game outcomes, also when an error follows
+                on_event(ev)
         elif ev.get("type") == "error":
             error = ev
         elif on_event:
@@ -1999,32 +2012,82 @@ def steam_game_playing():
     return False
 
 
+def steam_update_status(**fields):
+    """steam-update.json, written whole (write_private) so Downloads never reads half of it."""
+    write_private(STEAM_UPDATE_STATUS, json.dumps(fields))
+
+
+def steam_update_skipped(message):
+    """A run that did not happen: said beside the last one that did, which stays."""
+    last = read_json(STEAM_UPDATE_STATUS, {})
+    last = last if isinstance(last, dict) and last.get("state") not in (None, "running", "skipped") else {"state": "skipped"}
+    steam_update_status(**dict(last, skipped=message, skipped_at=int(time.time())))
+
+
 def steam_update():
     """Every installed Steam game brought up to date (steamcli's own lock skips one already being worked
-    on); nothing while a Proton game plays or when signed out."""
+    on); nothing while a Proton game plays or when signed out. What it does goes to steam-update.json."""
+    started = int(time.time())
     if not steam_status()["signed_in"]:
         log("not signed in to Steam: no update")
+        steam_update_skipped("Not signed in to Steam.")
         return
     if steam_game_playing():
         log("a game is running: no update now")
+        steam_update_skipped("A game was running.")
         return
     os.makedirs(os.path.dirname(STEAM_UPDATE_PID), exist_ok=True)
     with open(STEAM_UPDATE_PID, "w") as f:
         f.write(f"{os.getpid()}\n")
-    updated = []
+    names, outcomes, shown = {}, [], [0.0, None]
+    steam_update_status(state="running", started=started)
 
     def on_event(ev):
-        if ev.get("type") == "progress" and ev.get("phase") == "done":
-            updated.append(str(ev.get("name") or ev.get("app_id")))
+        kind = ev.get("type")
+        if kind == "progress":
+            names[ev.get("app_id")] = str(ev.get("name") or ev.get("app_id"))
+            current = {"name": names[ev.get("app_id")], "percent": int(float(ev.get("fraction") or 0) * 100)}
+            if current != shown[1] and (time.monotonic() - shown[0] >= 1 or ev.get("phase") == "done"):
+                shown[:] = [time.monotonic(), current]
+                steam_update_status(state="running", started=started, current=current)
+        elif kind == "result" and isinstance(ev.get("data"), list):
+            outcomes.extend(o for o in ev["data"] if isinstance(o, dict))
+    state, message = "done", ""
     try:
         steamcli(["update", "--all"], on_event, library=True)
+    except Failed as err:
+        state, message = ("stopped", "Stopped.") if STOPPED else ("failed", str(err))
+        raise
     finally:
         try:
             os.remove(STEAM_UPDATE_PID)
         except OSError:
             pass
+
+        def name(o):
+            return str((o.get("outcome") or {}).get("name") or names.get(o.get("app_id")) or o.get("app_id"))
+        updated = [name(o) for o in outcomes if o.get("outcome") and not o["outcome"].get("up_to_date")]
+        failed = [name(o) for o in outcomes if o.get("error")]
         if updated:
             log("updated: " + ", ".join(updated))
+        steam_update_status(state=state, started=started, finished=int(time.time()), updated=updated,
+                            failed=failed, message=message)
+
+
+def steam_update_now():
+    """A run in the background, in the unit retroforge-session's runs use: refused while one runs."""
+    try:
+        res = subprocess.run(shlex.split(STEAM_UPDATE_START) + [os.path.abspath(sys.argv[0]), "steam", "update"],
+                             capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise Failed(f"could not start the update: {err}")
+    if res.returncode != 0:
+        raise Failed("an update is already running" if "already" in res.stderr else
+                     f"could not start the update: {res.stderr.strip() or res.returncode}")
+
+
+def steam_update_stop():
+    subprocess.run(shlex.split(STEAM_UPDATE_STOP), capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
 
 
 def steam_main(verb, rest):
@@ -2052,6 +2115,10 @@ def steam_main(verb, rest):
             steamcli(["uninstall", rest[0], "--yes"], library=True)
         elif verb == "update":
             steam_update()
+        elif verb == "update-now":
+            steam_update_now()
+        elif verb == "update-stop":
+            steam_update_stop()
         else:
             print(f"store: steam has no {verb}", file=sys.stderr)
             return 2
