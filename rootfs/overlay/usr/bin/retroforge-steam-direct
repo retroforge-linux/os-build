@@ -1473,15 +1473,29 @@ def hold_game(appid, lib):
         time.sleep(0.5)
 
 
+def synced_unlocked(appid, lib, held):
+    """cloud_sync with the game's lock let go: steamcli takes that same lock for a sync, and was refused
+    it (busy) while the launch held it, so no save ever came down or went up (Megabonk on the Retroid
+    Pocket Duo, 2026-12-08). hold_game has stopped a background update first; the lock is taken back
+    (hold_game again, the update stopped again should one have started) once the sync is done."""
+    if held is not None:
+        fcntl.flock(held, fcntl.LOCK_UN)
+    synced = cloud_sync(appid, lib)
+    if held is None:
+        return synced, None
+    os.close(held)
+    return synced, hold_game(appid, lib)
+
+
 def run_built(appid, launch):
     """The built launch (built_plan): the prefix, Cloud saves down, the game, Cloud saves up; the game's
     exit status. This process stays the launch: OGUI's TERM is passed to the game."""
     env = dict(os.environ)
     env.update(launch["env"])
     lib = os.path.dirname(os.path.dirname(os.path.dirname(env["STEAM_COMPAT_DATA_PATH"])))
-    held = hold_game(appid, lib)  # noqa: F841  (released when this process ends)
+    held = hold_game(appid, lib)  # released when this process ends, and for each Cloud sync
     prepare_prefix(appid, launch, env)
-    synced = cloud_sync(appid, lib)
+    synced, held = synced_unlocked(appid, lib, held)
     mine = re.fullmatch(r"(\d+)x(\d+)", game_settings(appid)["resolution"])
     size = (int(mine.group(1)), int(mine.group(2))) if mine else game_resolution(appid)
     if size:
@@ -1497,7 +1511,7 @@ def run_built(appid, launch):
         signal.signal(sig, lambda s, _f: proc.send_signal(s))
     code = proc.wait()
     if synced:
-        cloud_sync(appid, lib)
+        synced_unlocked(appid, lib, held)
     return code
 
 

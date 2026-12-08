@@ -847,6 +847,11 @@ case "\$*" in
     else cat "$T/info.json"; fi ;;
   *"cloud sync"*)
     if [ -e "$T/sc.conflict" ]; then echo '{"type":"error","code":"cloud_conflict","message":"conflict","exit":1}'; exit 1; fi
+    # The real one takes the game's lock for a sync too (install/layout.rs): busy while anyone holds it
+    # (Retroid Pocket Duo, 2026-12-08: the launch held it, and Megabonk's saves never came down).
+    lib=\$(sed -n 's/.*--library \([^ ]*\) .*/\1/p' <<<"\$*"); app=\$(sed -n 's/.*cloud sync \([0-9]*\).*/\1/p' <<<"\$*")
+    exec 9>"\$lib/steamapps/.steamcli-\$app.lock"
+    if ! flock -n 9; then echo "{\"type\":\"error\",\"code\":\"busy\",\"message\":\"another steamcli is already working on app \$app\",\"exit\":1}"; exit 1; fi
     echo '{"type":"result","command":"cloud sync","data":{"files":[{"name":"a","action":"download"}]}}' ;;
 esac
 EOF
