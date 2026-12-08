@@ -20,7 +20,7 @@ extends ScrollContainer
 ## `retroforge-emu leftovers`, get a page each, with what they left and Clean up (_add_leftover).
 ##
 ## Steam Client (retroforge-emu's "kind": "steam", installed by steam-install) shows its rows from
-## emu_state.gd, then the Steam rows (steam_rows): no Delete and no emulator settings. Its progress
+## emu_state.gd: no Delete and no emulator settings. Its progress
 ## comes from the file steam-install writes (the entry's "progress"), and Open starts Steam's own UI.
 ##
 ## Proton ("kind": "proton") is no catalog row: the plugin adds it (proton_entry), and its page is only
@@ -76,9 +76,6 @@ var catalog := {}
 var leftovers := {}
 ## The emulator shown ("" = none yet).
 var emulator_id := ""
-## Adds the Steam rows (plugin.gd: keep running, start without Steam) to the box it gets, under Steam
-## Client's own rows; called at every build of Steam Client's page.
-var steam_rows := Callable()
 ## Apps > Proton's list entry ({} for none: proton_tool.gd entry()), read with the catalog, and the rows
 ## of its page (plugin.gd: the tool), called at every build of that page.
 var proton_entry := Callable()
@@ -359,9 +356,6 @@ func _add_emulator(id: String, emu: Dictionary) -> void:
 	for row in state.extra:
 		last = _add_action_row(id, name_text, emu, row)
 	if emu.get("kind") == "steam":
-		last.separator_visible = true
-		if steam_rows.is_valid():
-			steam_rows.call(_rows)
 		return
 	if installed != null:
 		last = row_scene.instantiate()

@@ -23,30 +23,22 @@
 #   - runs steamrtarm64/steam raw on the host (no runtime container: games' pressure-vessel cannot
 #     start nested in it) with the plugin's arguments, from steamrtarm64 with its own libraries first
 #     on LD_LIBRARY_PATH, and starts it again on exit 42 (after an update); a game's launch asks
-#     shader-replay about the game first (not the kept client's own start);
+#     shader-replay about the game first (not Steam Client's install's run of the client);
 #   - points ~/.steam/steam and ~/.steam/root at the client, and the links Valve's steam.sh makes;
 #   - drops a D-Bus address that is not ours, and the STEAM_RUNTIME variables;
-#   - runs steam-shader-background apply before the client starts (the kept client's start too), and
+#   - runs steam-shader-background apply before the client starts (the install's run too), and
 #     not before a game started without the client;
 #   - a failed bootstrap is exit 1 without running anything.
-#   kept running in the background (retroforge-steam-keep, the wrapper's "Kept running" block): on
-#   by default; the first launch starts the client as a user unit with the launch's environment
-#   (OGUI_ID=Steam, not the game's), later ones hand their arguments to it, and a game's launch lasts
-#   exactly as long as Steam's own reaper for that app id (never OGUI's reaper, which takes the same
-#   arguments), so OGUI neither returns to its menu early nor waits forever. Exit from OGUI's menu ends
-#   the game's processes, not Steam; a kept client turned off mid-game stops when the game ends;
-#   without a user manager Steam runs with the launch, as when off.
-#   minimal: the kept client's web helper is stopped (TERM, KILL only when it ignores that) and the one
-#   the client starts again frozen, and nothing it had started yet lives; frozen already, nothing is
-#   stopped; a launch that needs Steam's UI holds it running (Steam's UI until OGUI closes it, a game
-#   until it has run a while), a hold of a launch that is gone does not.
+#   Steam's launches (retroforge-steam-keep): a game's launch is Steam's own reaper for its app id
+#   (never OGUI's reaper, which takes the same arguments); end, pause and resume reach it and
+#   everything under it, and `ui` the games started from Steam's own UI. Nothing of Steam's runs in
+#   the background: the client runs with its launch only.
 #   sweep: with no client running, the shared memory earlier clients left in /dev/shm goes, before the
 #   wrapper starts a client; segments a process maps or holds open, other files, and everything
 #   while a client runs, stay.
 #   Steam Client's install (steam-install) through the wrapper: the client's update runs in the
-#   install's own process tree, its lines on the install's bar, never as the kept unit; and not at
-#   all while a client runs (Steam opened during the install), which updates itself: handed to the
-#   kept client, the install waited on it for an hour. While the install holds its lock, the wrapper
+#   install's own process tree, its lines on the install's bar; and not at all while a client runs
+#   (Steam opened during the install), which updates itself. While the install holds its lock, the wrapper
 #   starts nothing but the install's own run of the client.
 # Valve's servers are replaced by file:// URLs: $CDN for the client.
 set -uo pipefail
@@ -294,12 +286,11 @@ chmod +x "$W/client" "$W/bootstrap"
 # game without the client
 # has its own suite too (test-steam-direct.sh): RETROFORGE_STEAM_DIRECT_CLI names no such file, so every
 # launch here goes to the client.
-# Keeping Steam running: the real retroforge-steam-keep, over a fake /proc ($P: a process is its
-# folder there) and stub systemctl, systemd-run and kill in $W/bin. Off for the wrapper unless a case
-# turns it on (it is on by default).
+# Steam's launches: the real retroforge-steam-keep, over a fake /proc ($P: a process is its folder
+# there) and stub systemctl, systemd-run and kill in $W/bin.
 KEEP="$ROOT/rootfs/overlay/usr/bin/retroforge-steam-keep"
 P="$W/proc"; SHMD="$W/shm"; mkdir -p "$P" "$W/bin" "$SHMD"
-unset RETROFORGE_STEAM_KEEP RETROFORGE_STEAM_KEPT XDG_CONFIG_HOME OGUI_ID
+unset RETROFORGE_STEAM_INSTALL_RUN XDG_CONFIG_HOME OGUI_ID
 cat >"$W/bin/systemctl" <<EOF
 #!/usr/bin/env bash
 echo "systemctl \$*" >>"$W/sysd.log"
@@ -337,12 +328,12 @@ WENV=(env -u RETROFORGE_STEAM_ROOT -u XDG_DATA_HOME -u LD_LIBRARY_PATH HOME="$W/
       RETROFORGE_CPUINFO="$W/cpuinfo" RETROFORGE_STEAM_X86_GUEST=0 RETROFORGE_STEAM_DIRECT_CLI="$W/no-direct-cli"
       RETROFORGE_SHADER_REPLAY_CLI="$W/no-shader-cli" RETROFORGE_STEAM_SHADER_BG_CLI="$W/no-shader-bg-cli"
       PATH="$W/bin:$PATH" RETROFORGE_STEAM_KEEP_CLI="$KEEP" RETROFORGE_PROC="$P" RETROFORGE_STEAM_KEEP_KILL="$W/bin/fakekill"
-      RETROFORGE_STEAM_KEEP=off XDG_RUNTIME_DIR="$W/run" RETROFORGE_SHM="$SHMD")
+      XDG_RUNTIME_DIR="$W/run" RETROFORGE_SHM="$SHMD")
 KENV=(env HOME="$W/home" PATH="$W/bin:$PATH" RETROFORGE_PROC="$P" RETROFORGE_STEAM_KEEP_KILL="$W/bin/fakekill" XDG_RUNTIME_DIR="$W/run"
       RETROFORGE_SHM="$SHMD")
 wrap() {  # wrap <exit codes of successive runs> [args...]
   echo "$1" >"$W/codes"; shift; rm -f "$W/count" "$W"/call*
-  WOUT="$("${WENV[@]}" RETROFORGE_STEAM_KEEP="${RETROFORGE_STEAM_KEEP:-off}" RETROFORGE_SHADER_REPLAY_CLI="${SHADER_CLI:-$W/no-shader-cli}" \
+  WOUT="$("${WENV[@]}" RETROFORGE_SHADER_REPLAY_CLI="${SHADER_CLI:-$W/no-shader-cli}" \
          RETROFORGE_STEAM_SHADER_BG_CLI="${SHADER_BG_CLI:-$W/no-shader-bg-cli}" bash "$WRAP" "$@" 2>"$W/err")"; WRC=$?
   WERR="$(cat "$W/err")"
 }
@@ -397,8 +388,8 @@ rm -f "$W/shader.log"; SHADER_CLI="$W/bin/shader-replay" wrap 0 -gamepadui -sile
   && ok "a game's launch asks shader-replay about it first, then starts as before" || bad "log: $(cat "$W/shader.log" 2>&1)"
 rm -f "$W/shader.log"; SHADER_CLI="$W/bin/shader-replay" wrap 0 -gamepadui -silent
 [ ! -e "$W/shader.log" ] && ok "no game in the launch: not asked" || bad "log: $(cat "$W/shader.log")"
-rm -f "$W/shader.log"; RETROFORGE_STEAM_KEPT=1 SHADER_CLI="$W/bin/shader-replay" wrap 0 -gamepadui -silent steam://rungameid/42
-[ ! -e "$W/shader.log" ] && ok "the kept client's own start (the launch that started it already asked): not asked again" || bad "log: $(cat "$W/shader.log")"
+rm -f "$W/shader.log"; RETROFORGE_STEAM_INSTALL_RUN=1 SHADER_CLI="$W/bin/shader-replay" wrap 0 -gamepadui -silent steam://rungameid/42
+[ ! -e "$W/shader.log" ] && ok "Steam Client's install's run of the client: not asked" || bad "log: $(cat "$W/shader.log")"
 
 CASE="wrapper: Steam's background shader processing"
 # The stub says whether the client had started (call1) when it ran.
@@ -407,8 +398,8 @@ chmod +x "$W/bin/shader-bg"
 rm -f "$W/shader-bg.log"; SHADER_BG_CLI="$W/bin/shader-bg" wrap 0 -gamepadui -silent
 [ "$(cat "$W/shader-bg.log" 2>/dev/null)" = "apply before" ] && [ -e "$W/call1" ] \
   && ok "steam-shader-background apply runs once, before the client starts" || bad "log: $(cat "$W/shader-bg.log" 2>&1)"
-rm -f "$W/shader-bg.log"; RETROFORGE_STEAM_KEPT=1 SHADER_BG_CLI="$W/bin/shader-bg" wrap 0 -gamepadui -silent
-[ "$(cat "$W/shader-bg.log" 2>/dev/null)" = "apply before" ] && ok "the kept client's own start too" || bad "log: $(cat "$W/shader-bg.log" 2>&1)"
+rm -f "$W/shader-bg.log"; RETROFORGE_STEAM_INSTALL_RUN=1 SHADER_BG_CLI="$W/bin/shader-bg" wrap 0 -gamepadui -silent
+[ "$(cat "$W/shader-bg.log" 2>/dev/null)" = "apply before" ] && ok "Steam Client's install's run too" || bad "log: $(cat "$W/shader-bg.log" 2>&1)"
 
 CASE="wrapper: foreign D-Bus"
 DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/0/bus" wrap 0
@@ -468,12 +459,11 @@ wrap 0
 ! grep -q "exited with status" <<<"$WERR" && ok "a clean exit says nothing" || bad "err=$WERR"
 
 # ================================================================================================
-# Keeping Steam running between games.
-CONF="$W/home/.config/retroforge/steam.conf"
+# Steam's launches (retroforge-steam-keep).
 STEAM_REAPER="$WROOT/linuxarm64/reaper"
 SLOG="$WROOT/logs/console_log.txt"   # Steam's own log: one line per step of a launch
 reset_keep() {
-  rm -f "$W/unit-active" "$W/sdrun.args" "$W/sdrun-fails" "$W/kills" "$W/sysd.log" "$W/count" "$W"/call* "$CONF" "$SLOG" "$WROOT/logs/webhelper.txt" "$W/fexrun.args" "$W/fexunit-active"
+  rm -f "$W/unit-active" "$W/sdrun.args" "$W/sdrun-fails" "$W/kills" "$W/sysd.log" "$W/count" "$W"/call* "$SLOG" "$WROOT/logs/webhelper.txt" "$W/fexrun.args" "$W/fexunit-active"
   rm -rf "$W/run/retroforge-steam-follow"
   local d; for d in "$P"/*; do [ -d "$d" ] && gone "${d##*/}"; done
   echo 0 >"$W/codes"
@@ -490,17 +480,7 @@ bg_wrap() {  # bg_wrap [VAR=value...] -- args...: the wrapper in the background,
 }
 finish() { until_true '! kill -0 "$wpid" 2>/dev/null'; wait "$wpid"; WRC=$?; }
 
-CASE="keep: the setting"
-reset_keep
-out="$("${KENV[@]}" bash "$KEEP" status 2>"$W/kerr")"
-[ "$out" = off ] && grep -q "the default" "$W/kerr" && ok "off by default (umu-steamcli: no client beside games)" || bad "out=$out $(cat "$W/kerr")"
-mkdir -p "${CONF%/*}"; printf '# mine\nDXVK_SAREK=on\n' >"$CONF"
-out="$("${KENV[@]}" bash "$KEEP" on 2>"$W/kerr")"
-[ "$out" = on ] && grep -qx "KEEP_RUNNING=on" "$CONF" && grep -qx "DXVK_SAREK=on" "$CONF" && grep -qx "# mine" "$CONF" \
-  && ok "on is saved beside the DXVK-Sarek setting, which stays" || bad "out=$out conf=$(cat "$CONF")"
-[ "$("${KENV[@]}" bash "$KEEP" status 2>/dev/null)" = on ] && ok "and read back" || bad "status after on"
-[ "$("${KENV[@]}" RETROFORGE_STEAM_KEEP=off bash "$KEEP" status 2>/dev/null)" = off ] \
-  && ok "RETROFORGE_STEAM_KEEP overrides the file" || bad "override ignored"
+CASE="keep: usage"
 "${KENV[@]}" bash "$KEEP" sideways >/dev/null 2>&1; [ $? = 2 ] && ok "a bad invocation is exit 2" || bad "bad invocation"
 
 CASE="keep: Steam's launches"
@@ -589,336 +569,62 @@ rm -f "$W/kills"
 "${KENV[@]}" bash "$KEEP" end uix >/dev/null 2>&1; rc2=$?
 [ "$rc1" = 2 ] && [ "$rc2" = 2 ] && ok "a bad PID or app id is exit 2" || bad "follow rc=$rc1 end rc=$rc2"
 
-CASE="keep: a launch's steps"
-reset_keep
-since="$(date '+%F %T')"
-[ "$("${KENV[@]}" RETROFORGE_STEAM_ROOT="$WROOT" bash "$KEEP" launch 42 "$since")" = unknown ] \
-  && ok "unknown without Steam's log" || bad "no log: $("${KENV[@]}" RETROFORGE_STEAM_ROOT="$WROOT" bash "$KEEP" launch 42 "$since")"
-step 42 Completed "2020-01-01 00:00:00"; step 42 ProcessingInstallScript; step 43 Completed
-echo "[$(date '+%F %T')] GameAction [AppID 42, ActionID 1] : LaunchApp waiting for user response to ShowLaunchOption \"\"" >>"$SLOG"
-[ "$("${KENV[@]}" RETROFORGE_STEAM_ROOT="$WROOT" bash "$KEEP" launch 42 "$since")" = ProcessingInstallScript ] \
-  && ok "the last step of that app since the launch: an earlier launch's Completed and another app's do not count" \
-  || bad "launch 42: $("${KENV[@]}" RETROFORGE_STEAM_ROOT="$WROOT" bash "$KEEP" launch 42 "$since") $(cat "$SLOG")"
-[ -z "$("${KENV[@]}" RETROFORGE_STEAM_ROOT="$WROOT" bash "$KEEP" launch 44 "$since")" ] \
-  && ok "nothing before Steam has picked a launch up" || bad "launch 44"
-
-CASE="keep: off stops an idle kept Steam"
-reset_keep; touch "$W/unit-active"
-fakeproc 4343 1 reaper "$STEAM_REAPER" SteamLaunch AppId=43 -- game
-"${KENV[@]}" bash "$KEEP" off >/dev/null 2>"$W/kerr"
-[ -e "$W/unit-active" ] && grep -q "stops when it ends" "$W/kerr" && ok "not while it runs a game" || bad "$(cat "$W/sysd.log") $(cat "$W/kerr")"
-gone 4343
-"${KENV[@]}" bash "$KEEP" off >/dev/null 2>&1
-[ ! -e "$W/unit-active" ] && grep -q "stop retroforge-steam.service" "$W/sysd.log" && ok "stopped once it runs none" || bad "$(cat "$W/sysd.log")"
-
-CASE="keep: off"
+CASE="wrapper: no unit"
 reset_keep
 wrap 0 -gamepadui -silent steam://rungameid/42
 [ "$(cat "$W/count")" = 1 ] && [ ! -e "$W/sdrun.args" ] && [ "$WRC" = 0 ] \
-  && ok "the client runs with the launch, as before; no unit" || bad "rc=$WRC runs=$(cat "$W/count" 2>&1) $WERR"
-
-CASE="keep: a game, Steam not running"
-reset_keep
-bg_wrap RETROFORGE_STEAM_KEEP=on OGUI_ID=Hades DISPLAY=:1 ENABLE_MESA_VRAM_REPORT_LIMIT=1 VK_VRAM_REPORT_LIMIT_HEAP_SIZE=512 \
-  VK_VRAM_REPORT_LIMIT_DEVICE_ID=6010000 -- -gamepadui -silent steam://rungameid/42
-until_true '[ -s "$W/sdrun.args" ]'
-A="$(cat "$W/sdrun.args" 2>/dev/null)"
-grep -qx -- "--setenv=ENABLE_MESA_VRAM_REPORT_LIMIT=1" <<<"$A" && grep -qx -- "--setenv=VK_VRAM_REPORT_LIMIT_HEAP_SIZE=512" <<<"$A" \
-  && grep -qx -- "--setenv=VK_VRAM_REPORT_LIMIT_DEVICE_ID=6010000" <<<"$A" \
-  && ok "with the shell's VRAM report limit, which its games get (mesa patch 0025)" || bad "systemd-run: $A"
-grep -qx -- "--user" <<<"$A" && grep -qx -- "--unit=retroforge-steam" <<<"$A" && grep -qx -- "--collect" <<<"$A" \
-  && ok "starts the user unit retroforge-steam.service" || bad "systemd-run: $A"
-grep -qx -- "--setenv=OGUI_ID=Steam" <<<"$A" && ! grep -q -- "--setenv=OGUI_ID=Hades" <<<"$A" \
-  && ok "its OGUI_ID is Steam (Steam's UI launches find its windows), not the game's" || bad "systemd-run: $A"
-grep -qx -- "--setenv=DISPLAY=:1" <<<"$A" && grep -qx -- "--setenv=RETROFORGE_STEAM_KEPT=1" <<<"$A" \
-  && ok "with the launch's environment, and marked as the kept client" || bad "systemd-run: $A"
-[ "$(tail -4 <<<"$A" | tr '\n' ' ')" = "$WRAP -gamepadui -silent steam://rungameid/42 " ] \
-  && ok "running this wrapper with the launch's arguments" || bad "command: $(tail -4 <<<"$A" | tr '\n' ' ')"
-[ ! -e "$W/count" ] && ok "the client is not run under OGUI's launch" || bad "runs=$(cat "$W/count")"
-# As Hades on the Pocket FIT (2026-10-22): the install scripts under one reaper, then the game
-# under another.
-step 42 Completed "2020-01-01 00:00:00"; step 42 ProcessingInstallScript
-fakeproc 4241 1 reaper "$STEAM_REAPER" SteamLaunch AppId=42 -- install-script
-sleep 1.5; gone 4241; sleep 2.2
-kill -0 "$wpid" 2>/dev/null && ok "the install scripts' reaper ending is not the game ending" || bad "exited after the install scripts: $(cat "$W/err")"
-step 42 Completed; fakeproc 4242 1 reaper "$STEAM_REAPER" SteamLaunch AppId=42 -- game
-sleep 2.2
-kill -0 "$wpid" 2>/dev/null && ok "once Steam has created the game's process, the launch lasts while its reaper runs" || bad "exited early: $(cat "$W/err")"
-gone 4242
-finish
-[ "$WRC" = 0 ] && [ -e "$W/unit-active" ] && ok "and ends with it, exit 0; Steam keeps running" || bad "rc=$WRC $(cat "$W/err")"
-
-CASE="keep: Steam's UI, Steam not running"   # issue #60: the wait loop read a variable only set for a kept client
-reset_keep
-bg_wrap RETROFORGE_STEAM_KEEP=on -- -gamepadui -steamos3 steam://open/bigpicture
-until_true '[ -s "$W/sdrun.args" ]'
-sleep 1.5
-kill -0 "$wpid" 2>/dev/null && ! grep -q "unbound variable" "$W/err" \
-  && ok "starts the user unit and stays while Steam runs" || bad "exited: $(cat "$W/err")"
-rm -f "$W/unit-active"
-finish
-[ "$WRC" = 0 ] && ok "and ends once Steam stops, exit 0" || bad "rc=$WRC $(cat "$W/err")"
+  && ok "the client runs with the launch; no user unit" || bad "rc=$WRC runs=$(cat "$W/count" 2>&1) $WERR"
 
 CASE="FEX: the game's FEXServer first"
-reset_keep; touch "$W/unit-active"
+reset_keep
 mkdir -p "$W/fex/usr/bin" "$WROOT/steamapps/compatdata/42/fex-emu/AppConfig"; : >"$WROOT/steamapps/compatdata/42/fex-emu/Config.json"
 FAC="$WROOT/steamapps/compatdata/42/fex-emu/AppConfig"; echo '{"Config": {"Multiblock": "1"}}' >"$FAC/bash.json"
 printf '#!/bin/sh\n' >"$W/fex/usr/bin/FEXServer"; chmod +x "$W/fex/usr/bin/FEXServer"
 fakeproc 4242 1 reaper "$STEAM_REAPER" SteamLaunch AppId=42 -- game
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_FEX="$W/fex" -- -gamepadui -silent steam://rungameid/42
+bg_wrap RETROFORGE_STEAM_FEX="$W/fex" -- -gamepadui -silent steam://rungameid/42
 until_true '[ -e "$W/call1" ]'
 A="$(cat "$W/fexrun.args" 2>/dev/null)"
 grep -qx -- "--unit=retroforge-fexserver-42" <<<"$A" && grep -qx -- "--setenv=STEAM_COMPAT_DATA_PATH=$WROOT/steamapps/compatdata/42" <<<"$A" \
   && grep -qx -- "--setenv=FEX_PORTABLE=1" <<<"$A" && grep -qx -- "--user" <<<"$A" && grep -qx -- "SuccessExitStatus=1" <<<"$A" \
   && [ "$(tail -4 <<<"$A" | tr '\n' ' ')" = "$W/fex/usr/bin/FEXServer -f -p 60 " ] \
   && ok "a game FEX's tool has set up: its FEXServer starts first, a user unit, 60 s after its last client" || bad "$A"
-[ -e "$W/fexunit-active" ] && [ -e "$W/call1" ] && ok "and the launch still goes to the kept client" || bad "$(cat "$W/call1" 2>&1)"
+[ -e "$W/fexunit-active" ] && [ -e "$W/call1" ] && ok "and the client still gets the launch" || bad "$(cat "$W/call1" 2>&1)"
 [ "$(ls "$FAC" | wc -l)" = 54 ] && [ "$(cat "$FAC/x86_64-linux-gnu-capsule-capture-libs.json")" = '{"Config": {"Multiblock": "0"}}' ] \
   && [ "$(cat "$FAC/ld-linux-x86-64.so.2.json")" = '{"Config": {"Multiblock": "0"}}' ] \
   && ok "the runtime's x86 helpers run without Multiblock, a file each in the game's FEX folder" || bad "$(ls "$FAC")"
 [ "$(cat "$FAC/bash.json")" = '{"Config": {"Multiblock": "1"}}' ] && ok "one already there (the player's own) is left as it is" || bad "$(cat "$FAC/bash.json")"
-kill -TERM "$wpid"; wait "$wpid"
+finish
 rm -f "$W/fexrun.args" "$W/count" "$W"/call*
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_FEX="$W/fex" -- -gamepadui -silent steam://rungameid/42
+bg_wrap RETROFORGE_STEAM_FEX="$W/fex" -- -gamepadui -silent steam://rungameid/42
 until_true '[ -e "$W/call1" ]'
 [ ! -e "$W/fexrun.args" ] && ok "one already running is left as it is" || bad "started again: $(cat "$W/fexrun.args")"
-kill -TERM "$wpid"; wait "$wpid"
-reset_keep; touch "$W/unit-active"; printf 'FEX describe\tFEX-2607\nFEX bash\t1cc4b93\n' >"$W/fex/VERSIONS.txt"
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_FEX="$W/fex" -- -gamepadui -silent steam://rungameid/42
+finish
+reset_keep; printf 'FEX describe\tFEX-2607\nFEX bash\t1cc4b93\n' >"$W/fex/VERSIONS.txt"
+bg_wrap RETROFORGE_STEAM_FEX="$W/fex" -- -gamepadui -silent steam://rungameid/42
 until_true '[ -e "$W/call1" ]'
 [ -e "$W/fexrun.args" ] && ok "FEX-2607 (the tool's public branch): its FEXServer starts first" || bad "not started: $(cat "$W/err")"
-kill -TERM "$wpid"; wait "$wpid"
+finish
 # From FEX 2611, Steam's FEX server manager deletes the server's socket at the session's end: one of
 # ours stayed up, unreachable, and the next launch could not connect
-reset_keep; touch "$W/unit-active"; rm -r "$FAC"; printf 'FEX describe\tFEX-2611.1\nFEX bash\t8f92e80\n' >"$W/fex/VERSIONS.txt"
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_FEX="$W/fex" -- -gamepadui -silent steam://rungameid/42
+reset_keep; rm -r "$FAC"; printf 'FEX describe\tFEX-2611.1\nFEX bash\t8f92e80\n' >"$W/fex/VERSIONS.txt"
+bg_wrap RETROFORGE_STEAM_FEX="$W/fex" -- -gamepadui -silent steam://rungameid/42
 until_true '[ -e "$W/call1" ]'
 [ ! -e "$W/fexrun.args" ] && ok "FEX 2611 on: none (Steam's FEX server manager runs the server and deletes its socket)" || bad "started: $(cat "$W/fexrun.args")"
 [ "$(cat "$FAC/ld-linux-x86-64.so.2.json" 2>/dev/null)" = '{"Config": {"Multiblock": "0"}}' ] \
   && ok "and the runtime's helpers still run without Multiblock" || bad "$(ls "$FAC" 2>&1)"
-kill -TERM "$wpid"; wait "$wpid"
+finish
 rm -f "$W/fex/VERSIONS.txt"
-reset_keep; touch "$W/unit-active"; rm -f "$WROOT/steamapps/compatdata/42/fex-emu/Config.json"; rm -r "$FAC"
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_FEX="$W/fex" -- -gamepadui -silent steam://rungameid/42
+reset_keep; rm -f "$WROOT/steamapps/compatdata/42/fex-emu/Config.json"; rm -r "$FAC"
+bg_wrap RETROFORGE_STEAM_FEX="$W/fex" -- -gamepadui -silent steam://rungameid/42
 until_true '[ -e "$W/call1" ]'
 [ ! -e "$W/fexrun.args" ] && [ ! -e "$FAC" ] && ok "a game FEX's tool has not set up (a native one, Proton, a first launch): none, nor files" || bad "$(cat "$W/fexrun.args"; ls "$FAC")"
-kill -TERM "$wpid"; wait "$wpid"
-reset_keep; touch "$W/unit-active"; : >"$WROOT/steamapps/compatdata/42/fex-emu/Config.json"
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_FEX="$W/fex" -- -gamepadui -steamos3 steam://open/bigpicture
+finish
+reset_keep; : >"$WROOT/steamapps/compatdata/42/fex-emu/Config.json"
+bg_wrap RETROFORGE_STEAM_FEX="$W/fex" -- -gamepadui -steamos3 steam://open/bigpicture
 until_true '[ -e "$W/call1" ]'
 [ ! -e "$W/fexrun.args" ] && [ ! -e "$FAC" ] && ok "nor for Steam's UI" || bad "$(cat "$W/fexrun.args"; ls "$FAC")"
-kill -TERM "$wpid"; wait "$wpid"
+finish
 gone 4242; rm -rf "$WROOT/steamapps/compatdata/42/fex-emu"
-
-CASE="keep: a game, Steam kept"   # and no Steam log: the first reaper seen is the game's
-reset_keep; touch "$W/unit-active"
-fakeproc 4242 1 reaper "$STEAM_REAPER" SteamLaunch AppId=42 -- game
-bg_wrap RETROFORGE_STEAM_KEEP=on -- -gamepadui -silent steam://rungameid/42
-until_true '[ -e "$W/call1" ]'
-grep -qx "args: -gamepadui -silent steam://rungameid/42" "$W/call1" && grep -qx "cwd: $WROOT/steamrtarm64" "$W/call1" \
-  && grep -qx "ld: $WROOT/steamrtarm64:$WROOT/steamrtarm64/video" "$W/call1" && [ ! -e "$W/sdrun.args" ] \
-  && ok "the launch's arguments are handed to the kept client (a second client process), no new unit" || bad "$(cat "$W/call1" 2>&1)"
-sleep 0.5
-[ "$(cat "$W/run/retroforge-steam-follow/$wpid" 2>/dev/null)" = 42 ] \
-  && ok "the launch follows app 42, so Steam's UI never takes it for a game started from it" || bad "follow: $(ls "$W/run/retroforge-steam-follow" 2>&1)"
-kill -TERM "$wpid"; wait "$wpid"; WRC=$?
-[ "$WRC" = 143 ] && [ "$(cat "$W/kills" 2>/dev/null)" = "-TERM 4242" ] && [ -e "$W/unit-active" ] \
-  && ok "Exit from OGUI's menu (TERM) ends the game's launch, not Steam" || bad "rc=$WRC kills=$(cat "$W/kills" 2>&1) $(cat "$W/sysd.log")"
-
-CASE="keep: Steam does not start the game"
-reset_keep; touch "$W/unit-active"
-fakeproc 5000 1 reaper /usr/share/opengamepadui/reaper SteamLaunch AppId=42 -- env steam
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_LAUNCH_WAIT=1 -- steam://rungameid/42
-finish
-[ "$WRC" = 1 ] && grep -q "did not start app 42 within 1 s" "$W/err" \
-  && ok "gives up after RETROFORGE_STEAM_LAUNCH_WAIT s, and says where to look (OGUI's own reaper is not the game)" || bad "rc=$WRC $(cat "$W/err")"
-reset_keep; touch "$W/unit-active"
-bg_wrap RETROFORGE_STEAM_KEEP=on -- steam://rungameid/42
-until_true '[ -e "$W/call1" ]'; rm -f "$W/unit-active"
-finish
-[ "$WRC" = 1 ] && grep -q "stopped before it started app 42" "$W/err" && ok "or as soon as the kept Steam stops" || bad "rc=$WRC $(cat "$W/err")"
-reset_keep; touch "$W/unit-active"
-bg_wrap RETROFORGE_STEAM_KEEP=on -- steam://rungameid/42
-until_true '[ -e "$W/call1" ]'; step 42 Failed
-finish
-[ "$WRC" = 1 ] && grep -q "could not start app 42" "$W/err" && ok "or when Steam refuses the launch" || bad "rc=$WRC $(cat "$W/err")"
-
-CASE="keep: launched again while it runs"
-reset_keep; touch "$W/unit-active"
-fakeproc 4242 1 reaper "$STEAM_REAPER" SteamLaunch AppId=42 -- game
-bg_wrap RETROFORGE_STEAM_KEEP=on -- steam://rungameid/42
-until_true '[ -e "$W/call1" ]'; step 42 Failed   # AppError_16
-sleep 2.2
-kill -0 "$wpid" 2>/dev/null && ok "Steam refuses it (the game already runs): the launch follows the running game" || bad "exited: $(cat "$W/err")"
-gone 4242
-finish
-[ "$WRC" = 0 ] && ok "and ends with it" || bad "rc=$WRC $(cat "$W/err")"
-
-CASE="keep: the kept client's core limit, at each launch handed to it"
-for want in 0 unlimited; do
-  reset_keep; touch "$W/unit-active"; rm -f "$W/prlimit.args"
-  mkdir -p "$W/home/.steam"; fakeproc 7100 1 steam "$WROOT/steamrtarm64/steam"; echo 7100 >"$W/home/.steam/steam.pid"
-  [ "$want" = unlimited ] && echo "GAME_CORE_DUMPS=on" >"$CCONF"
-  fakeproc 4242 1 reaper "$STEAM_REAPER" SteamLaunch AppId=42 -- game
-  bg_wrap RETROFORGE_STEAM_KEEP=on -- steam://rungameid/42
-  until_true '[ -e "$W/call1" ]'
-  grep -qx -- "--pid 7100 --core=$want:" "$W/prlimit.args" 2>/dev/null \
-    && ok "set to $want (soft) before the client gets the launch: its game inherits Game crash dumps" \
-    || bad "prlimit: $(cat "$W/prlimit.args" 2>&1)"
-  gone 4242; finish; gone 7100; rm -f "$W/home/.steam/steam.pid" "$CCONF"
-done
-
-CASE="keep: turned off during a game"
-reset_keep; touch "$W/unit-active"
-fakeproc 4242 1 reaper "$STEAM_REAPER" SteamLaunch AppId=42 -- game
-bg_wrap RETROFORGE_STEAM_KEEP=off -- steam://rungameid/42
-until_true '[ -e "$W/call1" ]'
-[ ! -e "$W/sdrun.args" ] && ok "a kept client still gets the launch" || bad "a unit was started"
-gone 4242
-finish
-[ "$WRC" = 0 ] && [ ! -e "$W/unit-active" ] && ok "and is stopped when the game ends" || bad "rc=$WRC $(cat "$W/sysd.log" 2>&1)"
-
-CASE="keep: Steam's UI"
-reset_keep; touch "$W/unit-active"
-bg_wrap RETROFORGE_STEAM_KEEP=on -- -gamepadui -steamos3 -steampal -steamdeck
-until_true '[ -e "$W/call1" ]'
-grep -qx "args: -gamepadui -steamos3 -steampal -steamdeck" "$W/call1" && ok "handed to the kept client" || bad "$(cat "$W/call1" 2>&1)"
-sleep 1.2
-kill -0 "$wpid" 2>/dev/null && ok "and stays while it runs" || bad "exited: $(cat "$W/err")"
-rm -f "$W/unit-active"
-finish
-[ "$WRC" = 0 ] && ok "until it stops" || bad "rc=$WRC"
-reset_keep; touch "$W/unit-active"
-bg_wrap RETROFORGE_STEAM_KEEP=on -- -gamepadui
-until_true '[ -e "$W/call1" ]'; sleep 0.3
-kill -TERM "$wpid"; wait "$wpid"; WRC=$?
-[ "$WRC" = 143 ] && [ -e "$W/unit-active" ] && [ ! -e "$W/kills" ] && ok "or OGUI stops it: Steam keeps running" || bad "rc=$WRC $(cat "$W/kills" 2>&1)"
-reset_keep; touch "$W/unit-active"
-fakeproc 4242 1 reaper "$STEAM_REAPER" SteamLaunch AppId=42 -- game
-fakeproc 4343 1 reaper "$STEAM_REAPER" SteamLaunch AppId=43 -- game
-fakeproc 6000 1 bash bash /usr/bin/steam steam://rungameid/42
-"${KENV[@]}" bash "$KEEP" follow 42 6000
-bg_wrap RETROFORGE_STEAM_KEEP=on -- -gamepadui steam://open/bigpicture
-until_true '[ -e "$W/call1" ]'; sleep 0.3
-kill -TERM "$wpid"; wait "$wpid"; WRC=$?
-[ "$WRC" = 143 ] && [ "$(cat "$W/kills" 2>/dev/null)" = "-TERM 4343" ] && [ -d "$P/4242" ] && [ -e "$W/unit-active" ] \
-  && ok "Exit with a game started from Steam's UI ends that game, not one OGUI follows, nor Steam" \
-  || bad "rc=$WRC kills: $(cat "$W/kills" 2>&1) $(cat "$W/err")"
-
-CASE="keep: no user manager"
-reset_keep; touch "$W/sdrun-fails"
-RETROFORGE_STEAM_KEEP=on wrap 0 -silent steam://rungameid/42
-[ "$WRC" = 0 ] && [ "$(cat "$W/count")" = 1 ] && grep -qx "args: -noverifyfiles -silent steam://rungameid/42" "$W/call1" \
-  && grep -q "could not start Steam as the user unit" <<<"$WERR" && ok "the client runs with the launch, and it is said" || bad "rc=$WRC $WERR"
-
-CASE="keep: inside the unit"
-reset_keep; touch "$W/unit-active"
-RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_KEPT=1 wrap 0 -silent steam://rungameid/42
-[ "$WRC" = 0 ] && [ "$(cat "$W/count")" = 1 ] && ! grep -q "handing" <<<"$WERR" \
-  && ok "the unit's own run is the client itself, not a hand-over to itself" || bad "rc=$WRC $WERR"
-
-# Minimal: a client (7000, named in ~/.steam/steam.pid) with its web helper (7100) and two of the
-# helper's children. parkkill stands in for kill: KILL takes a process away, and so does TERM unless
-# $W/term-ignored exists; ending a helper makes the client start another (pid + 100) that has already
-# started a child of its own; STOP and CONT set its state.
-cat >"$W/bin/parkkill" <<EOF
-#!/usr/bin/env bash
-sig=\$1; shift; echo "\$sig \$*" >>"$W/kills"
-for p in "\$@"; do
-  case "\$sig" in
-    -TERM|-KILL)
-      [ "\$sig" = -TERM ] && [ -e "$W/term-ignored" ] && continue
-      if grep -qaF steamwebhelper "$P/\$p/cmdline" 2>/dev/null && [ "\$(cut -d' ' -f4 "$P/\$p/stat")" = 7000 ] \\
-         && [ ! -e "$W/no-restart" ]; then
-        n=\$((p + 100)); mkdir -p "$P/\$n" "$P/\$((n + 1))"
-        echo steamwebhelper >"$P/\$n/comm"; printf '%s\0' "$WROOT/steamrtarm64/steamwebhelper" >"$P/\$n/cmdline"
-        echo "\$n (steamwebhelper) S 7000 \$n \$n 0 -1" >"$P/\$n/stat"
-        echo steamwebhelper >"$P/\$((n + 1))/comm"; printf '%s\0' "$WROOT/steamrtarm64/steamwebhelper" --type=zygote >"$P/\$((n + 1))/cmdline"
-        echo "\$((n + 1)) (steamwebhelper) S \$n \$n \$n 0 -1" >"$P/\$((n + 1))/stat"
-        [ -d "$P/7000/task/7000" ] && echo "\$n 7050" >"$P/7000/task/7000/children"
-      fi
-      rm -rf "$P/\${p:?}" ;;
-    -STOP) printf 'State:\tT (stopped)\n' >"$P/\$p/status" ;;
-    -CONT) printf 'State:\tS (sleeping)\n' >"$P/\$p/status" ;;
-  esac
-done
-EOF
-chmod +x "$W/bin/parkkill"
-MENV=("${KENV[@]}" RETROFORGE_STEAM_KEEP_KILL="$W/bin/parkkill" RETROFORGE_STEAM_PARK_WAIT=2 RETROFORGE_STEAM_TERM_WAIT=1)
-reset_minimal() {
-  reset_keep; rm -rf "$W/run" "$W/no-restart" "$W/term-ignored"
-  mkdir -p "$W/home/.steam"; echo 7000 >"$W/home/.steam/steam.pid"
-  fakeproc 7000 1 steam "$WROOT/steamrtarm64/steam" -gamepadui
-  fakeproc 7100 7000 steamwebhelper "$WROOT/steamrtarm64/steamwebhelper"
-  fakeproc 7101 7100 steamwebhelper "$WROOT/steamrtarm64/steamwebhelper" --type=zygote
-  fakeproc 7102 7101 steamwebhelper "$WROOT/steamrtarm64/steamwebhelper" --type=renderer
-  fakeproc 7050 7000 steam-launch-wrapper "$WROOT/linuxarm64/steam-launch-wrapper" -- game
-}
-state_of() { sed -n 's/^State:[[:space:]]*\(.\).*/\1/p' "$P/$1/status" 2>/dev/null; }
-
-CASE="keep: minimal"
-reset_minimal
-"${MENV[@]}" bash "$KEEP" minimal 2>"$W/kerr"; RC=$?
-[ "$RC" = 0 ] && [ "$(state_of 7200)" = T ] && grep -qx -- "-TERM 7100" "$W/kills" && grep -qx -- "-STOP 7200" "$W/kills" \
-  && ! grep -qx -- "-KILL 7100" "$W/kills" \
-  && ok "the web helper is stopped with TERM, and the one the client starts again frozen" || bad "rc=$RC kills=$(cat "$W/kills" 2>&1) $(cat "$W/kerr")"
-grep -qx -- "-KILL 7201" "$W/kills" && [ ! -e "$P/7201" ] && ok "with what it had started already" || bad "kills=$(cat "$W/kills")"
-[ -e "$P/7050" ] && ! grep -q 7050 "$W/kills" && ok "the client's other children (a game) are left alone" || bad "kills=$(cat "$W/kills")"
-grep -q "client stays signed in" "$W/kerr" && ok "and it is said" || bad "$(cat "$W/kerr")"
-: >"$W/kills"
-"${MENV[@]}" bash "$KEEP" minimal 2>/dev/null; RC=$?
-[ "$RC" = 0 ] && [ ! -s "$W/kills" ] && ok "frozen already: nothing is stopped" || bad "rc=$RC kills=$(cat "$W/kills")"
-out="$("${MENV[@]}" bash "$KEEP" full 2>/dev/null)"
-[ ! -e "$P/7200" ] && grep -qx -- "-KILL 7200" "$W/kills" && ! grep -q -- "-CONT 7200" "$W/kills" && [ "$out" = woke ] \
-  && ok "full: the frozen helper is killed, not let go on, and it says it woke Steam's UI" || bad "out=$out kills=$(cat "$W/kills")"
-[ -e "$P/7300" ] && [ "$(state_of 7300)" != T ] && ok "the one the client starts instead runs (Steam's UI comes back)" || bad "state 7300: $(state_of 7300)"
-out="$("${MENV[@]}" bash "$KEEP" full 2>/dev/null)"
-[ -z "$out" ] && [ -e "$P/7300" ] && ok "full again: nothing to wake, nothing killed, nothing said" || bad "out=$out"
-: >"$W/kills"
-"${MENV[@]}" bash "$KEEP" minimal 2>/dev/null
-[ "$(state_of 7400)" = T ] && grep -qx -- "-TERM 7300" "$W/kills" && ok "minimal again after it ran: stopped and frozen anew" || bad "kills=$(cat "$W/kills")"
-
-CASE="keep: minimal, the kernel's list of children"
-reset_minimal; mkdir -p "$P/7000/task/7000"; echo "7100 7050" >"$P/7000/task/7000/children"
-fakeproc 7400 7000 steamwebhelper "$WROOT/steamrtarm64/steamwebhelper"   # not in the list
-"${MENV[@]}" bash "$KEEP" minimal 2>/dev/null; RC=$?
-[ "$RC" = 0 ] && [ "$(state_of 7200)" = T ] && grep -qx -- "-TERM 7100" "$W/kills" && ! grep -q 7400 "$W/kills" \
-  && ok "read from /proc/<client>/task/*/children when the kernel has it, not by scanning every process" || bad "rc=$RC kills=$(cat "$W/kills" 2>&1)"
-
-CASE="keep: minimal, a helper that ignores TERM"
-reset_minimal; touch "$W/term-ignored"
-"${MENV[@]}" bash "$KEEP" minimal 2>"$W/kerr"; RC=$?
-[ "$RC" = 0 ] && [ "$(state_of 7200)" = T ] && grep -qx -- "-TERM 7100" "$W/kills" && grep -qx -- "-KILL 7100" "$W/kills" \
-  && grep -q "web helper 7100 still up 1 s after TERM: killed" "$W/kerr" \
-  && ok "killed once TERM_WAIT s have passed, and it is said" || bad "rc=$RC kills=$(cat "$W/kills" 2>&1) $(cat "$W/kerr")"
-
-CASE="keep: minimal, a frozen helper that still has children"
-reset_minimal; printf 'State:\tT (stopped)\n' >"$P/7100/status"
-"${MENV[@]}" bash "$KEEP" minimal 2>/dev/null
-[ "$(sed -n '1p' "$W/kills")" = "-CONT 7100" ] && [ "$(sed -n '2p' "$W/kills")" = "-TERM 7100" ] && [ "$(state_of 7200)" = T ] \
-  && ok "let go on before the TERM, which a frozen process would not act on" || bad "kills=$(cat "$W/kills" 2>&1)"
-
-CASE="keep: holds"
-reset_minimal; fakeproc 4444 1 bash /usr/bin/steam -gamepadui
-"${MENV[@]}" bash "$KEEP" full 4444 2>/dev/null
-"${MENV[@]}" bash "$KEEP" minimal 2>/dev/null
-[ ! -e "$W/kills" ] && [ -e "$P/7100" ] && ok "a live launch's hold keeps Steam's UI running" || bad "kills=$(cat "$W/kills")"
-"${MENV[@]}" bash "$KEEP" minimal 4444 2>/dev/null
-[ "$(state_of 7200)" = T ] && ok "until that launch lets go of it (minimal PID)" || bad "kills=$(cat "$W/kills" 2>&1)"
-reset_minimal; fakeproc 4444 1 bash /usr/bin/steam -gamepadui
-"${MENV[@]}" bash "$KEEP" full 4444 2>/dev/null; gone 4444
-"${MENV[@]}" bash "$KEEP" minimal 2>/dev/null
-[ "$(state_of 7200)" = T ] && [ ! -e "$W/run/retroforge-steam-full/4444" ] && ok "the hold of a launch that is gone counts for nothing, and goes" || bad "$(ls "$W/run/retroforge-steam-full" 2>&1)"
-"${MENV[@]}" bash "$KEEP" minimal 4a 2>/dev/null; [ $? = 2 ] && ok "a PID that is not a number is a bad invocation" || bad "minimal 4a"
-
-CASE="keep: minimal, no client"
-reset_minimal; rm -f "$W/home/.steam/steam.pid"
-"${MENV[@]}" bash "$KEEP" minimal 2>/dev/null; RC=$?
-[ "$RC" = 0 ] && [ ! -e "$W/kills" ] && ok "no client running: nothing to do" || bad "rc=$RC kills=$(cat "$W/kills" 2>&1)"
-reset_minimal; touch "$W/no-restart"
-"${MENV[@]}" bash "$KEEP" minimal 2>"$W/kerr"; RC=$?
-[ "$RC" = 1 ] && grep -q "did not start its web helper again within 2 s" "$W/kerr" \
-  && ok "a client that does not start its helper again: exit 1, and it is said" || bad "rc=$RC $(cat "$W/kerr")"
 
 # Sweep: four of Steam's segments in a stand-in /dev/shm, one mapped by process 8000 and one open in
 # process 8100, beside a file of someone else's and one that is not Steam's.
@@ -955,315 +661,6 @@ wrap 0 -gamepadui
 [ "$WRC" = 0 ] && [ "$(cat "$W/count")" = 1 ] && [ "$(left)" = "other u$((SU + 1))-Shm_e5 " ] \
   && ok "what earlier clients left is gone when the client starts" || bad "rc=$WRC left=$(left) $WERR"
 
-# The wrapper's holds: retroforge-steam-keep through keeplog, which records how it is called and
-# whether the client had the launch yet ($W/call1).
-cat >"$W/bin/keeplog" <<EOF
-#!/usr/bin/env bash
-case "\$1" in full|minimal) echo "\$1\${2:+ pid} \$([ -e "$W/call1" ] && echo handed || echo first)" >>"$W/keep.calls" ;; esac
-exec bash "$KEEP" "\$@"
-EOF
-chmod +x "$W/bin/keeplog"
-
-CASE="keep: a game through the kept client"
-CTL="$WROOT/logs/controller_ui.txt"
-reset_keep; rm -f "$W/keep.calls"; touch "$W/unit-active"; mkdir -p "${CTL%/*}"
-echo "[2026-10-25 03:16:43] OnFocusWindowChanged to game window type: AppID 42, 42" >"$CTL"   # an earlier run's
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_KEEP_CLI="$W/bin/keeplog" RETROFORGE_STEAM_MINIMAL_DELAY=1 RETROFORGE_STEAM_UNSTICK_WAIT=0 -- steam://rungameid/42
-until_true '[ -e "$W/call3" ]'
-[ "$(head -1 "$W/keep.calls" 2>/dev/null)" = "full pid first" ] \
-  && ok "Steam's UI comes back before the launch is handed over (its dialogs, install scripts, shader prompt)" || bad "keep: $(cat "$W/keep.calls" 2>&1)"
-grep -qx "args: steam://forceinputappid/769" "$W/call1" 2>/dev/null && grep -qx "args: steam://forceinputappid/0" "$W/call2" 2>/dev/null \
-  && grep -qx "args: steam://rungameid/42" "$W/call3" 2>/dev/null \
-  && ok "the game Steam last saw focused: its input goes to Steam's UI and back before the launch (else no controller)" \
-  || bad "calls: $(cat "$W"/call1 "$W"/call2 "$W"/call3 2>&1)"
-step 42 Completed; fakeproc 4242 1 reaper "$STEAM_REAPER" SteamLaunch AppId=42 -- game
-sleep 2.5
-! grep -q "^minimal" "$W/keep.calls" && ok "not minimal while Steam has not switched the controller to the game (an earlier run's line does not count)" \
-  || bad "keep: $(cat "$W/keep.calls" 2>&1)"
-echo "[2026-10-25 03:30:20] OnFocusWindowChanged to game window type: AppID 42, 42" >>"$CTL"
-until_true 'grep -q "^minimal pid" "$W/keep.calls"'
-kill -0 "$wpid" 2>/dev/null && grep -q "^minimal pid" "$W/keep.calls" \
-  && ok "minimal RETROFORGE_STEAM_MINIMAL_DELAY s after it has, the launch still on" || bad "keep: $(cat "$W/keep.calls" 2>&1)"
-gone 4242
-finish
-[ "$WRC" = 0 ] && [ "$(tail -1 "$W/keep.calls")" = "minimal pid handed" ] && [ -e "$W/unit-active" ] \
-  && ok "and stays minimal when the game ends" || bad "rc=$WRC keep: $(cat "$W/keep.calls" 2>&1)"
-
-CASE="keep: a game on fast cores"
-# steam-direct as a stub: no game starts without the client (check), fastcores recorded.
-cat >"$W/bin/directfast" <<EOF
-#!/usr/bin/env bash
-case "\$1" in check) exit 1 ;; fastcores) echo "\$*" >>"$W/fast.calls" ;; esac
-exit 0
-EOF
-chmod +x "$W/bin/directfast"
-GJ="$W/home/.config/retroforge/steam-games.json"; mkdir -p "${GJ%/*}"
-echo "[2026-10-25 03:16:43] OnFocusWindowChanged to game window type: AppID 7, 7" >"$CTL"
-for choice in none on; do
-  reset_keep; rm -f "$W/keep.calls" "$W/fast.calls"; touch "$W/unit-active"
-  if [ "$choice" = on ]; then echo '{"42": {"cpus": "on"}}' >"$GJ"; else rm -f "$GJ"; fi
-  bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_KEEP_CLI="$W/bin/keeplog" RETROFORGE_STEAM_DIRECT_CLI="$W/bin/directfast" \
-    RETROFORGE_STEAM_UNSTICK_WAIT=0 RETROFORGE_STEAM_FAST_AGAIN=1 -- steam://rungameid/42
-  until_true '[ -e "$W/call1" ]'
-  step 42 Completed; fakeproc 4242 1 reaper "$STEAM_REAPER" SteamLaunch AppId=42 -- game
-  sleep 3.5
-  gone 4242
-  finish
-  if [ "$choice" = on ]; then
-    [ "$(grep -c . "$W/fast.calls" 2>/dev/null)" = 2 ] && [ "$(sort -u "$W/fast.calls")" = "fastcores 42 4242" ] \
-      && ok "a choice saved: the game's processes once Steam starts them, and once more after (steam-direct fastcores)" \
-      || bad "rc=$WRC fast: $(cat "$W/fast.calls" 2>&1)"
-  else
-    [ ! -e "$W/fast.calls" ] && ok "no game with the choice: steam-direct is not even started for it" || bad "fast: $(cat "$W/fast.calls")"
-  fi
-done
-rm -f "$GJ"
-
-CASE="keep: another game than the one Steam last saw focused"
-reset_keep; rm -f "$W/keep.calls"; touch "$W/unit-active"
-echo "[2026-10-25 03:16:43] OnFocusWindowChanged to game window type: AppID 7, 7" >"$CTL"
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_KEEP_CLI="$W/bin/keeplog" RETROFORGE_STEAM_UNSTICK_WAIT=0 -- steam://rungameid/42
-until_true '[ -e "$W/call1" ]'
-sleep 0.5
-grep -qx "args: steam://rungameid/42" "$W/call1" 2>/dev/null && [ ! -e "$W/call2" ] \
-  && ok "handed over as it is: the game's window is a change of focus for Steam" || bad "calls: $(cat "$W"/call* 2>&1)"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-
-CASE="keep: a game started without the client, beside the kept one"
-# direct CLI stub: every game can start without the client; `run` records what it was asked.
-cat >"$W/bin/directstub" <<EOF
-#!/usr/bin/env bash
-case "\$1" in check|remember|fex) exit 0 ;; run) echo "run \$2" >"$W/direct.run"; exit 0 ;; esac
-EOF
-chmod +x "$W/bin/directstub"
-dwrap() {  # the wrapper with the stub as its direct CLI, the kept client on and running
-  echo 0 >"$W/codes"; rm -f "$W/count" "$W"/call*
-  "${WENV[@]}" RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_DIRECT_CLI="$W/bin/directstub" RETROFORGE_STEAM_KEEP_CLI="$W/bin/keeplog" \
-    RETROFORGE_STEAM_UNSTICK_WAIT=0 bash "$WRAP" "$@" >/dev/null 2>"$W/err"; WRC=$?
-  WERR="$(cat "$W/err")"
-}
-reset_keep; rm -f "$W/keep.calls" "$W/direct.run"; touch "$W/unit-active"
-echo "[2026-11-26 22:12:33] OnFocusWindowChanged to game window type: AppID 42, 42" >"$CTL"
-dwrap steam://rungameid/42
-grep -qx "run 42" "$W/direct.run" 2>/dev/null && grep -qx "args: steam://forceinputappid/769" "$W/call1" 2>/dev/null \
-  && grep -qx "args: steam://forceinputappid/0" "$W/call2" 2>/dev/null \
-  && ok "the game Steam last saw focused: Steam's input goes to its UI and back before the game starts" \
-  || bad "rc=$WRC run=$(cat "$W/direct.run" 2>&1) calls: $(cat "$W"/call* 2>&1) err=$WERR"
-reset_keep; rm -f "$W/direct.run"; touch "$W/unit-active"
-echo "[2026-11-26 22:12:33] OnFocusWindowChanged to game window type: AppID 7, 7" >"$CTL"
-dwrap steam://rungameid/42
-grep -qx "run 42" "$W/direct.run" 2>/dev/null && [ ! -e "$W/call1" ] \
-  && ok "another game: started at once, Steam left alone" || bad "rc=$WRC run=$(cat "$W/direct.run" 2>&1) calls: $(cat "$W"/call* 2>&1)"
-
-CASE="keep: a game without the client leaves Steam's settings alone"
-reset_keep; rm -f "$W/shader-bg.log" "$W/direct.run"; touch "$W/unit-active"
-echo 0 >"$W/codes"; rm -f "$W/count" "$W"/call*
-"${WENV[@]}" RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_DIRECT_CLI="$W/bin/directstub" RETROFORGE_STEAM_KEEP_CLI="$W/bin/keeplog" \
-  RETROFORGE_STEAM_UNSTICK_WAIT=0 RETROFORGE_STEAM_SHADER_BG_CLI="$W/bin/shader-bg" bash "$WRAP" steam://rungameid/42 >/dev/null 2>"$W/err"
-grep -qx "run 42" "$W/direct.run" 2>/dev/null && [ ! -e "$W/shader-bg.log" ] \
-  && ok "steam-shader-background is not run (config.vdf is the running client's)" \
-  || bad "run=$(cat "$W/direct.run" 2>&1) log=$(cat "$W/shader-bg.log" 2>&1)"
-
-CASE="keep: Steam's UI, woken first"
-# keep CLI stub: the client was minimal, so `full` wakes its UI.
-cat >"$W/bin/keepwoke" <<EOF
-#!/usr/bin/env bash
-case "\$1" in full) echo woke ;; status) echo on ;; esac
-EOF
-chmod +x "$W/bin/keepwoke"
-WLOG="$WROOT/logs/webhelper.txt"
-reset_keep; touch "$W/unit-active"; mkdir -p "${WLOG%/*}"
-echo "[2026-11-23 03:29:10] SP BPM_uid0: STARTUP BrowserCreated t=2.875 +0.0ms from create" >"$WLOG"   # an earlier helper's
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_KEEP_CLI="$W/bin/keepwoke" RETROFORGE_STEAM_UI_SETTLE=0 -- -gamepadui steam://open/bigpicture
-sleep 1.5
-[ ! -e "$W/call1" ] && ok "Steam's UI from a minimal client: not handed over while the UI starts again" || bad "handed over at once: $(cat "$W/call1" 2>&1)"
-echo "[2026-11-23 03:32:34] UB-65536: STARTUP BrowserCreated t=0.590 +0.0ms from create" >>"$WLOG"
-echo "[2026-10-25 03:44:10] STARTUP SlowJSMethodCall Settings.RegisterForSettingsChanges took 9.4ms" >>"$SLOG"
-sleep 1.5
-[ ! -e "$W/call1" ] && ok "nor on the helper's first browser, or on the old client's SlowJSMethodCall" || bad "handed over early: $(cat "$W/call1" 2>&1)"
-echo "[2026-11-23 03:32:36] SP Desktop_uid0: STARTUP BrowserCreated t=2.875 +0.0ms from create" >>"$WLOG"
-until_true '[ -e "$W/call1" ]'
-grep -qx "args: -gamepadui steam://open/bigpicture" "$W/call1" 2>/dev/null && ok "but once the new helper has created the UI's main window" || bad "$(cat "$W/call1" 2>&1)"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-reset_keep; touch "$W/unit-active"
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_KEEP_CLI="$W/bin/keepwoke" RETROFORGE_STEAM_UI_WAIT=1 RETROFORGE_STEAM_UI_SETTLE=0 -- -gamepadui steam://open/bigpicture
-until_true '[ -e "$W/call1" ]'
-[ -e "$W/call1" ] && ok "or after RETROFORGE_STEAM_UI_WAIT s without them" || bad "never handed over"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-reset_keep; touch "$W/unit-active"
-step 42 Completed; fakeproc 4242 1 reaper "$STEAM_REAPER" SteamLaunch AppId=42 -- game
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_KEEP_CLI="$W/bin/keepwoke" -- steam://rungameid/42
-sleep 1
-[ -e "$W/call1" ] && ok "a game is handed over at once (Steam queues its launch until the UI is up)" || bad "a game waited"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-
-CASE="keep: a Steam page opens Big Picture first"
-# OGUI's install of a game: steam://install/<appid>. The running client takes the URL, not -gamepadui, so
-# one on its desktop window showed the page as a desktop dialog a gamepad cannot drive.
-WLOG="$WROOT/logs/webhelper.txt"
-NOINST=(RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_KEEP_CLI="$W/bin/keeplog" RETROFORGE_STEAM_INSTALL_APP=/nonexistent RETROFORGE_STEAM_UI_SETTLE=0)
-reset_keep; touch "$W/unit-active"; mkdir -p "${WLOG%/*}"
-echo "[2026-11-25 09:21:36] SP Desktop_uid0: STARTUP LoadEnd t=2.722 +17.4ms from create" >"$WLOG"
-bg_wrap "${NOINST[@]}" -- -gamepadui -steamos3 steam://install/367520
-until_true '[ -e "$W/call1" ]'; sleep 1
-grep -qx "args: steam://open/bigpicture" "$W/call1" 2>/dev/null && [ ! -e "$W/call2" ] \
-  && ok "a client on its desktop window: Big Picture first, the page not yet" || bad "$(cat "$W/call1" "$W/call2" 2>&1)"
-echo "[2026-11-25 09:23:43] SP BPM_uid0-'Steam Big ': WasHidden 0: (0, 0) 1280x800" >>"$WLOG"
-until_true '[ -e "$W/call2" ]'
-grep -qx "args: -gamepadui -steamos3 steam://install/367520" "$W/call2" 2>/dev/null \
-  && ok "then the page, once Big Picture's window is up" || bad "$(cat "$W/call2" 2>&1)"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-reset_keep; touch "$W/unit-active"
-echo "[2026-11-25 09:23:43] SP BPM_uid0-'Steam Big ': WasHidden 0: (0, 0) 1280x800" >"$WLOG"
-bg_wrap "${NOINST[@]}" -- -gamepadui -steamos3 steam://install/367520
-until_true '[ -e "$W/call1" ]'; sleep 0.5
-grep -qx "args: -gamepadui -steamos3 steam://install/367520" "$W/call1" 2>/dev/null && [ ! -e "$W/call2" ] \
-  && ok "in Big Picture already: the page at once" || bad "$(cat "$W/call1" "$W/call2" 2>&1)"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-reset_keep; touch "$W/unit-active"
-echo "[2026-11-25 09:30:00] SP Desktop_uid0: STARTUP LoadEnd t=2.722 +17.4ms from create" >"$WLOG"
-bg_wrap "${NOINST[@]}" -- -gamepadui steam://open/bigpicture
-until_true '[ -e "$W/call1" ]'; sleep 0.5
-grep -qx "args: -gamepadui steam://open/bigpicture" "$W/call1" 2>/dev/null && [ ! -e "$W/call2" ] \
-  && ok "Big Picture itself: handed over as it is" || bad "$(cat "$W/call1" "$W/call2" 2>&1)"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-rm -f "$WLOG"
-
-CASE="keep: an install through Steam's own install"
-# steam-install-app stub: records its argument, exits with installapp.rc (0 silent, 3 Steam's screen, 1 not done)
-printf '#!/usr/bin/env bash\necho "$*" >"%s/installapp.args"; exit $(cat "%s/installapp.rc" 2>/dev/null || echo 1)\n' "$W" "$W" >"$W/bin/installapp"
-chmod +x "$W/bin/installapp"
-INST=(RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_KEEP_CLI="$W/bin/keeplog" RETROFORGE_STEAM_INSTALL_APP="$W/bin/installapp" RETROFORGE_STEAM_UI_SETTLE=0 RETROFORGE_STEAM_UI_CLOSE_WAIT=0)
-reset_keep; rm -f "$W/keep.calls" "$W/installapp.args"; touch "$W/unit-active"; mkdir -p "${WLOG%/*}"; echo 0 >"$W/installapp.rc"
-echo "[2026-11-25 09:41:00] SP BPM_uid0-'Steam Big ': WasHidden 0: (0, 0) 1280x800" >"$WLOG"
-bg_wrap "${INST[@]}" -- -gamepadui -steamos3 steam://install/1572920
-finish
-[ "$WRC" = 0 ] && [ "$(cat "$W/installapp.args" 2>/dev/null)" = 1572920 ] && grep -qx "args: steam://close/bigpicture" "$W/call1" 2>/dev/null \
-  && ! grep -q "steam://install" "$W"/call* && grep -q "^minimal" "$W/keep.calls" \
-  && ok "Steam installs it by itself: no Install screen, Big Picture closed, minimal again, back to OGUI (exit 0)" || bad "rc=$WRC args=$(cat "$W/installapp.args" 2>&1) $(cat "$W"/call* 2>&1) keep=$(cat "$W/keep.calls" 2>&1)"
-[ -e "$WROOT/.cef-enable-remote-debugging" ] && ok "and the client's DevTools flag is in its folder" || bad "no .cef-enable-remote-debugging"
-[ -x "$ROOT/rootfs/overlay/usr/lib/retroforge/steam-install-app" ] \
-  && ok "the image's steam-install-app is executable (/usr/bin/steam runs it only then)" || bad "steam-install-app is not executable"
-reset_keep; rm -f "$W/keep.calls"; touch "$W/unit-active"; echo 3 >"$W/installapp.rc"
-echo "[2026-11-25 09:41:00] SP BPM_uid0-'Steam Big ': WasHidden 0: (0, 0) 1280x800" >"$WLOG"
-CLOG="$WROOT/logs/content_log.txt"
-echo "[2026-11-25 09:00:00] AppID 1572920 state changed : Update Required,Update Queued," >"$CLOG"   # an earlier install's
-bg_wrap "${INST[@]}" -- -gamepadui -steamos3 steam://install/1572920
-sleep 1.5
-kill -0 "$wpid" 2>/dev/null && ! ls "$W"/call* >/dev/null 2>&1 \
-  && ok "Steam shows its own screen (a EULA, a folder): the launch stays on it, nothing handed over twice" || bad "$(cat "$W"/call* 2>&1)"
-echo "[2026-11-25 09:42:00] AppID 413150 state changed : Update Required,Update Queued," >>"$CLOG"
-sleep 1.5
-kill -0 "$wpid" 2>/dev/null && ! ls "$W"/call* >/dev/null 2>&1 \
-  && ok "another game's download queued: still on Steam's screen" || bad "$(cat "$W"/call* 2>&1)"
-echo "[2026-11-25 09:42:05] AppID 1572920 state changed : Update Required,Update Queued," >>"$CLOG"
-finish
-[ "$WRC" = 0 ] && grep -qx "args: steam://close/bigpicture" "$W/call1" 2>/dev/null && grep -q "^minimal" "$W/keep.calls" \
-  && ok "the player answered it and Steam queued the download: Big Picture closed, minimal again, back to OGUI (exit 0)" \
-  || bad "rc=$WRC $(cat "$W"/call* 2>&1) keep=$(cat "$W/keep.calls" 2>&1)"
-rm -f "$CLOG"
-reset_keep; rm -f "$W/keep.calls"; touch "$W/unit-active"; echo 1 >"$W/installapp.rc"
-echo "[2026-11-25 09:41:00] SP BPM_uid0-'Steam Big ': WasHidden 0: (0, 0) 1280x800" >"$WLOG"
-bg_wrap "${INST[@]}" -- -gamepadui -steamos3 steam://install/1572920
-until_true '[ -e "$W/call1" ]'
-grep -qx "args: -gamepadui -steamos3 steam://install/1572920" "$W/call1" 2>/dev/null \
-  && ok "not done (no DevTools, no manager): the Install page is handed over as before" || bad "$(cat "$W/call1" 2>&1)"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-reset_keep; rm -f "$W/keep.calls" "$W/installapp.args"; touch "$W/unit-active"; echo 0 >"$W/installapp.rc"
-echo "[2026-11-25 09:41:00] SP BPM_uid0-'Steam Big ': WasHidden 0: (0, 0) 1280x800" >"$WLOG"
-bg_wrap RETROFORGE_STEAM_KEEP=off "${INST[@]:1}" -- -gamepadui -steamos3 steam://install/1572920
-until_true '[ -e "$W/call1" ]'
-[ ! -e "$W/installapp.args" ] && grep -qx "args: -gamepadui -steamos3 steam://install/1572920" "$W/call1" 2>/dev/null \
-  && ok "Keep Steam running off (the client stops when its UI is left, and the download with it): Steam's page, as before" || bad "args=$(cat "$W/installapp.args" 2>&1) $(cat "$W/call1" 2>&1)"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-rm -f "$WLOG" "$W/installapp.rc" "$W/installapp.args"
-
-CASE="keep: an install with Steam not running"
-# The kept client starts first, as after boot (Steam signed in from before), and the install goes as with
-# Steam kept: in the background, else Steam's screen. installapp2 appends each call.
-printf '#!/usr/bin/env bash\necho "$*" >>"%s/installapp.args"; exit $(cat "%s/installapp.rc" 2>/dev/null || echo 1)\n' "$W" "$W" >"$W/bin/installapp2"
-chmod +x "$W/bin/installapp2"
-COLD=(RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_KEEP_CLI="$W/bin/keeplog" RETROFORGE_STEAM_INSTALL_APP="$W/bin/installapp2" RETROFORGE_STEAM_UI_SETTLE=0 RETROFORGE_STEAM_UI_CLOSE_WAIT=0)
-CNLOG="$WROOT/logs/connection_log.txt"
-mkdir -p "$WROOT/config" "${WLOG%/*}"; printf '"users"\n{\n\t"1"\n\t{\n\t\t"RememberPassword"\t\t"1"\n\t}\n}\n' >"$WROOT/config/loginusers.vdf"
-signs_in() { until_true '[ -s "$W/sdrun.args" ]'; echo "[2026-12-01 10:00:00] [Logged On, 4, 7] [U:1:1] RecvMsgClientLogOnResponse() : processing complete" >>"$CNLOG"; }
-reset_keep; rm -f "$W/keep.calls" "$W/installapp.args" "$CNLOG"; echo 0 >"$W/installapp.rc"
-signs_in & sp=$!
-bg_wrap "${COLD[@]}" -- -gamepadui -steamos3 -steampal -steamdeck steam://install/1572920
-finish; wait "$sp"
-[ "$WRC" = 0 ] && grep -qx -- -silent "$W/sdrun.args" && ! grep -q "steam://install" "$W/sdrun.args" && grep -q "^minimal" "$W/keep.calls" \
-  && ok "the kept client starts first, hidden (-silent, no Install page), and is minimal once signed in" || bad "rc=$WRC sdrun: $(cat "$W/sdrun.args" 2>&1) keep: $(cat "$W/keep.calls" 2>&1) $(cat "$W/err")"
-[ "$(cat "$W/installapp.args" 2>/dev/null)" = "--quiet 1572920" ] && ! ls "$W"/call* >/dev/null 2>&1 \
-  && ok "then Steam installs it in the background: nothing of Steam's shown, back to OGUI (exit 0)" || bad "installapp: $(cat "$W/installapp.args" 2>&1) $(cat "$W"/call* 2>&1)"
-reset_keep; rm -f "$W/keep.calls" "$W/installapp.args" "$CNLOG" "$CLOG"; echo 3 >"$W/installapp.rc"
-echo "[2026-12-01 10:00:00] SP BPM_uid0-'Steam Big ': WasHidden 0: (0, 0) 1280x800" >"$WLOG"
-signs_in & sp=$!
-bg_wrap "${COLD[@]}" -- -gamepadui -steamos3 -steampal -steamdeck steam://install/1572920
-until_true '[ "$(grep -c . "$W/installapp.args" 2>/dev/null)" = 2 ]'; sleep 0.5
-echo "[2026-12-01 10:00:30] AppID 1572920 state changed : Update Required,Update Queued," >>"$CLOG"
-finish; wait "$sp"
-[ "$WRC" = 0 ] && [ "$(cat "$W/installapp.args" 2>/dev/null | tr '\n' ' ')" = "--quiet 1572920 1572920 " ] \
-  && grep -qx "args: steam://close/bigpicture" "$W/call1" 2>/dev/null && grep -q "^full pid" "$W/keep.calls" \
-  && ok "Steam has to ask: its screen in Big Picture, as with Steam kept, back to OGUI once the download is queued" \
-  || bad "rc=$WRC installapp: $(cat "$W/installapp.args" 2>&1) $(cat "$W"/call* 2>&1) keep: $(cat "$W/keep.calls" 2>&1)"
-reset_keep; rm -f "$W/installapp.args" "$CLOG" "$WROOT/config/loginusers.vdf"; echo 0 >"$W/installapp.rc"
-bg_wrap "${COLD[@]}" -- -gamepadui -steamos3 -steampal -steamdeck steam://install/1572920
-until_true '[ -s "$W/sdrun.args" ]'
-grep -qx "steam://install/1572920" "$W/sdrun.args" && [ ! -e "$W/installapp.args" ] \
-  && ok "no remembered sign-in: Steam starts on its Install page, where the player signs in, as before" || bad "sdrun: $(cat "$W/sdrun.args" 2>&1) installapp: $(cat "$W/installapp.args" 2>&1)"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-rm -f "$WLOG" "$CNLOG" "$W/installapp.rc" "$W/installapp.args"; reset_keep
-
-CASE="steam-install-app --quiet"
-# OGUI's Install in the background: only with Keep Steam running on and the kept client up, the web helper
-# woken (full) for it and minimal again whatever happens. A keep stub records how it is called.
-IAPP="$ROOT/rootfs/overlay/usr/lib/retroforge/steam-install-app"
-QH="$W/quiet"; mkdir -p "$QH/home/.steam" "$QH/proc/4242"
-printf '#!/usr/bin/env bash\necho "$*" >>"%s/keep.args"\n[ "$1" = status ] && cat "%s/keep.state"\nexit 0\n' "$QH" "$QH" >"$QH/keep"
-chmod +x "$QH/keep"
-QENV=(HOME="$QH/home" RETROFORGE_PROC="$QH/proc" RETROFORGE_STEAM_KEEP_CLI="$QH/keep" RETROFORGE_STEAM_DEVTOOLS=http://127.0.0.1:9 RETROFORGE_STEAM_DEVTOOLS_WAIT=0)
-echo off >"$QH/keep.state"; echo 4242 >"$QH/home/.steam/steam.pid"; echo steam >"$QH/proc/4242/comm"; rm -f "$QH/keep.args"
-env "${QENV[@]}" python3 "$IAPP" --quiet 1572920 2>/dev/null; rc=$?
-[ "$rc" = 1 ] && [ "$(cat "$QH/keep.args")" = status ] \
-  && ok "Keep Steam running off: not done (exit 1), Steam's UI not woken" || bad "rc=$rc keep: $(cat "$QH/keep.args" 2>&1)"
-echo on >"$QH/keep.state"; rm -f "$QH/keep.args" "$QH/proc/4242/comm"
-env "${QENV[@]}" python3 "$IAPP" --quiet 1572920 2>/dev/null; rc=$?
-[ "$rc" = 1 ] && [ "$(cat "$QH/keep.args")" = status ] \
-  && ok "no client running (steam.pid names no live steam): not done, nothing woken" || bad "rc=$rc keep: $(cat "$QH/keep.args" 2>&1)"
-echo steam >"$QH/proc/4242/comm"; rm -f "$QH/keep.args"
-env "${QENV[@]}" python3 "$IAPP" --quiet 1572920 2>"$QH/err"; rc=$?
-mapfile -t KA <"$QH/keep.args"
-[ "$rc" = 1 ] && [ "${KA[0]}" = status ] && [[ "${KA[1]}" =~ ^full\ [0-9]+$ ]] && [ "${KA[2]}" = "minimal ${KA[1]#full }" ] \
-  && grep -q "no DevTools page" "$QH/err" \
-  && ok "the client up: Steam's UI woken, held by the helper and minimal again though Steam's UI never answered (exit 1)" \
-  || bad "rc=$rc keep: ${KA[*]} err: $(cat "$QH/err")"
-env "${QENV[@]}" python3 "$IAPP" --quiet 2>/dev/null; rc=$?
-[ "$rc" = 2 ] && ok "no app id: usage (exit 2)" || bad "rc=$rc"
-
-CASE="keep: Steam's UI holds it"
-reset_keep; rm -f "$W/keep.calls"; touch "$W/unit-active"
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_KEEP_CLI="$W/bin/keeplog" RETROFORGE_STEAM_MINIMAL_DELAY=0 -- -gamepadui -steamos3
-until_true '[ -e "$W/call1" ]'; sleep 1.2
-[ "$(cat "$W/keep.calls")" = "full pid first" ] && ls "$W/run/retroforge-steam-full/$wpid" >/dev/null 2>&1 \
-  && ok "Steam's UI, while OGUI shows it: running, held by the launch" || bad "keep: $(cat "$W/keep.calls" 2>&1) $(ls "$W/run/retroforge-steam-full" 2>&1)"
-WLOG="$WROOT/logs/webhelper.txt"; mkdir -p "${WLOG%/*}"; : >"$WLOG"
-( until_true '[ -e "$W/call2" ]'; sleep 0.5; [ -e "$W/call2" ] && echo "[2026-11-23 06:24:41] SP Desktop_uid0: STARTUP BrowserCreated t=274.983 +0.0ms from create" >>"$WLOG" ) &
-kill -TERM "$wpid"; s0=$SECONDS; wait "$wpid"; WRC=$?
-[ "$WRC" = 143 ] && [ "$(tail -1 "$W/keep.calls")" = "minimal pid handed" ] && [ ! -e "$W/run/retroforge-steam-full/$wpid" ] \
-  && ok "OGUI closes it: minimal again, the hold gone" || bad "rc=$WRC keep: $(cat "$W/keep.calls" 2>&1)"
-grep -qx "args: steam://close/bigpicture" "$W/call2" 2>/dev/null && grep -qx "cwd: $WROOT/steamrtarm64" "$W/call2" \
-  && ok "first the client leaves Big Picture (a game launch's helper would show it again, over the game)" || bad "$(cat "$W/call2" 2>&1)"
-[ $((SECONDS - s0)) -lt 4 ] && ok "and minimal follows once its hidden desktop window is there" || bad "took $((SECONDS - s0)) s"
-wait
-reset_keep; rm -f "$W/keep.calls"; touch "$W/unit-active"
-step 42 Completed; fakeproc 4242 1 reaper "$STEAM_REAPER" SteamLaunch AppId=42 -- game
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_KEEP_CLI="$W/bin/keeplog" -- steam://rungameid/42
-until_true '[ -e "$W/call1" ]'; sleep 1.2
-kill -TERM "$wpid"; wait "$wpid"
-[ ! -e "$W/call2" ] && ok "a game's launch ended from OGUI leaves Steam's UI as it is" || bad "$(cat "$W/call2" 2>&1)"
-gone 4242
-reset_keep
-
 # ================================================================================================
 # Steam Client's install (steam-install install client) with this wrapper for its last stage, the
 # client's own update (`steam -steamdeck -exitsteam`). On an ARMv8.0 CPU, so Steam's default Proton
@@ -1282,21 +679,7 @@ inst() {  # inst [VAR=value...]: the install, with an hour's UPDATE_TIMEOUT as 8
   IERR="$(cat "$W/ierr")"; ITOOK=$((SECONDS - start))
 }
 
-CASE="install: Steam kept, opened during the install"   # MANGMI Air X, 2026-11-21
-reset_keep; touch "$W/unit-active"
-inst RETROFORGE_STEAM_KEEP=on
-[ "$IRC" = 0 ] && [ "$ITOOK" -lt 5 ] && [ "$(tail -1 <<<"$IOUT")" = 100% ] \
-  && ok "the install ends at once at 100%, not at UPDATE_TIMEOUT (it waited on the kept client, the bar at 63%)" \
-  || bad "rc=$IRC took $ITOOK s out=$(tr '\n' ' ' <<<"$IOUT") err=$IERR"
-[ ! -e "$W/call1" ] && ok "no second client process: the update is not handed to the kept client, which ignores -exitsteam" \
-  || bad "the client ran: $(cat "$W/call1")"
-grep -q "it updates itself" <<<"$IERR" && ok "and it says the running client updates itself" || bad "err=$IERR"
-grep -qx apply "$W/steam-proton.log" 2>/dev/null \
-  && ok "Steam's default Proton is still applied (retroforge-steam-proton leaves config.vdf alone under a running client)" \
-  || bad "apply: $(cat "$W/steam-proton.log" 2>&1)"
-[ -e "$W/unit-active" ] && ! grep -q " stop " "$W/sysd.log" 2>/dev/null && ok "the player's Steam keeps running" || bad "$(cat "$W/sysd.log")"
-
-CASE="install: Steam opened during the install, not kept"
+CASE="install: Steam opened during the install"
 reset_keep; mkdir -p "$W/home/.steam"; echo 7000 >"$W/home/.steam/steam.pid"
 fakeproc 7000 1 steam "$WROOT/steamrtarm64/steam" -gamepadui
 inst
@@ -1307,9 +690,9 @@ gone 7000; rm -f "$W/home/.steam/steam.pid"
 CASE="install: no Steam running"
 reset_keep
 printf '[ 50%%] Downloading update (500 of 1,000 KB)...\n[2026-11-21 12:00:00] Update complete, launching...\n' >"$W/say"
-inst RETROFORGE_STEAM_KEEP=on
-[ "$IRC" = 0 ] && grep -qx "args: -steamdeck -exitsteam" "$W/call1" 2>/dev/null && [ ! -e "$W/sdrun.args" ] && [ ! -e "$W/unit-active" ] \
-  && ok "the update runs the client here, not as the kept unit (Keep Steam running on)" \
+inst
+[ "$IRC" = 0 ] && grep -qx "args: -steamdeck -exitsteam" "$W/call1" 2>/dev/null && [ ! -e "$W/sdrun.args" ] \
+  && ok "the update runs the client here, no user unit" \
   || bad "rc=$IRC took $ITOOK s systemd-run: $(cat "$W/sdrun.args" 2>&1) err=$IERR"
 grep -q "Update complete" <<<"$IERR" && grep -qx "74%" <<<"$IOUT" \
   && ok "its lines reach the install: the bar follows its download (74% at half of it)" || bad "out=$(tr '\n' ' ' <<<"$IOUT")"
@@ -1330,71 +713,14 @@ XDG_CACHE_HOME="$W/cache" wrap 0 -gamepadui steam://open/bigpicture
   && grep -q "Steam Client is still being installed: Main menu > Apps > Steam Client shows its progress" <<<"$WERR" \
   && ok "refused while the install holds its lock: exit 1, no client, and it says where the install is" \
   || bad "rc=$WRC runs=$(cat "$W/count" 2>/dev/null) err=$WERR"
-XDG_CACHE_HOME="$W/cache" RETROFORGE_STEAM_KEPT=1 wrap 0 -steamdeck -exitsteam
+XDG_CACHE_HOME="$W/cache" RETROFORGE_STEAM_INSTALL_RUN=1 wrap 0 -steamdeck -exitsteam
 [ "$WRC" = 0 ] && grep -qx "args: -steamdeck -exitsteam" "$W/call1" 2>/dev/null \
-  && ok "but the install's own run of the client goes on (RETROFORGE_STEAM_KEPT=1)" || bad "rc=$WRC err=$WERR"
+  && ok "but the install's own run of the client goes on (RETROFORGE_STEAM_INSTALL_RUN=1)" || bad "rc=$WRC err=$WERR"
 rm -f "$W/held"; wait "$hp"
 XDG_CACHE_HOME="$W/cache" wrap 0 -gamepadui
 [ "$WRC" = 0 ] && [ -e "$W/call1" ] && ok "once it is done (its lock file left, not held), Steam starts" || bad "rc=$WRC err=$WERR"
 rm -rf "$W/cache"
 
-# Where our Proton is Steam's tool: a kept client that started without it (retroforge-steam-proton
-# pending) is stopped before it gets a launch, when nothing else uses it, so the launch starts one that
-# has it. The helper knows the boards (ARMv8.0 CPUs, GPUs that need DXVK-Sarek): it is asked on every one.
-CASE="keep: stop-unused"
-reset_keep; rm -rf "$W/run/retroforge-steam-full"; touch "$W/unit-active"
-fakeproc 4343 1 reaper "$STEAM_REAPER" SteamLaunch AppId=43 -- game
-"${KENV[@]}" bash "$KEEP" stop-unused 2>/dev/null; RC=$?
-[ "$RC" = 1 ] && [ -e "$W/unit-active" ] && ok "not while it runs a game: exit 1" || bad "rc=$RC $(cat "$W/sysd.log")"
-gone 4343; fakeproc 4444 1 bash /usr/bin/steam -gamepadui
-"${KENV[@]}" bash "$KEEP" full 4444 >/dev/null 2>&1
-"${KENV[@]}" bash "$KEEP" stop-unused 2>/dev/null; RC=$?
-[ "$RC" = 1 ] && [ -e "$W/unit-active" ] && ok "nor while a live launch holds its UI" || bad "rc=$RC $(cat "$W/sysd.log")"
-gone 4444
-"${KENV[@]}" bash "$KEEP" stop-unused 2>/dev/null; RC=$?
-[ "$RC" = 0 ] && [ ! -e "$W/unit-active" ] && grep -q "stop retroforge-steam.service" "$W/sysd.log" \
-  && ok "stopped once nothing uses it (a hold of a launch that is gone counts for nothing)" || bad "rc=$RC $(cat "$W/sysd.log")"
-"${KENV[@]}" bash "$KEEP" stop-unused 2>/dev/null; RC=$?
-[ "$RC" = 0 ] && ok "not running: nothing to stop, exit 0" || bad "rc=$RC"
-
-cat >"$W/bin/proton-pending" <<EOF
-#!/usr/bin/env bash
-echo "\$*" >>"$W/proton.calls"
-case "\$1" in pending) [ -e "$W/pending" ] ;; apply) echo armv8 ;; esac
-EOF
-chmod +x "$W/bin/proton-pending"
-PVARS=(RETROFORGE_STEAM_KEEP=on RETROFORGE_CPUINFO="$W/v80" RETROFORGE_STEAM_PROTON_CLI="$W/bin/proton-pending")
-CASE="keep: our Proton pending"
-reset_keep; rm -f "$W/proton.calls"; touch "$W/unit-active" "$W/pending"
-bg_wrap "${PVARS[@]}" -- -gamepadui -steamos3
-until_true '[ -s "$W/sdrun.args" ]'
-grep -q "stop retroforge-steam.service" "$W/sysd.log" && [ -s "$W/sdrun.args" ] && [ ! -e "$W/call1" ] \
-  && ok "the kept client is stopped, and this launch starts a new one (whose run sets the tool first), not handed to the old one" \
-  || bad "sysd=$(cat "$W/sysd.log") call1=$(cat "$W/call1" 2>&1) $(cat "$W/err")"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-grep -q "starts again with Proton-CachyOS as its tool" "$W/err" && ok "and it is said" || bad "$(cat "$W/err")"
-reset_keep; rm -f "$W/proton.calls"; touch "$W/unit-active" "$W/pending"
-fakeproc 4343 1 reaper "$STEAM_REAPER" SteamLaunch AppId=43 -- game
-bg_wrap "${PVARS[@]}" -- -gamepadui
-until_true '[ -e "$W/call1" ]'
-[ -e "$W/call1" ] && [ ! -e "$W/sdrun.args" ] && ! grep -q " stop " "$W/sysd.log" \
-  && ok "a game running under it: not stopped, the launch handed to it" || bad "sysd=$(cat "$W/sysd.log") $(cat "$W/err")"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-reset_keep; rm -f "$W/proton.calls" "$W/pending"; touch "$W/unit-active"
-bg_wrap "${PVARS[@]}" -- -gamepadui
-until_true '[ -e "$W/call1" ]'
-grep -qx pending "$W/proton.calls" 2>/dev/null && [ -e "$W/call1" ] && [ ! -e "$W/sdrun.args" ] \
-  && ok "nothing pending: handed over as before" || bad "calls=$(cat "$W/proton.calls" 2>&1) $(cat "$W/err")"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-reset_keep; rm -f "$W/proton.calls"; touch "$W/unit-active" "$W/pending"
-bg_wrap RETROFORGE_STEAM_KEEP=on RETROFORGE_STEAM_PROTON_CLI="$W/bin/proton-pending" -- -gamepadui -steamos3   # $W/cpuinfo has atomics
-until_true '[ -s "$W/sdrun.args" ]'
-grep -qx pending "$W/proton.calls" 2>/dev/null && grep -q "stop retroforge-steam.service" "$W/sysd.log" && [ -s "$W/sdrun.args" ] && [ ! -e "$W/call1" ] \
-  && ok "a CPU with LSE atomics is asked too (its GPU may need Sarek): a pending tool restarts the client there as well" \
-  || bad "calls=$(cat "$W/proton.calls" 2>&1) sysd=$(cat "$W/sysd.log") $(cat "$W/err")"
-kill -TERM "$wpid"; wait "$wpid" 2>/dev/null
-rm -f "$W/pending" "$W/proton.calls"
-reset_keep
 
 echo
 echo "$PASS passed, $FAIL failed"

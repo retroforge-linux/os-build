@@ -31,11 +31,10 @@
 # (RunningApp.find_steam). That is the client: this script runs as `bash`, because env re-execs it.
 # A TERM/INT/HUP sent to this script is passed on to the client, so it is never left running
 # without its wrapper.
-# Unless the player keeps Steam running in the background (Apps > Steam Client, on by default): then the
-# client runs as a user unit, minimal, and outlives the launch, and this script hands launches to it
-# ("Kept running in the background" below). And a game Steam has started here before starts without
-# the client, beside the kept one (Apps > Steam Client, on by default: "Without the client" below), so
-# Steam's full client comes up only when the player opens Steam.
+# The client runs only for this launch: nothing of Steam's runs in the background (umu-steamcli,
+# .claude/plans/umu-steamcli.plan.md). A game starts without it whenever it can ("Without any client"
+# and "Without the client" below), so the client comes up for Steam's own UI (Main menu > Steam, Remote
+# Play), an install while steamcli is signed out, and a game only the client can start.
 #
 # First start: on 2026-10-15 the client updated itself from Valve's manifest (667 MB download) to
 # ~3 GB, because the linuxarm64 manifest also carries the x86 client and runtimes. steam-install runs
@@ -51,8 +50,8 @@ set -u
 export RETROFORGE_STEAM_ROOT="${RETROFORGE_STEAM_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}"
 MAGIC_RESTART_EXITCODE=42
 # Steam's UI serves its DevTools port (127.0.0.1:8080) while this file is in the Steam folder, read when the
-# client starts: an install from OGUI goes through it (kept_install, below). Always on (user's choice,
-# 2026-11-25): any local program can drive Steam's UI through it.
+# client starts: a game's compatibility tool is set through it while the client runs (python/steam_tool.py).
+# Always on (user's choice, 2026-11-25): any local program can drive Steam's UI through it.
 [ -d "$RETROFORGE_STEAM_ROOT" ] && [ ! -e "$RETROFORGE_STEAM_ROOT/.cef-enable-remote-debugging" ] \
   && : >"$RETROFORGE_STEAM_ROOT/.cef-enable-remote-debugging" 2>/dev/null
 
@@ -60,8 +59,7 @@ log() { echo "steam: $*" >&2; }
 
 # Settings > Developer > Game crash dumps (python/crash_dumps.py), off by default: no core files from the
 # client or anything it starts (games, FEX), as a crash's core holds its memory until written (383 MB for
-# Stardew Valley under FEX, MANGMI Air X, 2026-11-27). The soft limit only: a kept client's is set again
-# at each launch handed to it (kept_core_limit), so the switch needs no restart of Steam.
+# Stardew Valley under FEX, MANGMI Air X, 2026-11-27). The soft limit only.
 game_cores() {
   local v
   v="$(sed -n 's/^[[:space:]]*GAME_CORE_DUMPS[[:space:]]*=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/retroforge/game-core-dumps.conf" 2>/dev/null | tail -n1)"
@@ -69,10 +67,9 @@ game_cores() {
 }
 game_cores || ulimit -S -c 0
 
-# The shell's VRAM report limit reaches Steam's games on purpose: retroforge-session starts OGUI and the
-# boot-time client with mesa's vram-report-limit layer on (a 512 MiB heap on a board under 4 GiB), a game
-# started without the client gets this script's environment, and a client started here hands it to every
-# game it runs (kept_start copies it). The layer scales the usage it reports along with the budget (mesa
+# The shell's VRAM report limit reaches Steam's games on purpose: retroforge-session starts OGUI with
+# mesa's vram-report-limit layer on (a 512 MiB heap on a board under 4 GiB), a game started without the
+# client gets this script's environment, and a client started here hands it to every game it runs. The layer scales the usage it reports along with the budget (mesa
 # patch 0025), so Unity no longer saw itself out of memory on Vulkan through FEX's thunk (Megabonk).
 # retroforge-launch drops the three for emulators, which get their own report.
 
@@ -86,7 +83,7 @@ game_cores || ulimit -S -c 0
 # the one "Without the client" below goes by.
 built_cli="${RETROFORGE_STEAM_DIRECT_CLI:-/usr/bin/retroforge-steam-direct}"
 checked_game=""; checked_ok=""; checked_kind=""
-if [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -z "${RETROFORGE_STEAM_PRESTART:-}" ] && [ -x "$built_cli" ]; then
+if [ -z "${RETROFORGE_STEAM_INSTALL_RUN:-}" ] && [ -x "$built_cli" ]; then
   built=""
   for arg in "$@"; do
     case "$arg" in steam://rungameid/*) built="${arg#steam://rungameid/}" ;; esac
@@ -107,10 +104,10 @@ fi
 # before then: a Steam opened in between (Main menu > Steam showed once the client and its x86 guest
 # were in place) ran beside the install's own update of the client, and the install waited on it
 # for an hour (MANGMI Air X, 2026-11-21). Exit 1, as before Steam Client is installed. Not for
-# RETROFORGE_STEAM_KEPT=1: the install's own run of the client, or the kept unit's run, which a launch
-# that came through here started. The plugin hides Main menu > Steam meanwhile.
+# RETROFORGE_STEAM_INSTALL_RUN=1: the install's own run of the client. The plugin hides Main menu >
+# Steam meanwhile.
 install_lock="${XDG_CACHE_HOME:-$HOME/.cache}/retroforge/steam-install.lock"
-if [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -e "$install_lock" ]; then
+if [ -z "${RETROFORGE_STEAM_INSTALL_RUN:-}" ] && [ -e "$install_lock" ]; then
   flock -n "$install_lock" true 2>/dev/null
   if [ $? -eq 1 ]; then   # held; not 127 (no flock) or an unreadable file
     log "Steam Client is still being installed: Main menu > Apps > Steam Client shows its progress"
@@ -136,22 +133,20 @@ for link in steam root; do
   fi
 done
 
-# ---- Without the client (Apps > Steam Client; on by default) ----------------------------------------
+# ---- Without the client -----------------------------------------------------------------------------
 # A game launch (steam://rungameid/<appid>) can start without the Steam client, which holds ~1 GB
 # beside the game: on the MANGMI Air X (3.5 GB) earlyoom killed Hades in its first room with the
 # client running, and Hades played without it (2026-10-22). /usr/bin/retroforge-steam-direct decides
-# (`check`: the player's setting, no client running but the kept one, a launch of this game that Steam
-# has run on this device before and that needs nothing only the client sets up) and replays that
-# launch (`run`). Then the client's own set-up below is skipped (the x86 guest, our Proton and
-# FEX), but not the D-Bus check, and this script becomes the helper. With "Keep Steam
-# running" on, the kept client runs beside the game, minimal ("Beside a game started without it"
-# below). Anything else (Steam's UI, an install, a game's first launch, an x86 game) starts the
-# client as before.
+# (`check`: no client running, and a launch of this game that Steam has run on this device before and
+# that needs nothing only the client sets up) and replays that launch (`run`). Then the client's own
+# set-up below is skipped (the x86 guest, our Proton and FEX), but not the D-Bus check, and this script
+# becomes the helper. Anything else (Steam's UI, an install, a game's first launch, an x86 game)
+# starts the client.
 # TEST SEAM (tests/test-steam-direct.sh): RETROFORGE_STEAM_DIRECT_CLI.
 direct_cli="${RETROFORGE_STEAM_DIRECT_CLI:-/usr/bin/retroforge-steam-direct}"
 keep_cli="${RETROFORGE_STEAM_KEEP_CLI:-/usr/bin/retroforge-steam-keep}"
 direct=""
-if [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -x "$direct_cli" ]; then
+if [ -z "${RETROFORGE_STEAM_INSTALL_RUN:-}" ] && [ -x "$direct_cli" ]; then
   for arg in "$@"; do
     case "$arg" in steam://rungameid/*) direct="${arg#steam://rungameid/}" ;; esac
   done
@@ -162,10 +157,10 @@ if [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -x "$direct_cli" ]; then
 fi
 # Before a game starts, with the client or without it: its shaders are compiled into its Mesa cache from
 # Fossilize recordings when the GPU or Mesa changed since that was last done (/usr/lib/retroforge/
-# shader-replay: at most 60 s, then the game starts anyway). Not for the kept client's own start or the
-# prestart, which start no game. TEST SEAM: RETROFORGE_SHADER_REPLAY_CLI.
+# shader-replay: at most 60 s, then the game starts anyway). Not for Steam Client's install, which starts
+# no game. TEST SEAM: RETROFORGE_SHADER_REPLAY_CLI.
 shader_cli="${RETROFORGE_SHADER_REPLAY_CLI:-/usr/lib/retroforge/shader-replay}"
-if [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -z "${RETROFORGE_STEAM_PRESTART:-}" ] && [ -x "$shader_cli" ]; then
+if [ -z "${RETROFORGE_STEAM_INSTALL_RUN:-}" ] && [ -x "$shader_cli" ]; then
   game_id=""
   for arg in "$@"; do
     case "$arg" in steam://rungameid/*) game_id="${arg#steam://rungameid/}" ;; esac
@@ -173,7 +168,7 @@ if [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -z "${RETROFORGE_STEAM_PRESTART:-}" 
   case "$game_id" in ''|*[!0-9]*) ;; *) "$shader_cli" steam "$game_id" ;; esac
 fi
 # A game that already runs (started from Steam's UI, say) is not started again in its prefix: this
-# launch follows it, as a launch through the kept client does (AppError_16); OGUI's Exit ends it.
+# launch follows it (retroforge-steam-keep's games, follow and end); OGUI's Exit ends it.
 direct_follow() {  # APPID
   [ -x "$keep_cli" ] && [ -n "$("$keep_cli" games "$1")" ] || return 0
   log "app $1 already runs: following it, not starting it again"
@@ -185,336 +180,7 @@ direct_follow() {  # APPID
 [ -z "$direct" ] || direct_follow "$direct"
 # ----------------------------------------------------------------------------------------------------
 
-# ---- Kept running in the background (Apps > Steam Client, on by default) ---------------------------
-# Off, the client lives as long as this launch: OGUI SIGTERMs it once the game's windows are gone, and
-# every game starts Steam cold (~18 s of a ~30 s launch: KONKR Pocket FIT, Hades, 2026-10-21). On
-# (/usr/bin/retroforge-steam-keep, the default), the client runs as the user unit
-# retroforge-steam.service instead, outside OGUI's process tree, where neither OGUI's "stop Steam" nor
-# its reaper reach it. In the background it is minimal: signed in, with its UI's web helper frozen
-# (~240 MB instead of ~1.2 GB; retroforge-steam-keep says how). A launch that needs Steam's UI holds
-# it full (`full $$`): Steam's own UI for as long as it is open; a game Steam starts (its launch
-# dialogs, install scripts and shader prompt need the UI) until Steam has switched the controller to
-# it (`OnFocusWindowChanged to game window type: AppID <appid>` in its controller_ui.txt) and
-# RETROFORGE_STEAM_MINIMAL_DELAY s more (5). Frozen before that, Steam never switched it, and the game
-# had no controls (Hades, MANGMI Air X, 2026-10-25). And this launch:
-#   - starts the unit when it is not running: this script again, with this launch's arguments and
-#     environment, which runs the rest of it inside the unit (RETROFORGE_STEAM_KEPT=1). Else it hands
-#     its arguments to the running client: a second client process passes them over Steam's own
-#     pipe (~/.steam/steam.pipe) and exits;
-#   - for a game (steam://rungameid/<appid>), stays until Steam's launch of it has created the
-#     game's process (retroforge-steam-keep launch: Steam's log) and then for as long as the game's
-#     reaper runs (retroforge-steam-keep games), so OGUI keeps the game as running and shows its
-#     menu again when it ends. Not the first reaper: the game's install scripts run under one of
-#     their own before it, and OGUI went back to its menu between the two (Hades, KONKR Pocket FIT,
-#     2026-10-22). OGUI finds the game's windows by the app id gamescope reads from that reaper,
-#     and Steam's own windows for the launch ("Launching...", an error) by the same app id, which
-#     Steam gives them. It gives up when Steam has not picked the launch up within
-#     RETROFORGE_STEAM_LAUNCH_WAIT s (300), when Steam refuses it, or when the unit stops first;
-#   - for Steam's own UI (no game), stays until OGUI stops it or the unit stops;
-#   - on TERM (Exit in OGUI's menu) ends the game's launch, not Steam. For Steam's own UI it ends the
-#     games the player started from that UI (`retroforge-steam-keep end ui`): OGUI counts them as part
-#     of its Steam app, so its Exit on one closed only Steam's UI and the game ran on unseen (Megabonk
-#     from Big Picture, MANGMI Air X, 2026-11-22). A game launch records the app id it follows
-#     (`follow`), so a game OGUI started from its own library is not among them.
-# The unit's processes carry OGUI_ID=Steam. OGUI tells which app a process belongs to by that
-# variable, and "Steam" is the name of every launch of Steam's own UI (Main menu > Steam, Apps > Steam
-# Client's Open, an install from the library, the desktop Steam entry), so those find a kept client's
-# windows.
-# A kept client also takes this path while the setting is off (it was turned off during a game), and
-# is stopped once that launch ends. Without a user manager (systemd-run fails), Steam runs with this
-# launch, as with the setting off. steam-install's run of the client's update sets
-# RETROFORGE_STEAM_KEPT=1 too: the client runs under it, its lines on the install's bar.
-# Where our Proton is Steam's tool (retroforge-steam-proton says on which boards: ARMv8.0 CPUs, and
-# GPUs that need DXVK-Sarek), it becomes so only while the client is stopped ("Our Proton as Steam's
-# tool" below). A kept client that started without it (opened while Steam Client's install or the
-# build's download ran, or a game it is set for installed under it since) is stopped first when nothing
-# else uses it, so the client this launch starts has it: retroforge-steam-proton pending (once per
-# entry and boot; never on another board) and retroforge-steam-keep stop-unused. That launch starts
-# Steam cold.
-# TEST SEAMS (tests/test-steam.sh): RETROFORGE_STEAM_KEEP_CLI, RETROFORGE_STEAM_LAUNCH_WAIT,
-# RETROFORGE_STEAM_MINIMAL_DELAY, RETROFORGE_STEAM_SIGNIN_WAIT, RETROFORGE_STEAM_UI_WAIT,
-# RETROFORGE_STEAM_UI_SETTLE, RETROFORGE_STEAM_UI_CLOSE_WAIT, RETROFORGE_PROC, RETROFORGE_STEAM_PROTON_CLI, RETROFORGE_CPUINFO, and
-# systemd-run and systemctl from PATH.
 proton_cli="${RETROFORGE_STEAM_PROTON_CLI:-/usr/bin/retroforge-steam-proton}"
-KEPT_UNIT=retroforge-steam
-kept_active() { systemctl --user is-active --quiet "$KEPT_UNIT.service" 2>/dev/null; }
-kept_start() {
-  local name self
-  local -a env=()
-  self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
-  for name in $(compgen -e); do
-    case "$name" in
-      OGUI_ID|RETROFORGE_STEAM_PRESTART|INVOCATION_ID|JOURNAL_STREAM|SYSTEMD_EXEC_PID|MANAGERPID|NOTIFY_SOCKET|LISTEN_*|WATCHDOG_*|PWD|OLDPWD|SHLVL|_) continue ;;
-    esac
-    [[ "${!name}" == *$'\n'* ]] || env+=(--setenv="$name=${!name}")
-  done
-  systemd-run --user --quiet --collect --unit="$KEPT_UNIT" -p TasksMax=infinity --working-directory="$HOME" \
-    "${env[@]}" --setenv=OGUI_ID=Steam --setenv=RETROFORGE_STEAM_KEPT=1 "$self" "$@" >/dev/null
-}
-kept_core_limit() {  # the kept client's soft core limit as Game crash dumps says now: its next game inherits it
-  local pid comm
-  { read -r pid <"$HOME/.steam/steam.pid"; } 2>/dev/null || return 0
-  case "$pid" in ''|*[!0-9]*) return 0 ;; esac
-  { read -r comm <"${RETROFORGE_PROC:-/proc}/$pid/comm"; } 2>/dev/null && [ "$comm" = steam ] || return 0
-  prlimit --pid "$pid" --core="$(game_cores && echo unlimited || echo 0):" 2>/dev/null \
-    || log "could not set the kept client's core limit"
-}
-kept_url() {  # URL: hand a steam:// URL to the running client over its pipe
-  ( cd "$RETROFORGE_STEAM_ROOT/steamrtarm64" &&
-    LD_LIBRARY_PATH="$RETROFORGE_STEAM_ROOT/steamrtarm64:$RETROFORGE_STEAM_ROOT/steamrtarm64/video${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-      exec "$client" "$1" ) >/dev/null 2>&1
-}
-# Steam's own UI, closed from OGUI: the client leaves Big Picture first. Its web helper killed
-# (minimal), a client keeps Big Picture open, and the next helper (a game launch's `full`) showed it
-# again, with the launching game's id on it: OGUI took it for the game's window and kept it in front,
-# the game ran hidden behind it, and Steam, which never saw the game focused, kept its UI full (MANGMI
-# Air X, 2026-11-23). steam://close/bigpicture leaves the client as one started -silent is, on its
-# hidden desktop window (`SP Desktop` in webhelper.txt, ~1 s); the next Steam UI launch opens Big
-# Picture again. Waits RETROFORGE_STEAM_UI_CLOSE_WAIT s (5) at most, so that minimal comes after it.
-kept_close_ui() {
-  local wlog="$RETROFORGE_STEAM_ROOT/logs/webhelper.txt" lines=0 i
-  [ -r "$wlog" ] && lines=$(wc -l <"$wlog")
-  kept_url steam://close/bigpicture
-  for ((i = 0; i < ${RETROFORGE_STEAM_UI_CLOSE_WAIT:-5} * 4; i++)); do
-    tail -n +$((lines + 1)) "$wlog" 2>/dev/null | grep -aqE '\] SP Desktop_uid[0-9]+: ' && return 0
-    sleep 0.25
-  done
-}
-# A page of Steam's UI (steam://install/<appid> from OGUI's library, any steam:// but open/bigpicture):
-# the running client takes the URL, not -gamepadui, so one that is not in Big Picture (started -silent at
-# boot, or left it when OGUI closed its UI: kept_close_ui) showed the page as a desktop dialog, which a
-# gamepad cannot drive (Hollow Knight's Install, MANGMI Air X, 2026-11-25). So Big Picture opens first and
-# the page follows once its window is up (`SP BPM_uid0-'Steam Big ...': WasHidden 0` in webhelper.txt,
-# ~8 s), RETROFORGE_STEAM_UI_OPEN_WAIT s (20) at most, then RETROFORGE_STEAM_UI_SETTLE s (2). In Big
-# Picture already (its window is the helper's latest): nothing to do.
-kept_open_bpm() {
-  local arg page="" wlog="$RETROFORGE_STEAM_ROOT/logs/webhelper.txt" lines=0 i
-  for arg in "$@"; do
-    case "$arg" in steam://open/bigpicture) ;; steam://*) page=1 ;; esac
-  done
-  [ -n "$page" ] || return 0
-  grep -aoE '\] SP (BPM|Desktop)_uid[0-9]+' "$wlog" 2>/dev/null | tail -n1 | grep -q ' SP BPM_' && return 0
-  [ -r "$wlog" ] && lines=$(wc -l <"$wlog")
-  log "opening Big Picture first: Steam shows this page as a desktop dialog otherwise"
-  ( cd "$RETROFORGE_STEAM_ROOT/steamrtarm64" &&
-    LD_LIBRARY_PATH="$RETROFORGE_STEAM_ROOT/steamrtarm64:$RETROFORGE_STEAM_ROOT/steamrtarm64/video${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-      exec "$client" steam://open/bigpicture ) >/dev/null 2>&1
-  for ((i = 0; i < ${RETROFORGE_STEAM_UI_OPEN_WAIT:-20} * 4; i++)); do
-    tail -n +$((lines + 1)) "$wlog" 2>/dev/null | grep -aqE "\] SP BPM_uid[0-9]+-'[^']*': WasHidden 0" && break
-    sleep 0.25
-  done
-  sleep "${RETROFORGE_STEAM_UI_SETTLE:-2}"
-}
-# OGUI's install of a game (steam://install/<appid>), through Steam's own install, which shows no screen
-# when Steam has nothing to ask (/usr/lib/retroforge/steam-install-app says how; SuperTux and Stardew
-# Valley installed with nothing pressed, MANGMI Air X, 2026-11-25). Prints silent (Steam started it),
-# screen (Steam shows its own screen for it: a EULA, a folder, the space) or nothing (not done: the page
-# is handed over as before).
-install_cli="${RETROFORGE_STEAM_INSTALL_APP:-/usr/lib/retroforge/steam-install-app}"
-install_appid() {  # the app id of an install page (steam://install/<appid>), or nothing
-  local arg id=""
-  for arg in "$@"; do
-    case "$arg" in steam://install/*) id="${arg#steam://install/}" ;; esac
-  done
-  case "$id" in ''|*[!0-9]*) return 0 ;; esac
-  echo "$id"
-}
-kept_install() {
-  local id
-  id="$(install_appid "$@")"
-  [ -n "$id" ] && [ -x "$install_cli" ] || return 0
-  "$install_cli" "$id" >/dev/null
-  case $? in 0) echo silent ;; 3) echo screen ;; esac
-}
-# Steam's screen for an install (the game's EULA, a folder): once the player has answered it and Steam has
-# queued the download (`AppID <appid> state changed : ...Update Queued` in content_log.txt since the
-# install began), the launch closes Big Picture and is back in OGUI, minimal again, as the silent install
-# is: the player does not leave Steam's UI themselves (Dispatch's EULA, MANGMI Air X, 2026-11-25).
-content_log="$RETROFORGE_STEAM_ROOT/logs/content_log.txt"
-kept_queued() {  # APPID LINE: queued since line LINE of the content log (all of it once it rotated)
-  local n=0 from="$2"
-  [ -n "$1" ] && [ -r "$content_log" ] || return 1
-  n=$(wc -l <"$content_log")
-  [ "$n" -ge "$from" ] || from=0
-  tail -n +$((from + 1)) "$content_log" 2>/dev/null | grep -aqE "AppID $1 state changed : .*Update Queued"
-}
-kept_stop() {  # TERM, INT or HUP: end the game this launch started, not Steam
-  if [ -n "$appid" ]; then
-    "$keep_cli" end "$appid"
-  else
-    "$keep_cli" end ui   # Steam's own UI: the games the player started from it
-    kept_close_ui
-  fi
-  "$keep_cli" minimal $$
-  [ "$("$keep_cli" status 2>/dev/null)" = on ] || "$keep_cli" stop-idle
-  exit 143
-}
-# Steam switches the controller to a game when the game's window takes focus (`OnFocusWindowChanged to
-# game window type: AppID <appid>` in controller_ui.txt, then `Queueing activation` in controller.txt),
-# but only on a change of focus. OGUI's screens are not Steam's, so after a game ends Steam still counts
-# it focused, and the same game launched again never got its controller: Steam's pad stayed silent and
-# the controller drove Steam's desktop mouse instead (Megabonk, Hollow Knight, MANGMI Air X, 2026-11-26).
-# So a launch of the game Steam last saw focused first points Steam's input at its own UI and back
-# (steam://forceinputappid/769, then /0); the game's window then counts as a change.
-kept_unstick_focus() {  # APPID
-  local last
-  last="$(grep -aoE 'OnFocusWindowChanged (to game window type: AppID|URL Forcing to window type: k_EWindowTypeGame,) [0-9]+' \
-    "$RETROFORGE_STEAM_ROOT/logs/controller_ui.txt" 2>/dev/null | tail -n 1 | grep -oE '[0-9]+$')"
-  [ -n "$1" ] && [ "$last" = "$1" ] || return 0
-  log "Steam still counts app $1 focused from its last run: pointing its input at Steam's UI and back first"
-  kept_url steam://forceinputappid/769
-  sleep "${RETROFORGE_STEAM_UNSTICK_WAIT:-1}"
-  kept_url steam://forceinputappid/0
-}
-kept_launch() {
-  local arg pid pids="" alive deadline stage=wait step="" ran=0 since proc="${RETROFORGE_PROC:-/proc}"
-  local light="" focused="" ctl="$RETROFORGE_STEAM_ROOT/logs/controller_ui.txt" seen=0 fast=0 fast_at=0
-  # the wait loop reads these on a cold start too, where the kept client has not run yet
-  local installed="" queue_id="" queue_from=0
-  local games="${XDG_CONFIG_HOME:-$HOME/.config}/retroforge/steam-games.json"
-  appid=""
-  since="$(date '+%F %T')"
-  [ -r "$ctl" ] && seen=$(wc -l <"$ctl")
-  for arg in "$@"; do
-    case "$arg" in steam://rungameid/*) appid="${arg#steam://rungameid/}" ;; esac
-  done
-  case "$appid" in *[!0-9]*) appid="" ;; esac
-  # before the hand-off, so Steam's UI launch never takes this game for one started from it
-  [ -z "$appid" ] || "$keep_cli" follow "$appid" $$
-  if kept_active && [ -x "$proton_cli" ] && "$proton_cli" pending && "$keep_cli" stop-unused; then
-    log "stopped the kept Steam: it starts again with Proton-CachyOS as its tool"
-  fi
-  # OGUI's install with no client up: the kept client starts first, as after boot, and the install goes
-  # as with Steam kept: in the background when Steam asks nothing, else Steam's screen (below).
-  if [ -z "$appid" ] && ! kept_active && [ -n "$(install_appid "$@")" ] && [ -x "$install_cli" ] \
-      && [ "$("$keep_cli" status 2>/dev/null)" = on ] && kept_signed_in; then
-    log "starting the kept Steam first, for the install"
-    if kept_park "$@" -silent && "$install_cli" --quiet "$(install_appid "$@")" >/dev/null; then
-      log "Steam installs the game by itself (no Install screen): back to OGUI"
-      exit 0
-    fi
-  fi
-  if kept_active; then
-    local wlog="$RETROFORGE_STEAM_ROOT/logs/webhelper.txt" lines=0 woke wait
-    [ -r "$wlog" ] && lines=$(wc -l <"$wlog")
-    woke="$("$keep_cli" full $$)"
-    # Steam's own UI (no game) from a minimal client: a request that comes before the UI has started
-    # again is lost (steam://open/bigpicture left Steam's window unmapped and OGUI on its loading
-    # screen, Air X, 2026-10-25). So it waits until the new web helper has created the UI's main
-    # window (`SP BPM_uid0: STARTUP BrowserCreated`, or SP Desktop, in its webhelper.txt: ~3 s after
-    # the client started it), then 2 s. Not for SlowJSMethodCall in console_log.txt, which the client
-    # stopped writing (2026-11-22): every open waited out RETROFORGE_STEAM_UI_WAIT.
-    if [ -z "$appid" ] && [ "$woke" = woke ]; then
-      wait=$((SECONDS + ${RETROFORGE_STEAM_UI_WAIT:-30}))
-      until tail -n +$((lines + 1)) "$wlog" 2>/dev/null | grep -aqE '\] SP [A-Za-z]+_uid[0-9]+: STARTUP BrowserCreated' \
-        || [ "$SECONDS" -ge "$wait" ]; do
-        sleep 0.5
-        [ "$(wc -l <"$wlog" 2>/dev/null || echo 0)" -ge "$lines" ] || lines=0   # rotated
-      done
-      sleep "${RETROFORGE_STEAM_UI_SETTLE:-2}"
-    fi
-    # Steam downloads while its client runs: with Keep Steam running off, the client stops once its UI
-    # is left, so an install there stays on Steam's page, with the player, as before.
-    if [ -z "$appid" ]; then
-      kept_open_bpm "$@"
-      if [ "$("$keep_cli" status 2>/dev/null)" = on ]; then
-        queue_id="$(install_appid "$@")"
-        [ -r "$content_log" ] && queue_from=$(wc -l <"$content_log")
-        installed="$(kept_install "$@")"
-      fi
-    fi
-    if [ "$installed" = silent ]; then
-      log "Steam installs the game by itself (no Install screen): back to OGUI"
-      kept_close_ui
-      "$keep_cli" minimal $$
-      exit 0
-    elif [ "$installed" != screen ]; then
-      kept_unstick_focus "$appid"
-      kept_core_limit
-      log "handing this launch to the kept Steam ($KEPT_UNIT.service)"
-      ( cd "$RETROFORGE_STEAM_ROOT/steamrtarm64" &&
-        LD_LIBRARY_PATH="$RETROFORGE_STEAM_ROOT/steamrtarm64:$RETROFORGE_STEAM_ROOT/steamrtarm64/video${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-          exec "$client" "$@" )
-    fi
-  elif [ "$("$keep_cli" status 2>/dev/null)" != on ]; then
-    return 0
-  elif ! kept_start "$@"; then
-    log "could not start Steam as the user unit $KEPT_UNIT.service: it runs with this launch only"
-    return 0
-  else
-    "$keep_cli" full $$
-  fi
-  trap kept_stop TERM INT HUP
-  deadline=$((SECONDS + ${RETROFORGE_STEAM_LAUNCH_WAIT:-300}))
-  while :; do
-    if [ -z "$appid" ]; then
-      kept_active || break
-      if [ "$installed" = screen ] && kept_queued "$queue_id" "$queue_from"; then
-        log "Steam has queued the game's download: back to OGUI"
-        kept_close_ui
-        break
-      fi
-      sleep 1 & wait $!
-      continue
-    fi
-    # wait: until Steam's launch has created the game's process (its install scripts run first,
-    # under a reaper of their own). run: until the game's reaper has exited.
-    if [ "$stage" = wait ]; then
-      step="$("$keep_cli" launch "$appid" "$since")"
-      case "$step" in
-        Completed) stage=run ;;
-        Failed)
-          # AppError_16, the game already runs (launched again from OGUI): follow that one.
-          [ -n "$("$keep_cli" games "$appid")" ] || {
-            log "Steam could not start app $appid (see $RETROFORGE_STEAM_ROOT/logs/console_log.txt)"
-            exit 1
-          }
-          stage=run ;;
-        unknown)   # no Steam log to read: the first reaper seen is taken for the game's
-          [ -z "$("$keep_cli" games "$appid")" ] || stage=run ;;
-      esac
-      ran=$SECONDS
-    fi
-    if [ "$stage" = run ]; then
-      alive=""
-      for pid in $pids; do [ -e "$proc/$pid" ] && alive="$alive $pid"; done
-      [ -n "$alive" ] || alive="$("$keep_cli" games "$appid" | tr '\n' ' ')"
-      if [ -n "${alive// /}" ]; then
-        pids=$alive
-        # Run on fast cores (Game settings, steam-direct fastcores, a no-op unless the game has it on):
-        # the game's processes once Steam has started them, and RETROFORGE_STEAM_FAST_AGAIN s (10) on
-        # again for any started in between (what they start later inherits it). Only when some game
-        # has the choice at all.
-        if [ "$fast" -lt 2 ] && { [ "$fast" = 0 ] || [ $((SECONDS - fast_at)) -ge "${RETROFORGE_STEAM_FAST_AGAIN:-10}" ]; } \
-            && [ -x "$direct_cli" ] && grep -qs '"cpus"' "$games"; then
-          fast=$((fast + 1)); fast_at=$SECONDS
-          "$direct_cli" fastcores "$appid" $pids >/dev/null 2>&1 &
-        fi
-        if [ -z "$light" ]; then
-          [ -r "$ctl" ] && [ "$(wc -l <"$ctl")" -lt "$seen" ] && seen=0   # rotated
-          [ -z "$focused" ] && tail -n +$((seen + 1)) "$ctl" 2>/dev/null \
-            | grep -q "OnFocusWindowChanged to game window type: AppID $appid," && focused=$SECONDS
-          if [ -n "$focused" ] && [ $((SECONDS - focused)) -ge "${RETROFORGE_STEAM_MINIMAL_DELAY:-5}" ]; then
-            light=1
-            "$keep_cli" minimal $$ &
-          fi
-        fi
-      elif [ -n "$pids" ] || [ $((SECONDS - ran)) -ge 5 ]; then
-        break   # the game has ended (or died before it was seen)
-      fi
-    elif [ -z "${step#unknown}" ] && [ "$SECONDS" -ge "$deadline" ]; then
-      log "Steam did not start app $appid within ${RETROFORGE_STEAM_LAUNCH_WAIT:-300} s (open Steam from Main menu > Steam to see why)"
-      exit 1
-    elif ! kept_active; then
-      log "the kept Steam stopped before it started app $appid"
-      exit 1
-    fi
-    sleep 1 & wait $!
-  done
-  "$keep_cli" minimal $$
-  [ "$("$keep_cli" status 2>/dev/null)" = on ] || "$keep_cli" stop-idle
-  exit 0
-}
 
 # ---- A game Steam runs through FEX: its graphics driver, and its FEXServer started first ------------
 # retroforge-steam-direct `fex` gives an x86 game the driver the player chose for it (Game settings),
@@ -575,85 +241,7 @@ fex_server() {  # fex_server ARG...
     "$fex/usr/bin/FEXServer" -f -p "${RETROFORGE_STEAM_FEXSERVER_LINGER:-60}" >/dev/null 2>&1 \
     || log "could not start FEX's server for app $id: its start waits on FEX more"
 }
-[ -n "${RETROFORGE_STEAM_KEPT:-}" ] || fex_server "$@"
-# ----------------------------------------------------------------------------------------------------
-
-# Beside a game started without it: with the setting on, the kept client runs beside the game,
-# minimal. The game's Steam API connects to it: achievements, stats, playtime, Steam Input, and the
-# Cloud upload when the game ends, but not the Cloud download before it, which only Steam's own launch
-# makes. Hades on the MANGMI Air X peaked at 5810 MB of RAM+swap with it, 5735 MB alone (2026-10-25).
-# A client started for this signs in first (~20 s; RETROFORGE_STEAM_SIGNIN_WAIT s at most, 45): a game's
-# SteamAPI_Init does not wait for it. Not when Steam has no remembered sign-in (loginusers.vdf).
-# kept_park ARG...: start the kept client with a launch's arguments (its steam:// ones left out: the
-# client itself starts nothing), wait for its sign-in (RETROFORGE_STEAM_SIGNIN_WAIT s at most, 45) and
-# leave it minimal. 1: it could not be started; 2: it did not sign in in time (left minimal all the same).
-kept_park() {
-  local arg log="$RETROFORGE_STEAM_ROOT/logs/connection_log.txt" seen=0 node="" deadline
-  local -a args=()
-  for arg in "$@"; do
-    case "$arg" in steam://*) ;; *) args+=("$arg") ;; esac
-  done
-  [ -r "$log" ] && { seen=$(wc -l <"$log"); node=$(stat -c %i "$log"); }
-  [ -x "$direct_cli" ] && "$direct_cli" remember
-  kept_start "${args[@]}" || return 1
-  deadline=$((SECONDS + ${RETROFORGE_STEAM_SIGNIN_WAIT:-45}))
-  while kept_active; do
-    if [ -r "$log" ] && [ "$(stat -c %i "$log")" != "$node" ]; then seen=0; node=$(stat -c %i "$log"); fi
-    if tail -n +$((seen + 1)) "$log" 2>/dev/null | grep -q 'Logged On.*processing complete'; then
-      "$keep_cli" minimal
-      return 0
-    fi
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      "$keep_cli" minimal
-      return 2
-    fi
-    sleep 1
-  done
-  return 0
-}
-kept_signed_in() { grep -Eqs '"RememberPassword"[[:space:]]+"1"' "$RETROFORGE_STEAM_ROOT/config/loginusers.vdf"; }
-kept_beside() {
-  [ -x "$keep_cli" ] && [ "$("$keep_cli" status 2>/dev/null)" = on ] || return 0
-  if kept_active; then
-    "$keep_cli" minimal
-    return 0
-  fi
-  kept_signed_in || return 0
-  kept_park "$@"
-  case $? in
-    1) log "could not start Steam as the user unit $KEPT_UNIT.service: app $direct runs without it" ;;
-    2) log "Steam did not sign in within ${RETROFORGE_STEAM_SIGNIN_WAIT:-45} s: app $direct starts without it" ;;
-  esac
-}
-
-# Here, not above: an install's kept_launch can start the kept client first (kept_park)
-if [ -z "$direct" ] && [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -z "${RETROFORGE_STEAM_PRESTART:-}" ] && [ -x "$keep_cli" ]; then
-  kept_launch "$@"
-fi
-
-# ---- Started in the background once the shell is up ------------------------------------------------
-# The first Steam game after a boot started the client first: Megabonk's window 57 s after the launch,
-# 44 s with Steam already kept (MANGMI Air X, page cache warm, 2026-11-23). So retroforge-session runs
-# this RETROFORGE_STEAM_PRESTART_DELAY s (30) after the shell starts, with RETROFORGE_STEAM_PRESTART=1
-# and a game launch's flags but no game: with "Keep Steam running" on and a remembered sign-in, it
-# starts the kept client as a launch would, and leaves it minimal once signed in. Never when the client
-# already runs (a game or Steam's UI opened first: nothing is touched), and never a download (the
-# bootstrap above ends this when Steam Client is not installed, or while its install runs).
-steam_prestart() {
-  [ -x "$keep_cli" ] && [ "$("$keep_cli" status 2>/dev/null)" = on ] || return 0
-  kept_active && return 0
-  kept_signed_in || return 0
-  log "starting the kept Steam in the background, for the first game"
-  kept_park "$@"
-  case $? in
-    1) log "could not start Steam as the user unit $KEPT_UNIT.service" ;;
-    2) log "Steam did not sign in within ${RETROFORGE_STEAM_SIGNIN_WAIT:-45} s; it is kept, minimal" ;;
-  esac
-}
-if [ -n "${RETROFORGE_STEAM_PRESTART:-}" ] && [ -z "${RETROFORGE_STEAM_KEPT:-}" ]; then
-  steam_prestart "$@"
-  exit 0
-fi
+[ -n "${RETROFORGE_STEAM_INSTALL_RUN:-}" ] || fex_server "$@"
 # ----------------------------------------------------------------------------------------------------
 
 # ---- x86 games: the FEX guest ----------------------------------------------------------------------
@@ -718,7 +306,6 @@ unset STEAM_RUNTIME STEAM_RUNTIME_LIBRARY_PATH
 # need DXVK-Sarek): set while the client is not running (retroforge-steam-proton; nothing elsewhere). TEST SEAM: RETROFORGE_STEAM_PROTON_CLI.
 # Only when the client starts: what it sets is the client's, and it also starts an update in the
 # background, which a launch without the client would have competing with the game's start.
-# (proton_cli is set with the kept client's seams above.)
 #
 # Steam's background processing of Vulkan shaders, on once per home (steam-shader-background says why):
 # Steam's downloads stay for our own replay, and a launch through the client finds nothing left to
@@ -729,11 +316,8 @@ if [ -z "$direct" ]; then
   [ -x "$shader_bg_cli" ] && "$shader_bg_cli" apply
 fi
 
-# Without the client (above): the game, as Steam last started it, beside the kept client. Else the
-# client starts, and it may rotate its log, which holds how it last started each game: the helper
+# Without the client (above): the game, as Steam last started it. Else the client starts, and it may rotate its log, which holds how it last started each game: the helper
 # keeps those first.
-[ -n "$direct" ] && kept_beside "$@"
-[ -n "$direct" ] && kept_active && kept_unstick_focus "$direct"
 [ -n "$direct" ] && exec "$direct_cli" run "$direct"
 [ -x "$direct_cli" ] && "$direct_cli" remember
 

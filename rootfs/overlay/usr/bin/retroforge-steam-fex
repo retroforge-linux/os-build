@@ -22,8 +22,7 @@
 # Steam shows it. The version is the installed tool's own (VERSIONS.txt), so only the branch in use has one.
 #
 # HOW. SteamClient.Apps.JoinAppContentBeta(appid, name), "" for public as Steam's own page passes it, in
-# the client's SharedJSContext page (python/steam_tool.py's client_call: a frozen web helper is woken for
-# it and frozen again). The client writes the branch to the tool's app manifest (UserConfig/BetaKey) at
+# the client's SharedJSContext page (python/steam_tool.py's client_call). The client writes the branch to the tool's app manifest (UserConfig/BetaKey) at
 # once and downloads the other build, 15-18 MB, with its UI closed too: branch, download and install were
 # done 5 s after the call, three times of three. Not by writing BetaKey while the client is stopped: the
 # client's next start then marks the tool "Update Required" and puts the download off by six hours
@@ -38,7 +37,7 @@
 #
 # TEST SEAMS (tests/test-steam-fex.sh): RETROFORGE_STEAM_ROOT, RETROFORGE_STEAM_LIBRARY (the steam-library
 # whose readers this uses), RETROFORGE_STEAM_FEX_WAIT (s to wait for Steam's install, 60), and
-# python/steam_tool.py's (the client's DevTools port, retroforge-steam-keep, /proc).
+# python/steam_tool.py's (the client's DevTools port, /proc).
 import importlib.machinery
 import importlib.util
 import json
@@ -174,8 +173,8 @@ def join(sl, branch):
                 log("no Steam client runs: the branch is changed through it (written to the manifest, Steam "
                     "puts the download off by hours)")
                 return 4
-            took, _ = steam_tool.client_call(JOIN_JS % (APPID, json.dumps("" if branch == "public" else branch)),
-                                             lambda: joined(sl, branch), log, "FEX")
+            took = steam_tool.client_call(JOIN_JS % (APPID, json.dumps("" if branch == "public" else branch)),
+                                          lambda: joined(sl, branch), log, "FEX")
         if not took:
             log(f"Steam did not put its FEX tool on {branch}")
             return 1

@@ -1,5 +1,5 @@
 # fastcores — "Run on fast cores", for retroforge-launch (emulators and ROM games), retroforge-steam-direct
-# (Steam games, also those the kept client starts, through /usr/bin/steam) and the store tool (GOG, Epic).
+# (Steam games started without the client, through /usr/bin/steam) and the store tool (GOG, Epic).
 #
 # WHETHER is the player's choice for each game (and each emulator, for its ROM games): nothing ships on.
 # HOW is one switch, Settings > General > "Fast cores only" (FAST_CORES=pin in

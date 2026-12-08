@@ -12,10 +12,8 @@ extends Library
 ## Uninstall are `store steam install|uninstall <appid>`, into Steam's own library, its progress on the
 ## card. Otherwise, as follows, through the client.
 ##
-## A game that is not installed gets OGUI's Install, and an installed one Uninstall. An Install is
-## first Steam's own, in the background with nothing of Steam's shown (steam-install-app --quiet: with
-## Steam kept running, when Steam has nothing to ask). Otherwise both are handed to Steam
-## (steam://install/<appid>, steam://uninstall/<appid>), whose own screen opens in Big Picture,
+## A game that is not installed gets OGUI's Install, and an installed one Uninstall. Both are handed to
+## Steam (steam://install/<appid>, steam://uninstall/<appid>), whose own screen opens in Big Picture,
 ## started as Main menu > Apps > Steam Client starts it. The game's app manifest then says when the
 ## download is done, and with the client's writes how it goes (install_progressed). Steam downloads
 ## while its client runs: an install here ends as failed when the client is gone first, and Steam
@@ -25,7 +23,6 @@ const SteamApps := preload("steam_apps.gd")
 const Runner := preload("store_runner.gd")
 const RomNames := preload("rom_names.gd")
 const HELPER := "/usr/lib/retroforge/steam-library"
-const INSTALL_APP := "/usr/lib/retroforge/steam-install-app"
 ## s an install in the background may take for Steam to write the game's app manifest.
 const MANIFEST_WAIT := 30.0
 ## s between two looks at an install's app manifest.
@@ -189,8 +186,7 @@ func cancel_install(item: LibraryLaunchItem) -> void:
 		_runs[item.provider_app_id].cancel()
 
 
-## Install in the background first, then hand an install Steam has to ask about, or an uninstall, to
-## Steam's UI, and follow the game's app manifest until it is done: true, or false once the client
+## Hand an install or an uninstall to Steam's UI, and follow the game's app manifest until it is done: true, or false once the client
 ## is gone first, or once no OGUI launch goes through Steam any more (the player left Steam's UI, or
 ## it never came up) without the client having the install going (Steam's own install returns to OGUI
 ## as soon as Steam has queued the download, /usr/bin/steam).
@@ -200,11 +196,6 @@ func _through_steam(item: LibraryLaunchItem, verb: String) -> bool:
 	# that starts, or restarts, during the install counts from its own start.
 	var pid := SteamApps.client_pid()
 	var base := SteamApps.written(pid)
-	if verb == "install":
-		var quiet: int = await _quiet_install(appid)
-		if quiet == 0:
-			logger.info("%s: Steam installs it in the background" % item.name)
-			return await _follow(item, verb, appid, pid, base, false)
 	logger.info("%s: %s through Steam" % [item.name, verb])
 	var steam := LibraryLaunchItem.new()
 	steam.name = "Steam"
@@ -214,20 +205,6 @@ func _through_steam(item: LibraryLaunchItem, verb: String) -> bool:
 	steam._provider_id = ""
 	launch_manager.launch(steam)
 	return await _follow(item, verb, appid, pid, base, true)
-
-
-## steam-install-app --quiet on a worker thread: 0 once Steam has queued the download with nothing of
-## its shown, 3 when Steam has to ask (left to its UI), else not done.
-func _quiet_install(appid: int) -> int:
-	if not FileAccess.file_exists(INSTALL_APP):
-		return 1
-	var out := []
-	var task := WorkerThreadPool.add_task(func() -> void:
-		out.append(OS.execute(INSTALL_APP, ["--quiet", str(appid)])))
-	while not WorkerThreadPool.is_task_completed(task):
-		await get_tree().process_frame
-	WorkerThreadPool.wait_for_task_completion(task)
-	return out[0] if out.size() > 0 else 1
 
 
 func _follow(item: LibraryLaunchItem, verb: String, appid: int, pid: int, base: int, launched: bool) -> bool:
@@ -262,8 +239,7 @@ func _follow(item: LibraryLaunchItem, verb: String, appid: int, pid: int, base: 
 
 
 ## True while OGUI runs a launch through /usr/bin/steam: this one, Steam opened from Main menu >
-## Apps > Steam Client (whose client this one's hands the install to), or a Steam game. Not the
-## client process: kept running between games (steam_keep.gd), it outlives every launch.
+## Apps > Steam Client, or a Steam game.
 func _steam_in_use() -> bool:
 	for app in launch_manager.get_running():
 		if app.launch_item and app.launch_item.command == "steam":
