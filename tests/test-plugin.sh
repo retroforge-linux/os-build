@@ -601,7 +601,26 @@ ok = (games.index('_run_helper(store_tool, ["steam", "games"])') < games.index("
       and all(b.index("if steamcli_signed_in():") < b.index("_through_steamcli(") < b.index("_through_steam(item")
               for b in (inst, uninst))
       and 'runner.start(["steam", verb, item.provider_app_id])' in cli
-      and "install_progressed.emit(item, pct / 100.0)" in cli and "library_manager.load_library.call_deferred(library_id)" in cli)
+      and "install_progressed.emit(item, pct / 100.0)" in cli
+      and all("library_manager.load_library.call_deferred(library_id)" in b for b in (inst, uninst)))
+sys.exit(0 if ok else 1)
+PY2
+# steamcli writes the app manifest before the install has fetched the runtime and Proton: the rescan
+# that set off replaced the game's card under OGUI's running install, and OGUI crashed opening the
+# game's settings (Retroid Pocket Duo, 2026-12-08). A busy game keeps the card it had until the end.
+python3 - "$SRC/library_steam.gd" <<'PY2' \
+  && ok "library_steam.gd: a rescan during an install or uninstall keeps that game's card; the one after it shows the change" \
+  || bad "library_steam.gd replaces a game's card while its install or uninstall still runs"
+import sys
+s = open(sys.argv[1]).read()
+scan = s[s.index("func get_library_launch_items("):s.index("func steamcli_signed_in(")]
+inst = s[s.index("func install("):s.index("func uninstall(")]
+uninst = s[s.index("func uninstall("):s.index("func _through_steamcli(")]
+ok = ('if _busy.has(key):' in scan and 'game["installed"] = _busy[key]' in scan
+      and scan.index('game["installed"] = _busy[key]') < scan.index("items.append(_launch_item(game))")
+      and all(b.index("_busy[item.provider_app_id] = item.installed") < b.index("await _through_steamcli(")
+              < b.index("_busy.erase(item.provider_app_id)") < b.index("_completed.emit(item, done)")
+              < b.index("library_manager.load_library.call_deferred(library_id)") for b in (inst, uninst)))
 sys.exit(0 if ok else 1)
 PY2
 # Steam's download ends with the client updated and closed: nothing said the next step is opening it,

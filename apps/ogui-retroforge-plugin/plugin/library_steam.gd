@@ -35,6 +35,13 @@ var store_tool := Runner.TOOL
 var steamcli_login := ""
 var _runs := {}  # provider_app_id -> Runner, an install or uninstall through steamcli
 var _cancelled := {}  # provider_app_id -> true: Main menu > Downloads' Cancel, no failure shown
+## provider_app_id -> installed state its card had when the install or uninstall began, while it runs
+## (steamcli or the client). A rescan meanwhile keeps that card: steamcli writes the app manifest, so
+## the steamapps watcher rescans, before the install has fetched what the game runs in (80-99%), and
+## OGUI's install request and progress then pointed at a card that was gone: an error at every progress
+## event, and OGUI crashed opening the game's settings (Retroid Pocket Duo, 2026-12-08). The rescan at
+## the end (install_completed) shows the new state.
+var _busy := {}
 
 
 # Set in _ready, not _init: overriding _init skips Library._init, which is what registers the
@@ -58,6 +65,10 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
 		return items
 	var installed := 0
 	for game in games:
+		var key := str(game["appid"])
+		if _busy.has(key):
+			game = game.duplicate()
+			game["installed"] = _busy[key]
 		items.append(_launch_item(game))
 		installed += 1 if game["installed"] else 0
 	_drop_stale(items)
@@ -135,20 +146,26 @@ func _launch_item(game: Dictionary) -> LibraryLaunchItem:
 ## OGUI's Install (Library.install_to calls this).
 func install(item: LibraryLaunchItem) -> void:
 	var done := false
+	_busy[item.provider_app_id] = item.installed
 	if steamcli_signed_in():
 		done = await _through_steamcli(item, "install")
 	else:
 		done = await _through_steam(item, "install")
+	_busy.erase(item.provider_app_id)
 	install_completed.emit(item, done)
+	library_manager.load_library.call_deferred(library_id)
 
 
 func uninstall(item: LibraryLaunchItem) -> void:
 	var done := false
+	_busy[item.provider_app_id] = item.installed
 	if steamcli_signed_in():
 		done = await _through_steamcli(item, "uninstall")
 	else:
 		done = await _through_steam(item, "uninstall")
+	_busy.erase(item.provider_app_id)
 	uninstall_completed.emit(item, done)
+	library_manager.load_library.call_deferred(library_id)
 
 
 ## `store steam <verb> <appid>`, its progress on the card: true once it is done. The card's installed
@@ -170,7 +187,6 @@ func _through_steamcli(item: LibraryLaunchItem, verb: String) -> bool:
 	elif code != 0:
 		logger.warn("store steam %s %s exited %d: %s" % [verb, item.provider_app_id, code, result[1]])
 		notification_manager.show(Notification.new("%s: %s" % [item.name, Runner.failure_text("Steam", code, result[1])]))
-	library_manager.load_library.call_deferred(library_id)
 	return code == 0
 
 
