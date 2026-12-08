@@ -29,8 +29,10 @@
 #
 # VALVE'S RECOMMENDATION comes from two places in the app cache, and the first that names a tool counts:
 # `extended/app_mappings` of Steam's lists (priority 100; Hollow Knight: "proton-stable") and the game's
-# own Deck test result, `common/steam_deck_compatibility/configuration/recommended_runtime` (85:
-# "native", or a Proton; SuperTux: "proton-10.0-3RC"). The arm64 client runs any Proton named there as
+# own test results, `common/<test>/configuration/recommended_runtime` ("native", or a Proton): the Steam
+# Frame's (steam_frame_compatibility; arm64 like us, so it counts first; Hades: "proton-stable"), else the
+# Deck's (steam_deck_compatibility, priority 85; SuperTux: "proton-10.0-3RC"). Megabonk had only a Deck
+# result on 2026-12-08: most games are not Frame-tested yet. The arm64 client runs any Proton named there as
 # Proton 11.0-3 (ARM64) (both games, MANGMI Air X, 2026-11-28). So a game with a Linux build can be one
 # Steam starts with a Proton all the same (proton_game).
 #
@@ -355,9 +357,12 @@ def valve_tool(appid, app, mapped):
     name = mapped.get(str(appid), "")
     if not name:
         common = app.get("appinfo", app).get("common", {})
-        deck = common.get("steam_deck_compatibility", {}) if isinstance(common, dict) else {}
-        conf = deck.get("configuration", {}) if isinstance(deck, dict) else {}
-        name = str(conf.get("recommended_runtime", "")) if isinstance(conf, dict) else ""
+        for test in ("steam_frame_compatibility", "steam_deck_compatibility"):
+            result = common.get(test, {}) if isinstance(common, dict) else {}
+            conf = result.get("configuration", {}) if isinstance(result, dict) else {}
+            name = str(conf.get("recommended_runtime", "")) if isinstance(conf, dict) else ""
+            if name:
+                break
     return name
 
 
