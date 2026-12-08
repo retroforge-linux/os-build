@@ -18,6 +18,8 @@
 #   store <gog|epic> game <id> [set KEY VALUE]
 #                                      print (JSON) an installed game's own choices (Game settings >
 #                                      RetroForge, GAME CHOICES below) and what each can be, after saving one
+#   store steam status|sign-in|sign-out|games|install <id>|uninstall <id>|update
+#                                      Steam through steamcli (STEAM below); sign-in shows a QR code
 #   store browser status               {"ready": bool, "binary": path|null}: the sign-in's Chromium (no network)
 #   store browser setup                that Chromium, into the player's home; N% lines (BROWSER below)
 #
@@ -133,6 +135,19 @@
 # same cache, on a few kept-alive connections at a low priority: the cards then read them from disk.
 # A card shown before then still fetches its own.
 #
+# STEAM. Steam's games through steamcli (packages/steamcli, .claude/plans/umu-steamcli.plan.md), with no
+# Steam client: its sign-in is Steam's own QR code, scanned with the Steam app on a phone (`qr` events
+# with the PNG, base64), its login kept in steamcli's 0600 credentials.json. `games` is steam-library's
+# list (installed games and what a signed-in client cached) with the account's other games from
+# `steamcli apps list` (asked again when 6 h old, kept when that fails). Installs and uninstalls go into
+# Steam's own library (~/.local/share/Steam), so a client opened later finds them, and an install brings
+# what a launch runs in, as the other stores' do, then caches the game's launch entries
+# (retroforge-steam-direct check). Launches are /usr/bin/steam's (retroforge-steam-direct's built one).
+# `update` is `steamcli update --all`, which retroforge-session runs in the background (15 min after the
+# shell, then every 6 h): not while a Proton game plays, and a game started during it stops it, as its
+# pid is in <runtime>/retroforge/steam-update.pid (retroforge-steam-direct, which then holds the game's
+# steamcli lock while it runs). The next run picks up where it stopped.
+#
 # TEST SEAMS (tests/test-store.sh, tests/test-store-browser.sh): RETROFORGE_STORE_DATA (for <data>/retroforge/stores),
 # RETROFORGE_STORE_PINS, RETROFORGE_STORE_TOOL_<NAME> (a tool's command, instead of the set-up one),
 # RETROFORGE_STEAM_ROOT, RETROFORGE_STEAM_COMPAT_TOOLS, RETROFORGE_STORE_RUNTIME (a runtime folder),
@@ -140,7 +155,8 @@
 # RETROFORGE_STORE_RUN (a command run with the game's command line instead of it), RETROFORGE_STORE_CHROMIUM
 # (a browser command instead of the set-up Chromium), RETROFORGE_STORE_SCALE (its scale instead of the
 # screen's), RETROFORGE_STORE_API (a server every https:// request goes to instead,
-# as <it>/<host>/<path>), RETROFORGE_GAME_PROFILE (the gamepad profile declaration's path).
+# as <it>/<host>/<path>), RETROFORGE_GAME_PROFILE (the gamepad profile declaration's path),
+# RETROFORGE_STEAMCLI (steamcli's command), RETROFORGE_STEAM_LIBRARY_CLI (steam-library), RETROFORGE_STEAM_DIRECT_CLI.
 import base64
 import csv
 import hashlib
@@ -1804,6 +1820,247 @@ class Xbox:
         return f"https://play.xbox.com/stream/{gid}/{slug}"
 
 
+# ---- Steam, through steamcli (STEAM above) --------------------------------------------------------
+
+STEAMCLI = os.environ.get("RETROFORGE_STEAMCLI", "steamcli")
+STEAM_LIBRARY = os.environ.get("RETROFORGE_STEAM_LIBRARY_CLI", "/usr/lib/retroforge/steam-library")
+STEAM_DIRECT = os.environ.get("RETROFORGE_STEAM_DIRECT_CLI", "/usr/bin/retroforge-steam-direct")
+STEAM_OWNED = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                           "retroforge", "steamcli-owned.json")
+STEAM_OWNED_AGE = 6 * 3600
+STEAM_UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "steam-update.pid")
+# A Proton game, through the client or not: its runtime's command line (Steam's, ours).
+GAME_PATTERN = os.environ.get("RETROFORGE_STEAM_GAME_PATTERN", "waitforexitandrun")
+
+
+def steamcli_credentials():
+    config = os.environ.get("STEAMCLI_CONFIG_DIR") or os.path.join(CONFIG_HOME, "steamcli")
+    return os.path.join(config, "credentials.json")
+
+
+def steamcli(args, on_event=None, library=False, stop_fd=None, timeout=None):
+    """The `result` data of `steamcli --json ARGS`, its other events to on_event as they come. TERM or INT
+    here, stdin closing (stop_fd) or the timeout stop it as its own Ctrl-C does (a download finishes the
+    chunks in flight). Its `error` raises: NotReady when it is not signed in, Offline without the network."""
+    if not shutil.which(STEAMCLI):
+        raise NotReady("steamcli is not installed")
+    cmd = [STEAMCLI, "--json"] + (["--library", STEAM_ROOT] if library else []) + list(args)
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, env=dict(os.environ, STEAMCLI_TOKEN_STORE="file"), start_new_session=True)
+
+    def stop(*_):
+        STOPPED.append(1)
+        try:
+            proc.send_signal(signal.SIGINT)
+        except OSError:
+            pass
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, stop)
+    if stop_fd is not None:
+        def watch():
+            try:
+                while os.read(stop_fd, 4096):
+                    pass
+            except OSError:
+                pass
+            stop()
+        threading.Thread(target=watch, daemon=True).start()
+    timer = threading.Timer(timeout, stop) if timeout else None
+    if timer:
+        timer.daemon = True  # never what keeps this process from ending
+        timer.start()
+    errors = []
+    reader = threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)
+    reader.start()
+    result = error = None
+    for line in proc.stdout:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        if ev.get("type") == "result":
+            result = ev.get("data")
+        elif ev.get("type") == "error":
+            error = ev
+        elif on_event:
+            on_event(ev)
+    proc.wait()
+    if timer:
+        timer.cancel()
+    reader.join(5)
+    if error:
+        code, message = str(error.get("code", "")), str(error.get("message") or error.get("code"))
+        if code in ("not_logged_in", "auth", "credential_store"):
+            raise NotReady(f"not signed in to Steam: {message}")
+        if code in ("network", "no_content_servers"):
+            raise Offline(f"could not reach Steam: {message}")
+        raise Failed("cancelled" if code in ("cancelled", "stopped") else message)
+    if proc.returncode != 0:
+        last = next((e.strip() for e in reversed(errors) if e.strip()), f"exit {proc.returncode}")
+        raise Failed(f"steamcli: {last}")
+    return result
+
+
+def steam_status():
+    creds = read_json(steamcli_credentials(), None)
+    account = creds.get("account_name", "") if isinstance(creds, dict) else ""
+    return {"ready": bool(shutil.which(STEAMCLI)), "signed_in": creds is not None, "account": str(account)}
+
+
+def steam_sign_in():
+    """Steam's QR code until the phone app approves it: events qr (png), approve, then signed_in (account)."""
+    shown = [None]
+
+    def on_event(ev):
+        if ev.get("type") != "login":
+            return
+        state = (ev.get("status") or {}).get("state")
+        if state == "waiting" and ev.get("qr_png") and ev["qr_png"] != shown[0]:
+            shown[0] = ev["qr_png"]
+            event(event="qr", png=ev["qr_png"])
+        elif state == "approve":
+            event(event="approve")
+    data = steamcli(["login"], on_event, stop_fd=sys.stdin.fileno(), timeout=SIGN_IN_TIMEOUT) or {}
+    account = str(data.get("account_name", ""))
+    event(event="signed_in", account=account)
+    try:
+        os.remove(STEAM_OWNED)  # another account's games
+    except OSError:
+        pass
+
+
+def steam_sign_out():
+    steamcli(["logout"])
+    try:
+        os.remove(STEAM_OWNED)
+    except OSError:
+        pass
+
+
+def steam_games():
+    """steam-library's games and the account's others: {"games": [...], "owned_known": true}."""
+    owned = read_json(STEAM_OWNED, None)
+    age = time.time() - os.path.getmtime(STEAM_OWNED) if owned is not None else None
+    if owned is None or age > STEAM_OWNED_AGE:
+        try:
+            listed = steamcli(["apps", "list"]) or []
+            owned = [{"appid": int(a["app_id"]), "name": str(a.get("name", ""))} for a in listed
+                     if isinstance(a, dict) and str(a.get("kind", "game")).lower() == "game" and a.get("app_id")]
+            write_private(STEAM_OWNED, json.dumps(owned))
+        except Failed as err:
+            if owned is None:
+                raise
+            log(f"the account's games stay as last listed: {err}")
+    try:
+        local = json.loads(subprocess.run([STEAM_LIBRARY], capture_output=True, text=True, timeout=120).stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as err:
+        log(f"steam-library: {err}")
+        local = {}
+    games = [g for g in local.get("games", []) if isinstance(g, dict)]
+    have = {g.get("appid") for g in games}
+    games += [dict(g, installed=False, dir="") for g in owned if g["appid"] not in have]
+    return {"games": games, "owned_known": True}
+
+
+def steam_install(appid):
+    os.makedirs(os.path.join(STEAM_ROOT, "steamapps"), exist_ok=True)
+    progress = percent_printer(0, 80)
+
+    def on_event(ev):
+        if ev.get("type") == "progress" and str(ev.get("app_id")) == appid:
+            progress(int(float(ev.get("fraction") or 0) * 1000), 1000)
+    install_tries(lambda: steamcli(["install", appid, "--os", "windows"], on_event, library=True))
+    runtime_dir(percent_printer(80, 85))
+    proton_dir(progress=percent_printer(85, 99), update=True)
+    umu_database()
+    try:  # its launch entries, for a first launch offline (retroforge-steam-direct keeps them)
+        subprocess.run([STEAM_DIRECT, "check", appid], capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        log(f"{STEAM_DIRECT} check {appid}: {err}")
+    print("100%", flush=True)
+
+
+def steam_game_playing():
+    """Whether one of the player's processes is a game (GAME_PATTERN in its command line)."""
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+                continue
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                cmdline = f.read().replace(b"\0", b" ").decode(errors="replace").strip()
+        except OSError:
+            continue
+        if re.search(GAME_PATTERN, cmdline):
+            return True
+    return False
+
+
+def steam_update():
+    """Every installed Steam game brought up to date (steamcli's own lock skips one already being worked
+    on); nothing while a Proton game plays or when signed out."""
+    if not steam_status()["signed_in"]:
+        log("not signed in to Steam: no update")
+        return
+    if steam_game_playing():
+        log("a game is running: no update now")
+        return
+    os.makedirs(os.path.dirname(STEAM_UPDATE_PID), exist_ok=True)
+    with open(STEAM_UPDATE_PID, "w") as f:
+        f.write(f"{os.getpid()}\n")
+    updated = []
+
+    def on_event(ev):
+        if ev.get("type") == "progress" and ev.get("phase") == "done":
+            updated.append(str(ev.get("name") or ev.get("app_id")))
+    try:
+        steamcli(["update", "--all"], on_event, library=True)
+    finally:
+        try:
+            os.remove(STEAM_UPDATE_PID)
+        except OSError:
+            pass
+        if updated:
+            log("updated: " + ", ".join(updated))
+
+
+def steam_main(verb, rest):
+    if verb in ("install", "uninstall") and not (len(rest) == 1 and rest[0].isdigit()):
+        print(f"usage: store steam {verb} <app id>", file=sys.stderr)
+        return 2
+    if verb in ("games", "install", "uninstall", "update"):
+        os.nice(10)
+    try:
+        if verb == "status":
+            print(json.dumps(steam_status()))
+        elif verb == "setup":
+            pass
+        elif verb == "sign-in":
+            steam_sign_in()
+        elif verb == "sign-out":
+            steam_sign_out()
+        elif verb == "games":
+            if not steam_status()["signed_in"]:
+                raise NotReady("not signed in to Steam")
+            print(json.dumps(steam_games()))
+        elif verb == "install":
+            steam_install(rest[0])
+        elif verb == "uninstall":
+            steamcli(["uninstall", rest[0], "--yes"], library=True)
+        elif verb == "update":
+            steam_update()
+        else:
+            print(f"store: steam has no {verb}", file=sys.stderr)
+            return 2
+    except Failed as err:
+        log(str(err))
+        return err.code
+    return 0
+
+
 STORES = {"gog": Gog, "epic": Epic, "xbox": Xbox}
 
 
@@ -2095,8 +2352,10 @@ def main(argv):
         except Failed as err:
             log(str(err))
             return err.code
+    if len(argv) >= 3 and argv[1] == "steam":
+        return steam_main(argv[2], argv[3:])
     if len(argv) < 3 or argv[1] not in STORES:
-        print("usage: store <gog|epic|xbox> status|setup|sign-in|sign-out|games|install <id>|uninstall <id>|launch <id>"
+        print("usage: store <gog|epic|xbox|steam> status|setup|sign-in|sign-out|games|install <id>|uninstall <id>|launch <id>"
               "|game <id> [set KEY VALUE]", file=sys.stderr)
         return 2
     store, verb, rest = STORES[argv[1]](), argv[2], argv[3:]

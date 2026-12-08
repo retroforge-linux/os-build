@@ -1499,7 +1499,7 @@ CASE = "sign-out"
 ok(store("gog", "sign-out").returncode == 0 and json.loads(store("gog", "status").stdout)["signed_in"] is False, "gog")
 ok(store("epic", "sign-out").returncode == 0 and json.loads(store("epic", "status").stdout)["signed_in"] is False, "epic")
 CASE = "usage"
-ok(store("steam", "games").returncode == 2 and store("gog", "install").returncode == 2, "a bad invocation is exit 2")
+ok(store("nope", "games").returncode == 2 and store("gog", "install").returncode == 2, "a bad invocation is exit 2")
 
 CASE = "concurrent writers"
 # OGUI loads a store's library twice at once at startup; both `games` runs write <store>-games.json and
@@ -1662,6 +1662,189 @@ ok(r.returncode == 0 and not os.path.exists(XPROFILE) and not os.path.exists(acc
 r = store("xbox", "status", env=XENV)
 ok(json.loads(r.stdout).get("signed_in") is False, "status: signed out", r.stdout)
 
+# ---- Steam, through steamcli -----------------------------------------------------------------------
+STEAM_ROOT_T = os.path.join(T, "steamroot")
+SC_CONF = os.path.join(HOME, ".config", "steamcli")
+SC_HANG = os.path.join(FAKE, "steamcli.hang")
+SC_OFFLINE = os.path.join(FAKE, "steamcli.offline")
+STEAMCLI = script("steamcli", r'''
+import signal, time
+call(os.environ.get("STEAMCLI_TOKEN_STORE", ""))
+a = sys.argv[1:]
+lib = a[a.index("--library") + 1] if "--library" in a else None
+a = [x for i, x in enumerate(a) if x not in ("--json", "--library") and (i == 0 or sys.argv[1:][i - 1] != "--library")]
+conf = os.path.join(os.environ["XDG_CONFIG_HOME"], "steamcli")
+def out(**ev):
+    print(json.dumps(ev), flush=True)
+def fail(code, msg):
+    out(type="error", code=code, message=msg, exit=1)
+    sys.exit(1)
+if a[0] == "login":
+    for png in ("UE5HMQ==", "UE5HMQ==", "UE5HMg=="):
+        out(type="login", url="http://127.0.0.1:1/", qr_url="https://s.team/q/1/1", qr_png=png,
+            status={"state": "waiting", "qr_url": "https://s.team/q/1/1", "error": None})
+    out(type="login", status={"state": "approve", "email": False})
+    if os.path.exists(''' + repr(SC_HANG) + r'''):
+        signal.signal(signal.SIGINT, lambda *_: fail("cancelled", "cancelled"))
+        time.sleep(30)
+        sys.exit(9)
+    os.makedirs(conf, exist_ok=True)
+    json.dump({"account_name": "player", "steam_id": 7, "refresh_token": "secret"}, open(os.path.join(conf, "credentials.json"), "w"))
+    out(type="result", command="login", data={"account_name": "player", "steam_id": 7, "saved_to": conf})
+elif a[0] == "logout":
+    try:
+        os.remove(os.path.join(conf, "credentials.json"))
+    except OSError:
+        pass
+    out(type="result", command="logout", data={"removed": True})
+elif a[:2] == ["apps", "list"]:
+    if os.path.exists(''' + repr(SC_OFFLINE) + r'''):
+        fail("network", "no route to host")
+    out(type="result", command="apps list", data=[
+        {"app_id": 10, "name": "Owned One", "kind": "game", "os_list": ["windows"]},
+        {"app_id": 20, "name": "Owned Two", "kind": "Game", "os_list": ["windows", "linux"]},
+        {"app_id": 30, "name": "Some Tool", "kind": "tool", "os_list": ["windows"]},
+        {"app_id": 440, "name": "Installed", "kind": "game", "os_list": ["windows"]}])
+elif a[0] == "install":
+    if a[1] == "99":
+        fail("unknown_app", "app 99 is not in your library")
+    for f in (0.25, 0.5, 1.0):
+        out(type="progress", app_id=int(a[1]), name="g", phase="downloading", fraction=f, downloaded=0,
+            download_total=0, written=0, write_total=0, bytes_per_sec=0)
+    os.makedirs(os.path.join(lib, "steamapps"), exist_ok=True)
+    open(os.path.join(lib, "steamapps", f"appmanifest_{a[1]}.acf"), "w").write('"AppState"\n{\n"StateFlags" "4"\n}\n')
+    out(type="result", command="install", data={"app_id": int(a[1])})
+elif a[0] == "update":
+    pidfile = os.path.join(os.environ["XDG_RUNTIME_DIR"], "retroforge", "steam-update.pid")
+    call("pid=" + open(pidfile).read().strip())
+    out(type="progress", app_id=10, name="Owned One", phase="done", fraction=1.0, downloaded=0,
+        download_total=0, written=0, write_total=0, bytes_per_sec=0)
+    out(type="result", command="update", data=[{"app_id": 10, "outcome": {"up_to_date": False}}])
+elif a[0] == "uninstall":
+    os.remove(os.path.join(lib, "steamapps", f"appmanifest_{a[1]}.acf"))
+    out(type="result", command="uninstall", data={"app_id": int(a[1])})
+''')
+STEAM_LIB = script("steam-library", 'call()\nprint(json.dumps({"games": [{"appid": 440, "name": "Installed", "installed": True, "dir": "/lib/Installed"}], "owned_known": False}))\n')
+STEAM_DIRECT = script("steam-direct", "call()\n")
+SENV = {"RETROFORGE_STEAMCLI": STEAMCLI, "RETROFORGE_STEAM_LIBRARY_CLI": STEAM_LIB, "RETROFORGE_STEAM_DIRECT_CLI": STEAM_DIRECT,
+        "RETROFORGE_STEAM_ROOT": STEAM_ROOT_T, "XDG_CACHE_HOME": os.path.join(HOME, ".cache")}
+OWNED = os.path.join(HOME, ".cache", "retroforge", "steamcli-owned.json")
+
+
+def steamcli_calls():
+    return [c[1:] for c in calls() if c[0] == "steamcli"]
+
+
+CASE = "steam status"
+r = store("steam", "status", env=SENV)
+ok(r.returncode == 0 and json.loads(r.stdout) == {"ready": True, "signed_in": False, "account": ""}, "steamcli there, signed out", r.stdout + r.stderr)
+r = store("steam", "status", env=dict(SENV, RETROFORGE_STEAMCLI=os.path.join(FAKE, "none")))
+ok(json.loads(r.stdout).get("ready") is False, "no steamcli: not ready", r.stdout)
+r = store("steam", "games", env=SENV)
+ok(r.returncode == 3, "games signed out: not signed in (3)", r.stderr)
+
+CASE = "steam sign-in"
+reset_calls()
+proc = subprocess.Popen([sys.executable, STORE, "steam", "sign-in"], env=dict(BASE_ENV, **SENV), text=True,
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+out, err = proc.stdout.read(), proc.stderr.read()
+proc.wait()
+proc.stdin.close()
+ev = [json.loads(l) for l in out.splitlines()]
+ok(proc.returncode == 0 and ev == [{"event": "qr", "png": "UE5HMQ=="}, {"event": "qr", "png": "UE5HMg=="}, {"event": "approve"},
+                                   {"event": "signed_in", "account": "player"}],
+   "each new QR code once, the phone's approval, then whom it signed in", out + err)
+ok(steamcli_calls() == [["--json", "login", "file"]], "steamcli's login, kept in its file (no keyring)", str(steamcli_calls()))
+r = store("steam", "status", env=SENV)
+ok(json.loads(r.stdout) == {"ready": True, "signed_in": True, "account": "player"} and "secret" not in r.stdout,
+   "status: signed in as the account (the token never printed)", r.stdout)
+
+CASE = "steam sign-in cancel"
+open(SC_HANG, "w").close()
+proc = subprocess.Popen([sys.executable, STORE, "steam", "sign-in"], env=dict(BASE_ENV, **SENV), text=True,
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+first = proc.stdout.readline()
+time.sleep(0.5)
+proc.stdin.close()  # the plugin's Cancel
+timer = threading.Timer(20, proc.kill)
+timer.start()
+rest, err = proc.stdout.read(), proc.stderr.read()
+proc.wait()
+timer.cancel()
+ok(json.loads(first).get("event") == "qr" and proc.returncode == 1 and "signed_in" not in rest and "cancelled" in err,
+   "stdin closed: steamcli stopped, no sign-in", f"rc={proc.returncode} {rest} {err}")
+os.remove(SC_HANG)
+
+CASE = "steam games"
+reset_calls()
+r = store("steam", "games", env=SENV)
+g = {x["appid"]: x for x in json.loads(r.stdout)["games"]} if r.returncode == 0 else {}
+ok(sorted(g) == [10, 20, 440] and g[440]["installed"] is True and g[10]["installed"] is False and g[20]["name"] == "Owned Two",
+   "the installed games, then the account's others; no tools", r.stdout + r.stderr)
+ok(json.loads(r.stdout).get("owned_known") is True and mode(OWNED) == 0o600, "owned known, the list kept (0600)")
+reset_calls()
+store("steam", "games", env=SENV)
+ok(not any("apps" in c for c in steamcli_calls()), "listed again within 6 h: from the kept list", str(steamcli_calls()))
+os.utime(OWNED, (time.time() - 7 * 3600,) * 2)
+open(SC_OFFLINE, "w").close()
+r = store("steam", "games", env=SENV)
+ok(r.returncode == 0 and 10 in {x["appid"] for x in json.loads(r.stdout)["games"]} and "stay as last listed" in r.stderr,
+   "an old list and no network: the old list", r.stderr)
+os.remove(OWNED)
+r = store("steam", "games", env=SENV)
+ok(r.returncode == 4, "no list and no network: offline (4)", r.stderr)
+os.remove(SC_OFFLINE)
+
+CASE = "steam install"
+reset_calls()
+open(COMPAT_LOG, "w").close()
+r = store("steam", "install", "10", env=SENV)
+p = percents(r.stdout)
+ok(r.returncode == 0 and p == sorted(p) and p[-1] == 100 and 20 in p and 40 in p and 80 in p, "N% from steamcli's progress, 100% once ready", r.stdout + r.stderr)
+sc = steamcli_calls()
+ok(["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "windows", "file"] in sc,
+   "the Windows build, into Steam's own library", str(sc))
+ok(os.path.isfile(os.path.join(STEAM_ROOT_T, "steamapps", "appmanifest_10.acf")), "Steam's app manifest written")
+ok(compat_calls() == ["install --wait"] and ["steam-direct", "check", "10"] in calls(),
+   "then Proton, and its launch entries cached", str(compat_calls()) + str(calls()[-2:]))
+r = store("steam", "install", "99", env=SENV)
+ok(r.returncode == 1 and "not in your library" in r.stderr.splitlines()[-1], "steamcli's error is the reason", r.stderr)
+r = store("steam", "install", "../1", env=SENV)
+ok(r.returncode == 2, "an id that is not a number is refused")
+
+CASE = "steam uninstall"
+reset_calls()
+r = store("steam", "uninstall", "10", env=SENV)
+ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "uninstall", "10", "--yes", "file"] in steamcli_calls()
+   and not os.path.exists(os.path.join(STEAM_ROOT_T, "steamapps", "appmanifest_10.acf")), "removed from Steam's library", r.stderr)
+
+CASE = "steam update"
+RUNDIR = os.path.join(T, "run")
+os.makedirs(RUNDIR, exist_ok=True)
+UENV = dict(SENV, XDG_RUNTIME_DIR=RUNDIR, RETROFORGE_STEAM_GAME_PATTERN="rf-test-no-game-zz9")
+reset_calls()
+r = store("steam", "update", env=UENV)
+up = [c for c in steamcli_calls() if "update" in c]
+ok(r.returncode == 0 and up and up[0] == ["--json", "--library", STEAM_ROOT_T, "update", "--all", "file"]
+   and "updated: Owned One" in r.stderr, "every installed game, in Steam's library; what it updated is said", str(up) + r.stderr)
+ok(any(c[-1].startswith("pid=") and c[-1] != "pid=" for c in steamcli_calls() if "update" in c)
+   and not os.path.exists(os.path.join(RUNDIR, "retroforge", "steam-update.pid")),
+   "its pid is there while it runs (a game started then stops it), gone after")
+game = subprocess.Popen(["sleep", "30"])  # stands in for a playing game
+reset_calls()
+r = store("steam", "update", env=dict(UENV, RETROFORGE_STEAM_GAME_PATTERN="^sleep 30$"))
+game.kill()
+ok(r.returncode == 0 and not steamcli_calls() and "a game is running" in r.stderr, "a game playing: no update", r.stderr)
+
+CASE = "steam sign-out"
+store("steam", "games", env=SENV)
+r = store("steam", "sign-out", env=SENV)
+ok(r.returncode == 0 and not os.path.exists(os.path.join(SC_CONF, "credentials.json")) and not os.path.exists(OWNED),
+   "the login and the account's list are gone", r.stderr)
+ok(json.loads(store("steam", "status", env=SENV).stdout)["signed_in"] is False, "status: signed out")
+reset_calls()
+r = store("steam", "update", env=UENV)
+ok(r.returncode == 0 and not steamcli_calls() and "not signed in" in r.stderr, "signed out: no update", r.stderr)
 
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

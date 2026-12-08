@@ -114,6 +114,7 @@
 # RETROFORGE_STEAM_XWAYLAND (a JSON file standing in for the game's X server), RETROFORGE_STEAM_DETACH
 # (what starts the restore-resolution watcher: systemd-run).
 import ctypes
+import fcntl
 import glob
 import importlib.machinery
 import importlib.util
@@ -1483,12 +1484,50 @@ def cloud_sync(appid, lib):
     return True
 
 
+UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "steam-update.pid")
+UPDATE_WAIT = 60  # s for a stopped update to let go of the game
+
+
+def hold_game(appid, lib):
+    """steamcli's lock on the game (steamapps/.steamcli-<appid>.lock, flock), held while it runs, so an
+    update leaves it alone. The background update (store steam update) holding it is stopped first: the
+    game comes before it, and the next update finishes it. None when it cannot be had (the game starts
+    anyway, said)."""
+    path = os.path.join(lib, "steamapps", f".steamcli-{appid}.lock")
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError as err:
+        log(f"no update lock for app {appid}: {err}")
+        return None
+    deadline = None
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError:
+            pass
+        if deadline is None:
+            deadline = time.monotonic() + UPDATE_WAIT
+            try:
+                pid = int(open(UPDATE_PID).read().split()[0])
+                os.kill(pid, signal.SIGTERM)
+                log(f"app {appid} was being updated: the update is stopped (the next one finishes it)")
+            except (OSError, ValueError, IndexError):
+                log(f"app {appid} is being installed or updated: waiting for it")
+        if time.monotonic() > deadline:
+            log(f"app {appid} is still being updated after {UPDATE_WAIT} s: starting it anyway")
+            os.close(fd)
+            return None
+        time.sleep(0.5)
+
+
 def run_built(appid, launch):
     """The built launch (built_plan): the prefix, Cloud saves down, the game, Cloud saves up; the game's
     exit status. This process stays the launch: OGUI's TERM is passed to the game."""
     env = dict(os.environ)
     env.update(launch["env"])
     lib = os.path.dirname(os.path.dirname(os.path.dirname(env["STEAM_COMPAT_DATA_PATH"])))
+    held = hold_game(appid, lib)  # noqa: F841  (released when this process ends)
     prepare_prefix(appid, launch, env)
     synced = cloud_sync(appid, lib)
     mine = re.fullmatch(r"(\d+)x(\d+)", game_settings(appid)["resolution"])
@@ -1537,6 +1576,11 @@ def run(appid, launch):
         pass  # never a reason not to start the game
     # Run on fast cores (Game settings): inherited by the reaper, pressure-vessel, Proton and the game.
     fast = fastcores.prefix(log, f"app {appid}") if game_settings(appid)["cpus"] == "on" else []
+    compat = launch["env"].get("STEAM_COMPAT_DATA_PATH")
+    if compat:  # held across the exec, by the game's processes (hold_game)
+        held = hold_game(appid, os.path.dirname(os.path.dirname(os.path.dirname(compat))))
+        if held is not None:
+            os.set_inheritable(held, True)
     try:
         os.chdir(launch["workdir"])
         os.execvpe((fast or ["/bin/sh"])[0], fast + ["/bin/sh", "-c", launch["command"]], env)

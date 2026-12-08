@@ -458,8 +458,8 @@ body = s[s.index("func release()"):]
 st, kill = body.find("app.state = RunningApp.STATE.STOPPED"), body.find("app.app_killed.emit()")
 sys.exit(0 if 0 <= st < kill else 1)
 PY2
-grep -q 'if not launch_manager.get_running().is_empty():' "$SRC/store_settings.gd" \
-  && ok "Sign in waits for no game to run (the window takes its place; nothing gives it focus back)" \
+grep -q 'if store != "steam" and not launch_manager.get_running().is_empty():' "$SRC/store_settings.gd" \
+  && ok "Sign in waits for no game to run (the window takes its place; nothing gives it focus back); Steam's QR code opens no window" \
   || bad "store_settings.gd signs in over a running game"
 # Nothing tells OGUI that a web page's text field has the focus: the helper's `typing` events do, and
 # the keyboard comes up as Guide+X brings it up over a game (on the popup stack), only when no other
@@ -540,8 +540,38 @@ for f in store_runner.gd psn_runner.gd scrape_runner.gd; do
     bad "$f holds WorkerThreadPool threads for its tool's whole run: art loads starve (issue #32)"
   fi
 done
-! grep -qiE 'qr|phone' "$SRC/store_settings.gd" && ok "no QR code or phone left on the Stores page (plan D4)" \
-  || bad "store_settings.gd still mentions the QR/phone sign-in"
+# The browser stores' old phone page is gone (stores plan D6); the one QR code is Steam's (steamcli's,
+# scanned with the Steam app: .claude/plans/umu-steamcli.plan.md), a node only Steam's row has.
+python3 - "$SRC/store_settings.gd" <<'PY2' \
+  && ok "the Stores page's only QR code is Steam's (steamcli), shown under its row while it waits" \
+  || bad "store_settings.gd has a QR code for a browser store, or Steam's is not shown/cleared"
+import re, sys
+s = open(sys.argv[1]).read()
+attach = s[s.index("func attach("):s.index("func detach(")]
+ok = (attach.index('if store == "steam":') < attach.index("TextureRect.new()")
+      and 'if s["qr"] and image.load_png_from_buffer(Marshalls.base64_to_raw(str(data.get("png", "")))) == OK:' in s
+      and 'if s["qr"] and not on:' in s and "qr.py" not in s and "LAN" not in s
+      and '"steam": "Steam"' in s)
+sys.exit(0 if ok else 1)
+PY2
+# Signed in to Steam there, Steam games list, install and uninstall through `store steam`, with no
+# client; signed out, through the client as before.
+python3 - "$SRC/library_steam.gd" <<'PY2' \
+  && ok "library_steam.gd: steamcli signed in, store steam games/install/uninstall; else steam-library and the client" \
+  || bad "library_steam.gd does not route Steam installs through steamcli when it is signed in"
+import sys
+s = open(sys.argv[1]).read()
+games = s[s.index("func _games()"):s.index("func _run_helper(")]
+inst = s[s.index("func install("):s.index("func uninstall(")]
+uninst = s[s.index("func uninstall("):s.index("func _through_steamcli(")]
+cli = s[s.index("func _through_steamcli("):s.index("func _through_steam(")]
+ok = (games.index('_run_helper(store_tool, ["steam", "games"])') < games.index("_run_helper(HELPER, [])")
+      and all(b.index("if steamcli_signed_in():") < b.index("_through_steamcli(") < b.index("_through_steam(item")
+              for b in (inst, uninst))
+      and 'runner.start(["steam", verb, item.provider_app_id])' in cli
+      and "install_progressed.emit(item, pct / 100.0)" in cli and "library_manager.load_library.call_deferred(library_id)" in cli)
+sys.exit(0 if ok else 1)
+PY2
 # Steam's download ends with the client updated and closed: nothing said the next step is opening it,
 # where Steam's own sign-in (QR) comes up.
 grep -q 'elif code == 0 and emu.get("kind") == "steam" and before == null:' "$SRC/apps_page.gd" \

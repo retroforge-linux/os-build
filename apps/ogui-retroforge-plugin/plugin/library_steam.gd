@@ -7,6 +7,11 @@ extends Library
 ## (LibraryLaunchItem.get_app_id), so gamescope focuses the game's window, and runs its Steam
 ## handling (RunningApp.is_steam_app).
 ##
+## Signed in to Steam in Settings > Stores (steamcli, .claude/plans/umu-steamcli.plan.md), the list is
+## `store steam games` (these games and the account's others, no client needed), and Install and
+## Uninstall are `store steam install|uninstall <appid>`, into Steam's own library, its progress on the
+## card. Otherwise, as follows, through the client.
+##
 ## A game that is not installed gets OGUI's Install, and an installed one Uninstall. An Install is
 ## first Steam's own, in the background with nothing of Steam's shown (steam-install-app --quiet: with
 ## Steam kept running, when Steam has nothing to ask). Otherwise both are handed to Steam
@@ -17,6 +22,7 @@ extends Library
 ## carries on with it at its next start.
 
 const SteamApps := preload("steam_apps.gd")
+const Runner := preload("store_runner.gd")
 const RomNames := preload("rom_names.gd")
 const HELPER := "/usr/lib/retroforge/steam-library"
 const INSTALL_APP := "/usr/lib/retroforge/steam-install-app"
@@ -26,6 +32,11 @@ const MANIFEST_WAIT := 30.0
 const POLL := 2.0
 
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
+var notification_manager := load("res://core/global/notification_manager.tres")
+## The store helper (store_runner.gd's), and steamcli's login (its credentials.json): test seams.
+var store_tool := Runner.TOOL
+var steamcli_login := ""
+var _runs := {}  # provider_app_id -> Runner, an install or uninstall through steamcli
 
 
 # Set in _ready, not _init: overriding _init skips Library._init, which is what registers the
@@ -56,19 +67,40 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
 	return items
 
 
-## steam-library's games, run on a worker thread: on a large account it reads tens of MB. null when
-## it failed.
+## Whether steamcli is signed in (no network): its saved login is there.
+func steamcli_signed_in() -> bool:
+	var path := steamcli_login
+	if path == "":
+		var config := OS.get_environment("XDG_CONFIG_HOME")
+		if config == "":
+			config = OS.get_environment("HOME").path_join(".config")
+		path = config.path_join("steamcli/credentials.json")
+	return FileAccess.file_exists(path) and FileAccess.file_exists(store_tool)
+
+
+## steam-library's games, or `store steam games` when steamcli is signed in (steam-library's after all
+## when that fails: no network and no list kept), run on a worker thread: on a large account it reads
+## tens of MB. null when it failed.
 func _games() -> Variant:
+	if steamcli_signed_in():
+		var listed = await _run_helper(store_tool, ["steam", "games"])
+		if listed != null:
+			return listed
+		logger.warn("store steam games failed: the client's list instead")
+	return await _run_helper(HELPER, [])
+
+
+func _run_helper(path: String, args: Array) -> Variant:
 	var out := []
 	var task := WorkerThreadPool.add_task(func() -> void:
 		var output: Array = []
-		out.append(OS.execute(HELPER, [], output))
+		out.append(OS.execute(path, args, output))
 		out.append("".join(output)))
 	while not WorkerThreadPool.is_task_completed(task):
 		await get_tree().process_frame
 	WorkerThreadPool.wait_for_task_completion(task)
 	if out.size() < 2 or out[0] != 0:
-		logger.warn("%s failed (exit %s)" % [HELPER, out[0] if out.size() > 0 else "?"])
+		logger.warn("%s failed (exit %s)" % [path, out[0] if out.size() > 0 else "?"])
 		return null
 	return SteamApps.parse_library(out[1])
 
@@ -104,11 +136,42 @@ func _launch_item(game: Dictionary) -> LibraryLaunchItem:
 
 ## OGUI's Install (Library.install_to calls this).
 func install(item: LibraryLaunchItem) -> void:
-	install_completed.emit(item, await _through_steam(item, "install"))
+	var done := false
+	if steamcli_signed_in():
+		done = await _through_steamcli(item, "install")
+	else:
+		done = await _through_steam(item, "install")
+	install_completed.emit(item, done)
 
 
 func uninstall(item: LibraryLaunchItem) -> void:
-	uninstall_completed.emit(item, await _through_steam(item, "uninstall"))
+	var done := false
+	if steamcli_signed_in():
+		done = await _through_steamcli(item, "uninstall")
+	else:
+		done = await _through_steam(item, "uninstall")
+	uninstall_completed.emit(item, done)
+
+
+## `store steam <verb> <appid>`, its progress on the card: true once it is done. The card's installed
+## state is read again either way.
+func _through_steamcli(item: LibraryLaunchItem, verb: String) -> bool:
+	if _runs.has(item.provider_app_id):
+		return false
+	var runner := Runner.new()
+	runner.tool = store_tool
+	_runs[item.provider_app_id] = runner
+	runner.progressed.connect(func(pct: int) -> void: install_progressed.emit(item, pct / 100.0))
+	logger.info("%s: %s through steamcli" % [item.name, verb])
+	runner.start(["steam", verb, item.provider_app_id])
+	var result: Array = await runner.finished
+	_runs.erase(item.provider_app_id)
+	var code: int = result[0]
+	if code != 0:
+		logger.warn("store steam %s %s exited %d: %s" % [verb, item.provider_app_id, code, result[1]])
+		notification_manager.show(Notification.new("%s: %s" % [item.name, Runner.failure_text("Steam", code, result[1])]))
+	library_manager.load_library.call_deferred(library_id)
+	return code == 0
 
 
 ## Install in the background first, then hand an install Steam has to ask about, or an uninstall, to

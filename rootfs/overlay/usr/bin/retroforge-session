@@ -449,6 +449,23 @@ case "${RETROFORGE_STEAM_PRESTART_DELAY:=30}" in
       ) </dev/null >/dev/null &
     fi ;;
 esac
+# Steam games installed through steamcli are brought up to date in the background (store steam update,
+# .claude/plans/umu-steamcli.plan.md): RETROFORGE_STEAM_UPDATE_DELAY s (900) after the shell, then every
+# RETROFORGE_STEAM_UPDATE_EVERY s (6 h), at a low priority in a user unit of its own. It skips a run
+# while a game plays, and a game started during one stops it. `off` leaves updates out.
+case "${RETROFORGE_STEAM_UPDATE_DELAY:=900}" in
+  off) ;;
+  *)
+    if [ -x "${RETROFORGE_STORE_TOOL:=/usr/lib/retroforge/store}" ] && command -v steamcli >/dev/null 2>&1; then
+      ( sleep "$RETROFORGE_STEAM_UPDATE_DELAY"
+        while kill -0 "$CLIENT_PID" 2>/dev/null; do
+          ${RETROFORGE_STEAM_UPDATE_RUN:-systemd-run --user --quiet --collect --wait --unit=retroforge-steam-update -p Nice=10 -p IOSchedulingClass=idle} \
+            "$RETROFORGE_STORE_TOOL" steam update || true
+          sleep "${RETROFORGE_STEAM_UPDATE_EVERY:-21600}"
+        done
+      ) </dev/null >/dev/null 2>&1 &
+    fi ;;
+esac
 wait "$CLIENT_PID"
 status=$?
 set -e
