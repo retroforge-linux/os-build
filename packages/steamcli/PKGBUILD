@@ -8,14 +8,18 @@
 #
 # WHY THE RELEASE BINARY: upstream (retroforge-linux/steamcli, MIT) ships a static aarch64 musl build
 # with each release, checked here by sha256 against the release's SHA256SUMS. Building it would add a
-# Rust toolchain to the overlay build for the same bytes. It has no LSE atomics (182 LL/SC sequences,
-# 0 LSE in 0.1.0, 2026-12-08), so it runs on ARMv8.0 (SM6115) without kernel patch 0025. Its only
+# Rust toolchain to the overlay build for the same bytes. Its only LSE atomics (33, the same in 0.1.0 and
+# 0.1.1) are in the outline-atomic helpers, each of which runs its LL/SC loop on a CPU without LSE (a
+# flag read at start-up; objdump, 2026-12-08), so it runs on ARMv8.0 (SM6115) without kernel patch 0025. Its only
 # runtime need is the system CA bundle (ca-certificates, in the base).
 #
 # To bump: pkgver, and sha256sums from the release's SHA256SUMS (the aarch64-linux-musl line).
+# 0.1.1 (2026-12-08): `apps info` gives the launch entries the client-free launch starts a game from
+# (retroforge-steam-direct), and the Deck and Steam Frame tests' recommended runtimes and Valve's tool
+# mappings (steam_tool's choice of build).
 
 pkgname=steamcli
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc='Headless Steam client: install and update games, sync Steam Cloud saves'
 arch=('aarch64')
@@ -25,7 +29,7 @@ depends=('ca-certificates')
 options=('!strip' '!debug')
 _dir="${pkgname}-${pkgver}-aarch64-linux-musl"
 source=("${_dir}.tar.gz::${url}/releases/download/v${pkgver}/${_dir}.tar.gz")
-sha256sums=('f0b73451143d3762aa56ecae162a2ae1172dbb94d906bce295fe832eb1dbd25a')
+sha256sums=('55a5de320551baf854181cf05a3541fbf538786166390ca0e275f3d76a16be92')
 
 package() {
   cd "${_dir}"
