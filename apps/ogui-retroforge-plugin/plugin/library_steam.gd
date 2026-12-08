@@ -37,6 +37,7 @@ var notification_manager := load("res://core/global/notification_manager.tres")
 var store_tool := Runner.TOOL
 var steamcli_login := ""
 var _runs := {}  # provider_app_id -> Runner, an install or uninstall through steamcli
+var _cancelled := {}  # provider_app_id -> true: Main menu > Downloads' Cancel, no failure shown
 
 
 # Set in _ready, not _init: overriding _init skips Library._init, which is what registers the
@@ -167,11 +168,25 @@ func _through_steamcli(item: LibraryLaunchItem, verb: String) -> bool:
 	var result: Array = await runner.finished
 	_runs.erase(item.provider_app_id)
 	var code: int = result[0]
-	if code != 0:
+	if _cancelled.erase(item.provider_app_id):
+		logger.info("%s: %s cancelled" % [item.name, verb])
+	elif code != 0:
 		logger.warn("store steam %s %s exited %d: %s" % [verb, item.provider_app_id, code, result[1]])
 		notification_manager.show(Notification.new("%s: %s" % [item.name, Runner.failure_text("Steam", code, result[1])]))
 	library_manager.load_library.call_deferred(library_id)
 	return code == 0
+
+
+## Main menu > Downloads (downloads_page.gd): an install through steamcli can be stopped (one the
+## client runs is the client's).
+func can_cancel(item: LibraryLaunchItem) -> bool:
+	return _runs.has(item.provider_app_id)
+
+
+func cancel_install(item: LibraryLaunchItem) -> void:
+	if _runs.has(item.provider_app_id):
+		_cancelled[item.provider_app_id] = true
+		_runs[item.provider_app_id].cancel()
 
 
 ## Install in the background first, then hand an install Steam has to ask about, or an uninstall, to

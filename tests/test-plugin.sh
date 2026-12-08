@@ -554,6 +554,38 @@ ok = (attach.index('if store == "steam":') < attach.index("TextureRect.new()")
       and '"steam": "Steam"' in s)
 sys.exit(0 if ok else 1)
 PY2
+# Main menu > Downloads (.claude/plans/umu-steamcli.plan.md): the Apps screen's layout with Downloading
+# (OGUI's InstallManager, any library), Steam updates (store steam update's status file, Update now /
+# Stop) and Finished; the entry counts what is going on, and goes with the plugin.
+python3 - "$SRC" <<'PY2' \
+  && ok "Main menu > Downloads: installs from InstallManager with Cancel, Steam updates with Update now / Stop, finished ones" \
+  || bad "the Downloads screen is missing, or does not read InstallManager / steam-update.json, or stays after unload"
+import sys
+src = sys.argv[1]
+plugin = open(src + "/plugin.gd").read()
+page = open(src + "/downloads_page.gd").read()
+add = plugin[plugin.index("func _add_downloads_screen("):plugin.index("func _count_downloads(")]
+unload = plugin[plugin.index("func unload()"):]
+ok = ('load(plugin_base.path_join("downloads_page.gd"))' in add and '_screen_button("RetroForgeDownloadsButton", "Downloads", screen_state)' in add
+      and "_add_downloads_screen(buttons, holder)" in plugin and "_count_downloads()" in plugin[plugin.index("func _show_app_buttons("):]
+      and "_downloads_button, _downloads_screen]" in unload[:unload.index("queue_free()")]
+      and "install_manager.get_installing()" in page and 'install_manager.get("_install_queue")' in page
+      and 'provider.has_method("can_cancel") and provider.can_cancel(item)' in page and "provider.cancel_install(item)" in page
+      and '_helper.bind(["steam", "update-now"])' in page and '_helper.bind(["steam", "update-stop"])' in page
+      and 'path_join("steam-update.json")' in page and 'path_join("retroforge/steam-update.pid")' in page
+      and "func _exit_tree()" in page and ".disconnect(pair[1])" in page
+      and all(k in page for k in ('"now"', '"updates"', '"done"')))
+sys.exit(0 if ok else 1)
+PY2
+for f in library_steam.gd library_store.gd; do
+  python3 - "$SRC/$f" <<'PY2' && ok "$f: Downloads' Cancel stops its own runner, with no failure shown" || bad "$f cannot cancel an install, or shows a cancel as a failure"
+import sys
+s = open(sys.argv[1]).read()
+cancel = s[s.index("func cancel_install("):]
+sys.exit(0 if "func can_cancel(" in s and "_cancelled[item.provider_app_id] = true" in cancel and ".cancel()" in cancel
+         and "if _cancelled.erase(item.provider_app_id):" in s else 1)
+PY2
+done
 # Signed in to Steam there, Steam games list, install and uninstall through `store steam`, with no
 # client; signed out, through the client as before.
 python3 - "$SRC/library_steam.gd" <<'PY2' \

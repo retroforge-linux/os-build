@@ -26,6 +26,7 @@ var tool := TOOL
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
 var notification_manager := load("res://core/global/notification_manager.tres")
 var _installs := {}  # provider_app_id -> Runner
+var _cancelled := {}  # provider_app_id -> true: Main menu > Downloads' Cancel, no failure shown
 var _relist_pending := false  # Xbox: a listing asked for, a title having come up in another library
 const CLOUD_SUFFIX := " (Cloud)"
 
@@ -191,13 +192,26 @@ func _run(item: LibraryLaunchItem, verb: String) -> bool:
 	var result: Array = await runner.finished
 	_installs.erase(item.provider_app_id)
 	var code: int = result[0]
-	if code != 0:
+	if _cancelled.erase(item.provider_app_id):
+		logger.info("%s: %s cancelled" % [item.name, verb])
+	elif code != 0:
 		logger.warn("store %s %s %s exited %d: %s" % [store, verb, item.provider_app_id, code, result[1]])
 		notification_manager.show(Notification.new("%s: %s" % [item.name, Runner.failure_text(TITLES[store], code, result[1])]))
 	# The card's installed state, also after a failure: an install fails after the game is in when
 	# what it runs in could not be fetched (DOOM 64 kept its Install button, Pocket FIT 2026-10-29).
 	library_manager.load_library.call_deferred(library_id)
 	return code == 0
+
+
+## Main menu > Downloads (downloads_page.gd): whether this install can be stopped, and stopping it.
+func can_cancel(item: LibraryLaunchItem) -> bool:
+	return _installs.has(item.provider_app_id)
+
+
+func cancel_install(item: LibraryLaunchItem) -> void:
+	if _installs.has(item.provider_app_id):
+		_cancelled[item.provider_app_id] = true
+		_installs[item.provider_app_id].cancel()
 
 
 ## Where fetched art is kept: $XDG_CACHE_HOME/retroforge/store-art, else ~/.cache/...

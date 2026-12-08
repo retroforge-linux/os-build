@@ -1830,11 +1830,34 @@ ok(r.returncode == 0 and up and up[0] == ["--json", "--library", STEAM_ROOT_T, "
 ok(any(c[-1].startswith("pid=") and c[-1] != "pid=" for c in steamcli_calls() if "update" in c)
    and not os.path.exists(os.path.join(RUNDIR, "retroforge", "steam-update.pid")),
    "its pid is there while it runs (a game started then stops it), gone after")
+UPDATE_STATUS = os.path.join(HOME, ".local", "state", "retroforge", "steam-update.json")
+st = json.load(open(UPDATE_STATUS))
+ok(st.get("state") == "done" and st.get("updated") == ["Owned One"] and st.get("failed") == [] and st.get("finished", 0) >= st.get("started", 1),
+   "steam-update.json: done, what it updated (Main menu > Downloads)", str(st))
 game = subprocess.Popen(["sleep", "30"])  # stands in for a playing game
 reset_calls()
 r = store("steam", "update", env=dict(UENV, RETROFORGE_STEAM_GAME_PATTERN="^sleep 30$"))
 game.kill()
 ok(r.returncode == 0 and not steamcli_calls() and "a game is running" in r.stderr, "a game playing: no update", r.stderr)
+st = json.load(open(UPDATE_STATUS))
+ok(st.get("state") == "done" and st.get("updated") == ["Owned One"] and st.get("skipped") == "A game was running."
+   and st.get("skipped_at"), "a skipped run is said beside the last one, which stays", str(st))
+START_LOG = os.path.join(FAKE, "update-start.log")
+START = script("update-start", f"""
+open({START_LOG!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")
+if os.environ.get("FAKE_RUNNING"):
+    print("Failed to start transient service unit: Unit retroforge-steam-update.service was already loaded", file=sys.stderr)
+    sys.exit(1)
+""")
+STOP = script("update-stop", f"open({START_LOG!r}, 'a').write('stop\\n')\n")
+NENV = dict(UENV, RETROFORGE_STEAM_UPDATE_START=START, RETROFORGE_STEAM_UPDATE_STOP=STOP)
+r = store("steam", "update-now", env=NENV)
+ok(r.returncode == 0 and open(START_LOG).read().split() == [STORE, "steam", "update"],
+   "Update now: the update, in the background unit", r.stderr + open(START_LOG).read())
+r = store("steam", "update-now", env=dict(NENV, FAKE_RUNNING="1"))
+ok(r.returncode == 1 and "an update is already running" in r.stderr, "one already running: said", r.stderr)
+r = store("steam", "update-stop", env=NENV)
+ok(r.returncode == 0 and open(START_LOG).read().splitlines()[-1] == "stop", "Stop: the unit is stopped", r.stderr)
 
 CASE = "steam sign-out"
 store("steam", "games", env=SENV)
