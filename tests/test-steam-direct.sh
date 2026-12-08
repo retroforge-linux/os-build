@@ -993,6 +993,30 @@ reset_built
 direct "${BENV[@]}" -- run 5550
 ! grep -q wineboot "$T/entry.calls" && ok "a prefix already set up is not set up again" || bad "calls=$(cat "$T/entry.calls")"
 
+CASE="built: update lock"
+# A background update (store steam update) holds steamcli's lock on the game: the launch stops it
+# (TERM to the pid it left) and starts the game once the lock is free, holding it while the game runs.
+RUN="$T/xdgrun"; mkdir -p "$RUN/retroforge"; reset_built; rm -f "$T/holder.term"
+python3 - "$S/steamapps/.steamcli-5550.lock" "$RUN/retroforge/steam-update.pid" "$T/holder.term" <<'PY' &
+import fcntl, os, signal, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)
+fcntl.flock(fd, fcntl.LOCK_EX)
+open(sys.argv[2], "w").write(f"{os.getpid()}\n")
+signal.signal(signal.SIGTERM, lambda *_: (open(sys.argv[3], "w").close(), sys.exit(0)))
+time.sleep(30)
+PY
+HOLDER=$!
+for _ in $(seq 50); do [ -s "$RUN/retroforge/steam-update.pid" ] && break; sleep 0.1; done
+direct "${BENV[@]}" XDG_RUNTIME_DIR="$RUN" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ -e "$T/holder.term" ] && grep -q "the update is stopped" <<<"$ERR" \
+  && ok "an update holding the game is stopped, then the game starts" || bad "rc=$RC term=$([ -e "$T/holder.term" ] && echo y) err=$ERR"
+kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null
+python3 - "$S/steamapps/.steamcli-5550.lock" <<'PY' && ok "the lock is let go when the game ends" || bad "the game's lock is still held"
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR)
+fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+PY
+
 CASE="built: cloud"
 reset_built; : >"$T/sc.conflict"
 direct "${BENV[@]}" -- run 5550

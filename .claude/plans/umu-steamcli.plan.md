@@ -27,10 +27,20 @@ updates and Steam Cloud go through our umu-style launcher and
    retroforge-steam-direct (prefix set-up, `steamcli cloud sync` before and after, conflicts sync
    nothing); /usr/bin/steam starts a built launch before the client's bootstrap; keep-running off.
    tests: test-steam-direct (199), test-steam (221).
-2. **Installs and sign-in**: OGUI's Install / Update / Uninstall through `steamcli --json`
-   (`install <id> --os windows --library <Steam>`), its progress events on the bar; a steamcli sign-in
-   (its QR code, `qr_png`) in Settings; the library list from `steamcli apps list` when the client's
-   cache is absent; prefetch `apps info` at install so a first launch is offline-ready.
+2. **Installs and sign-in** (in the tree, not HW-tested). User 2026-12-08: the sign-in is a Steam row
+   on Settings > Stores; Install goes through steamcli when it is signed in, else the client as before.
+   `store steam status|sign-in|sign-out|games|install|uninstall` (the store helper): sign-in is
+   `steamcli --json login`, its QR PNG under the row (`qr` events), Cancel = SIGTERM -> steamcli's
+   SIGINT; `games` = steam-library + `steamcli apps list` (kept 6 h, old list kept offline); install =
+   `steamcli --library <Steam> install <id> --os windows`, its progress fraction as N%, then the runtime,
+   Proton, umu-database and `retroforge-steam-direct check` (launch entries cached). library_steam.gd
+   routes list/install/uninstall there when steamcli's credentials.json exists.
+   **Updates**: retroforge-session runs `store steam update` (`steamcli update --all`, every game in
+   Steam's library) 15 min after the shell, then every 6 h, in a user unit at Nice 10 / idle IO; skipped
+   while a Proton game plays (`waitforexitandrun` in a command line) or signed out. A launch (built or
+   logged) holds steamcli's per-game flock (`steamapps/.steamcli-<id>.lock`) while the game runs; an
+   update holding it is stopped (TERM to the pid in `$XDG_RUNTIME_DIR/retroforge/steam-update.pid`) and
+   the next run finishes it.
 3. **Shader caches**: `steamcli shaders fetch` (Shader.GetBucketManifest(appid, gpu_desc, driver_desc)
    -> depot manifest) into `shadercache/<appid>/fozpipelinesv6`, where shader-replay reads them; the
    gpu/driver strings captured from the client on our boards first. Replay still needs Steam's

@@ -600,7 +600,7 @@ run_session() {
   : > "$T/log"; rm -f "$T/client-exit"
   PATH="$T/bin:$PATH" XDG_RUNTIME_DIR="$T/run" HOME="$T/home" RETROFORGE_SESSION_CMD="${SESSION_CMD:-$T/client}" \
     RETROFORGE_OGUI_REAPER="$T/reaper" RETROFORGE_GAME_STOP_TIMEOUT=1 RETROFORGE_STEAM_PRESTART_DELAY="${PRESTART_DELAY:-off}" \
-    sh "$SESSION" < "$T/stdin" > "$T/session.out" 2>&1 &
+    RETROFORGE_STEAM_UPDATE_DELAY="${UPDATE_DELAY:-off}" sh "$SESSION" < "$T/stdin" > "$T/session.out" 2>&1 &
   spid=$!; spids+=("$spid")
 }
 waitfor() { for _ in $(seq 100); do eval "$1" && return 0; sleep 0.05; done; return 1; }
@@ -639,6 +639,27 @@ else
   else
     bad "the fake client never started (second run)"
   fi
+fi
+
+# -------------------------------------------------------------------------------------------------
+CASE="Steam games updated in the background"
+if [ -e /etc/retroforge/session.conf ] || [ -e /usr/lib/retroforge/device-env ]; then
+  ok "skipped: this host has RetroForge's session.conf/device-env, which would override the fakes"
+else
+  printf '#!/bin/sh\nexit 0\n' >"$T/bin/steamcli"
+  printf '#!/bin/sh\necho "store $*" >> "%s/log"\n' "$T" >"$T/store-fake"
+  chmod +x "$T/bin/steamcli" "$T/store-fake"
+  UPDATE_DELAY=0.3 RETROFORGE_STEAM_UPDATE_EVERY=0.3 RETROFORGE_STORE_TOOL="$T/store-fake" RETROFORGE_STEAM_UPDATE_RUN=env run_session
+  if waitfor '[ "$(grep -c "^store steam update$" "$T/log")" -ge 2 ]'; then
+    ok "RETROFORGE_STEAM_UPDATE_DELAY s after the shell, then every RETROFORGE_STEAM_UPDATE_EVERY s: store steam update"
+  else
+    bad "no background update: $(grep '^store' "$T/log") $(tail -3 "$T/session.out")"
+  fi
+  touch "$T/client-exit"; waitfor "! kill -0 $spid 2>/dev/null"; wait "$spid" 2>/dev/null
+  n=$(grep -c "^store steam update$" "$T/log"); sleep 1
+  [ "$(grep -c "^store steam update$" "$T/log")" -le $((n + 1)) ] \
+    && ok "no more updates once the session is over" || bad "updates go on after the session"
+  rm -f "$T/bin/steamcli"
 fi
 
 # -------------------------------------------------------------------------------------------------
