@@ -54,6 +54,7 @@ both sides.
 | `vulkan-layers` | `vram-report-limit` | + device-select, intel-nullhw, overlay, screenshot | the one Valve's guest carries, in its shape: an implicit layer that stays off unless `ENABLE_MESA_VRAM_REPORT_LIMIT=1` (Valve's `steam_launch_wrapper_env_defaults.txt` sets it for games). One manifest with a bare `library_path` serves both arches. |
 | `llvm` | disabled | disabled | freedreno and Turnip do not use it |
 | `glvnd`, `glx`, `egl`, `gbm` | enabled (`glx=dri`) | same | the guest's GL is libglvnd + libGLX_mesa/libEGL_mesa |
+| `gles1` | enabled | enabled | since Mesa 26.3.1 (1224ff36188), a build without GLES1 puts `EGL_OPENGL_ES_BIT` on no config, and an `eglChooseConfig` with an empty attribute list (default `EGL_RENDERABLE_TYPE` = ES) finds nothing: Return to Monkey Island then loses its GL renderer |
 | `display-info`, `spirv-tools`, `lmsensors`, `valgrind`, `libunwind` | disabled | various | the guest does not ship these libraries, and an ICD with a missing `NEEDED` is dropped silently |
 | `-march` | `x86-64` | `armv8-a+crc` | the guest's own baseline |
 

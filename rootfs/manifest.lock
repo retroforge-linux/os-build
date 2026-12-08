@@ -322,8 +322,8 @@ lzo 2.10-5 aarch64 snapshot ff11d9a5060ae28fbece3faad126724314232747cc09b836157f
 mangohud 0.8.4-1.1 aarch64 retroforge e8a0a62e43ba3d5ccdad9a3d0f35718b7dd7931946f703a8fb147118f2b1b859
 md4c 0.5.3-1 aarch64 snapshot e75e2fdbc9a0ae272bcfced7a27169347d82a06832c4d81fd3a936686881bd36
 mdadm 4.6-2 aarch64 snapshot 9389e0c8957902aa29c3199bb4074dfd1f316411c3371cd759851fabdecd152a
-mesa 1:26.3.1-1.1 aarch64 retroforge 120b6d902635445d9cad4d691fe81200e7a1650d7e316af8791ffb363cb6d9d1
-mesa-perfetto 1:26.3.1-1.1 aarch64 retroforge 120b6d902635445d9cad4d691fe81200e7a1650d7e316af8791ffb363cb6d9d1
+mesa 1:26.3.1-1.1 aarch64 retroforge fa93098d2671df7099b87e87f665ac45a1f733dce2ae8c2273d6696fe91e04f9
+mesa-perfetto 1:26.3.1-1.1 aarch64 retroforge fa93098d2671df7099b87e87f665ac45a1f733dce2ae8c2273d6696fe91e04f9
 mesa-utils 9.0.0-7 aarch64 snapshot a60c4f3f824758269fff11df48bdb92f39e55b5f432a4451fa8cbe032835ece8
 mobile-broadband-provider-info 20251101-1 any snapshot 1b0146d8b72f6ffc3edcccd5709d8de42798c4827a5fccd994c389584d60c56c
 moonlight-qt 6.2.0-1.1 aarch64 retroforge 898816e95b7f2c762ecee8811662b858c090d9d6ffae818436b405f25aa1988f
@@ -438,10 +438,10 @@ vapoursynth 77-2 aarch64 snapshot c75c264e639c12b2e4ac4814d3ee01ee1ff9bbef702e67
 vid.stab 1.1.1-3 aarch64 snapshot 365652df78bb762223c107839438dd9c46d13dfd71022d5e6af6edf5f05c2831
 vmaf 3.2.0-1 aarch64 snapshot e93df3579edaa015c8ae9ee8ffd654b3f88ec89deb97e09997828b7dc58441ba
 volume_key 0.3.12-12 aarch64 snapshot 9ffff52f6be0342278fcf4b8071d25634c85c3592bd0ecd4277fad9b5b2ec6df
-vulkan-freedreno 1:26.3.1-1.1 aarch64 retroforge 120b6d902635445d9cad4d691fe81200e7a1650d7e316af8791ffb363cb6d9d1
+vulkan-freedreno 1:26.3.1-1.1 aarch64 retroforge fa93098d2671df7099b87e87f665ac45a1f733dce2ae8c2273d6696fe91e04f9
 vulkan-icd-loader 1.4.357.0-1 aarch64 snapshot e452272ba91dd16ca3dc6b8807315c61facbcb2fe412d58b2cb9ee33b642ff99
-vulkan-mesa-device-select 1:26.3.1-1.1 aarch64 retroforge 120b6d902635445d9cad4d691fe81200e7a1650d7e316af8791ffb363cb6d9d1
-vulkan-mesa-layers 1:26.3.1-1.1 aarch64 retroforge 120b6d902635445d9cad4d691fe81200e7a1650d7e316af8791ffb363cb6d9d1
+vulkan-mesa-device-select 1:26.3.1-1.1 aarch64 retroforge fa93098d2671df7099b87e87f665ac45a1f733dce2ae8c2273d6696fe91e04f9
+vulkan-mesa-layers 1:26.3.1-1.1 aarch64 retroforge fa93098d2671df7099b87e87f665ac45a1f733dce2ae8c2273d6696fe91e04f9
 vulkan-tools 1.4.357.0-1 aarch64 snapshot f18378e45ab98e8817e176a9d116f6754f4038c91cdd0364ec01fa2f8b9799bd
 wayland 1.25.0-1 aarch64 snapshot ea612c6392dd9e4c1498b5cfebf28b4508029b9c54a0e47e4c5bd1e1e9e79e0f
 webrtc-audio-processing-1 1.3-5 aarch64 snapshot 22350ba4701c4fb56f354408d24048cd9667aa04cebfc9f883c33a12f8e3f3c5

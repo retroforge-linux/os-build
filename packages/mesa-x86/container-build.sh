@@ -101,6 +101,14 @@ EOF
 #                             container, by MESA_LOADER_DRIVER_OVERRIDE=zink.
 #   glvnd, glx=dri, egl, gbm  the guest's GL stack is libglvnd + libGLX_mesa/libEGL_mesa, and
 #                             ours replace FEX's copies of those.
+#   gles1=enabled             since Mesa 1224ff36188 ("mesa: don't advertise APIs that are not
+#                             built", new in 26.3.1), a build without GLES1 puts no
+#                             EGL_OPENGL_ES_BIT on any config. EGL's default EGL_RENDERABLE_TYPE
+#                             is EGL_OPENGL_ES_BIT, so eglChooseConfig with an empty attribute
+#                             list then matches nothing. Return to Monkey Island does exactly that
+#                             before it makes a GL 3.2 core context: with no config its OpenGL
+#                             renderer fails and it falls back to Vulkan, which draws black on
+#                             Turnip. The host builds it for the same reason.
 #   vulkan-layers             vram-report-limit only: the host builds it, and Valve's guest
 #                             carries it. The host's other layers are for the arm64 session.
 #   llvm=disabled             freedreno and Turnip do not use it, nor does the host. There
@@ -118,7 +126,7 @@ common=(
   -Dfreedreno-kmds=msm
   -Dgallium-drivers=freedreno
   -Dvulkan-layers=vram-report-limit
-  -Dglvnd=enabled -Dglx=dri -Degl=enabled -Dgbm=enabled -Dgles1=disabled -Dgles2=enabled
+  -Dglvnd=enabled -Dglx=dri -Degl=enabled -Dgbm=enabled -Dgles1=enabled -Dgles2=enabled
   -Dllvm=disabled -Dshared-llvm=disabled
   -Dgallium-rusticl=false -Dgallium-va=disabled -Dgallium-extra-hud=false
   -Dandroid-libbacktrace=disabled -Dmicrosoft-clc=disabled -Dintel-rt=disabled
