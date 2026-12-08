@@ -155,6 +155,13 @@ OOM_SCORE_ADJ = 900  # `steam-launch-wrapper --oom-score-adjust 900`, as Steam s
 XWAYLAND = os.environ.get("RETROFORGE_STEAM_XWAYLAND", "")
 DETACH = os.environ.get("RETROFORGE_STEAM_DETACH", "systemd-run --user --quiet --collect --")
 XA_CARDINAL, PROP_MODE_REPLACE = 6, 0
+# WITHOUT ANY CLIENT (built_plan): steamcli, the runtime and the Proton a store game runs with.
+STEAMCLI = os.environ.get("RETROFORGE_STEAMCLI", "steamcli")
+STORE_DATA = os.environ.get("RETROFORGE_STORE_DATA") or os.path.join(DATA, "retroforge", "stores")
+COMPAT_TOOLS = os.environ.get("RETROFORGE_STEAM_COMPAT_TOOLS", "/usr/lib/retroforge/steam-compat-tools")
+RUNTIME_NAME = "SteamLinuxRuntime_4-arm64"
+INFO_WAIT = 30  # s `steamcli apps info` may take (a sign-in to Steam, then one app's info)
+SYNC_WAIT = 300  # s one `steamcli cloud sync` may take
 LAUNCH = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] Game process added : AppID (\d+) "(.*)", ProcID \d+')
 
 
@@ -935,9 +942,9 @@ def with_entry(command, words, exe, game, entries, entry):
     return head + new + (" " + rest.lstrip() if rest.strip() else ""), True
 
 
-def plan(appid):
-    """{command, env (to add), workdir, stamp, waiting (an update is queued)} of the launch; Refused
-    when there is none."""
+def logged_plan(appid):
+    """{command, env (to add), workdir, stamp, waiting (an update is queued)} of Steam's own logged
+    launch, replayed; Refused when there is none."""
     stamp_command = logged_launch(appid)
     if not stamp_command:
         raise Refused("Steam has not started it on this device yet (its first launch goes through Steam)")
@@ -1050,7 +1057,8 @@ def plan(appid):
     tso = {"on": "1", "off": "0"}.get(choice["tso"]) or tso_hint(appinfo.get(appid, {}))
     if tso:
         env["STEAM_FEX_TSOENABLED"] = tso
-    return {"command": command, "env": env, "workdir": workdir, "stamp": stamp, "waiting": bool(flags & 2)}
+    return {"command": command, "env": env, "workdir": workdir, "stamp": stamp, "waiting": bool(flags & 2),
+            "built": False}
 
 
 def workingdir(app, game, exe):
@@ -1078,6 +1086,229 @@ def compat_config(manifests, appid):
             value = str(entry.get("config", "")).strip()
             return "" if value == "none" else value
     return ""
+
+
+# ------------------------------------------------------------------------------------------------
+# Without any client: the launch built here (.claude/plans/umu-steamcli.plan.md)
+#
+# A game steamcli installed has never been started by Steam, so there is no logged launch to replay, and
+# Valve's client need not be installed at all. The launch is then made as the store makes a GOG or Epic
+# game's (/usr/lib/retroforge/store, RUNNING A GAME), the way umu-run starts a Steam game:
+#   <SLR 4 arm64>/_v2-entry-point --verb=waitforexitandrun -- <proton>/proton waitforexitandrun <exe> <args>
+# from the game's launch entry (Steam's app info, config/launch: `steamcli apps info --json`, cached in
+# CACHE/<appid>.info.json, else the client's app cache when it has one), chosen as Steam's dialog would
+# (launch_entries: 64-bit Windows, the installed branch, the player's Launch option), with the
+# STEAM_COMPAT_* variables Steam gives a game and UMU_ID set to the app id: umu-protonfixes then runs
+# the game's Steam fixes (gamefixes-steam/<appid>), and Proton starts the game without its steam.exe,
+# which needs a client. So only a Proton with umu-protonfixes runs it (Proton-CachyOS, ours): the game's
+# own tool in Steam's config.vdf when it is one, else the one steam-compat-tools keeps for this CPU. The
+# runtime is Steam's copy when it installed one, else the store's (downloaded with the first install).
+# The prefix is Steam's own, <library>/steamapps/compatdata/<appid>, so the client sees the same one
+# when the player opens Steam, and steamcli finds the saves in it.
+# STEAM CLOUD: `steamcli cloud sync` before the game (the prefix set up first: a save path resolves in
+# it, and an empty new prefix must not look newer than the Cloud) and after it, while steamcli is
+# signed in. A conflict (saves changed here and in the Cloud since the last sync) syncs nothing and is
+# logged; nothing goes up after a sync that did not come down.
+# NO STEAM API: a game's steam_api finds no client, so no achievements, stats, playtime or Steam Input,
+# and a game that needs Steam (Steam DRM, an online check) closes. Linux builds (x86, through Steam's
+# FEX tool and x86 runtimes) are not built here: they go to Steam's logged launch or the client.
+
+
+def steamcli_env():
+    """steamcli's environment: its login in a 0600 file (no desktop keyring on the device)."""
+    return dict(os.environ, STEAMCLI_TOKEN_STORE="file")
+
+
+def steamcli_signed_in():
+    """Whether steamcli has a saved login (no network): its credentials.json."""
+    config = os.environ.get("STEAMCLI_CONFIG_DIR") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "steamcli")
+    return os.path.isfile(os.path.join(config, "credentials.json"))
+
+
+def steamcli_json(args, timeout):
+    """The `result` data of `steamcli --json ARGS`, else None (logged): not installed, an error, no reply."""
+    try:
+        res = subprocess.run([STEAMCLI, "--json"] + args, env=steamcli_env(), text=True, capture_output=True,
+                             timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        log(f"steamcli {' '.join(args)}: {err}")
+        return None
+    last = None
+    for line in res.stdout.splitlines():
+        try:
+            last = json.loads(line)
+        except ValueError:
+            continue
+    if isinstance(last, dict) and last.get("type") == "result" and res.returncode == 0:
+        return last.get("data")
+    if isinstance(last, dict) and last.get("type") == "error":
+        log(f"steamcli {' '.join(args)}: {last.get('message', '')} ({last.get('code', 'error')})")
+        return {"error": str(last.get("code", "error"))}
+    log(f"steamcli {' '.join(args)} exited {res.returncode}")
+    return None
+
+
+def info_path(appid):
+    return os.path.join(CACHE, f"{appid}.info.json")
+
+
+def steamcli_app(appid):
+    """appid's launch entries from `steamcli apps info`, as the client's app cache node holds them
+    ({"config": {"launch": {...}}}); {} when steamcli gives none (not signed in, offline, a release
+    without them). Its answer is kept, and asked again only when that keeps none."""
+    try:
+        with open(info_path(appid), encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        info = None
+    if not (isinstance(info, dict) and info.get("launch")) and steamcli_signed_in():
+        info = steamcli_json(["apps", "info", str(appid)], INFO_WAIT)
+        if isinstance(info, dict) and info.get("launch"):
+            os.makedirs(CACHE, exist_ok=True)
+            tmp = info_path(appid) + ".part"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(info, f)
+            os.replace(tmp, info_path(appid))
+    entries = info.get("launch") if isinstance(info, dict) else None
+    if not isinstance(entries, list) or not entries:
+        return {}
+    launch = {}
+    for e in entries:
+        if not isinstance(e, dict) or not e.get("executable"):
+            continue
+        config = {}
+        # Only what Steam lists: launch_entries reads a missing osarch as 64, a missing betakey as any.
+        if e.get("os_list"):
+            config["oslist"] = ",".join(str(o) for o in e["os_list"])
+        for key, field in (("osarch", "arch"), ("betakey", "beta_key")):
+            if e.get(field):
+                config[key] = str(e[field])
+        launch[str(e.get("id", len(launch)))] = {
+            "executable": str(e["executable"]), "arguments": str(e.get("arguments", "")),
+            "workingdir": str(e.get("working_dir", "")), "description": str(e.get("description", "")),
+            "type": str(e.get("kind", "")) or "default", "config": config}
+    return {"config": {"launch": launch}}
+
+
+def runtime_dir(sl):
+    """Steam Linux Runtime 4 arm64: Steam's copy in any library, else the store's; None without one."""
+    for lib in sl.library_dirs(STEAM_ROOT):
+        folder = os.path.join(lib, "steamapps", "common", RUNTIME_NAME)
+        if os.path.isfile(os.path.join(folder, "_v2-entry-point")):
+            return folder
+    ours = os.path.join(STORE_DATA, "runtime", RUNTIME_NAME)
+    return ours if os.path.isfile(os.path.join(ours, "_v2-entry-point")) else None
+
+
+def umu_proton(folder):
+    """Whether folder is a Proton that runs a game without the client: arm64, with umu-protonfixes."""
+    return (bool(folder) and os.path.isfile(os.path.join(folder, "proton"))
+            and os.path.isdir(os.path.join(folder, "protonfixes"))
+            and os.path.isdir(os.path.join(folder, "files", "lib", "wine", "aarch64-unix")))
+
+
+def proton_dir(sl, appid):
+    """The Proton the game runs with here: its own tool in Steam's config.vdf when that one runs without
+    the client, else the one steam-compat-tools keeps for this CPU (its status: no network); None."""
+    name = steam_tool.own_tool(STEAM_ROOT, appid)
+    tool = steam_tool.find_tool(sl, STEAM_ROOT, name) if name else None
+    if tool and umu_proton(tool.get("folder")):
+        return tool["folder"], ""
+    note = f"its tool in Steam ({name}) needs the client; the default Proton runs it" if name else ""
+    try:
+        res = subprocess.run([COMPAT_TOOLS, "status"], env=dict(os.environ, RETROFORGE_STEAM_ROOT=STEAM_ROOT),
+                             text=True, capture_output=True, timeout=30)
+        path = json.loads(res.stdout).get("path") if res.returncode == 0 else None
+    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
+        path = None
+    return (path if isinstance(path, str) and umu_proton(path) else None), note
+
+
+def built_plan(appid):
+    """{command (a list), env, workdir, stamp, waiting, built, prefix} of a launch made from the game's
+    launch entry (the section above); Refused when it cannot be made."""
+    sl = steam_library()
+    found = manifest(sl, appid)
+    if not found:
+        raise Refused("it is not installed")
+    lib, installdir, flags = found
+    if not flags & FULLY_INSTALLED or flags & ~READY:
+        raise Refused(f"its files are not ready (StateFlags {flags})")
+    if not installdir.strip("/."):
+        raise Refused("its app manifest names no folder")
+    game = os.path.join(lib, "steamapps", "common", installdir)
+    app = steamcli_app(appid)
+    if not app:
+        try:
+            app = sl.app_nodes(STEAM_ROOT, {appid}).get(appid, {})
+        except (OSError, sl.Unreadable):
+            app = {}
+    entries = launch_entries(app, beta_key(sl, appid))
+    if not entries:
+        raise Refused("no Windows launch entry is known for it (steamcli gives none, and no client cache has one)")
+    choice = game_settings(appid)
+    entry = next((e for e in entries if e["key"] == choice["launch"]), entries[0])
+    exe = os.path.join(game, entry["executable"])
+    if not os.path.isfile(exe):
+        raise Refused(f"its program {entry['executable']} is not in {game}")
+    runtime = runtime_dir(sl)
+    if not runtime:
+        raise Refused("Steam Linux Runtime 4 arm64 is not set up")
+    proton, note = proton_dir(sl, appid)
+    if not proton:
+        raise Refused("no Proton that runs games without the client is installed (Apps > Proton)")
+    args = steam_words(entry["arguments"])
+    api = choice["api"]
+    extra = graphics_api.args(game, exe, api) if api != "default" else []
+    if extra:
+        args = graphics_api.with_args(args, extra)
+        log(f"app {appid} renders with {api} ({' '.join(extra)})")
+    workdir = os.path.join(game, entry["workingdir"]) if entry["workingdir"] else os.path.dirname(exe)
+    if not os.path.isdir(workdir):
+        workdir = os.path.dirname(exe)
+    compat = os.path.join(lib, "steamapps", "compatdata", str(appid))
+    client = os.path.join(STORE_DATA, "steam-client")  # empty: Proton copies no client DLLs (store: RUNNING A GAME)
+    dxvk = choice["dxvk"] if choice["dxvk"] in ("sarek", "dxvk") else ("sarek" if steam_tool.sarek_default() else "dxvk")
+    env = {
+        "SteamAppId": str(appid), "SteamGameId": str(appid), "SteamOverlayGameId": str(appid),
+        "STEAM_COMPAT_APP_ID": str(appid),
+        "STEAM_COMPAT_CLIENT_INSTALL_PATH": client,
+        "STEAM_COMPAT_DATA_PATH": compat,
+        "STEAM_COMPAT_INSTALL_PATH": game,
+        "STEAM_COMPAT_SHADER_PATH": os.path.join(lib, "steamapps", "shadercache", str(appid)),
+        "STEAM_COMPAT_LIBRARY_PATHS": ":".join(os.path.join(d, "steamapps") for d in sl.library_dirs(STEAM_ROOT)),
+        "STEAM_COMPAT_TOOL_PATHS": f"{proton}:{runtime}",
+        "SteamDeck": "1",
+        "UMU_ID": str(appid), "STORE": "steam",
+        "PROTON_DXVK_SAREK": "1" if dxvk == "sarek" else "0",
+        "PROTON_USE_XALIA": "0",
+    }
+    tso = {"on": "1", "off": "0"}.get(choice["tso"]) or tso_hint(app) or "1"
+    env["STEAM_FEX_TSOENABLED"] = tso
+    env.update(shader_cache.recording_env(env["STEAM_COMPAT_SHADER_PATH"], STEAM_ROOT, DATA))
+    env.update(shader_cache.cache_env(env["STEAM_COMPAT_SHADER_PATH"]))
+    command = [os.path.join(runtime, "_v2-entry-point"), "--verb=waitforexitandrun", "--",
+               os.path.join(proton, "proton"), "waitforexitandrun", exe] + args
+    if note:
+        log(f"app {appid}: {note}")
+    log(f"app {appid}: {entry['executable']} ({entry['description']}) with {os.path.basename(proton)} "
+        f"in {os.path.basename(runtime)}")
+    return {"command": command, "env": env, "workdir": workdir, "stamp": "", "waiting": bool(flags & 2),
+            "built": True, "prefix": os.path.join(compat, "pfx")}
+
+
+def plan(appid):
+    """The launch without the client: one built here (built_plan) first, then Steam's own logged one
+    (logged_plan), which needs the client's files; Refused, saying why both cannot (Steam's reason
+    first: what the player would do about it), else."""
+    try:
+        return built_plan(appid)
+    except Refused as built_why:
+        try:
+            return logged_plan(appid)
+        except Refused as logged_why:
+            raise Refused(f"{logged_why}; nor without any client: {built_why}")
 
 
 def decide(appid):
@@ -1207,6 +1438,78 @@ def restore_resolution(pid, display, was, now):
         log(f"{display} has {was[0]}x{was[1]} again")
 
 
+def game_child():
+    """The preexec_fn of the built launch's processes: oom_score_adj 900, as Steam's launch wrapper sets
+    it, and Python's ignored SIGPIPE and SIGXFSZ back to their defaults (run says why)."""
+    for sig in (signal.SIGPIPE, signal.SIGXFSZ):
+        signal.signal(sig, signal.SIG_DFL)
+    try:
+        with open("/proc/self/oom_score_adj", "w") as f:
+            f.write(str(OOM_SCORE_ADJ))
+    except OSError:
+        pass  # never a reason not to start the game
+
+
+def prepare_prefix(appid, launch, env):
+    """The game's Proton prefix, set up once before its first Cloud sync (wineboot through its Proton in
+    its runtime): steamcli puts a Windows game's saves in it only once it is there."""
+    if os.path.isfile(os.path.join(launch["prefix"], "user.reg")):
+        return
+    log(f"app {appid}: setting up its Wine prefix")
+    os.makedirs(os.path.dirname(launch["prefix"]), exist_ok=True)
+    os.makedirs(env["STEAM_COMPAT_CLIENT_INSTALL_PATH"], exist_ok=True)
+    entry, proton = launch["command"][0], launch["command"][3]
+    subprocess.run([entry, "--verb=run", "--", proton, "run", "wineboot", "--init"], env=env,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False, preexec_fn=game_child)
+
+
+def cloud_sync(appid, lib):
+    """`steamcli cloud sync` of appid's Windows saves in lib: True when it synced; False (logged) when it
+    did not (a conflict, offline, an error), or when steamcli is not signed in."""
+    if not steamcli_signed_in():
+        log(f"app {appid}: no Steam Cloud sync, steamcli is not signed in")
+        return False
+    data = steamcli_json(["--library", lib, "cloud", "sync", str(appid), "--os", "windows"], SYNC_WAIT)
+    if not isinstance(data, dict) or "error" in data:
+        code = data.get("error") if isinstance(data, dict) else "no answer"
+        if code == "cloud_conflict":
+            log(f"app {appid}: its saves changed here and in Steam Cloud: nothing synced (steamcli cloud sync "
+                f"{appid} --prefer local|remote settles it)")
+        elif code != "no_cloud":
+            log(f"app {appid}: Steam Cloud not synced ({code})")
+        return False
+    moved = [f for f in data.get("files", []) if isinstance(f, dict) and f.get("action") not in ("in_sync", "skip")]
+    log(f"app {appid}: Steam Cloud synced ({len(moved)} file(s) changed)")
+    return True
+
+
+def run_built(appid, launch):
+    """The built launch (built_plan): the prefix, Cloud saves down, the game, Cloud saves up; the game's
+    exit status. This process stays the launch: OGUI's TERM is passed to the game."""
+    env = dict(os.environ)
+    env.update(launch["env"])
+    lib = os.path.dirname(os.path.dirname(os.path.dirname(env["STEAM_COMPAT_DATA_PATH"])))
+    prepare_prefix(appid, launch, env)
+    synced = cloud_sync(appid, lib)
+    mine = re.fullmatch(r"(\d+)x(\d+)", game_settings(appid)["resolution"])
+    size = (int(mine.group(1)), int(mine.group(2))) if mine else game_resolution(appid)
+    if size:
+        give_resolution(appid, size)
+    fast = fastcores.prefix(log, f"app {appid}") if game_settings(appid)["cpus"] == "on" else []
+    log(f"starting app {appid} without any Steam client")
+    try:
+        proc = subprocess.Popen(fast + launch["command"], cwd=launch["workdir"], env=env, preexec_fn=game_child)
+    except OSError as err:
+        log(f"could not start app {appid}: {err}")
+        return 1
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda s, _f: proc.send_signal(s))
+    code = proc.wait()
+    if synced:
+        cloud_sync(appid, lib)
+    return code
+
+
 def run(appid, launch):
     """Become the launch: Steam's command, through /bin/sh as Steam ran it, from its working folder.
     SIGPIPE and SIGXFSZ go back to their defaults: Python ignores them, and an ignored signal stays
@@ -1214,6 +1517,8 @@ def run(appid, launch):
     oom_score_adj 900, the OOM killer's first choice. Steam's wrapper also sets it from the logged
     `--oom-score-adjust 900`, without a client too (Air X, 2026-10-24), but the logged line is Steam's
     to change."""
+    if launch.get("built"):
+        return run_built(appid, launch)
     log(f"starting app {appid} without the Steam client, as Steam started it at {launch['stamp']}")
     if launch["waiting"]:
         log(f"app {appid} has an update waiting: Steam installs it once it runs (Main menu > Steam)")
@@ -1275,7 +1580,12 @@ def main(argv):
             return 1
         if launch is None:
             return 1
-        return 0 if cmd == "check" else run(appid, launch)
+        if cmd == "check":
+            # How it starts, for /usr/bin/steam: "built" needs no client at all (not even installed),
+            # "logged" replays Steam's own launch with the client's files.
+            print("built" if launch.get("built") else "logged")
+            return 0
+        return run(appid, launch)
     if cmd == "fex" and len(argv) == 2 and argv[1].isdigit():
         try:
             fex_driver(int(argv[1]))

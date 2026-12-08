@@ -76,6 +76,33 @@ game_cores || ulimit -S -c 0
 # patch 0025), so Unity no longer saw itself out of memory on Vulkan through FEX's thunk (Megabonk).
 # retroforge-launch drops the three for emulators, which get their own report.
 
+# ---- Without any client (umu-steamcli: .claude/plans/umu-steamcli.plan.md) --------------------------
+# A game launch (steam://rungameid/<appid>) that retroforge-steam-direct can make itself ("built": from the
+# game's launch entry, our Proton and Steam Linux Runtime 4 arm64, Steam Cloud through steamcli) starts
+# here, before anything of the client's: Valve's client need not be installed, nor run beside the game.
+# Its shaders are compiled first when the GPU or Mesa changed (shader-replay, below). Anything else (a
+# game it cannot make, Steam's UI, Remote Play) goes on to the client below.
+# The helper is asked once: its answer for this game (checked_game, checked_ok, "built" or "logged") is
+# the one "Without the client" below goes by.
+built_cli="${RETROFORGE_STEAM_DIRECT_CLI:-/usr/bin/retroforge-steam-direct}"
+checked_game=""; checked_ok=""; checked_kind=""
+if [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -z "${RETROFORGE_STEAM_PRESTART:-}" ] && [ -x "$built_cli" ]; then
+  built=""
+  for arg in "$@"; do
+    case "$arg" in steam://rungameid/*) built="${arg#steam://rungameid/}" ;; esac
+  done
+  case "$built" in ''|*[!0-9]*) built="" ;; esac
+  if [ -n "$built" ]; then
+    checked_game="$built"
+    checked_kind="$("$built_cli" check "$built")" && checked_ok=1
+  fi
+  if [ -n "$checked_ok" ] && [ "$checked_kind" = built ]; then
+    shader_cli="${RETROFORGE_SHADER_REPLAY_CLI:-/usr/lib/retroforge/shader-replay}"
+    [ -x "$shader_cli" ] && "$shader_cli" steam "$built"
+    exec "$built_cli" run "$built"
+  fi
+fi
+
 # Steam Client's install (steam-install) holds its lock until it is done, and Steam does not start
 # before then: a Steam opened in between (Main menu > Steam showed once the client and its x86 guest
 # were in place) ran beside the install's own update of the client, and the install waited on it
@@ -129,7 +156,9 @@ if [ -z "${RETROFORGE_STEAM_KEPT:-}" ] && [ -x "$direct_cli" ]; then
     case "$arg" in steam://rungameid/*) direct="${arg#steam://rungameid/}" ;; esac
   done
   case "$direct" in *[!0-9]*) direct="" ;; esac
-  if [ -n "$direct" ] && ! "$direct_cli" check "$direct"; then direct=""; fi
+  if [ -n "$direct" ] && [ "$direct" = "$checked_game" ]; then
+    [ -n "$checked_ok" ] || direct=""
+  elif [ -n "$direct" ] && ! "$direct_cli" check "$direct" >/dev/null; then direct=""; fi
 fi
 # Before a game starts, with the client or without it: its shaders are compiled into its Mesa cache from
 # Fossilize recordings when the GPU or Mesa changed since that was last done (/usr/lib/retroforge/

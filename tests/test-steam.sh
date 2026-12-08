@@ -493,7 +493,7 @@ finish() { until_true '! kill -0 "$wpid" 2>/dev/null'; wait "$wpid"; WRC=$?; }
 CASE="keep: the setting"
 reset_keep
 out="$("${KENV[@]}" bash "$KEEP" status 2>"$W/kerr")"
-[ "$out" = on ] && grep -q "the default" "$W/kerr" && ok "on by default" || bad "out=$out $(cat "$W/kerr")"
+[ "$out" = off ] && grep -q "the default" "$W/kerr" && ok "off by default (umu-steamcli: no client beside games)" || bad "out=$out $(cat "$W/kerr")"
 mkdir -p "${CONF%/*}"; printf '# mine\nDXVK_SAREK=on\n' >"$CONF"
 out="$("${KENV[@]}" bash "$KEEP" on 2>"$W/kerr")"
 [ "$out" = on ] && grep -qx "KEEP_RUNNING=on" "$CONF" && grep -qx "DXVK_SAREK=on" "$CONF" && grep -qx "# mine" "$CONF" \

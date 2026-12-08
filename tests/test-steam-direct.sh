@@ -918,6 +918,108 @@ grep -qx "check 1145360" "$W/direct.calls" && ! grep -q "^fex" "$W/direct.calls"
   && ok "the same game without the client: not asked (its launch sets TSO itself; Python's start is ~0.2 s)" || bad "direct: $(cat "$W/direct.calls" 2>&1)"
 rm -rf "$S/steamapps/compatdata/1145360"
 
+# ================================================================================================
+# Without any client (umu-steamcli): a game steamcli installed, which Steam never started here, is
+# started from its launch entry (steamcli's app info) with a Proton that has umu-protonfixes, in
+# Steam's own prefix, with Steam Cloud through steamcli before and after; the wrapper starts it
+# before the client's bootstrap (Valve's client need not be installed).
+B="$S/steamapps/common/Built"; UP="$T/umuproton"; SC="$T/steamcli"
+mkdir -p "$B/bin" "$UP/protonfixes" "$UP/files/lib/wine/aarch64-unix" "$H/.config/steamcli"
+printf '#!/bin/sh\nexit 0\n' >"$B/bin/Game.exe"; printf '#!/bin/sh\nexit 0\n' >"$UP/proton"; chmod +x "$UP/proton"
+acf "$S" 5550 Built 4
+: >"$H/.config/steamcli/credentials.json"
+cat >"$T/info.json" <<'JSON'
+{"type":"result","command":"apps info","data":{"app_id":5550,"launch":[{"id":"0","executable":"bin\\Game.exe","arguments":"-windowed \"-name=two words\"","working_dir":"bin","description":"Play","kind":"default","os_list":["windows"],"arch":"","beta_key":"","owns_dlc":[]},{"id":"1","executable":"bin\\Game.sh","arguments":"","working_dir":"","description":"Linux","kind":"","os_list":["linux"],"arch":"","beta_key":"","owns_dlc":[]}]}}
+JSON
+cat >"$SC" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >>"$T/steamcli.calls"
+case "\$*" in
+  *"apps info 5550"*)
+    if [ -e "$T/sc.nolaunch" ]; then echo '{"type":"result","command":"apps info","data":{"app_id":5550,"launch":[]}}'
+    else cat "$T/info.json"; fi ;;
+  *"cloud sync"*)
+    if [ -e "$T/sc.conflict" ]; then echo '{"type":"error","code":"cloud_conflict","message":"conflict","exit":1}'; exit 1; fi
+    echo '{"type":"result","command":"cloud sync","data":{"files":[{"name":"a","action":"download"}]}}' ;;
+esac
+EOF
+cat >"$T/compat-tools" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = status ] && echo '{"path": "$UP"}'
+EOF
+chmod +x "$SC" "$T/compat-tools"
+# Steam's runtime records each call (one line each, then the game's arguments, working folder and
+# environment); a wineboot makes the prefix, as Proton does.
+cp "$SLR/_v2-entry-point" "$T/entry.orig"
+cat >"$SLR/_v2-entry-point" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >>"$T/entry.calls"
+case "\$*" in *wineboot*) mkdir -p "\$STEAM_COMPAT_DATA_PATH/pfx"; : >"\$STEAM_COMPAT_DATA_PATH/pfx/user.reg"; exit 0 ;; esac
+printf '%s\n' "\$@" >"$T/built.args"; pwd >"$T/built.cwd"; env >"$T/built.env"; cat /proc/self/oom_score_adj >"$T/built.oom"
+EOF
+chmod +x "$SLR/_v2-entry-point"
+BENV=(RETROFORGE_STEAMCLI="$SC" RETROFORGE_STEAM_COMPAT_TOOLS="$T/compat-tools")
+built_env() { grep -m1 "^$1=" "$T/built.env" | cut -d= -f2-; }
+reset_built() { rm -f "$T/entry.calls" "$T/steamcli.calls" "$T/built.args" "$T/built.cwd" "$T/built.env" "$T/built.oom"; }
+rm -f "$CONF"; fresh_log
+
+CASE="built: check"
+reset_built
+direct "${BENV[@]}" -- check 5550
+[ "$RC" = 0 ] && [ "$OUT" = built ] && ok "a game Steam never started, with a launch entry from steamcli: built, said on stdout" || bad "rc=$RC out=$OUT err=$ERR"
+[ -f "$CACHE/5550.info.json" ] && grep -qx -- "--json apps info 5550" "$T/steamcli.calls" && ok "steamcli's app info is asked once and kept" || bad "calls=$(cat "$T/steamcli.calls" 2>&1)"
+direct "${BENV[@]}" -- check 1145360
+[ "$RC" = 0 ] && [ "$OUT" = built ] && ok "a game Steam started before: built too, from the client's app cache (built comes first)" || bad "rc=$RC out=$OUT err=$ERR"
+direct "${BENV[@]}" RETROFORGE_STEAM_COMPAT_TOOLS=/nonexistent -- check 1145360
+[ "$RC" = 0 ] && [ "$OUT" = logged ] && ok "and with no Proton that runs without the client: Steam's logged launch" || bad "rc=$RC out=$OUT err=$ERR"
+
+CASE="built: run"
+reset_built; rm -rf "$S/steamapps/compatdata/5550"
+direct "${BENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && ok "the game runs (exit 0)" || bad "rc=$RC err=$ERR"
+[ "$(head -1 "$T/entry.calls")" = "--verb=run -- $UP/proton run wineboot --init" ] && ok "its prefix is set up first, with its Proton in the runtime" || bad "calls=$(cat "$T/entry.calls" 2>&1)"
+[ "$(cat "$T/built.args")" = "$(printf '%s\n' --verb=waitforexitandrun -- "$UP/proton" waitforexitandrun "$B/bin/Game.exe" -windowed "-name=two words")" ] \
+  && ok "the runtime, the Proton with protonfixes, the Windows entry's program and its arguments (a quoted one whole)" || bad "args=$(cat "$T/built.args" 2>&1)"
+[ "$(cat "$T/built.cwd")" = "$B/bin" ] && ok "from the entry's working folder" || bad "cwd=$(cat "$T/built.cwd" 2>&1)"
+[ "$(built_env UMU_ID)" = 5550 ] && [ "$(built_env STORE)" = steam ] && [ "$(built_env SteamGameId)" = 5550 ] \
+  && ok "UMU_ID is the app id (protonfixes' gamefixes-steam, no steam.exe), with Steam's app id variables" || bad "umu=$(built_env UMU_ID) store=$(built_env STORE)"
+[ "$(built_env STEAM_COMPAT_DATA_PATH)" = "$S/steamapps/compatdata/5550" ] && [ "$(built_env STEAM_COMPAT_TOOL_PATHS)" = "$UP:$SLR" ] \
+  && ok "Steam's own prefix folder; Proton, then the runtime" || bad "data=$(built_env STEAM_COMPAT_DATA_PATH) tools=$(built_env STEAM_COMPAT_TOOL_PATHS)"
+[ "$(cat "$T/built.oom")" = 900 ] && ok "at oom_score_adj 900" || bad "oom=$(cat "$T/built.oom" 2>&1)"
+[ "$(grep -c 'cloud sync 5550' "$T/steamcli.calls")" = 2 ] && grep -q -- "--library $S cloud sync 5550 --os windows" "$T/steamcli.calls" \
+  && ok "Steam Cloud synced before and after, the Windows saves in Steam's library" || bad "calls=$(cat "$T/steamcli.calls" 2>&1)"
+! grep -q "apps info" "$T/steamcli.calls" && ok "the kept app info serves (no network for it)" || bad "calls=$(cat "$T/steamcli.calls")"
+reset_built
+direct "${BENV[@]}" -- run 5550
+! grep -q wineboot "$T/entry.calls" && ok "a prefix already set up is not set up again" || bad "calls=$(cat "$T/entry.calls")"
+
+CASE="built: cloud"
+reset_built; : >"$T/sc.conflict"
+direct "${BENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ "$(grep -c 'cloud sync' "$T/steamcli.calls")" = 1 ] && grep -q "nothing synced" <<<"$ERR" \
+  && ok "a conflict: the game still starts, nothing goes up after it, and that is said" || bad "rc=$RC calls=$(cat "$T/steamcli.calls" 2>&1) err=$ERR"
+rm -f "$T/sc.conflict" "$H/.config/steamcli/credentials.json"; reset_built
+direct "${BENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ ! -e "$T/steamcli.calls" ] && grep -q "steamcli is not signed in" <<<"$ERR" \
+  && ok "steamcli not signed in: the game starts, no sync" || bad "rc=$RC calls=$(cat "$T/steamcli.calls" 2>&1)"
+: >"$H/.config/steamcli/credentials.json"
+
+CASE="built: refused"
+reset_built; rm -f "$CACHE/5550.info.json"; : >"$T/sc.nolaunch"
+direct "${BENV[@]}" -- check 5550
+[ "$RC" = 1 ] && grep -q "nor without any client: no Windows launch entry is known" <<<"$ERR" \
+  && ok "no launch entry from steamcli nor the client's cache: Steam's reason, then this one" || bad "rc=$RC err=$ERR"
+rm -f "$T/sc.nolaunch"
+direct "${BENV[@]}" RETROFORGE_STEAM_COMPAT_TOOLS=/nonexistent -- check 5550
+[ "$RC" = 1 ] && grep -q "no Proton that runs games without the client" <<<"$ERR" && ok "no Proton with protonfixes: refused" || bad "rc=$RC err=$ERR"
+
+CASE="built: wrapper"
+reset_built; rm -f "$W"/*.calls "$W/client.args"
+"${WENV[@]}" "${BENV[@]}" RETROFORGE_STEAM_DIRECT_CLI="$W/direct" RETROFORGE_STEAM_BOOTSTRAP=/nonexistent bash "$WRAP" -gamepadui -silent steam://rungameid/5550 >/dev/null 2>"$W/err"; WRC=$?
+[ "$WRC" = 0 ] && [ -f "$T/built.args" ] && [ ! -e "$W/client.args" ] && [ ! -e "$W/keep.calls" ] \
+  && ok "OGUI's launch: the built game, with no client installed (no bootstrap) and none kept beside it" || bad "rc=$WRC err=$(cat "$W/err")"
+cp "$T/entry.orig" "$SLR/_v2-entry-point"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

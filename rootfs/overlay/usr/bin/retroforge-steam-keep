@@ -39,7 +39,11 @@
 #   retroforge-steam-keep sweep          while no client runs: delete the shared memory earlier clients
 #                                        left in /dev/shm (/usr/bin/steam, before it starts one)
 #
-# On (the default): the first launch starts the client as the user unit retroforge-steam.service,
+# Off by default since 2026-12-08 (umu-steamcli: .claude/plans/umu-steamcli.plan.md): Steam games start
+# without any client (retroforge-steam-direct's built launch), installs and Steam Cloud go through
+# steamcli, and the client is opened on demand, for Remote Play and Steam's own UI. Nothing then runs
+# beside a game, so its Steam API finds no client: no achievements, stats or playtime.
+# On: the first launch starts the client as the user unit retroforge-steam.service,
 # outside OGUI's process tree, and later launches hand their steam:// URI to it (/usr/bin/steam says
 # how). Off: /usr/bin/steam runs the client for one launch, and OGUI stops it once the game has closed,
 # so every game starts Steam cold first (~18 s of a ~30 s launch: KONKR Pocket FIT, Hades, 2026-10-21).
@@ -106,7 +110,7 @@ state() {  # sets STATE (on|off) and FROM (where it comes from)
     on|off) STATE=$RETROFORGE_STEAM_KEEP; FROM="RETROFORGE_STEAM_KEEP"; return ;;
   esac
   STATE="$(saved)"
-  if [ -n "$STATE" ]; then FROM="$CONF"; else STATE=on; FROM="the default"; fi
+  if [ -n "$STATE" ]; then FROM="$CONF"; else STATE=off; FROM="the default"; fi
 }
 
 save() {  # save on|off: through a temporary file and a rename
