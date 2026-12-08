@@ -140,7 +140,9 @@ Arch's `0002` from `mesa 1:26.3.1-2` (heftig, 2026-11-20), unchanged: it reverts
 Wayland GL clients with "No EGL configuration available" (mesa work item 16934, reported on
 radeonsi with GTK4, `gles1=disabled` as in our build too). The revert puts back 26.2's
 `_mesa_get_version()`, so nothing changes compared to the mesa this image shipped before. Drop it
-when a release fixes 16934 upstream, or when Arch drops it.
+when a release fixes 16934 upstream, or when Arch drops it. Since 2026-12-08 (ee3a22dd) both the
+host and mesa-x86 build with `gles1=enabled`, so configs keep `EGL_OPENGL_ES_BIT` after the drop
+too (an empty `eglChooseConfig`, as Return to Monkey Island makes, needs it).
 
 ## A8xx GL hangs (0021, 0022), added 2026-11-21
 

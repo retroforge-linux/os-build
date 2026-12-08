@@ -108,7 +108,10 @@ EOF
 #                             list then matches nothing. Return to Monkey Island does exactly that
 #                             before it makes a GL 3.2 core context: with no config its OpenGL
 #                             renderer fails and it falls back to Vulkan, which draws black on
-#                             Turnip. The host builds it for the same reason.
+#                             Turnip. While packages/mesa/patches/0020 (Arch's revert of that
+#                             commit) applies, every build reports GLES 1.1 anyway and this
+#                             changes nothing; it is what keeps the bit when 0020 is dropped.
+#                             The host builds it for the same reason.
 #   vulkan-layers             vram-report-limit only: the host builds it, and Valve's guest
 #                             carries it. The host's other layers are for the arm64 session.
 #   llvm=disabled             freedreno and Turnip do not use it, nor does the host. There
