@@ -1667,6 +1667,7 @@ STEAM_ROOT_T = os.path.join(T, "steamroot")
 SC_CONF = os.path.join(HOME, ".config", "steamcli")
 SC_HANG = os.path.join(FAKE, "steamcli.hang")
 SC_OFFLINE = os.path.join(FAKE, "steamcli.offline")
+SC_CERT = os.path.join(FAKE, "steamcli.cert")
 STEAMCLI = script("steamcli", r'''
 import signal, time
 call(os.environ.get("STEAMCLI_TOKEN_STORE", ""))
@@ -1679,6 +1680,8 @@ def out(**ev):
 def fail(code, msg):
     out(type="error", code=code, message=msg, exit=1)
     sys.exit(1)
+if os.path.exists(''' + repr(SC_CERT) + r'''):
+    fail("network", "could not reach Steam: websocket: IO error: invalid peer certificate: certificate not valid yet")
 if a[0] == "login":
     for png in ("UE5HMQ==", "UE5HMQ==", "UE5HMg=="):
         out(type="login", url="http://127.0.0.1:1/", qr_url="https://s.team/q/1/1", qr_png=png,
@@ -1742,6 +1745,28 @@ r = store("steam", "status", env=dict(SENV, RETROFORGE_STEAMCLI=os.path.join(FAK
 ok(json.loads(r.stdout).get("ready") is False, "no steamcli: not ready", r.stdout)
 r = store("steam", "games", env=SENV)
 ok(r.returncode == 3, "games signed out: not signed in (3)", r.stderr)
+
+CASE = "steam: the clock"
+# A fresh card's clock is as old as the image until timesyncd has synced it (Retroid Pocket Duo,
+# 2026-12-08): Steam's TLS refused it ("certificate not valid yet").
+TSD = os.path.join(T, "timesync")
+os.makedirs(TSD, exist_ok=True)
+reset_calls()
+start = time.monotonic()
+r = store("steam", "sign-in", env=dict(SENV, RETROFORGE_TIMESYNC_DIR=TSD, RETROFORGE_CLOCK_WAIT="1"))
+took = time.monotonic() - start
+ok(r.returncode == 4 and "the clock is not set yet" in r.stderr and not steamcli_calls() and took < 10,
+   "not synced within RETROFORGE_CLOCK_WAIT s: offline (4), the clock named, steamcli not run", f"rc={r.returncode} {r.stderr}")
+open(os.path.join(TSD, "synchronized"), "w").close()
+open(SC_CERT, "w").close()
+proc = subprocess.Popen([sys.executable, STORE, "steam", "sign-in"], env=dict(BASE_ENV, **SENV, RETROFORGE_TIMESYNC_DIR=TSD),
+                        text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+out, err = proc.stdout.read(), proc.stderr.read()  # stdin held open until it ends: closed is the plugin's Cancel
+proc.wait()
+proc.stdin.close()
+ok(proc.returncode == 4 and "the clock is not set yet" in err and steamcli_calls(),
+   "synced, steamcli runs; its certificate-not-valid-yet error reads as the clock too", f"rc={proc.returncode} {err}")
+os.remove(SC_CERT)
 
 CASE = "steam sign-in"
 reset_calls()

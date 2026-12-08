@@ -934,6 +934,16 @@ direct "${BENV[@]}" -- run 5550
 [ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ ! -e "$T/steamcli.calls" ] && grep -q "steamcli is not signed in" <<<"$ERR" \
   && ok "steamcli not signed in: the game starts, no sync" || bad "rc=$RC calls=$(cat "$T/steamcli.calls" 2>&1)"
 : >"$H/.config/steamcli/credentials.json"
+# A fresh card's clock is wrong until timesyncd has synced it: Steam's TLS refuses it (Retroid Pocket
+# Duo, 2026-12-08), so the sync waits for it, and gives up after RETROFORGE_CLOCK_WAIT s.
+mkdir -p "$T/timesync"; reset_built
+direct "${BENV[@]}" RETROFORGE_TIMESYNC_DIR="$T/timesync" RETROFORGE_CLOCK_WAIT=1 -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ ! -e "$T/steamcli.calls" ] && grep -q "the clock is not set yet" <<<"$ERR" \
+  && ok "the clock not synced: the game starts, no sync" || bad "rc=$RC calls=$(cat "$T/steamcli.calls" 2>&1) err=$ERR"
+: >"$T/timesync/synchronized"; reset_built
+direct "${BENV[@]}" RETROFORGE_TIMESYNC_DIR="$T/timesync" -- run 5550
+[ "$RC" = 0 ] && [ "$(grep -c 'cloud sync' "$T/steamcli.calls")" = 2 ] \
+  && ok "the clock synced: the sync runs before and after" || bad "rc=$RC calls=$(cat "$T/steamcli.calls" 2>&1)"
 
 CASE="built: refused"
 reset_built; rm -f "$CACHE/5550.info.json"; : >"$T/sc.nolaunch"
