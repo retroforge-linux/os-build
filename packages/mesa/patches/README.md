@@ -491,3 +491,22 @@ BR only, and the kernel's `0292` matches. Rebased onto the A722 table (0044, the
 
 Held back until confirmed on hardware (2026-12-04): armada's no-LPAC, no-UAV-UBWC, 32-row-tile and a7xx-gen1
 no-early-preamble patches, 0045-0048 here from 2026-12-02 (0044 was this patch then).
+
+## Fence deadlines unless paced (0046), added 2026-12-08
+
+Written here. msm raises the GPU clock for a fence with a near deadline (`msm_devfreq_boost`). GL waits set
+one; Mesa's Vulkan syncobj waits never pass `DRM_SYNCOBJ_WAIT_FLAGS_WAIT_DEADLINE`, so a Vulkan game that
+stalls the CPU on its own GPU work each frame (Dolphin) got no boost. armada PR #1056 does this in the kernel
+for every blocking syncobj wait (their `0626`); we do it here instead, so capped games are left alone.
+
+Blocking waits pass a deadline of now while the application is not paced by the swapchain. Time asleep in
+acquire, present and present-wait (minus fence waits inside them) is measured per device over 250 ms windows:
+above 10% the app counts as capped (vsync, gamescope's limiter) and gets no deadlines; below 5%, or with no
+swapchain call for 500 ms, it gets them again. A game with its own limiter sleeps outside the swapchain and
+still looks uncapped. Turnip's `tu_wait_deadline` drirc option: 0 never, 1 auto (default), 2 always.
+Falls back to plain waits on a kernel or sync provider without deadlines. Deadlines are set only on fences
+already submitted when the wait starts, as the kernel does.
+
+Needs kernel `0298`: before it, msm ignored deadlines once fence numbers wrapped (after 256 submits).
+Compiled (Turnip, arm64); not run on hardware. Test owed: Dolphin should boost, a game capped at 30 should
+keep today's GPU clock, an uncapped GPU-bound game should not lose fps.
