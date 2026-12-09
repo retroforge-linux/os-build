@@ -134,11 +134,11 @@
       "cores": {
         "arq_gba": {
           "github": "Arqulation/arqGBA",
-          "tag": "v2.2",
+          "tag": "v2.3",
           "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
           "asset": "^arq_gba_libretro-[0-9][0-9.]*-aarch64\\.zip$",
-          "sha256": "692c296db327501f5d58c12c52ff62e6425b01aae0eacb0f2a20b1f3be3265ef",
-          "size": 605674
+          "sha256": "6874ab10d64d0858ccd3dd677c055c1a84026a97fd158c2f743f904584a8ea67",
+          "size": 682324
         },
         "snes9x": {
           "buildbot": "snes9x_libretro.so.zip"
