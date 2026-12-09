@@ -1715,7 +1715,17 @@ elif a[0] == "install":
         out(type="progress", app_id=int(a[1]), name="g", phase="downloading", fraction=f, downloaded=0,
             download_total=0, written=0, write_total=0, bytes_per_sec=0)
     os.makedirs(os.path.join(lib, "steamapps"), exist_ok=True)
-    open(os.path.join(lib, "steamapps", f"appmanifest_{a[1]}.acf"), "w").write('"AppState"\n{\n"StateFlags" "4"\n}\n')
+    acf = os.path.join(lib, "steamapps", f"appmanifest_{a[1]}.acf")
+    want = a[a.index("--os") + 1] if "--os" in a else "windows"
+    have = open(acf).read().split("// os ")[-1].strip() if os.path.exists(acf) and "// os " in open(acf).read() else want
+    if have != want:
+        fail("wrong_os", f"the {have} version is installed; `steamcli uninstall` it first to install the {want} one")
+    open(acf, "w").write('"AppState"\n{\n"StateFlags" "4"\n}\n// os ' + want + '\n')
+    if a[1] == "3127680" and os.environ.get("RETROFORGE_STEAM_FEX"):
+        fex = os.path.join(os.environ["RETROFORGE_STEAM_FEX"], "usr", "bin", "FEX")
+        os.makedirs(os.path.dirname(fex), exist_ok=True)
+        open(fex, "w").close()
+        os.chmod(fex, 0o755)
     out(type="result", command="install", data={"app_id": int(a[1])})
 elif a[0] == "update":
     pidfile = os.path.join(os.environ["XDG_RUNTIME_DIR"], "retroforge", "steam-update.pid")
@@ -1728,7 +1738,9 @@ elif a[0] == "uninstall":
     out(type="result", command="uninstall", data={"app_id": int(a[1])})
 ''')
 STEAM_LIB = script("steam-library", 'call()\nprint(json.dumps({"games": [{"appid": 440, "name": "Installed", "installed": True, "dir": "/lib/Installed"}], "owned_known": False}))\n')
-STEAM_DIRECT = script("steam-direct", "call()\n")
+SD_BUILD = os.path.join(FAKE, "steam-direct.build")  # what the fake's `build` prints
+STEAM_DIRECT = script("steam-direct", "call()\nif sys.argv[1] == 'build' and os.path.exists(" + repr(SD_BUILD) + "):\n"
+                      "    print(open(" + repr(SD_BUILD) + ").read().strip())\n")
 SENV = {"RETROFORGE_STEAMCLI": STEAMCLI, "RETROFORGE_STEAM_LIBRARY_CLI": STEAM_LIB, "RETROFORGE_STEAM_DIRECT_CLI": STEAM_DIRECT,
         "RETROFORGE_STEAM_ROOT": STEAM_ROOT_T, "XDG_CACHE_HOME": os.path.join(HOME, ".cache")}
 OWNED = os.path.join(HOME, ".cache", "retroforge", "steamcli-owned.json")
@@ -1830,12 +1842,45 @@ sc = steamcli_calls()
 ok(["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "windows", "file"] in sc,
    "the Windows build, into Steam's own library", str(sc))
 ok(os.path.isfile(os.path.join(STEAM_ROOT_T, "steamapps", "appmanifest_10.acf")), "Steam's app manifest written")
-ok(compat_calls() == ["install --wait"] and ["steam-direct", "check", "10"] in calls(),
+ok(compat_calls() == ["install --wait"] and ["steam-direct", "check", "10"] in calls() and ["steam-direct", "build", "10"] in calls(),
    "then Proton, and its launch entries cached", str(compat_calls()) + str(calls()[-2:]))
 r = store("steam", "install", "99", env=SENV)
 ok(r.returncode == 1 and "not in your library" in r.stderr.splitlines()[-1], "steamcli's error is the reason", r.stderr)
 r = store("steam", "install", "../1", env=SENV)
 ok(r.returncode == 2, "an id that is not a number is refused")
+
+CASE = "steam build"
+# The build `steam-direct build` names (Steam's, or the player's choice); over the other one, steamcli's
+# refusal is met by uninstalling it first; a Linux build brings Valve's FEX tool and the x86 guest.
+GUEST_T = os.path.join(HOME, "guest-t")
+FEX_T = os.path.join(STEAM_ROOT_T, "steamapps", "common", "FEX-Emu")
+GUEST_HELPER = script("steam-x86-guest", "call()\nd = os.environ['RETROFORGE_STEAM_X86_GUEST_DIR']\nos.makedirs(d, exist_ok=True)\n"
+                      "os.path.lexists(os.path.join(d, 'current')) or os.symlink('image', os.path.join(d, 'current'))\n")
+LENV = dict(SENV, RETROFORGE_STEAM_X86_GUEST_DIR=GUEST_T, RETROFORGE_STEAM_X86_GUEST_HELPER=GUEST_HELPER, RETROFORGE_STEAM_FEX=FEX_T)
+reset_calls()
+open(COMPAT_LOG, "w").close()
+open(SD_BUILD, "w").write("linux\n")
+r = store("steam", "install", "10", env=LENV)
+sc = steamcli_calls()
+ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "uninstall", "10", "--yes", "file"] in sc
+   and sc.index(["--json", "--library", STEAM_ROOT_T, "uninstall", "10", "--yes", "file"]) < len(sc) - 1
+   and ["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "linux", "file"] in sc,
+   "the Windows build in: removed, then the Linux one installed", r.stderr + str(sc))
+ok(["--json", "--library", STEAM_ROOT_T, "install", "3127680", "--os", "linux", "file"] in sc
+   and ["steam-x86-guest", "fetch"] in calls() and compat_calls() == [],
+   "with Valve's FEX tool and the x86 guest, and no Proton", str(sc) + str(calls()))
+ok(["steam-direct", "built", "10", "linux"] in calls(), "the build recorded", str(calls()))
+reset_calls()
+r = store("steam", "install", "10", env=LENV)
+sc = steamcli_calls()
+ok(r.returncode == 0 and not any("uninstall" in c for c in sc) and not any("3127680" in c for c in sc),
+   "again (an update): nothing removed, the FEX tool kept", str(sc))
+open(SD_BUILD, "w").write("\n")
+reset_calls()
+r = store("steam", "install", "10", env=LENV)
+ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "windows", "file"] in steamcli_calls()
+   and ["steam-direct", "built", "10", "windows"] in calls(), "a game steam-direct knows nothing of: Windows", r.stderr)
+os.remove(SD_BUILD)
 
 CASE = "steam uninstall"
 reset_calls()
