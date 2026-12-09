@@ -956,6 +956,17 @@ direct "${LENV[@]}" -- run 5550
 [ ! -e "$T/linux.args" ] && grep -q "its program bin/Game.sh is not in" <<<"$ERR" \
   && ok "a Linux entry's program in another case: not found (only a Windows build's case is Windows')" || bad "rc=$RC args=$(cat "$T/linux.args" 2>&1) err=$ERR"
 mv "$B/bin/game.sh" "$B/bin/Game.sh"; reset_built
+# With Steam's scout runtime installed (SCOUT): through its run.sh (the guest's bash runs it), which then
+# execs the game; without it, the game alone, said in the log.
+direct "${LENV[@]}" -- run 5550
+grep -q "without Steam's scout runtime (app 1070560 is not installed)" <<<"$ERR" \
+  && ok "no scout runtime: the build runs without it, and the log says so" || bad "err=$ERR"
+SRT="$S/steamapps/common/SteamLinuxRuntime/steam-runtime"; mkdir -p "$SRT"; printf '#!/bin/bash\nexec "$@"\n' >"$SRT/run.sh"
+rm -f "$T/linux.args"; direct "${LENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ "$(cat "$T/linux.args" 2>&1)" = "$(printf '%s\n' "$GD/root/usr/bin/bash" "$SRT/run.sh" "$GD/root/usr/bin/bash" "$B/bin/Game.sh")" ] \
+  && grep -q "in Steam's scout runtime" <<<"$ERR" \
+  && ok "scout installed: FEX, the guest's bash on its run.sh, then the game (a script: through the bash)" || bad "rc=$RC args=$(cat "$T/linux.args" 2>&1) err=$ERR"
+rm -rf "$S/steamapps/common/SteamLinuxRuntime"; reset_built
 direct "${LENV[@]}" -- run 5550
 [ "$(lenv FEX_ROOTFS)" = "$GD/root" ] && [ "$(lenv FEX_APP_CONFIG_LOCATION)" = "$FXD/" ] && [ "$(lenv FEX_APP_DATA_LOCATION)" = "$FXD/" ] && [ "$(lenv FEX_PORTABLE)" = 1 ] \
   && ok "FEX's root is the guest; its config and data the game's FEX folder, as Valve's tool has them" || bad "$(grep FEX "$T/linux.env")"
