@@ -36,6 +36,10 @@
 # per received Wi-Fi packet at ~7 us each, a quarter of that the TLB sync.
 # swiotlb=4096 shrinks the bounce pool from 64 MB to 8 MB: everything DMAs
 # through the SMMU, and the pool's high-water mark after a 7 h session was 4 KB.
+# The Air X rows set the DPU detail enhancer to 2/2 (kernel 0351's default is 8/8):
+# games reach the panel as a 720x1280 plane upscaled 1.5x, and 8/8 over-sharpened
+# them. Picked on the MQ66 by eye against enhancer off, bilinear, downstream's
+# all-off default and 4/4 (2026-12-09). The Air Y does not upscale games.
 # SM8750 (Oryon 2+6) rows use irqaffinity=0-1 and nothing else: Oryon has no
 # 32-bit EL0 (so no allow_mismatched), and neither board has a USB gamepad
 # (so no 045e:028e). The Odin 3's stick range lives in its DT (joypad,axis-*,
@@ -65,9 +69,9 @@ ayn-thor	AYN Thor	qcs8550-ayn-thor	allow_mismatched_32bit_el0 fw_devlink.strict=
 ayn-thor-lite	AYN Thor Lite	sm8250-ayn-thorlite
 konkr-pocket-fit	KONKR Pocket FIT	sm8650-konkr-pf	irqaffinity=0-1 usbcore.interrupt_interval_override=045e:028e:2
 konkr-pocket-fit-elite	KONKR Pocket FIT Elite	sm8750-konkr-pf-elite	irqaffinity=0-1
-mangmi-air-x-mq65	MANGMI Air X MQ65	sm6115-mangmi-air-x-mq65	gpt ssbd=force-off kpti=off iommu.strict=0 swiotlb=4096
-mangmi-air-x-mq66	MANGMI Air X MQ66	sm6115-mangmi-air-x-mq66	gpt ssbd=force-off kpti=off iommu.strict=0 swiotlb=4096
-mangmi-air-x-mq66b	MANGMI Air X MQ66B	sm6115-mangmi-air-x-mq66b	gpt ssbd=force-off kpti=off iommu.strict=0 swiotlb=4096
+mangmi-air-x-mq65	MANGMI Air X MQ65	sm6115-mangmi-air-x-mq65	gpt ssbd=force-off kpti=off iommu.strict=0 swiotlb=4096 msm.dpu_de_sharpen1=2 msm.dpu_de_sharpen2=2
+mangmi-air-x-mq66	MANGMI Air X MQ66	sm6115-mangmi-air-x-mq66	gpt ssbd=force-off kpti=off iommu.strict=0 swiotlb=4096 msm.dpu_de_sharpen1=2 msm.dpu_de_sharpen2=2
+mangmi-air-x-mq66b	MANGMI Air X MQ66B	sm6115-mangmi-air-x-mq66b	gpt ssbd=force-off kpti=off iommu.strict=0 swiotlb=4096 msm.dpu_de_sharpen1=2 msm.dpu_de_sharpen2=2
 mangmi-air-y	MANGMI Air Y	sm6115-mangmi-air-y	gpt ssbd=force-off kpti=off iommu.strict=0 swiotlb=4096
 mangmi-air-y-pro	MANGMI Air Y Pro	sm8250-mangmi-air-y-pro
 mangmi-pocket-max	MANGMI Pocket Max	sm8250-mangmi-pocket-max
