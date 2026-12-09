@@ -175,7 +175,7 @@ func update(item: LibraryLaunchItem) -> void:
 	library_manager.load_library.call_deferred(library_id)
 
 
-## Whether the last check (`store steam check`: the scheduled run, Downloads > Steam updates, a game's
+## Whether the last check (`store steam check`: the scheduled run, Downloads > Updates, a game's
 ## page) found an update for the game. Read from the file the store helper keeps, no network.
 func has_update(item: LibraryLaunchItem) -> bool:
 	if not item.installed:

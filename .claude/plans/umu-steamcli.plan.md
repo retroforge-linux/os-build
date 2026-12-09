@@ -35,19 +35,23 @@ updates and Steam Cloud go through our umu-style launcher and
    `steamcli --library <Steam> install <id> --os windows`, its progress fraction as N%, then the runtime,
    Proton, umu-database and `retroforge-steam-direct check` (launch entries cached). library_steam.gd
    routes list/install/uninstall there when steamcli's credentials.json exists.
-   **Updates**: retroforge-session runs `store steam update` (`steamcli update --all`, every game in
-   Steam's library) 15 min after the shell, then every 6 h, in a user unit at Nice 10 / idle IO; skipped
-   while a Proton game plays (`waitforexitandrun` in a command line) or signed out. A launch (built or
-   logged) holds steamcli's per-game flock (`steamapps/.steamcli-<id>.lock`) while the game runs; an
-   update holding it is stopped (TERM to the pid in `$XDG_RUNTIME_DIR/retroforge/steam-update.pid`) and
-   the next run finishes it.
+   **Updates** (Steam, GOG and Epic the same way; user 2026-12-09): retroforge-session runs `store update
+   --scheduled` 15 min after the shell, then every 6 h, in the user unit retroforge-store-update at Nice 10 /
+   idle IO; skipped while a Proton game plays or no store is signed in. It checks each store (`steamcli
+   update --check`, gogdl info's newest build vs the installed one, legendary list-installed
+   --check-updates; <state>/retroforge/<store>-updates.json) and, unless Settings > Stores' Install updates
+   automatically is off (update-settings.json), updates the games waiting. A launch holds the game's lock
+   while it runs (steamcli's `steamapps/.steamcli-<id>.lock`; ours `<data>/locks/<store>-<id>.lock` for
+   GOG/Epic); an update holding it is stopped (TERM to `$XDG_RUNTIME_DIR/retroforge/update.pid`) and the
+   next run finishes it. One game: OGUI's Update (`store <s> update <id>`, or steamcli install for Steam),
+   from a game page's Update button (OGUI 0093) or Downloads > Updates.
    **Main menu > Downloads** (user 2026-12-08: "a way to see downloads and updates ... a tab on the left
    menu"): apps_screen.gd + downloads_page.gd, under Play Together; the entry reads "Downloads (n)" while
-   something runs. Downloading = OGUI's InstallManager (current with %, the queue; Cancel through the
-   library's can_cancel/cancel_install, i.e. steamcli and GOG/Epic runs, not the client's). Steam updates =
-   steam-update.json (store steam update writes it; running/done/failed/stopped, a skipped run beside the
-   last real one), Update now / Stop = `store steam update-now|update-stop` (the same user unit).
-   Finished = this OGUI session's installs/updates/uninstalls (not kept across restarts).
+   something runs. Downloading = OGUI's InstallManager (current with its step and %, the queue; Cancel
+   through the library's can_cancel/cancel_install). Updates = update.json (running/done/checked/failed/
+   stopped, a skipped run beside the last real one), Update now / Stop = `store update-now|update-stop`,
+   then every store's waiting games with their own Update. Finished = installs/updates/uninstalls and the
+   background run's games, kept in downloads-history.json; Clear all (row, or X) empties it.
 3. **Shader caches**: `steamcli shaders fetch` (Shader.GetBucketManifest(appid, gpu_desc, driver_desc)
    -> depot manifest) into `shadercache/<appid>/fozpipelinesv6`, where shader-replay reads them; the
    gpu/driver strings captured from the client on our boards first. Replay still needs Steam's

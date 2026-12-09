@@ -27,7 +27,12 @@ var launch_manager := load("res://core/global/launch_manager.tres") as LaunchMan
 var notification_manager := load("res://core/global/notification_manager.tres")
 var _installs := {}  # provider_app_id -> Runner
 var _cancelled := {}  # provider_app_id -> true: Main menu > Downloads' Cancel, no failure shown
-var _relist_pending := false  # Xbox: a listing asked for, a title having come up in another library
+var _relist_pending := false
+## Updates (as library_steam.gd's): the store helper's list of the installed games with one waiting.
+var updates_path := ""
+var _updates := {}  # id -> name, read again when the file changes
+var _updates_stamp := -1
+var _checking := false  # a check_updates run is going  # Xbox: a listing asked for, a title having come up in another library
 const CLOUD_SUFFIX := " (Cloud)"
 
 
@@ -177,6 +182,73 @@ func install(item: LibraryLaunchItem) -> void:
 
 func uninstall(item: LibraryLaunchItem) -> void:
 	uninstall_completed.emit(item, await _run(item, "uninstall"))
+
+
+## OGUI's Update (InstallManager.update: the game's page, Main menu > Downloads > Updates): `store <s>
+## update <id>`, the installed build brought to the store's newest, its progress on the card.
+func update(item: LibraryLaunchItem) -> void:
+	var done := await _run(item, "update")
+	_updates_stamp = -1
+	update_completed.emit(item, done)
+
+
+## Whether the last check (`store check` / `store <s> check`: the scheduled run, Updates, a game's page)
+## found an update for the game. Read from the file the store helper keeps, no network.
+func has_update(item: LibraryLaunchItem) -> bool:
+	if store == "xbox" or not item.installed:
+		return false
+	_read_updates()
+	return _updates.has(item.provider_app_id)
+
+
+## {id: name} of the installed games with an update waiting.
+func updates_waiting() -> Dictionary:
+	if store == "xbox":
+		return {}
+	_read_updates()
+	return _updates.duplicate()
+
+
+## Ask the store which installed games have updates (`store <s> check`, its own 10-minute limit), on a
+## worker thread: OGUI's game page calls it as it opens.
+func check_updates() -> void:
+	if store == "xbox" or _checking:
+		return
+	_checking = true
+	var args := [store, "check", "--max-age", "600"]
+	var path := tool
+	var task := WorkerThreadPool.add_task(func() -> void: OS.execute(path, args, [], false))
+	var tree := Engine.get_main_loop() as SceneTree
+	while not WorkerThreadPool.is_task_completed(task):
+		await tree.process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	_checking = false
+
+
+func updates_file() -> String:
+	if updates_path != "":
+		return updates_path
+	var dir := OS.get_environment("XDG_STATE_HOME")
+	if dir == "":
+		dir = OS.get_environment("HOME").path_join(".local/state")
+	return dir.path_join("retroforge/%s-updates.json" % store)
+
+
+func _read_updates() -> void:
+	var path := updates_file()
+	var stamp := FileAccess.get_modified_time(path) if FileAccess.file_exists(path) else 0
+	if stamp == _updates_stamp:
+		return
+	_updates_stamp = stamp
+	_updates.clear()
+	if stamp == 0:
+		return
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not data is Dictionary or not data.get("apps") is Array:
+		return
+	for app in data["apps"]:
+		if app is Dictionary and app.get("update", false) and str(app.get("app_id", "")) != "":
+			_updates[str(app["app_id"])] = str(app.get("name", ""))
 
 
 ## `store <s> <verb> <id>`, its progress on the card: true once it is done.

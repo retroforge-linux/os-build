@@ -559,11 +559,12 @@ ok = (attach.index('if store == "steam":') < attach.index("TextureRect.new()")
 sys.exit(0 if ok else 1)
 PY2
 # Main menu > Downloads (.claude/plans/umu-steamcli.plan.md): the Apps screen's layout with Downloading
-# (OGUI's InstallManager, any library), Steam updates (store steam update's status file, Update now /
-# Stop) and Finished; the entry counts what is going on, and goes with the plugin.
+# (OGUI's InstallManager, any library), Updates (store update's status file, Update now / Stop, the waiting
+# games of Steam, GOG and Epic alike) and Finished, with Clear all on its row and X (user, 2026-12-09); the
+# entry counts what is going on, and goes with the plugin.
 python3 - "$SRC" <<'PY2' \
-  && ok "Main menu > Downloads: installs from InstallManager with Cancel, Steam updates with Update now / Stop, finished ones" \
-  || bad "the Downloads screen is missing, or does not read InstallManager / steam-update.json, or stays after unload"
+  && ok "Main menu > Downloads: installs from InstallManager with Cancel, every store's updates with Update now / Stop, finished ones with Clear all (X)" \
+  || bad "the Downloads screen is missing, or does not read InstallManager / update.json, or has no Clear all, or stays after unload"
 import sys
 src = sys.argv[1]
 plugin = open(src + "/plugin.gd").read()
@@ -575,8 +576,13 @@ ok = ('load(plugin_base.path_join("downloads_page.gd"))' in add and '_screen_but
       and "_downloads_button, _downloads_screen]" in unload[:unload.index("queue_free()")]
       and "install_manager.get_installing()" in page and 'install_manager.get("_install_queue")' in page
       and 'provider.has_method("can_cancel") and provider.can_cancel(item)' in page and "provider.cancel_install(item)" in page
-      and '_helper.bind(["steam", "update-now"])' in page and '_helper.bind(["steam", "update-stop"])' in page
-      and 'path_join("steam-update.json")' in page and 'path_join("retroforge/steam-update.pid")' in page
+      and '_helper.bind(["update-now"])' in page and '_helper.bind(["update-stop"])' in page
+      and 'path_join("update.json")' in page and 'path_join("retroforge/update.pid")' in page
+      and '"retroforge-gog": "GOG", "retroforge-epic": "Epic Games"' in page and 'lib.updates_waiting()' in page
+      and 'install_manager.update(InstallManager.Request.new(lib, launch))' in page
+      and '["check", "--max-age", str(CHECK_AGE)]' in page
+      and 'const CLEAR_ACTION := "ogui_west"' in page and '"button": "Clear all"' in page and '"action": clear_history' in page
+      and 'event.is_action_released(CLEAR_ACTION)' in page and 'get_first_node_in_group("context_bar")' in page
       and "func _exit_tree()" in page and ".disconnect(pair[1])" in page
       and all(k in page for k in ('"now"', '"updates"', '"done"')))
 sys.exit(0 if ok else 1)
@@ -3809,7 +3815,7 @@ fi
 # Settings > Stores' Install updates automatically writes what `store steam auto-update` reads.
 python3 - "$SRC/library_steam.gd" "$SRC/store_settings.gd" "$ROOT/packages/opengamepadui" <<'PY8' \
   && ok "updates: OGUI 0093's Update button, check_updates as a game page opens, the auto-update switch" \
-  || bad "library_steam.gd has no check_updates, or 0093 is missing or not listed, or the auto-update switch does not write steam-update-settings.json"
+  || bad "library_steam.gd has no check_updates, or 0093 is missing or not listed, or the auto-update switch does not write update-settings.json"
 import os, sys
 lib, sets = (open(p).read() for p in sys.argv[1:3])
 pkg = sys.argv[3]
@@ -3819,9 +3825,23 @@ name = "0093-game-page-an-update-button-beside-play-while-an-update-waits.patch"
 patch = open(os.path.join(pkg, "patches", name)).read()
 assert name in open(os.path.join(pkg, "source.pin")).read()
 assert "library.has_update(launch_item)" in patch and "InstallManager.update(req)" in patch and 'library.has_method("check_updates")' in patch
-assert 'auto.text = "Install updates automatically"' in sets and 'retroforge/steam-update-settings.json' in sets
+assert 'auto.text = "Install updates automatically"' in sets and 'retroforge/update-settings.json' in sets
 assert 'file.store_string(JSON.stringify({"auto": on}))' in sets and 'data.get("auto", true) == false' in sets
+# One switch under all the stores, not Steam's row only.
+assert sets.index('auto.name = "RetroForgeAutoUpdate"') > sets.index("for store in STORES:") and 'if store == "steam":\n\t\t\tvar auto' not in sets
 PY8
+# GOG and Epic update as Steam does: OGUI's Update runs `store <s> update <id>`, has_update reads
+# <state>/retroforge/<s>-updates.json, check_updates is `store <s> check`; Xbox Cloud Gaming has none.
+python3 - "$SRC/library_store.gd" <<'PY9' \
+  && ok "library_store.gd: GOG and Epic games update, show an update waiting and check, as Steam's do" \
+  || bad "library_store.gd has no update / has_update / updates_waiting / check_updates, or offers them for Xbox"
+import sys
+s = open(sys.argv[1]).read()
+upd = s[s.index("func update("):s.index("func has_update(")]
+assert '_run(item, "update")' in upd and "update_completed.emit(item, done)" in upd
+assert 'if store == "xbox" or not item.installed:' in s and '"retroforge/%s-updates.json" % store' in s
+assert '[store, "check", "--max-age", "600"]' in s and "func updates_waiting()" in s
+PY9
 
 echo
 echo "$PASS passed, $FAIL failed"

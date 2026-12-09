@@ -29,7 +29,7 @@ var launch_manager := load("res://core/global/launch_manager.tres") as LaunchMan
 var setting_scene := load("res://core/ui/components/card_button_setting.tscn") as PackedScene
 var button_scene := load("res://core/ui/components/card_button.tscn") as PackedScene
 var toggle_scene := load("res://core/ui/components/toggle.tscn") as PackedScene
-## The store helper's update settings (store steam auto-update): a test seam.
+## The store helper's update settings (store auto-update), every store's: a test seam.
 var update_settings_path := ""
 var logger := Log.get_logger("RetroForgeStores", Log.LEVEL.INFO)
 var tree: SceneTree
@@ -77,16 +77,6 @@ func attach(box: Node) -> bool:
 			if node:
 				box.add_child(node)
 				_nodes.append(node)
-		if store == "steam":
-			var auto = toggle_scene.instantiate()
-			auto.name = "RetroForgeSteamAutoUpdate"
-			auto.text = "Install updates automatically"
-			auto.description = "Steam games are checked for updates in the background every 6 hours. On: the updates are installed then too. Off: they wait in Main menu > Downloads > Steam updates and on each game's page."
-			auto.separator_visible = false  # read in _ready, so before add_child
-			box.add_child(auto)
-			_nodes.append(auto)
-			auto.button_pressed = auto_update()  # the setter does not emit toggled
-			auto.toggled.connect(_on_auto_update_toggled.bind(auto))
 		var runner := Runner.new()
 		runner.tool = tool
 		_stores[store] = {"row": row, "cancel": cancel, "qr": qr, "runner": runner, "status": {}, "step": ""}
@@ -96,6 +86,16 @@ func attach(box: Node) -> bool:
 		runner.event.connect(_on_event.bind(store))
 		runner.finished.connect(_on_finished.bind(store))
 		_show_panel(store, false)
+	# One switch for every store whose games update (Xbox Cloud Gaming installs nothing), under them all.
+	var auto = toggle_scene.instantiate()
+	auto.name = "RetroForgeAutoUpdate"
+	auto.text = "Install updates automatically"
+	auto.description = "Steam, GOG and Epic games are checked for updates in the background every 6 hours. On: the updates are installed then too. Off: they wait in Main menu > Downloads > Updates and on each game's page."
+	auto.separator_visible = false  # read in _ready, so before add_child
+	box.add_child(auto)
+	_nodes.append(auto)
+	auto.button_pressed = auto_update()  # the setter does not emit toggled
+	auto.toggled.connect(_on_auto_update_toggled.bind(auto))
 	# The page (a ScrollContainer, steam_settings.gd) shows: the rows' state, and the tools set up.
 	var page: Node = box
 	while page and not page is ScrollContainer:
@@ -112,7 +112,7 @@ func _update_settings_file() -> String:
 	var config := OS.get_environment("XDG_CONFIG_HOME")
 	if config == "":
 		config = OS.get_environment("HOME").path_join(".config")
-	return config.path_join("retroforge/steam-update-settings.json")
+	return config.path_join("retroforge/update-settings.json")
 
 
 ## On unless turned off ({"auto": false}), as the store helper reads it.
@@ -132,7 +132,7 @@ func _on_auto_update_toggled(on: bool, toggle: Node) -> void:
 		file.store_string(JSON.stringify({"auto": on}))
 		file.close()
 	if auto_update() == on:
-		logger.info("Steam updates: " + ("installed automatically" if on else "checked only"))
+		logger.info("Store updates: " + ("installed automatically" if on else "checked only"))
 		return
 	notification_manager.show(Notification.new("Could not save Install updates automatically"))
 	if is_instance_valid(toggle):

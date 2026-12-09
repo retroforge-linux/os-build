@@ -968,7 +968,7 @@ CASE="built: update lock"
 # A background update (store steam update) holds steamcli's lock on the game: the launch stops it
 # (TERM to the pid it left) and starts the game once the lock is free, holding it while the game runs.
 RUN="$T/xdgrun"; mkdir -p "$RUN/retroforge"; reset_built; rm -f "$T/holder.term"
-python3 - "$S/steamapps/.steamcli-5550.lock" "$RUN/retroforge/steam-update.pid" "$T/holder.term" <<'PY' &
+python3 - "$S/steamapps/.steamcli-5550.lock" "$RUN/retroforge/update.pid" "$T/holder.term" <<'PY' &
 import fcntl, os, signal, sys, time
 fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
@@ -977,7 +977,7 @@ signal.signal(signal.SIGTERM, lambda *_: (open(sys.argv[3], "w").close(), sys.ex
 time.sleep(30)
 PY
 HOLDER=$!
-for _ in $(seq 50); do [ -s "$RUN/retroforge/steam-update.pid" ] && break; sleep 0.1; done
+for _ in $(seq 50); do [ -s "$RUN/retroforge/update.pid" ] && break; sleep 0.1; done
 direct "${BENV[@]}" XDG_RUNTIME_DIR="$RUN" -- run 5550
 [ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ -e "$T/holder.term" ] && grep -q "the update is stopped" <<<"$ERR" \
   && ok "an update holding the game is stopped, then the game starts" || bad "rc=$RC term=$([ -e "$T/holder.term" ] && echo y) err=$ERR"

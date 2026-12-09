@@ -9,15 +9,16 @@ extends ScrollContainer
 ## can stop it (can_cancel / cancel_install: our store helper's runs, not an install Steam's client runs).
 ## Each game's row has its cover beside it.
 ##
-## STEAM UPDATES. The background update of Steam's games (store steam update, retroforge-session's
-## schedule), from <state>/retroforge/steam-update.json: the game it is on and how far, with Stop; else
-## how the last run went, with Update now. A "running" file without the run's pid file is a run that
-## ended without saying so (a reboot): shown as interrupted. Below it, each game with an update waiting
-## (store steam check, asked again when the page opens and the last check is older than CHECK_AGE),
-## with its own Update (OGUI's InstallManager, so it shows under Downloading).
+## UPDATES. The background update of Steam's, GOG's and Epic's games, all the same way (store update,
+## retroforge-session's schedule), from <state>/retroforge/update.json: the game it is on and how far,
+## with Stop; else how the last run went, with Update now. A "running" file without the run's pid file
+## is a run that ended without saying so (a reboot): shown as interrupted. Below it, each game with an
+## update waiting, from every store (store check, asked again when the page opens and the last check is
+## older than CHECK_AGE), with its own Update (OGUI's InstallManager, so it shows under Downloading).
 ##
 ## FINISHED. Installs, updates and uninstalls, newest first, and whether each worked: OGUI's, and the
-## games the background update updated. Kept in <state>/retroforge/downloads-history.json.
+## games the background update updated. Kept in <state>/retroforge/downloads-history.json. Clear all
+## (its row at the top, or X on the gamepad, named in OGUI's bottom bar while the page shows) empties it.
 ##
 ## While a page is shown it is read again every POLL s; its rows are rebuilt only when what they are
 ## changed (a focused button keeps its focus), otherwise their texts change in place.
@@ -25,12 +26,17 @@ extends ScrollContainer
 const Runner := preload("store_runner.gd")
 const POLL := 1.0
 const HISTORY := 30
-const SCHEDULE := "Steam games are checked for updates 15 minutes after the device starts, then every 6 hours, never while a game plays; with Install updates automatically on (Settings > Stores) they are installed too."
-const CHECK_AGE := 600  # s: an older check is asked again when Steam updates opens
+const SCHEDULE := "Steam, GOG and Epic games are checked for updates 15 minutes after the device starts, then every 6 hours, never while a game plays; with Install updates automatically on (Settings > Stores) they are installed too."
+const CHECK_AGE := 600  # s: an older check is asked again when Updates opens
 const ART_SIZE := Vector2(48, 72)
 const STEPS := {"preparing": "Preparing", "checking": "Checking files", "downloading": "Downloading",
 	"finishing": "Installing", "setting_up": "Setting up"}
 const STEAM_LIBRARY := "retroforge-steam"
+## The libraries whose games update (Xbox Cloud Gaming installs nothing).
+const UPDATE_LIBRARIES := {"retroforge-steam": "Steam", "retroforge-gog": "GOG", "retroforge-epic": "Epic Games"}
+## The gamepad button for Clear all on Finished: X (OGUI gives Y to its search bar).
+const CLEAR_ACTION := "ogui_west"
+var input_icon_script := load("res://core/ui/components/input_icon.gd") as GDScript
 
 signal activity_changed
 
@@ -45,14 +51,15 @@ var state_watcher_scene := load("res://core/systems/state/state_watcher.tscn") a
 var focus_group_setter_script := load("res://core/systems/input/focus_group_setter.gd") as GDScript
 
 var state: State
-var catalog := {"now": {"name": "Downloading"}, "updates": {"name": "Steam updates"}, "done": {"name": "Finished"}}
+var catalog := {"now": {"name": "Downloading"}, "updates": {"name": "Updates"}, "done": {"name": "Finished"}}
 var emulator_id := ""
 var logger := Log.get_logger("RetroForgeDownloads", Log.LEVEL.INFO)
-## Test seams: the store helper, the update's status and pid files, steamcli's login.
+## Test seams: the store helper, the update's status and pid files, the stores' sign-ins.
 var store_tool := Runner.TOOL
 var update_status_path := ""
 var update_pid_path := ""
 var steamcli_login := ""
+var store_logins: Array = []
 var history_path := ""
 ## {name, what, ok, at}, newest first.
 var history: Array = []
@@ -62,7 +69,8 @@ var _shape := ""
 var _live := {}  # key -> the node whose text a poll changes
 var _timer: Timer
 var _busy := false  # an update-now / update-stop is running
-var _checking := false  # a `store steam check` is running
+var _checking := false  # a `store check` is running
+var _hint: Control  # X: Clear all, in OGUI's bottom bar while Finished shows
 var _bg_seen := 0  # the last background run (its finished time) whose games are in history
 
 
@@ -107,11 +115,14 @@ func _ready() -> void:
 		if is_visible_in_tree():
 			_timer.start()
 		else:
-			_timer.stop())
+			_timer.stop()
+		_show_hint())
 
 
 ## InstallManager is OGUI's, and outlives this page (the plugin unloaded).
 func _exit_tree() -> void:
+	if is_instance_valid(_hint):
+		_hint.queue_free()
 	for pair in [[install_manager.install_started, _on_activity], [install_manager.install_queued, _on_activity],
 			[install_manager.install_completed, _on_install_completed],
 			[install_manager.uninstall_completed, _on_uninstall_completed]]:
@@ -132,6 +143,7 @@ func show_emulator(id: String) -> void:
 	emulator_id = id
 	_shape = ""
 	_refresh()
+	_show_hint()
 	if id == "updates":
 		_check()
 
@@ -157,7 +169,7 @@ func _state_dir() -> String:
 
 
 func _update_status() -> Dictionary:
-	var path := update_status_path if update_status_path != "" else _state_dir().path_join("steam-update.json")
+	var path := update_status_path if update_status_path != "" else _state_dir().path_join("update.json")
 	if not FileAccess.file_exists(path):
 		return {}
 	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -170,18 +182,24 @@ func _update_running(status: Dictionary) -> bool:
 	var pid := update_pid_path
 	if pid == "":
 		var run := OS.get_environment("XDG_RUNTIME_DIR")
-		pid = (run if run != "" else "/tmp").path_join("retroforge/steam-update.pid")
+		pid = (run if run != "" else "/tmp").path_join("retroforge/update.pid")
 	return FileAccess.file_exists(pid)
 
 
-func _steam_signed_in() -> bool:
-	var path := steamcli_login
-	if path == "":
-		var config := OS.get_environment("XDG_CONFIG_HOME")
-		if config == "":
-			config = OS.get_environment("HOME").path_join(".config")
-		path = config.path_join("steamcli/credentials.json")
-	return FileAccess.file_exists(path)
+## Whether a store whose games update is signed in: steamcli's login, GOG's or Epic's (the store
+## helper's files: no tool run).
+func _signed_in() -> bool:
+	var config := OS.get_environment("XDG_CONFIG_HOME")
+	if config == "":
+		config = OS.get_environment("HOME").path_join(".config")
+	var logins: Array = store_logins.duplicate()
+	if logins.is_empty():
+		logins = [steamcli_login if steamcli_login != "" else config.path_join("steamcli/credentials.json"),
+			config.path_join("retroforge/stores/gog-auth.json"), config.path_join("retroforge/stores/legendary/user.json")]
+	for path in logins:
+		if FileAccess.file_exists(str(path)):
+			return true
+	return false
 
 
 static func ago(at: int, now: int) -> String:
@@ -259,33 +277,36 @@ func _view(id: String) -> Array:
 				var on_game := current.has("name")
 				rows.append({"key": "run", "kind": "row",
 					"text": "Updating %s" % current.get("name", "") if on_game else "Checking for updates",
-					"description": "%d%%" % int(current.get("percent", 0)) if on_game else "Asking Steam which games have updates...",
-					"button": "Stop", "disabled": _busy, "action": _helper.bind(["steam", "update-stop"])})
+					"description": "%d%%" % int(current.get("percent", 0)) if on_game else "Asking the stores which games have updates...",
+					"button": "Stop", "disabled": _busy, "action": _helper.bind(["update-stop"])})
 			else:
-				var signed_in := _steam_signed_in()
+				var signed_in := _signed_in()
 				var last := last_update_text(status, now)
-				var said := "Sign in to Steam in Settings > Stores first."
+				var said := "Sign in to Steam, GOG or Epic Games in Settings > Stores first."
 				if signed_in:
 					said = last if last != "" else "No update has run yet."
 				rows.append({"key": "run", "kind": "row", "text": "Update now", "description": said,
 					"button": "Update now", "disabled": _busy or not signed_in,
-					"action": _helper.bind(["steam", "update-now"])})
+					"action": _helper.bind(["update-now"])})
 			var waiting := _waiting()
 			if not waiting.is_empty():
 				rows.append({"key": "waiting", "kind": "section", "text": "Updates waiting"})
-				for appid in waiting:
-					var launch := _steam_launch(appid, waiting[appid])
+				for w in waiting:
+					var launch := _launch_of(w["library"], w["id"], w["name"])
 					var queued := launch != null and install_manager.is_queued_or_installing(launch)
-					rows.append({"key": "u" + appid, "kind": "row", "text": waiting[appid], "art": waiting[appid],
-						"description": "Updating..." if queued else "An update is waiting.", "button": "Update",
+					rows.append({"key": "u%s:%s" % [w["library"], w["id"]], "kind": "row", "text": w["name"], "art": w["name"],
+						"description": "Updating..." if queued else "An update is waiting (%s)." % w["store"], "button": "Update",
 						"disabled": queued or launch == null or _update_running(status),
-						"action": _update_one.bind(appid, waiting[appid])})
+						"action": _update_one.bind(w["library"], w["id"], w["name"])})
 			elif _checking:
 				rows.append({"key": "checking", "kind": "label", "text": "Checking for updates..."})
 			rows.append({"key": "schedule", "kind": "label", "text": SCHEDULE})
 		"done":
 			_note_background(_update_status())
 			var now := int(Time.get_unix_time_from_system())
+			if not history.is_empty():
+				rows.append({"key": "clear", "kind": "row", "text": "Clear all", "description": "Empties this list (X).",
+					"button": "Clear all", "disabled": false, "action": clear_history})
 			for i in history.size():
 				var h: Dictionary = history[i]
 				var what: String = h["what"] if h["ok"] else h["what"] + " failed"
@@ -413,41 +434,47 @@ func _helper(args: Array) -> void:
 
 # -- updates waiting ---------------------------------------------------------------------------------
 
-func _steam_library() -> Library:
-	return library_manager.get_library_by_id(STEAM_LIBRARY)
+## The games with an update waiting, from every library that keeps a list (updates_waiting: its reading of
+## the store helper's file), by store then name: [{library, store, id, name}].
+func _waiting() -> Array:
+	var out: Array = []
+	for lib_id in UPDATE_LIBRARIES:
+		var lib := library_manager.get_library_by_id(lib_id)
+		if lib == null or not lib.has_method("updates_waiting"):
+			continue
+		var waiting: Dictionary = lib.updates_waiting()
+		var ids: Array = waiting.keys()
+		ids.sort_custom(func(x, y) -> bool: return str(waiting[x]) < str(waiting[y]))
+		for id in ids:
+			out.append({"library": lib_id, "store": UPDATE_LIBRARIES[lib_id], "id": str(id), "name": str(waiting[id])})
+	return out
 
 
-## {app id: name} of the installed Steam games with an update waiting (the Steam library's reading of
-## the store helper's file).
-func _waiting() -> Dictionary:
-	var lib := _steam_library()
-	return lib.updates_waiting() if lib != null and lib.has_method("updates_waiting") else {}
-
-
-## The game's Steam launch item in OGUI's loaded library (no rescan): by its name, then its app id.
-func _steam_launch(appid: String, game: String) -> LibraryLaunchItem:
+## The game's launch item of that library in OGUI's loaded library (no rescan): by its name, then its id.
+func _launch_of(lib_id: String, id: String, game: String) -> LibraryLaunchItem:
 	var item := library_manager.get_app_by_name(game)
-	var launch: LibraryLaunchItem = item.get_launch_item(STEAM_LIBRARY) if item else null
-	return launch if launch != null and launch.provider_app_id == appid else null
+	var launch: LibraryLaunchItem = item.get_launch_item(lib_id) if item else null
+	return launch if launch != null and launch.provider_app_id == id else null
 
 
-func _update_one(appid: String, game: String) -> void:
-	var launch := _steam_launch(appid, game)
-	if launch == null or install_manager.is_queued_or_installing(launch):
+func _update_one(lib_id: String, id: String, game: String) -> void:
+	var launch := _launch_of(lib_id, id, game)
+	var lib := library_manager.get_library_by_id(lib_id)
+	if launch == null or lib == null or install_manager.is_queued_or_installing(launch):
 		return
-	install_manager.update(InstallManager.Request.new(_steam_library(), launch))
+	install_manager.update(InstallManager.Request.new(lib, launch))
 	activity_changed.emit()
 	_refresh()
 
 
-## `store steam check --max-age CHECK_AGE` on a worker thread: the list asked again of Steam when it is
+## `store check --max-age CHECK_AGE` on a worker thread: the lists asked again of the stores when they are
 ## old, then the page again.
 func _check() -> void:
-	if _checking or not _steam_signed_in():
+	if _checking or not _signed_in():
 		return
 	_checking = true
 	var task := WorkerThreadPool.add_task(func() -> void:
-		OS.execute(store_tool, ["steam", "check", "--max-age", str(CHECK_AGE)], [], false))
+		OS.execute(store_tool, ["check", "--max-age", str(CHECK_AGE)], [], false))
 	while not WorkerThreadPool.is_task_completed(task):
 		await get_tree().process_frame
 	WorkerThreadPool.wait_for_task_completion(task)
@@ -499,6 +526,52 @@ func _note_background(status: Dictionary) -> void:
 	for game in status.get("failed", []):
 		_add(str(game), "Updated", false, finished)
 	_save_history()
+
+
+## Finished emptied (Clear all): the background runs already noted stay noted, so none comes back.
+func clear_history() -> void:
+	if history.is_empty():
+		return
+	history.clear()
+	_save_history()
+	if is_instance_valid(_focus_group):
+		_focus_group.current_focus = null
+	_refresh()
+	activity_changed.emit()
+
+
+## X on Finished is Clear all: OGUI gives X nothing in its menus (only the on-screen keyboard's space).
+func _input(event: InputEvent) -> void:
+	if emulator_id != "done" or not is_visible_in_tree() or not event.is_action(CLEAR_ACTION):
+		return
+	var osk := get_tree().get_first_node_in_group("osk")
+	if osk and osk.is_visible_in_tree():
+		return
+	get_viewport().set_input_as_handled()
+	if event.is_action_released(CLEAR_ACTION):
+		clear_history()
+
+
+## "Clear all" with X's icon in OGUI's bottom bar (its context_bar group, beside Accept and Back) while
+## Finished shows.
+func _show_hint() -> void:
+	var on := emulator_id == "done" and is_visible_in_tree()
+	if not on:
+		if is_instance_valid(_hint):
+			_hint.visible = false
+		return
+	if not is_instance_valid(_hint):
+		var bar := get_tree().get_first_node_in_group("context_bar")
+		var row: Node = bar.get_node_or_null("MarginContainer/HBoxContainer/HBoxContainer") if bar else null
+		if row == null or input_icon_script == null:
+			return
+		_hint = HBoxContainer.new()
+		_hint.set_script(input_icon_script)
+		_hint.name = "RetroForgeClearAll"
+		row.add_child(_hint)
+		_hint.set("text", "Clear all")
+		_hint.set("path", CLEAR_ACTION)
+	_hint.visible = true
 
 
 func _add(item_name: String, what: String, ok: bool, at: int) -> void:
