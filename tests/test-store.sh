@@ -233,6 +233,12 @@ elif a[0] == "install" and "--update-only" in a:
     print("[DLManager] INFO: = Progress: 40.00% (1/2), Running for 00:00:01, ETA: 00:00:01", file=sys.stderr, flush=True)
     if os.environ.get("FAKE_EPIC_UPDATE_FAIL"):
         print("[DLManager] ERROR: Installation failed after 3 seconds.", file=sys.stderr)
+    elif os.environ.get("FAKE_EPIC_UPDATE_EMPTY"):  # a new version that changed no file (Air X, 2026-12-09)
+        installed[app]["version"] = "v2"
+        json.dump(installed, open(inst, "w"))
+        json.dump({"Windows": [{"app_name": app, "build_version": "v2"}]}, open(os.path.join(cfg, "assets.json"), "w"))
+        print("[cli] INFO: Download size is 0, the game is either already up to date or has not changed. Exiting...", file=sys.stderr)
+        sys.exit(1)
     else:
         installed[app]["version"] = "v2"
         json.dump(installed, open(inst, "w"))
@@ -1548,6 +1554,13 @@ os.close(held)
 ok(r.returncode == 1 and "it is running" in r.stderr, "a running game is not updated under it", r.stderr)
 r = store("epic", "update", "Fortnite2", env=dict(GENV, FAKE_EPIC_NEW="1", FAKE_EPIC_UPDATE_FAIL="1"))
 ok(r.returncode == 1 and "Installation failed" in r.stderr, "legendary's failure (it exits 0) is a failure", r.stderr)
+r = store("epic", "update", "Fortnite2", env=dict(GENV, FAKE_EPIC_NEW="1", FAKE_EPIC_UPDATE_EMPTY="1"))
+linst = os.path.join(CONF, "legendary", "installed.json")
+ok(r.returncode == 0 and json.load(open(linst))["Fortnite2"]["version"] == "v2",
+   "a new version that changes no file (legendary: Download size is 0, exit 1) is updated", r.stderr)
+back = json.load(open(linst))
+back["Fortnite2"]["version"] = "v1"  # waiting again, for the store-wide update below
+json.dump(back, open(linst, "w"))
 store("auto-update", "off", env=GENV)
 reset_calls()
 r = store("update", "--scheduled", env=dict(GENV, FAKE_EPIC_NEW="1"))

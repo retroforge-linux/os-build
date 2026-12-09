@@ -1275,13 +1275,16 @@ class Epic:
 
     def update(self, gid, progress):
         """The installed game brought to Epic's newest version, where it is (legendary's --update-only:
-        it fetches only what changed). legendary exits 0 also when it failed: read from installed.json."""
+        it fetches only what changed). legendary exits 0 also when it failed, and 1 when the new version
+        changed no file ("Download size is 0", after it has recorded that version): installed.json decides."""
         was = self.installed().get(gid, {}).get("version")
         code, error = follow(self.tool, ["-y", "install", gid, "--update-only", "--platform", "Windows", "--skip-sdl",
                                          "--skip-dlcs", "--max-shared-memory", MAX_MEMORY_MIB, "--max-workers", MAX_WORKERS],
                              r"= Progress: (\d+(?:\.\d+)?)%", progress, env=self.env)
-        now = self.installed().get(gid, {}).get("version")
-        if code != 0 or error or (now == was and self.latest(gid) not in (None, now)):
+        now, latest = self.installed().get(gid, {}).get("version"), self.latest(gid)
+        if now is not None and now == latest:
+            return
+        if code != 0 or error or (now == was and latest not in (None, now)):
             raise Failed(error.split(": ", 1)[-1] if error else f"legendary install --update-only exited {code}")
 
     def latest(self, gid):
