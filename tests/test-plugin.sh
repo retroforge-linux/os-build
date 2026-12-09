@@ -575,7 +575,7 @@ ok = ('load(plugin_base.path_join("downloads_page.gd"))' in add and '_screen_but
       and "_add_downloads_screen(buttons, holder)" in plugin and "_count_downloads()" in plugin[plugin.index("func _show_app_buttons("):]
       and "_downloads_button, _downloads_screen]" in unload[:unload.index("queue_free()")]
       and "install_manager.get_installing()" in page and 'install_manager.get("_install_queue")' in page
-      and 'provider.has_method("can_cancel") and provider.can_cancel(item)' in page and "provider.cancel_install(item)" in page
+      and 'provider.has_method("can_pause") and provider.can_pause(item)' in page and "provider.cancel_install(item)" in page
       and '_helper.bind(["update-now"])' in page and '_helper.bind(["update-stop"])' in page
       and 'path_join("update.json")' in page and 'path_join("retroforge/update.pid")' in page
       and '"retroforge-gog": "GOG", "retroforge-epic": "Epic Games"' in page and 'lib.updates_waiting()' in page
@@ -596,6 +596,41 @@ sys.exit(0 if "func can_cancel(" in s and "_cancelled[item.provider_app_id] = tr
          and "if _cancelled.erase(item.provider_app_id):" in s else 1)
 PY2
 done
+# Pause (user, 2026-12-09: "Can we add a pause install button?", and on the game page): a store download
+# stops as Cancel stops it and is remembered (install_pause.gd, downloads-paused.json); Downloads shows it
+# under Paused with Resume (its install or update queued again: the tools resume from disk) and X drops
+# it; the game page's button says Pause while it downloads and Resume once paused (OGUI patch 0094); a
+# pause is no failure in Finished or a notification.
+python3 - "$SRC" "$ROOT/packages/opengamepadui" <<'PYPAUSE' \
+  && ok "Pause: Downloads' Pause / Paused / Resume / X, the libraries' pause_install, the game page's Pause and Resume (0094)" \
+  || bad "a download cannot be paused, resumed, or dropped from Paused, or the game page has no Pause"
+import os, sys
+src, pkg = sys.argv[1], sys.argv[2]
+page = open(src + "/downloads_page.gd").read()
+pause = open(src + "/install_pause.gd").read()
+assert 'const InstallPause := preload("install_pause.gd")' in page
+assert '"button": "Pause"' in page and '"action": func() -> void: provider.pause_install(item)' in page
+assert '"cancel": (func() -> void: provider.cancel_install(item)) if can else null' in page
+assert '"text": "Paused"' in page and '"button": "Resume"' in page and '"cancel": _unpause.bind(p["library"], p["id"])' in page
+resume = page[page.index("func _resume("):page.index("func _unpause(")]
+assert "install_manager.update(req)" in resume and "install_manager.install(req)" in resume
+assert 'const HINTS := {"now": "Cancel", "done": "Clear all"}' in page and 'node.get_meta("cancel", null)' in page
+done = page[page.index("func _on_install_completed("):]
+assert "if not req.success and InstallPause.has(req.item._provider_id, req.item.provider_app_id):" in done
+assert 'state.path_join("retroforge").path_join(FILE)' in pause and 'const FILE := "downloads-paused.json"' in pause
+for f in ("library_store.gd", "library_steam.gd"):
+    lib = open(src + "/" + f).read()
+    pi = lib[lib.index("func pause_install("):]
+    assert "func can_pause(" in lib and "func is_paused(" in lib, f
+    assert "InstallPause.add(library_id, item.provider_app_id, item.name, update, percent)" in pi and "cancel_install(item)" in pi, f
+    assert "InstallPause.remove(library_id, item.provider_app_id)  # started again: no longer paused" in lib, f
+patch = open(os.path.join(pkg, "patches", "0094-game-page-pause-on-the-button-while-a-store-download-runs.patch")).read()
+assert "0094-game-page-pause-on-the-button-while-a-store-download-runs.patch" in open(os.path.join(pkg, "source.pin")).read()
+assert '+		launch_button.text = tr("Pause") if _can_pause() else tr("Installing")' in patch
+assert '+		launch_button.text = tr("Resume") if _is_paused() else tr("Install")' in patch
+assert "+	launch_button.disabled = not _can_pause()" in patch and "+			_pausing_library().pause_install(launch_item)" in patch
+assert '+			verb = "paused"' in patch
+PYPAUSE
 # Signed in to Steam there, Steam games list, install and uninstall through `store steam`, with no
 # client; signed out, through the client as before.
 python3 - "$SRC/library_steam.gd" <<'PY2' \
@@ -811,6 +846,48 @@ want=(); for f in "$SRC"/*; do want+=("plugins/retroforge/$(basename "$f")"); do
 "$BUILD" "$T" >/dev/null
 [ "$(sha256sum "$T/retroforge.zip" | cut -d' ' -f1)" = "$sum1" ] \
   && ok "rebuilding gives the same bytes (store sha256 stays valid)" || bad "the zip changes between builds"
+
+# install_pause.gd on a stock Godot: the list survives a reload from its file, one entry per game, newest
+# first, and remove says whether it was there.
+CASE="paused downloads"
+GODOT="${RETROFORGE_GODOT:-$(command -v godot || true)}"
+if [ -z "$GODOT" ]; then
+  printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
+else
+  cat >"$T/pause_test.gd" <<GD
+extends SceneTree
+
+const InstallPause := preload("$SRC/install_pause.gd")
+var failed := 0
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+func _init() -> void:
+	InstallPause.path = "$T/paused/downloads-paused.json"
+	check("nothing paused at first", InstallPause.entries(), [])
+	InstallPause.add("retroforge-epic", "bb40", "Horizon Chase Turbo", false, 42)
+	InstallPause.add("retroforge-steam", "1145360", "Hades", true, 7)
+	InstallPause.add("retroforge-epic", "bb40", "Horizon Chase Turbo", false, 60)
+	InstallPause.reread()
+	var e := InstallPause.entries()
+	check("one entry per game, newest first, read back from its file", [e.size(), e[0]["id"], e[0]["percent"], e[1]["update"]], [2, "bb40", 60, true])
+	check("has", [InstallPause.has("retroforge-steam", "1145360"), InstallPause.has("retroforge-gog", "1145360")], [true, false])
+	check("remove says whether it was there", [InstallPause.remove("retroforge-steam", "1145360"), InstallPause.remove("retroforge-steam", "1145360")], [true, false])
+	InstallPause.reread()
+	check("and the file follows", InstallPause.entries().size(), 1)
+	quit(1 if failed else 0)
+GD
+  out="$(timeout 300 "$GODOT" --headless --script "$T/pause_test.gd" 2>&1)"; rc=$?
+  printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+  PASS=$((PASS + $(printf '%s\n' "$out" | grep -c '^  ok ')))
+  FAIL=$((FAIL + $(printf '%s\n' "$out" | grep -c '^  FAIL ')))
+  [ "$rc" = 0 ] || [ "$(printf '%s\n' "$out" | grep -c '^  FAIL ')" != 0 ] || { FAIL=$((FAIL+1)); printf '  FAIL %s -- godot exited %s\n%s\n' "$CASE" "$rc" "$out" | tail -5; }
+fi
 
 # =================================================================================================
 # OGUI keys its library by item name across every provider: two ROMs with the same name became one
