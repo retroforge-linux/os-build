@@ -2078,6 +2078,7 @@ def steam_install(appid):
         runtime_dir(percent_printer(80, 85))
         proton_dir(progress=percent_printer(85, 99), update=True)
         umu_database()
+        steam_shaders(appid)
     try:
         subprocess.run([STEAM_DIRECT, "built", appid, build], capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as err:
@@ -2087,6 +2088,28 @@ def steam_install(appid):
     except (OSError, subprocess.TimeoutExpired) as err:
         log(f"{STEAM_DIRECT} check {appid}: {err}")
     print("100%", flush=True)
+
+
+def installed_os(appid):
+    """The build of appid retroforge-steam-direct recorded at its install (~/.config/retroforge/
+    steam-builds.json, `built`): "linux", "windows", or "" when none is recorded."""
+    try:
+        with open(os.path.join(CONFIG_HOME, "retroforge", "steam-builds.json"), encoding="utf-8") as f:
+            builds = json.load(f)
+    except (OSError, ValueError):
+        return ""
+    return str(builds.get(str(appid), "")) if isinstance(builds, dict) else ""
+
+
+def steam_shaders(appid):
+    """Steam's shader pre-cache for appid (`steamcli shaders fetch`: the bucket every GPU shares, and one
+    per engine the game has recorded), into its shadercache folder, which shader-replay replays with the
+    game's own recordings at launch. Windows builds only: a Linux build runs under FEX, where neither the
+    layer nor the replay reaches. Never a reason for an install or update to fail."""
+    try:
+        steamcli(["shaders", "fetch", str(appid)], library=True)
+    except Failed as err:
+        log(f"steam {appid}: no shader pre-cache ({err})")
 
 
 def steam_game_playing():
@@ -2164,6 +2187,11 @@ def steam_update():
         failed = [name(o) for o in outcomes if o.get("error")]
         if updated:
             log("updated: " + ", ".join(updated))
+        if state == "done":  # a new version may come with a new pre-cache
+            for o in outcomes:
+                if o.get("outcome") and not o["outcome"].get("up_to_date") and o.get("app_id") \
+                        and installed_os(str(o["app_id"])) != "linux":
+                    steam_shaders(o["app_id"])
         steam_update_status(state=state, started=started, finished=int(time.time()), updated=updated,
                             failed=failed, message=message)
 

@@ -1841,6 +1841,7 @@ ok(r.returncode == 0 and p == sorted(p) and p[-1] == 100 and 20 in p and 40 in p
 sc = steamcli_calls()
 ok(["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "windows", "file"] in sc,
    "the Windows build, into Steam's own library", str(sc))
+ok(["--json", "--library", STEAM_ROOT_T, "shaders", "fetch", "10", "file"] in sc, "with Steam's shader pre-cache", str(sc))
 ok(os.path.isfile(os.path.join(STEAM_ROOT_T, "steamapps", "appmanifest_10.acf")), "Steam's app manifest written")
 ok(compat_calls() == ["install --wait"] and ["steam-direct", "check", "10"] in calls() and ["steam-direct", "build", "10"] in calls(),
    "then Proton, and its launch entries cached", str(compat_calls()) + str(calls()[-2:]))
@@ -1870,6 +1871,7 @@ ok(["--json", "--library", STEAM_ROOT_T, "install", "3127680", "--os", "linux", 
    and ["steam-x86-guest", "fetch"] in calls() and compat_calls() == [],
    "with Valve's FEX tool and the x86 guest, and no Proton", str(sc) + str(calls()))
 ok(["steam-direct", "built", "10", "linux"] in calls(), "the build recorded", str(calls()))
+ok(not any("shaders" in c for c in sc), "no shader pre-cache for a Linux build (FEX)", str(sc))
 reset_calls()
 r = store("steam", "install", "10", env=LENV)
 sc = steamcli_calls()

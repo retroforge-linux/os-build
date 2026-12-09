@@ -904,6 +904,8 @@ direct "${BENV[@]}" -- run 5550
 [ "$(grep -c 'cloud sync 5550' "$T/steamcli.calls")" = 2 ] && grep -q -- "--library $S cloud sync 5550 --os windows" "$T/steamcli.calls" \
   && ok "Steam Cloud synced before and after, the Windows saves in Steam's library" || bad "calls=$(cat "$T/steamcli.calls" 2>&1)"
 ! grep -q "apps info" "$T/steamcli.calls" && ok "the kept app info serves (no network for it)" || bad "calls=$(cat "$T/steamcli.calls")"
+for _ in $(seq 50); do grep -q "shaders fetch" "$T/steamcli.calls" && break; sleep 0.1; done
+grep -qx -- "--library $S shaders fetch 5550" "$T/steamcli.calls" && ok "after the game, Steam's shader pre-cache for what it recorded (in the background)" || bad "calls=$(cat "$T/steamcli.calls")"
 reset_built
 direct "${BENV[@]}" -- run 5550
 ! grep -q wineboot "$T/entry.calls" && ok "a prefix already set up is not set up again" || bad "calls=$(cat "$T/entry.calls")"
