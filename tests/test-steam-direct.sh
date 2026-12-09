@@ -873,7 +873,8 @@ case "\$*" in *wineboot*) mkdir -p "\$STEAM_COMPAT_DATA_PATH/pfx"; : >"\$STEAM_C
 printf '%s\n' "\$@" >"$T/built.args"; pwd >"$T/built.cwd"; env >"$T/built.env"; cat /proc/self/oom_score_adj >"$T/built.oom"
 EOF
 chmod +x "$SLR/_v2-entry-point"
-BENV=(RETROFORGE_STEAMCLI="$SC" RETROFORGE_STEAM_COMPAT_TOOLS="$T/compat-tools")
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\nexec "$@"\n' "$T/units" >"$T/unit"; chmod +x "$T/unit"
+BENV=(RETROFORGE_STEAMCLI="$SC" RETROFORGE_STEAM_COMPAT_TOOLS="$T/compat-tools" RETROFORGE_STEAM_DETACH="$T/unit")
 built_env() { grep -m1 "^$1=" "$T/built.env" | cut -d= -f2-; }
 reset_built() { rm -f "$T/entry.calls" "$T/steamcli.calls" "$T/built.args" "$T/built.cwd" "$T/built.env" "$T/built.oom"; }
 rm -f "$CONF"; fresh_log
@@ -906,6 +907,7 @@ direct "${BENV[@]}" -- run 5550
 ! grep -q "apps info" "$T/steamcli.calls" && ok "the kept app info serves (no network for it)" || bad "calls=$(cat "$T/steamcli.calls")"
 for _ in $(seq 50); do grep -q "shaders fetch" "$T/steamcli.calls" && break; sleep 0.1; done
 grep -qx -- "--library $S shaders fetch 5550" "$T/steamcli.calls" && ok "after the game, Steam's shader pre-cache for what it recorded (in the background)" || bad "calls=$(cat "$T/steamcli.calls")"
+grep -q -- "shaders fetch 5550" "$T/units" 2>/dev/null && ok "in its own unit: no waiter is left in the game's process tree" || bad "units=$(cat "$T/units" 2>&1)"
 reset_built
 direct "${BENV[@]}" -- run 5550
 ! grep -q wineboot "$T/entry.calls" && ok "a prefix already set up is not set up again" || bad "calls=$(cat "$T/entry.calls")"
