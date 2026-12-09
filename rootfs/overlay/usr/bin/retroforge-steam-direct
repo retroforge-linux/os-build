@@ -1677,6 +1677,58 @@ def game_child():
         pass  # never a reason not to start the game
 
 
+# A LINUX BUILD'S PROCESSES. Steam's reaper (and OGUI's) waits for every process of the game, not only the
+# one it started: a game whose program starts another and exits plays on in it. Braid's Linux build
+# does: Braid.bin.x86 starts launcher.bin.x86 in the background and exits, and the launcher starts the
+# game on Play. The launch ended with the first program, released the x86 guest under the launcher and
+# synced Steam Cloud's saves "after" the game, before it ran; Play then ran the game through the host's
+# own /bin/sh, without the guest: "Exec format error" (Pocket FIT, 2026-12-09). So a Linux build's
+# launch is the game's child subreaper: what its processes leave behind comes to it, and it waits for
+# the last one, passing OGUI's TERM to each. Proton's waitforexitandrun already waits for a Windows
+# build's processes.
+PR_SET_CHILD_SUBREAPER = 36
+
+
+def adopt_orphans():
+    """Become the child subreaper of what starts after (A LINUX BUILD'S PROCESSES); False when the
+    kernel refuses."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def children():
+    """The pids whose parent is this process (the real /proc: PROC is a test's for other processes)."""
+    me, out = os.getpid(), []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(os.path.join("/proc", name, "stat"), encoding="utf-8", errors="replace") as f:
+                ppid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            continue
+        if ppid == me:
+            out.append(int(name))
+    return out
+
+
+def wait_orphans(appid):
+    """Wait for every process the game left to this subreaper (A LINUX BUILD'S PROCESSES)."""
+    left = children()
+    if left:
+        log(f"app {appid}: its program ended; {len(left)} of its processes still run, waited for")
+    while True:
+        try:
+            os.waitpid(-1, 0)
+        except ChildProcessError:
+            return
+        except InterruptedError:
+            continue
+
+
 def prepare_prefix(appid, launch, env):
     """The game's Proton prefix, set up once before its first Cloud sync (wineboot through its Proton in
     its runtime): steamcli puts a Windows game's saves in it only once it is there."""
@@ -1913,14 +1965,22 @@ def run_built(appid, launch):
         give_resolution(appid, size)
     fast = fastcores.prefix(log, f"app {appid}") if game_settings(appid)["cpus"] == "on" else []
     log(f"starting app {appid} without any Steam client")
+    tree = build == "linux" and adopt_orphans()
     try:
         proc = subprocess.Popen(fast + launch["command"], cwd=launch["workdir"], env=env, preexec_fn=game_child)
     except OSError as err:
         log(f"could not start app {appid}: {err}")
         return 1
+
+    def forward(sig, _frame):
+        for pid in ([proc.pid] if proc.returncode is None else []) + (children() if tree else []):
+            with contextlib.suppress(OSError):
+                os.kill(pid, sig)
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(sig, lambda s, _f: proc.send_signal(s))
+        signal.signal(sig, forward)
     code = proc.wait()
+    if tree:
+        wait_orphans(appid)
     if synced:
         synced_unlocked(appid, lib, held, build)
     if build != "linux":
