@@ -331,31 +331,37 @@ direct v82 game 1145360 set tool proton_11-arm64
   && ok "a config.vdf that does not parse is left alone, and it says so" || bad "rc=$RC err=$ERR"
 
 CASE="build"
-# Only Game settings' Build row swaps a game's Linux and Windows builds (steam_tool.py BUILD): `set build`
-# gives it the tool that runs that build; the row's data says which build it runs and which it has.
-bb() { python3 -c 'import json, sys; t = json.loads(sys.argv[1])["tool"]; print(t.get("build"), "|", " ".join(t.get("builds", [])))' "$OUT"; }
+# A game's build is ours, not Steam's tool (retroforge-steam-direct STEAM'S BUILD): Default is the build
+# Steam would install, `set build` saves the player's choice in steam-games.json (Game settings then
+# installs it again), and `build` names the build an install gets. No compat tool entry is written.
+bb() { python3 -c 'import json, sys; t = json.loads(sys.argv[1])["tool"]; print(t.get("build"), "|", " ".join(t.get("builds", [])), "|", t.get("default_build"))' "$OUT"; }
+chosen() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], {}).get("build", ""))' "$GAMES_JSON" "$1" 2>/dev/null; }
+GAMES_JSON="$H/.config/retroforge/steam-games.json"
 soc0="$(cat "$T/soc")"; echo SM6115 >"$T/soc"; no_client; reset; vdf
 direct v80 game 413150
-[ "$RC" = 0 ] && [ "$(bb)" = "linux | linux windows" ] && ok "a game Steam leaves on its Linux build runs that one, and has both" || bad "rc=$RC bb=$(bb 2>&1)"
+[ "$RC" = 0 ] && [ "$(bb)" = "linux | linux windows | linux" ] && ok "a game Steam leaves on its Linux build (Stardew Valley) gets that one, and has both" || bad "rc=$RC bb=$(bb 2>&1)"
+direct v80 build 413150
+[ "$RC" = 0 ] && [ "$OUT" = linux ] && ok "build: what an install of it gets" || bad "rc=$RC out=$OUT err=$ERR"
 direct v80 game 413150 set build windows
-[ "$RC" = 0 ] && [ "$(tool_of 413150)" = "$OURS 250" ] && [ "$(bb)" = "windows | linux windows" ] \
-  && ok "Windows: the Proton Steam's own default names (\"0\": our build) becomes its tool" || bad "rc=$RC entry=$(tool_of 413150) err=$ERR"
-direct v80 game 413150 set build linux
-[ "$RC" = 0 ] && [ -z "$(tool_of 413150)" ] && [ "$(bb)" = "linux | linux windows" ] \
-  && ok "Linux: back to Default, which runs its Linux build" || bad "rc=$RC entry=$(tool_of 413150)"
+[ "$RC" = 0 ] && [ "$(chosen 413150)" = windows ] && [ -z "$(tool_of 413150)" ] && [ "$(bb)" = "linux | linux windows | linux" ] \
+  && ok "Windows: saved as the game's choice, no compatibility tool set in Steam; the row shows the installed build until it is in" || bad "rc=$RC chosen=$(chosen 413150) entry=$(tool_of 413150) bb=$(bb 2>&1) err=$ERR"
+direct v80 build 413150
+[ "$OUT" = windows ] && ok "build: then the chosen one" || bad "out=$OUT"
+direct v80 game 413150 set build default
+[ "$RC" = 0 ] && [ -z "$(chosen 413150)" ] && [ "$(bb)" = "linux | linux windows | linux" ] && ok "Default: Steam's again" || bad "rc=$RC bb=$(bb 2>&1)"
 direct v80 game 367520
-[ "$(bb)" = "windows | linux windows" ] && ok "a game Valve maps to a Proton (Hollow Knight) runs its Windows build" || bad "bb=$(bb 2>&1)"
+[ "$(bb)" = "windows | linux windows | windows" ] && ok "a game Valve maps to a Proton (Hollow Knight) gets its Windows build" || bad "bb=$(bb 2>&1)"
 direct v80 game 367520 set build linux
-[ "$RC" = 0 ] && [ "$(tool_of 367520)" = "steamlinuxruntime 250" ] && [ "$(bb)" = "linux | linux windows" ] \
-  && ok "its Linux build: the Linux runtime Steam lists" || bad "rc=$RC entry=$(tool_of 367520) err=$ERR"
-direct v80 game 367520 set build windows
-[ "$RC" = 0 ] && [ "$(tool_of 367520)" = "$OURS 250" ] && [ "$(bb)" = "windows | linux windows" ] \
-  && ok "and back: Default, here the entry of our build" || bad "rc=$RC entry=$(tool_of 367520)"
+direct v80 build 367520 && [ "$OUT" = linux ] && [ -z "$(tool_of 367520)" ] && [ "$(chosen 367520)" = linux ] \
+  && ok "its Linux build when chosen" || bad "rc=$RC entry=$(tool_of 367520) bb=$(bb 2>&1) err=$ERR"
+direct v80 game 367520 set build default
 direct v80 game 1145360
-[ "$(bb)" = "windows | windows" ] && ok "a Windows-only game has one build" || bad "bb=$(bb 2>&1)"
+[ "$(bb)" = "windows | windows | windows" ] && ok "a Windows-only game has one build" || bad "bb=$(bb 2>&1)"
 cp "$VDF" "$T/before.vdf"
 direct v80 game 1145360 set build linux
-[ "$RC" = 2 ] && cmp -s "$VDF" "$T/before.vdf" && ok "and no Linux one to switch to" || bad "rc=$RC"
+[ "$RC" = 2 ] && cmp -s "$VDF" "$T/before.vdf" && [ -z "$(chosen 1145360)" ] && ok "and no Linux one to switch to" || bad "rc=$RC"
+direct v80 build 999999
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "build: nothing for a game neither steamcli nor Steam knows" || bad "rc=$RC out=$OUT"
 echo "$soc0" >"$T/soc"; vdf
 
 CASE="dxvk"

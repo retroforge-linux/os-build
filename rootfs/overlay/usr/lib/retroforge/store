@@ -208,6 +208,7 @@ SHADER_REPLAY = os.environ.get("RETROFORGE_SHADER_REPLAY_CLI", "/usr/lib/retrofo
 # A Linux build's FEX and x86 guest (LINUX BUILDS), where /usr/bin/steam has them.
 FEX_TOOL = os.environ.get("RETROFORGE_STEAM_FEX") or os.path.join(STEAM_ROOT, "steamapps", "common", "FEX-Emu")
 X86_GUEST_HELPER = os.environ.get("RETROFORGE_STEAM_X86_GUEST_HELPER", "/usr/lib/retroforge/steam-x86-guest")
+FEX_TOOL_APP = "3127680"  # Valve's FEX tool, which steamcli installs with a Steam game's Linux build
 X86_GUEST = os.environ.get("RETROFORGE_STEAM_X86_GUEST_DIR") or os.path.join(DATA_HOME, "retroforge", "fex-guest")
 # steam-compat-tools' percentage while it downloads, `unpacking` after (its PROGRESS).
 COMPAT_PROGRESS = os.path.join(DATA_HOME, "retroforge", "steam-compat-tools.progress")
@@ -639,8 +640,27 @@ def fex_binary():
 
 def linux_ready():
     """Whether a GOG Linux build can run here (LINUX BUILDS): Steam's FEX tool and a downloaded x86 guest
-    (its `current` link, which steam-x86-guest sets only once an image is complete and checked)."""
-    return bool(fex_binary()) and os.path.lexists(os.path.join(X86_GUEST, "current"))
+    (its `current` link, which steam-x86-guest sets only once an image is complete and checked), or
+    steamcli signed in, which installs them with the build (linux_tools)."""
+    have = bool(fex_binary()) and os.path.lexists(os.path.join(X86_GUEST, "current"))
+    return have or (bool(shutil.which(STEAMCLI)) and os.path.isfile(steamcli_credentials()))
+
+
+def linux_tools(progress=None):
+    """What a Linux build runs on, installed when missing: Valve's FEX tool through steamcli and the
+    x86 guest (steam-x86-guest fetch, which takes a newer image when its channel has one)."""
+    if not fex_binary():
+        def on_event(ev):
+            if progress and ev.get("type") == "progress" and str(ev.get("app_id")) == FEX_TOOL_APP:
+                progress(int(float(ev.get("fraction") or 0) * 1000), 1000)
+        install_tries(lambda: steamcli(["install", FEX_TOOL_APP, "--os", "linux"], on_event, library=True))
+    try:
+        subprocess.run([X86_GUEST_HELPER, "fetch"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       env=dict(os.environ, RETROFORGE_STEAM_X86_GUEST_DIR=X86_GUEST), check=False)
+    except OSError as err:
+        log(f"{X86_GUEST_HELPER} fetch: {err}")
+    if not os.path.lexists(os.path.join(X86_GUEST, "current")):
+        raise Failed("the x86 guest the Linux build runs in did not download")
 
 
 def x86_guest():
@@ -1453,7 +1473,18 @@ class Gog:
         rec = self.installed().get(gid)
         if rec:
             return rec.get("platform", "windows")
+        steam = self.steam_choice(gid)
+        if steam in have:
+            return steam
         return "linux" if "linux" in have else "windows"
+
+    def steam_choice(self, gid):
+        """The build Steam would install of the same game (retroforge-steam-direct's STEAM'S BUILD), when
+        umu-database knows its Steam app id and steamcli is signed in; else ""."""
+        sid = steam_ids(umu_id(self.name, gid))["SteamAppId"]
+        if sid == "0" or not os.path.isfile(steamcli_credentials()):
+            return ""
+        return steam_build(sid)
 
     def offered_builds(self, gid):
         """The builds Game settings' Build row offers the installed game, Linux first: the installed
@@ -1477,6 +1508,7 @@ class Gog:
             raise Failed(f"GOG lists no {platform.title()} build of it")
         support = os.path.join(DATA, "gog-support", gid)
         if platform == "linux":  # its own folder: gogdl names every Linux-only game UnknownGame
+            linux_tools()
             base, extra, done = self.linux_base(gid), [], "start.sh"
         else:
             base, extra, done = os.path.join(GAMES, self.name), ["--support", support], f"goggame-{gid}.info"
@@ -2003,17 +2035,42 @@ def steam_games():
     return {"games": games, "owned_known": True}
 
 
+def steam_build(appid):
+    """The build a Steam install gets ("linux" or "windows"): retroforge-steam-direct's STEAM'S BUILD
+    (the player's Build choice, else the one installed, else the one Steam would install)."""
+    try:
+        res = subprocess.run([STEAM_DIRECT, "build", appid], capture_output=True, text=True, timeout=120,
+                             stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        log(f"{STEAM_DIRECT} build {appid}: {err}")
+        return "windows"
+    build = res.stdout.strip()
+    return build if build in ("linux", "windows") else ""
+
+
 def steam_install(appid):
+    """The game's build (steam_build) through steamcli, then what runs that build: for Windows Steam
+    Linux Runtime 4 arm64, our Proton and the umu-database; for Linux Valve's FEX tool (app 3127680)
+    and the x86 guest. Over the other build (Game settings > Build), steamcli swaps its files."""
     os.makedirs(os.path.join(STEAM_ROOT, "steamapps"), exist_ok=True)
+    build = steam_build(appid) or "windows"
+    log(f"steam {appid}: installing its {build.title()} build")
     progress = percent_printer(0, 80)
 
     def on_event(ev):
         if ev.get("type") == "progress" and str(ev.get("app_id")) == appid:
             progress(int(float(ev.get("fraction") or 0) * 1000), 1000)
-    install_tries(lambda: steamcli(["install", appid, "--os", "windows"], on_event, library=True))
-    runtime_dir(percent_printer(80, 85))
-    proton_dir(progress=percent_printer(85, 99), update=True)
-    umu_database()
+    install_tries(lambda: steamcli(["install", appid, "--os", build], on_event, library=True))
+    if build == "linux":
+        linux_tools(percent_printer(80, 99))
+    else:
+        runtime_dir(percent_printer(80, 85))
+        proton_dir(progress=percent_printer(85, 99), update=True)
+        umu_database()
+    try:
+        subprocess.run([STEAM_DIRECT, "built", appid, build], capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        log(f"{STEAM_DIRECT} built {appid} {build}: {err}")
     try:  # its launch entries, for a first launch offline (retroforge-steam-direct keeps them)
         subprocess.run([STEAM_DIRECT, "check", appid], capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as err:
