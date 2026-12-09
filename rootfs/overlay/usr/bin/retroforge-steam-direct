@@ -414,8 +414,11 @@ def forgotten(appid, launch):
 
 # The player's per-game choices (Game settings, steam_game_settings.gd), keyed by app id.
 GAMES = os.path.join(os.path.dirname(CONF), "steam-games.json")
-CHOICES = {"tso": ("default", "on", "off"), "driver": ("default", "native", "x86"), "cpus": ("default", "on")}
-SETTING_KEYS = ("tso", "launch", "resolution", "driver", "api", "cpus", "dxvk", "build", "branch")
+# fex: the FEX build a Linux build runs (Game settings > FEX version; retroforge-steam-fex BUILDS PER GAME).
+FEX_BRANCHES = ("public", "beta", "bleeding-edge")
+CHOICES = {"tso": ("default", "on", "off"), "driver": ("default", "native", "x86"), "cpus": ("default", "on"),
+           "fex": ("default",) + FEX_BRANCHES}
+SETTING_KEYS = ("tso", "launch", "resolution", "driver", "api", "cpus", "dxvk", "build", "branch", "fex")
 
 
 def read_games():
@@ -1372,6 +1375,26 @@ X86_GUEST = os.environ.get("RETROFORGE_STEAM_X86_GUEST_DIR") or os.path.join(DAT
 X86_GUEST_HELPER = os.environ.get("RETROFORGE_STEAM_X86_GUEST_HELPER", "/usr/lib/retroforge/steam-x86-guest")
 
 
+def game_fex(appid, sl):
+    """The FEX appid's Linux build runs: Valve's FEX tool's (fex_tool), or, for a game set to another
+    branch (Game settings > FEX version), that branch's copy, which retroforge-steam-fex fetches when it
+    is missing (a few seconds, once); Refused when it cannot."""
+    branch = game_settings(appid)["fex"]
+    if branch == "default":
+        return fex_tool(sl)
+    try:
+        res = subprocess.run([FEX_CLI, "path", branch, "--install"], stdin=subprocess.DEVNULL, capture_output=True,
+                             text=True, timeout=900)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise Refused(f"its FEX version ({branch}) could not be fetched: {err}")
+    fex = res.stdout.strip()
+    if res.returncode != 0 or not os.access(fex, os.X_OK):
+        why = (res.stderr.strip().splitlines() or [f"exit {res.returncode}"])[-1].removeprefix("retroforge-steam-fex: ")
+        raise Refused(f"its FEX version ({branch}) is not installed: {why}")
+    log(f"app {appid}: FEX {branch} (Game settings)")
+    return fex
+
+
 def fex_tool(sl):
     """Valve's FEX tool's FEX in any Steam library, else ""."""
     for lib in sl.library_dirs(STEAM_ROOT):
@@ -1384,7 +1407,7 @@ def fex_tool(sl):
 def linux_plan(appid, app, lib, game, entry, exe, choice, flags):
     """A Linux build's launch (STEAM'S BUILD): its program under Valve's FEX tool in the x86 guest,
     which run_built mounts and holds; a script through the guest's own bash."""
-    fex = fex_tool(steam_library())
+    fex = game_fex(appid, steam_library())
     if not fex:
         raise Refused("its Linux build runs through Valve's FEX tool, which is not installed")
     root = os.path.join(X86_GUEST, "root")
@@ -1654,6 +1677,7 @@ def cloud_sync(appid, lib, build="windows"):
 
 UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "update.pid")
 BACKGROUND = os.environ.get("RETROFORGE_BACKGROUND", "/usr/lib/retroforge/background")
+FEX_CLI = os.environ.get("RETROFORGE_STEAM_FEX_CLI", "/usr/bin/retroforge-steam-fex")
 UPDATE_WAIT = 60  # s for a stopped update to let go of the game
 
 

@@ -10,7 +10,7 @@ extends RefCounted
 ## the first x86 game) it stays off and says so.
 
 const TOOL := "/usr/bin/retroforge-steam-fex"
-const ABOUT := "The FEX build Steam runs x86 Linux games with. Stable is the one Valve ships; Beta and Bleeding edge are newer and less tested. Windows games use the FEX inside their Proton."
+const ABOUT := "The FEX build Steam runs x86 Linux games with. Stable is the one Valve ships; Beta and Bleeding edge are newer and less tested. A game's own FEX version (Game settings) comes first. Windows games use the FEX inside their Proton."
 const CHANGING := "Downloading it..."
 const MISSING := "It comes with the first Linux game."
 

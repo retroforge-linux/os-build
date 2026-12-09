@@ -743,6 +743,26 @@ assert 'if key == "branch":' in question
 # Air X, 2026-12-01, the row stayed hidden until the page was opened again).
 assert install.index("request.completed.connect(") < install.index("_fill_game_rows()") < install.index("install_manager.install(request)")
 PY6
+# A FEX version row for a Linux build (user, 2026-12-09: "move it to game settings", the Settings > Games
+# row kept as the default): after FEX TSO, Default naming the global branch, then retroforge-steam-fex's
+# branches; picking one fetches its copy in the background so the next start need not.
+python3 - "$SRC/game_settings_page.gd" "$SRC/steam_fex.gd" <<'PYFEX' \
+  && ok "Game settings: a FEX version row for a Linux build (Default = Settings > Games), its copy fetched on a pick" \
+  || bad "game_settings_page.gd has no per-game FEX version row, or shows it for a Windows build"
+import sys
+s = open(sys.argv[1]).read()
+assert s.index('_tso = _game_dropdown("FEX TSO"') < s.index('_fex = _game_dropdown("FEX version", FEX_ABOUT, "fex")') < s.index('_proton = _game_dropdown(')
+assert "for row in [_build, _branch, _tool, _dxvk, _tso, _fex, " in s
+rows = s[s.index("func _fill_game_rows("):s.index("## The Store row")]
+assert '(str(tool.get("build", "")) == "linux" if _steam_app > 0 else data.get("linux", false) == true)' in rows
+assert '_fill_fex(str((data.get("settings", {}) as Dictionary).get("fex", "default")), cmd)' in rows
+fex = s[s.index("func _fill_fex("):s.index("## DXVK-Sarek or upstream DXVK")]
+assert '_output_of(FEX_TOOL, ["status"] as Array[String])' in fex and "if cmd != _rows_command()" in fex
+assert 'items.push_front(["default", "Default (%s)" % global if global != "" else "Default"])' in fex
+assert '_fill_row(_fex, "fex", items, mine)' in fex and "_fex.visible = true" in fex
+assert 'Spawn.run(FEX_TOOL, ["get", str(values[index])])' in s
+assert "Game settings" in open(sys.argv[2]).read()
+PYFEX
 # A Windows build's DXVK (user, 2026-12-01): a row after Compatibility tool for Steam and store games,
 # Default (the GPU's: upstream DXVK everywhere since 2026-12-04), DXVK-Sarek, DXVK; hidden for a
 # Linux build and where the helpers send no choices (every GPU gets both since Mesa 0043, 2026-12-04).

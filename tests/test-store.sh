@@ -1076,7 +1076,7 @@ r, g = game("set", "api", "vulkan")
 ok(r.returncode == 0 and g["apis"] == ["d3d11", "d3d12", "vulkan"] and g["settings"]["api"] == "vulkan",
    "a build that lists Vulkan offers it; the choice saved", str(g))
 ok(g and g["settings"] == {"tso": "off", "proton": "cachy-test", "protonfixes": "off", "online": "default",
-                           "resolution": "1280x720", "api": "vulkan", "cpus": "default", "build": "default", "dxvk": "default"}, "every choice as saved", str(g))
+                           "resolution": "1280x720", "api": "vulkan", "cpus": "default", "build": "default", "dxvk": "default", "fex": "default"}, "every choice as saved", str(g))
 reset_calls()
 r = store("gog", "launch", "1", unset=["DISPLAY"])
 run = game_run(calls())
@@ -1411,6 +1411,37 @@ g = json.loads(r.stdout or "{}")
 ok(r.returncode == 0 and g.get("linux") is True and g.get("protons") == [] and g.get("apis") == [] and g["dxvk"]["choices"] == [],
    "settings: a Linux build, no Proton, graphics API or DXVK to choose", r.stdout + r.stderr)
 ok(store("gog", "game", "3", "set", "protonfixes", "off", env=LINUX).returncode == 2, "nor Proton's fixes")
+# Game settings > FEX version: another branch runs that branch's copy (retroforge-steam-fex path --install).
+fexbeta = os.path.join(FAKE, "FEX-beta")
+open(fexbeta, "w").write("#!/bin/sh\n")
+os.chmod(fexbeta, 0o755)
+FEX_CLI = script("fex-cli", r'''
+call()
+if os.path.exists(os.environ["FAKE_FEX_FAIL"]):
+    sys.stderr.write("retroforge-steam-fex: steamcli is not signed in\n")
+    sys.exit(4)
+print(os.environ["FAKE_FEX_BETA"])
+''')
+FENV = dict(LINUX, RETROFORGE_STEAM_FEX_CLI=FEX_CLI, FAKE_FEX_BETA=fexbeta, FAKE_FEX_FAIL=os.path.join(T, "fex-fail"))
+ok(store("gog", "game", "3", "set", "fex", "nightly", env=FENV).returncode == 2, "fex: only the tool's branches")
+r = store("gog", "game", "3", "set", "fex", "beta", env=FENV)
+ok(r.returncode == 0 and json.loads(r.stdout)["settings"]["fex"] == "beta", "fex beta saved", r.stdout + r.stderr)
+reset_calls()
+r = store("gog", "launch", "3", env=FENV)
+run = next((c for c in calls() if c[0] == "runner"), None)
+ok(r.returncode == 0 and run and run[1] == fexbeta and ["fex-cli", "path", "beta", "--install"] in calls(),
+   "fex beta: the game runs beta's copy, fetched when missing", str(calls()) + r.stderr)
+open(os.path.join(T, "fex-fail"), "w").close()
+r = store("gog", "launch", "3", env=FENV)
+ok(r.returncode != 0 and "its FEX version (beta) is not installed: steamcli is not signed in" in r.stderr,
+   "a copy that cannot be fetched: not started, and it says why", r.stderr)
+os.remove(os.path.join(T, "fex-fail"))
+store("gog", "game", "3", "set", "fex", "default", env=FENV)
+reset_calls()
+r = store("gog", "launch", "3", env=FENV)
+run = next((c for c in calls() if c[0] == "runner"), None)
+ok(r.returncode == 0 and run and run[1] == fexbin and not [c for c in calls() if c[0] == "fex-cli"],
+   "default: Steam's tool, no copy asked for", str(calls()) + r.stderr)
 store("gog", "game", "3", "set", "tso", "off", env=LINUX)
 store("gog", "launch", "3", env=LINUX)
 ok(json.load(open(os.path.join(FAKE, "fexenv")))["FEX_TSOENABLED"] == "0", "the player's TSO choice reaches FEX")

@@ -88,7 +88,10 @@ const STORE_TSO_ABOUT := "How closely FEX keeps x86 memory ordering between a ga
 const BUILD_ABOUT := "Which of the game's builds is installed. Linux: GOG's Linux build, run through Steam's FEX, without cloud saves. Windows: through Proton, with GOG's cloud saves. Changing it downloads the other build; this one stays until that one is in."
 const BUILD_LABELS := {"linux": "Linux", "windows": "Windows"}
 ## The Build row's items: what runs each build (an x86 Linux build through FEX: Steam's tool, whose
-## version is Settings > Games > FEX for Linux games; Steam offers no FEX choice per game).
+## version is Settings > Games > FEX for Linux games, or the game's own FEX version row).
+const FEX_ABOUT := "The FEX build this game's Linux build runs on. Default: Settings > Games > FEX for Linux games. Stable is the one Valve ships; Beta and Bleeding edge are newer and less tested. Another build downloads once (about 15 MB) before the game starts."
+const FEX_TOOL := "/usr/bin/retroforge-steam-fex"
+const Spawn := preload("spawn.gd")
 const BUILD_ITEMS := {"linux": "Linux, through FEX", "windows": "Windows, through Proton"}
 const PROTON_ABOUT := "The Proton this game runs with. Default: the one RetroForge keeps up to date for this device (Main menu > Apps > Proton)."
 const FIXES_ABOUT := "Per-game fixes from umu-protonfixes and RetroForge's own, applied before the game starts. Off runs the game as it is. Default: On."
@@ -119,6 +122,7 @@ var _build: Control
 var _branch: Control
 var _dxvk: Control
 var _tso: Control
+var _fex: Control  # FEX version, for a Linux build
 var _proton: Control
 var _fixes: Control
 var _online: Control
@@ -227,6 +231,7 @@ func _build_page() -> void:
 	_tool = _game_dropdown("Compatibility tool", TOOL_ABOUT, "tool")
 	_dxvk = _game_dropdown("DXVK", DXVK_ABOUT, "dxvk")
 	_tso = _game_dropdown("FEX TSO", TSO_ABOUT, "tso")
+	_fex = _game_dropdown("FEX version", FEX_ABOUT, "fex")
 	_proton = _game_dropdown("Proton", PROTON_ABOUT, "proton")
 	_fixes = _game_dropdown("Game fixes", FIXES_ABOUT, "protonfixes")
 	_online = _game_dropdown("Online", ONLINE_ABOUT, "online")
@@ -341,7 +346,7 @@ func _on_game_settings_entered(_from: State) -> void:
 ## another one is installed, a graphics API when the game's engine has more than one).
 func _fill_game_rows() -> void:
 	var cmd := _rows_command()
-	for row in [_build, _branch, _tool, _dxvk, _tso, _proton, _fixes, _online, _launch, _resolution, _driver, _api, _game_cpus]:
+	for row in [_build, _branch, _tool, _dxvk, _tso, _fex, _proton, _fixes, _online, _launch, _resolution, _driver, _api, _game_cpus]:
 		row.visible = false
 	if _item != null:
 		_focus_group.current_focus = _fast_cores
@@ -357,6 +362,9 @@ func _fill_game_rows() -> void:
 	else:
 		_fill_store(data)
 	_fill_api(data)
+	var tool: Dictionary = data.get("tool", {}) if data.get("tool") is Dictionary else {}
+	if (str(tool.get("build", "")) == "linux" if _steam_app > 0 else data.get("linux", false) == true):
+		_fill_fex(str((data.get("settings", {}) as Dictionary).get("fex", "default")), cmd)
 	_fill_row(_game_cpus, "cpus", [["default", "Default (Off)"], ["on", "On"]],
 		str((data.get("settings", {}) as Dictionary).get("cpus", "default")))
 	_game_cpus.description = GAME_CPUS_ABOUT + (GAME_CPUS_STEAM if _steam_app > 0 else "")
@@ -539,6 +547,31 @@ func _fill_store(data: Dictionary) -> void:
 	_resolution.visible = (_values["resolution"] as Array).size() > 1
 
 
+## FEX version for a Linux build: Default (the Settings > Games choice, named), then the branches
+## retroforge-steam-fex offers (Stable, Beta, Bleeding edge, each with the day Valve built it). Filled
+## after the other rows: its status can take a few seconds when it asks Steam for the branches.
+func _fill_fex(mine: String, cmd: Array[String]) -> void:
+	if not FileAccess.file_exists(FEX_TOOL):
+		return
+	var output: String = await _output_of(FEX_TOOL, ["status"] as Array[String])
+	var now = JSON.parse_string(output) if output != "" else null
+	if cmd != _rows_command() or not now is Dictionary:
+		return
+	var items := []
+	var global := ""
+	for b in now.get("branches", []):
+		if b is Dictionary and str(b.get("name", "")) != "":
+			items.append([str(b["name"]), str(b.get("label", b["name"]))])
+			if str(b["name"]) == str(now.get("branch", "")):
+				global = str(b.get("label", "")).get_slice(" (", 0)
+	if items.is_empty():
+		return
+	items.push_front(["default", "Default (%s)" % global if global != "" else "Default"])
+	_fill_row(_fex, "fex", items, mine)
+	_fex.description = FEX_ABOUT
+	_fex.visible = true
+
+
 ## DXVK-Sarek or upstream DXVK for a Windows build (steam_tool.dxvk_choices: both on every GPU, the Adreno
 ## 610/613 too since Mesa 0043); Default names the GPU's (upstream DXVK on every GPU since 2026-12-04).
 ## The row is hidden only where no choices come (a Linux build, an older backend).
@@ -622,6 +655,8 @@ func _on_game_choice(key: String, index: int) -> void:
 			_install_build(str(values[index]))
 		elif key == "branch" and _steam_installed:
 			_install_build("", str(values[index]))
+		elif key == "fex" and str(values[index]) != "default" and FileAccess.file_exists(FEX_TOOL):
+			Spawn.run(FEX_TOOL, ["get", str(values[index])])  # ready before the game's next start
 		elif key == "build" and base == _rows_command():
 			_fill_game_rows()  # the Compatibility tool row now offers the other build's tools
 		return

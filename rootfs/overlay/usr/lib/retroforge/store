@@ -210,6 +210,7 @@ SHADER_REPLAY = os.environ.get("RETROFORGE_SHADER_REPLAY_CLI", "/usr/lib/retrofo
 # A Linux build's FEX and x86 guest (LINUX BUILDS), where /usr/bin/steam has them.
 FEX_TOOL = os.environ.get("RETROFORGE_STEAM_FEX") or os.path.join(STEAM_ROOT, "steamapps", "common", "FEX-Emu")
 X86_GUEST_HELPER = os.environ.get("RETROFORGE_STEAM_X86_GUEST_HELPER", "/usr/lib/retroforge/steam-x86-guest")
+FEX_CLI = os.environ.get("RETROFORGE_STEAM_FEX_CLI", "/usr/bin/retroforge-steam-fex")
 FEX_TOOL_APP = "3127680"  # Valve's FEX tool, which steamcli installs with a Steam game's Linux build
 X86_GUEST = os.environ.get("RETROFORGE_STEAM_X86_GUEST_DIR") or os.path.join(DATA_HOME, "retroforge", "fex-guest")
 # steam-compat-tools' percentage while it downloads, `unpacking` after (its PROGRESS).
@@ -560,7 +561,8 @@ def proton_dir(store=None, gid=None, progress=None, update=False):
 
 # The player's per-game choices (GAME CHOICES in the header), keyed "<store>-<id>".
 GAME_CHOICES = os.path.join(CONFIG_HOME, "retroforge", "store-games.json")
-CHOICE_KEYS = ("tso", "proton", "protonfixes", "online", "resolution", "api", "cpus", "build", "dxvk")
+CHOICE_KEYS = ("tso", "proton", "protonfixes", "online", "resolution", "api", "cpus", "build", "dxvk", "fex")
+FEX_BRANCHES = ("public", "beta", "bleeding-edge")  # a Linux build's FEX version (retroforge-steam-fex)
 
 
 def game_choice(store, gid, key):
@@ -884,9 +886,29 @@ def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None):
                     f", Steam app id {env['SteamGameId']}")
 
 
+def game_fex(store, gid):
+    """The FEX the game's Linux build runs: Steam's FEX tool's (fex_binary), or, for a game set to
+    another branch (Game settings > FEX version), that branch's copy, which retroforge-steam-fex fetches
+    when it is missing; NotReady when it cannot."""
+    branch = game_choice(store, gid, "fex") or "default"
+    if branch == "default":
+        return fex_binary()
+    try:
+        res = subprocess.run([FEX_CLI, "path", branch, "--install"], stdin=subprocess.DEVNULL, capture_output=True,
+                             text=True, timeout=900)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise NotReady(f"its FEX version ({branch}) could not be fetched: {err}")
+    fex = res.stdout.strip()
+    if res.returncode != 0 or not os.access(fex, os.X_OK):
+        why = (res.stderr.strip().splitlines() or [f"exit {res.returncode}"])[-1].removeprefix("retroforge-steam-fex: ")
+        raise NotReady(f"its FEX version ({branch}) is not installed: {why}")
+    log(f"{store} {gid}: FEX {branch} (Game settings)")
+    return fex
+
+
 def run_linux_game(store, gid, exe, args, workdir):
     """A GOG Linux build under Steam's FEX in the x86 guest (LINUX BUILDS); its exit status."""
-    fex = fex_binary()
+    fex = game_fex(store, gid)
     if not fex:
         raise NotReady("this is the game's Linux build, which runs on Steam's FEX tool, and Steam has none installed")
     root = x86_guest()
@@ -2478,6 +2500,12 @@ def steam_update_games(waiting, show, updated, failed):
     for o in fresh:  # a new version may come with a new pre-cache
         if o.get("app_id") and installed_os(str(o["app_id"])) != "linux":
             steam_shaders(o["app_id"])
+    # The FEX builds games are set to (Game settings > FEX version) follow their branches as the tool does.
+    if os.access(FEX_CLI, os.X_OK):
+        try:
+            subprocess.run([FEX_CLI, "update"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=1800)
+        except (OSError, subprocess.TimeoutExpired) as err:
+            log(f"FEX builds not refreshed: {err}")
 
 
 def update_now():
@@ -2806,7 +2834,8 @@ def game_settings(store, gid, change=None):
             "online": store.name == "epic" and value == "on",
             "proton": value in [n for n, _ in found],
             "resolution": bool(window_size.SCREEN_VALUE.fullmatch(value)),
-            "api": value in apis, "cpus": value == "on"}.get(key, False)
+            "api": value in apis, "cpus": value == "on",
+            "fex": linux and value in FEX_BRANCHES}.get(key, False)
         if key not in CHOICE_KEYS or not ok:
             raise Usage(f"not a choice for {store.name} {gid}: {key} {value}")
         save_choice(store.name, gid, key, value)

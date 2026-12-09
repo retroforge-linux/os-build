@@ -6,6 +6,13 @@
 #                                     and the branches on offer; {"installed": false} before Steam has
 #                                     installed the tool (it comes with the first x86 game)
 #   retroforge-steam-fex set BRANCH   install BRANCH of the tool through steamcli, and print the status
+#   retroforge-steam-fex path BRANCH [--install]
+#                                     print the FEX a game set to BRANCH runs (Game settings > FEX
+#                                     version; "default" is the tool's own branch); --install fetches
+#                                     that branch's copy first when it is missing (BUILDS PER GAME)
+#   retroforge-steam-fex get BRANCH   fetch or refresh BRANCH's copy (BUILDS PER GAME), print the status
+#   retroforge-steam-fex update       refresh every branch copy to its branch's latest build (the store's
+#                                     update run); a copy a game is running on is left as it is
 #
 # TWO FEXES. Steam's FEX tool (app 3127680 "FEX", folder FEX-Emu) runs x86 Linux programs: native Linux
 # games (Megabonk, Stardew Valley's Linux build) and the x86 Steam Linux Runtimes around them. Steam keeps
@@ -28,6 +35,14 @@
 # tool's folder (exit 3): a Linux game is running on it. Not without a steamcli sign-in (exit 4).
 # /usr/bin/steam and retroforge-steam-direct run the tool's FEX as it is at each launch, so a change of
 # branch needs nothing else.
+#
+# BUILDS PER GAME (user, 2026-12-09: "move it to game settings", the global choice kept as the default).
+# A Linux game set to a branch other than the tool's runs a copy of that branch's build, a steamcli
+# library of its own: $XDG_DATA_HOME/retroforge/fex-builds/<branch>/steamapps/common/FEX-Emu (15-18 MB
+# each). Steam's tool folder stays the global choice, as Steam keeps it. The copies share each game's
+# compatdata fex-emu folder (Config.json is written from the copy's template at every launch) and its
+# DiskCache, whose folders are keyed by FEX's own build. Checked on the RG 55G1 (2026-12-09): public and
+# beta were the same build (FEX-2612), bleeding-edge FEX-2612-27-g307d895, a switch 2-3 s.
 #
 # Exit 0; 1 when steamcli did not install the branch or the tool is not installed; 2 for a bad invocation
 # or a branch not on offer; 3 while a program runs from the tool; 4 when steamcli is not signed in.
@@ -54,6 +69,7 @@ STEAMCLI = os.environ.get("RETROFORGE_STEAMCLI", "steamcli")
 HOME = os.path.expanduser("~")
 INFO = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "retroforge", "steam-direct",
                     "3127680.info.json")
+BUILDS = os.environ.get("RETROFORGE_STEAM_FEX_BUILDS") or os.path.join(DATA, "retroforge", "fex-builds")
 BRANCH_AGE = 6 * 3600  # s a kept list of branches is used for
 APPID = 3127680
 OFFERED = (("public", "Stable"), ("beta", "Beta"), ("bleeding-edge", "Bleeding edge"))  # see THE BRANCHES
@@ -241,18 +257,109 @@ def join(sl, branch):
     return 0
 
 
+def copy_folder(branch):
+    """BRANCH's copy of the tool (BUILDS PER GAME)."""
+    return os.path.join(BUILDS, branch, "steamapps", "common", "FEX-Emu")
+
+
+def copies():
+    """The branches that have a copy, sorted."""
+    try:
+        names = sorted(os.listdir(BUILDS))
+    except OSError:
+        return []
+    return [b for b in names if os.path.isdir(copy_folder(b))]
+
+
+def fex_in(folder):
+    path = os.path.join(folder, "usr", "bin", "FEX")
+    return path if os.access(path, os.X_OK) else ""
+
+
+def fetch(sl, branch):
+    """Exit status of fetching BRANCH's copy (BUILDS PER GAME)."""
+    have = branches(sl)
+    if branch not in [name for name, _ in OFFERED] or (have and str(have.get(branch, {}).get("pwdrequired", "0")) not in ("0", "")):
+        log(f"not a branch on offer: {branch}")
+        return 2
+    folder = copy_folder(branch)
+    if in_use(folder):
+        log(f"the FEX {branch} copy stays as it is: a game is running on it")
+        return 3
+    if not signed_in():
+        log("steamcli is not signed in (Settings > Stores > Steam): the branch comes through it")
+        return 4
+    lib = os.path.join(BUILDS, branch)
+    os.makedirs(os.path.join(lib, "steamapps"), exist_ok=True)
+    _, error = steamcli(["--library", lib, "install", str(APPID), "--os", "linux", "--branch", branch], INSTALL_WAIT)
+    if error or not fex_in(folder):
+        log(f"steamcli did not install the FEX tool's {branch} branch: {error or 'no FEX in it'}")
+        return 1
+    log(f"FEX {branch} for the games set to it: " + (version(folder) or "installed"))
+    return 0
+
+
+def path_of(sl, branch, install):
+    """(FEX a game set to BRANCH runs, exit status): the tool's own when BRANCH is "default" or the
+    tool's branch, else BRANCH's copy, fetched first with install."""
+    found = manifest(sl)
+    if branch in ("", "default") or (found and branch == branch_of(found[1])):
+        if not found:
+            log("Steam's FEX tool is not installed yet (it comes with the first x86 game)")
+            return "", 1
+        lib, app = found
+        fex = fex_in(os.path.join(lib, "steamapps", "common", field(app, "installdir") or "FEX-Emu"))
+        return fex, 0 if fex else 1
+    fex = fex_in(copy_folder(branch))
+    if fex or not install:
+        return fex, 0 if fex else 1
+    rc = fetch(sl, branch)
+    return (fex_in(copy_folder(branch)), 0) if rc == 0 else ("", rc)
+
+
 def main(argv):
     sl = steam_library()
     if argv == ["status"]:
-        print(json.dumps(status(sl)))
+        out = status(sl)
+        if copies():  # BUILDS PER GAME
+            out["copies"] = [{"name": b, "version": version(copy_folder(b))} for b in copies()]
+        print(json.dumps(out))
         return 0
+    if len(argv) in (2, 3) and argv[0] == "path" and argv[2:] in ([], ["--install"]):
+        try:
+            fex, rc = path_of(sl, argv[1], argv[2:] == ["--install"])
+        except OSError as err:
+            log(f"no FEX for {argv[1]}: {err}")
+            return 1
+        if fex:
+            print(fex)
+        return rc
+    if len(argv) == 2 and argv[0] == "get":
+        found = manifest(sl)
+        if found and argv[1] == branch_of(found[1]):
+            return 0  # the tool's own branch: games set to it run the tool
+        try:
+            return fetch(sl, argv[1])
+        except OSError as err:
+            log(f"could not fetch FEX {argv[1]}: {err}")
+            return 1
+    if argv == ["update"]:
+        worst = 0
+        for branch in copies():
+            try:
+                rc = fetch(sl, branch)
+            except OSError as err:
+                log(f"could not refresh FEX {branch}: {err}")
+                rc = 1
+            worst = rc if rc not in (0, 3) and worst == 0 else worst
+        return worst
     if len(argv) == 2 and argv[0] == "set":
         try:
             return join(sl, argv[1])
         except OSError as err:
             log(f"could not change the FEX tool's branch: {err}")
             return 1
-    log("usage: retroforge-steam-fex status|set BRANCH")
+    log("usage: retroforge-steam-fex status | set BRANCH | path BRANCH [--install] | get BRANCH | update")
     return 2
 
 
