@@ -151,6 +151,14 @@ import json, sys, shader_cache as s
 print(json.dumps(s.recording_env(sys.argv[1], sys.argv[2], sys.argv[3]), sort_keys=True))' "$T/g1" "$S" "$DATA")"
 [ "$out" = "$want" ] && ok "Steam's and the image's both there: Steam's alone" || bad "$out"
 
+CASE="flat recording"
+# Recorded without the engine filter (the layer could not read it): one file, no bucket folder.
+FL="$T/flat"; mkdir -p "$FL/fozpipelinesv6"
+mkfoz "$FL/fozpipelinesv6/steamapprun_pipeline_cache.50206447ae862a27.1.foz" "[[0,1,$DXVK3],[6,13,\"frag-pipeline\"]]"
+out="$(PYTHONPATH="$LIB" python3 -c 'import sys, shader_cache as s; print(len(s.folder_files(sys.argv[1])[0]))' "$FL")"
+[ "$out" = 1 ] && ok "a recording outside a bucket folder counts" || bad "$out"
+rm -rf "$FL"
+
 CASE="no Steam"
 mv "$S/steamrtarm64/fossilize_replay" "$T/fz.away"; run steam 100
 [ "$RC" = 0 ] && [ "$(calls)" = 0 ] && [ ! -e "$H/.cache/retroforge/shader-replay.json" ] && ok "no fossilize_replay: nothing done, nothing recorded, exit 0" || bad "rc=$RC calls=$(calls) $ERR"
