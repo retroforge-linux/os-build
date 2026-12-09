@@ -80,6 +80,16 @@ if "install" in a:
         out(type="error", code="network", message="no route to host"); sys.exit(1)
     branch = a[a.index("--branch") + 1]
     builds = {"public": ("24136555", "FEX-2607-76-g37265b1"), "beta": ("26467101", "FEX-2611"), "bleeding-edge": ("26982779", "FEX-2611-112-gd663eb8")}
+    lib = a[a.index("--library") + 1] if "--library" in a else "$S"
+    if lib.rstrip("/") != "$S":  # a branch copy: its own library
+        import os
+        tool = os.path.join(lib, "steamapps", "common", "FEX-Emu")
+        os.makedirs(os.path.join(tool, "usr", "bin"), exist_ok=True)
+        open(os.path.join(tool, "usr", "bin", "FEX"), "w").write("#!/bin/sh\n")
+        os.chmod(os.path.join(tool, "usr", "bin", "FEX"), 0o755)
+        open(os.path.join(tool, "VERSIONS.txt"), "w").write("FEX describe\t" + builds[branch][1] + "\n")
+        out(type="result", command="install", data={"app_id": 3127680})
+        sys.exit(0)
     text = open("$ACF").read()
     text = re.sub(r'("BetaKey"\s+)"[^"]*"', lambda k: k.group(1) + '"' + branch + '"', text)
     if '"BetaKey"' not in text:
@@ -176,7 +186,7 @@ fex set bleeding-edge
   && ok "steamcli's error: nothing changed, and it says why" || bad "rc=$RC out=$OUT err=$ERR"
 fex; [ "$RC" = 2 ] || bad "no arguments: rc=$RC"
 fex set; [ "$RC" = 2 ] || bad "set without a branch: rc=$RC"
-fex get beta; [ "$RC" = 2 ] && ok "anything else is a usage error" || bad "rc=$RC"
+fex nope beta; [ "$RC" = 2 ] && ok "anything else is a usage error" || bad "rc=$RC"
 
 CASE="never"
 reset; mkdir -p "$T/proc/8200" "$FEX/usr/bin"; : >"$FEX/usr/bin/FEX"; ln -s "$FEX/usr/bin/FEX" "$T/proc/8200/exe"
@@ -196,6 +206,40 @@ fex status
 rm -f "$ACF"; signed_in; reset
 fex set beta
 [ "$RC" = 1 ] && grep -q "FEX tool is not installed yet" <<<"$ERR" && ok "set before the tool is installed: it says so" || bad "rc=$RC err=$ERR"
+
+# ================================================================================================
+CASE="copies"  # BUILDS PER GAME: a game set to another branch runs that branch's own copy
+B="$H/.local/share/retroforge/fex-builds"
+manifest public 24136555 4 FEX-2607-76-g37265b1; mkdir -p "$FEX/usr/bin"; printf '#!/bin/sh\n' >"$FEX/usr/bin/FEX"; chmod +x "$FEX/usr/bin/FEX"
+signed_in; reset
+fex path default
+[ "$RC" = 0 ] && [ "$OUT" = "$FEX/usr/bin/FEX" ] && ok "default: the tool's own FEX" || bad "rc=$RC out=$OUT err=$ERR"
+fex path public
+[ "$RC" = 0 ] && [ "$OUT" = "$FEX/usr/bin/FEX" ] && [ "$(installs)" = 0 ] && ok "the tool's own branch: the tool, no copy" || bad "rc=$RC out=$OUT"
+fex path beta
+[ "$RC" = 1 ] && [ -z "$OUT" ] && [ "$(installs)" = 0 ] && ok "another branch, not fetched: nothing, exit 1" || bad "rc=$RC out=$OUT"
+fex path beta --install
+[ "$RC" = 0 ] && [ "$OUT" = "$B/beta/steamapps/common/FEX-Emu/usr/bin/FEX" ] && grep -q -- "--library $B/beta install 3127680 --os linux --branch beta" "$T/sc/calls" \
+  && grep -q "public" "$ACF" && ok "--install fetches the branch into its own library; Steam's tool stays on public" || bad "rc=$RC out=$OUT calls=$(cat "$T/sc/calls")"
+reset; fex path beta --install
+[ "$RC" = 0 ] && [ "$(installs)" = 0 ] && ok "a copy already there is used as it is" || bad "rc=$RC installs=$(installs)"
+fex get public
+[ "$RC" = 0 ] && [ ! -d "$B/public" ] && [ "$(installs)" = 0 ] && ok "get of the tool's own branch makes no copy" || bad "rc=$RC"
+fex get internal
+[ "$RC" = 2 ] && [ ! -d "$B/internal" ] && ok "a branch not on offer is refused" || bad "rc=$RC"
+fex status
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d["copies"] == [{"name": "beta", "version": "FEX-2611"}] and d["branch"] == "public" else 1)' "$OUT" \
+  && ok "status lists the copies and their versions" || bad "out=$OUT"
+reset; fex get bleeding-edge; fex update
+[ "$RC" = 0 ] && [ "$(installs)" = 3 ] && [ "$(grep -c -- "--library $B/beta install" "$T/sc/calls")" = 1 ] && [ "$(grep -c -- "--library $B/bleeding-edge install" "$T/sc/calls")" = 2 ] \
+  && ok "update refreshes every copy" || bad "rc=$RC calls=$(cat "$T/sc/calls")"
+mkdir -p "$T/proc/8400"; ln -s "$B/beta/steamapps/common/FEX-Emu/usr/bin/FEX" "$T/proc/8400/exe"; reset
+fex update
+[ "$RC" = 0 ] && [ "$(installs)" = 1 ] && ! grep -q -- "--library $B/beta install" "$T/sc/calls" && ok "a copy a game runs on is left as it is" || bad "rc=$RC calls=$(cat "$T/sc/calls")"
+unlink "$T/proc/8400/exe"; rmdir "$T/proc/8400"; signed_out; reset
+fex path public-not --install; [ "$RC" = 2 ] || bad "unknown branch with --install: rc=$RC"
+mv "$B/bleeding-edge" "$T/be-gone"; fex path bleeding-edge --install
+[ "$RC" = 4 ] && [ -z "$OUT" ] && grep -q "not signed in" <<<"$ERR" && ok "a copy to fetch without a sign-in: exit 4" || bad "rc=$RC err=$ERR"
 
 echo
 echo "$PASS passed, $FAIL failed"

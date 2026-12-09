@@ -386,7 +386,7 @@ rm -rf "$S/compatibilitytools.d" "$S/config/config.vdf"
 CASE="run: per-game choices"
 GAMES="$H/.config/retroforge/steam-games.json"
 direct -- game 1145360
-[ "$RC" = 0 ] && python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["settings"] == {"tso": "default", "launch": "default", "resolution": "default", "driver": "default", "api": "default", "cpus": "default", "dxvk": "default", "build": "default", "branch": "default"}, d; assert d["apis"] == [], d; assert d["x86"] is False, d; assert d["tso_hint"] == "0", d; assert [e["key"] for e in d["launch"]] == ["0", "1", "2", "3", "4", "15"], d; assert d["launch"][-1]["description"] == "Hades (Steam Deck)", d; assert "direct" not in d, d' "$OUT" \
+[ "$RC" = 0 ] && python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["settings"] == {"tso": "default", "launch": "default", "resolution": "default", "driver": "default", "api": "default", "cpus": "default", "dxvk": "default", "build": "default", "branch": "default", "fex": "default"}, d; assert d["apis"] == [], d; assert d["x86"] is False, d; assert d["tso_hint"] == "0", d; assert [e["key"] for e in d["launch"]] == ["0", "1", "2", "3", "4", "15"], d; assert d["launch"][-1]["description"] == "Hades (Steam Deck)", d; assert "direct" not in d, d' "$OUT" \
   && ok "game: every choice at its default, and the launch entries Steam's dialog offers here, in its order" || bad "rc=$RC out=$OUT err=$ERR"
 [ -z "$ERR" ] && ok "game: the current client's app cache shards read without a word" || bad "err=$ERR"
 mkappinfo 29; ENTRIES="$OUT"
@@ -943,6 +943,31 @@ grep -q "^start [0-9]*$" "$T/guest.calls" && ok "the guest mounted and held for 
 direct "${LENV[@]}" -- game 5550
 python3 -c 'import json, sys; d = json.loads(sys.argv[1]); t = d["tool"]; assert d["tso_hint"] == "0", d; assert (t["build"], t["builds"]) == ("linux", ["linux", "windows"]), t; assert [e["description"] for e in d["launch"]] == ["Linux"], d' "$OUT" \
   && ok "game: its Linux build, both offered, its Linux entries, Valve's TSO hint" || bad "out=$OUT err=$ERR"
+# Game settings > FEX version: another branch runs that branch's copy, which retroforge-steam-fex gives
+# (path BRANCH --install); a copy it cannot give refuses the launch, saying why.
+sed 's/linux.args/linux-beta.args/' "$FT/usr/bin/FEX" >"$T/FEX-beta"; chmod +x "$T/FEX-beta"
+cat >"$T/fex-cli" <<EOF
+#!/bin/sh
+echo "\$*" >>"$T/fex-cli.calls"
+[ -e "$T/fex-cli.fail" ] && { echo "retroforge-steam-fex: steamcli is not signed in (Settings > Stores > Steam): the branch comes through it" >&2; exit 4; }
+echo "$T/FEX-beta"
+EOF
+chmod +x "$T/fex-cli"; FENV=("${LENV[@]}" RETROFORGE_STEAM_FEX_CLI="$T/fex-cli")
+direct "${FENV[@]}" -- game 5550 set fex nightly
+[ "$RC" = 2 ] && ok "fex: only the tool's branches" || bad "rc=$RC"
+direct "${FENV[@]}" -- game 5550 set fex beta
+reset_built; : >"$T/fex-cli.calls"; : >"$T/linux-beta.args"; : >"$T/linux.args"
+direct "${FENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -s "$T/linux-beta.args" ] && [ ! -s "$T/linux.args" ] && [ "$(cat "$T/fex-cli.calls")" = "path beta --install" ] \
+  && ok "fex beta: the game runs beta's copy, fetched when missing" || bad "rc=$RC calls=$(cat "$T/fex-cli.calls" 2>&1) err=$ERR"
+: >"$T/fex-cli.fail"; reset_built
+direct "${FENV[@]}" -- run 5550
+[ "$RC" != 0 ] && grep -q "its FEX version (beta) is not installed: steamcli is not signed in" <<<"$ERR" \
+  && ok "a copy that cannot be fetched: refused, and it says why" || bad "rc=$RC err=$ERR"
+unlink "$T/fex-cli.fail"; direct "${FENV[@]}" -- game 5550 set fex default
+reset_built; : >"$T/fex-cli.calls"; : >"$T/linux.args"
+direct "${FENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -s "$T/linux.args" ] && [ ! -s "$T/fex-cli.calls" ] && ok "default: the tool's own FEX, no copy asked for" || bad "rc=$RC err=$ERR"
 rm "$FT/usr/bin/FEX"; reset_built
 direct "${LENV[@]}" -- run 5550
 [ "$RC" != 0 ] && grep -q "Valve's FEX tool, which is not installed" <<<"$ERR" && ok "no FEX tool: refused, and it says why" || bad "rc=$RC err=$ERR"
