@@ -493,7 +493,7 @@ def save_game_setting(appid, key, value):
 # host's driver as x86 code (a debug callback through Vulkan's instance creation or GL's proc-address
 # path: Parking Garage Rally Circuit, verbose Godot, SIGILL on both, Air X, 2026-11-25), so a game gets
 # them only when asked. x86 removes our files. A file without our "RetroForge" key is the player's own
-# and stays. Proton games (a pfx in their compat data) and games with no x86 program are left alone.
+# and stays. Games whose Windows build is installed (STEAM'S BUILD) and games with no x86 program are left alone.
 # TEST SEAMS: RETROFORGE_STEAM_FEX_DEPTH (how deep the game's folder is searched, 3);
 # RETROFORGE_VULKAN_ICD (the device's Turnip manifest; none there: GL only).
 MARK = "written by retroforge-steam-direct for the game's graphics driver (Game settings)"
@@ -520,7 +520,9 @@ def thunk_db(vulkan):
 
 
 def host_vulkan_icd():
-    """The device's Turnip manifest as the host side sees it in the container (/run/host), else None."""
+    """The device's Turnip manifest, else None. A Linux build starts without Valve's container (STEAM'S
+    BUILD), so the host side sees the device's own paths; a client launch's container has them under
+    /run/host, which pressure-vessel also maps the host's /usr to for its own probes."""
     try:
         with open(VULKAN_ICD, encoding="utf-8") as f:
             icd = json.load(f)
@@ -529,7 +531,6 @@ def host_vulkan_icd():
         return None
     if not isinstance(path, str) or not path.startswith("/"):
         return None
-    icd["ICD"]["library_path"] = "/run/host" + path
     return icd
 
 
@@ -538,12 +539,7 @@ def fex_tso(appid):
     choice = game_settings(appid)["tso"]
     if choice in ("on", "off"):
         return "1" if choice == "on" else "0"
-    sl = steam_library()
-    try:
-        app = sl.app_nodes(STEAM_ROOT, {appid}).get(appid, {})
-    except (OSError, sl.Unreadable):
-        return ""
-    return tso_hint(app)
+    return tso_hint(app_node(steam_library(), appid))
 
 
 def x86_programs(folder):
@@ -587,7 +583,8 @@ def x86_game(appid):
         return None
     lib, installdir, _ = found
     data = os.path.join(lib, "steamapps", "compatdata", str(appid))
-    if os.path.isdir(os.path.join(data, "pfx")):
+    # Its Linux build installed (STEAM'S BUILD); a Windows build's prefix stays after a Build change.
+    if installed_build(appid, app_node(steam_library(), appid)) != "linux":
         return None
     programs = x86_programs(os.path.join(lib, "steamapps", "common", installdir))
     return (os.path.join(data, "fex-emu"), programs) if programs else None
@@ -1371,14 +1368,43 @@ def linux_plan(appid, app, lib, game, entry, exe, choice, flags):
         workdir = os.path.dirname(exe)
     shaders = os.path.join(lib, "steamapps", "shadercache", str(appid))
     tso = {"on": "1", "off": "0"}.get(choice["tso"]) or tso_hint(app) or "1"
+    # FEX's folder for the game, where Game settings' driver and TSO choices go (fex_driver): FEX reads
+    # Config.json and AppConfig/ from it, as under Valve's fex-compat-tool, whose fixups this keeps.
+    folder = os.path.join(lib, "steamapps", "compatdata", str(appid), "fex-emu")
+    fex_config(folder, os.path.dirname(os.path.dirname(os.path.dirname(fex))), root)
+    fex_driver(appid)
     env = {"SteamAppId": str(appid), "SteamGameId": str(appid), "SteamOverlayGameId": str(appid),
-           "SteamDeck": "1", "FEX_ROOTFS": root, "FEX_TSOENABLED": tso, "STEAM_COMPAT_SHADER_PATH": shaders}
+           "SteamDeck": "1", "FEX_ROOTFS": root, "FEX_TSOENABLED": tso, "STEAM_COMPAT_SHADER_PATH": shaders,
+           "FEX_PORTABLE": "1", "FEX_APP_CONFIG_LOCATION": folder + "/", "FEX_APP_DATA_LOCATION": folder + "/",
+           "tu_override_uncached_as_cache_coherent": "true"}
     env.update(shader_cache.recording_env(shaders, STEAM_ROOT, DATA))
     env.update(shader_cache.cache_env(shaders))
     command = [fex] + ([os.path.join(root, "usr", "bin", "bash")] if script else []) + [exe] + args
     log(f"app {appid}: {entry['executable']} (Linux build) through FEX, TSO {'on' if tso == '1' else 'off'}")
     return {"command": command, "env": env, "workdir": workdir, "stamp": "", "waiting": bool(flags & 2),
             "built": True, "prefix": "", "lib": lib, "build": "linux"}
+
+
+def fex_config(folder, tool, root):
+    """<folder>/Config.json from the FEX tool's ConfigTemplate.json, as its fex-compat-tool writes it at
+    each launch (the tool's thunk libraries, the guest as RootFS, its disk cache)."""
+    try:
+        with open(os.path.join(tool, "ConfigTemplate.json"), encoding="utf-8") as f:
+            text = f.read().replace("@FEX_COMPAT_TOOL@", tool).replace("@FEX_ROOTFS_PATH@", root)
+    except OSError as err:
+        log(f"FEX's config template: {err}")
+        return
+    path = os.path.join(folder, "Config.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
+    os.makedirs(folder, exist_ok=True)
+    with open(path + ".part", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".part", path)
 
 
 def hold_guest():
