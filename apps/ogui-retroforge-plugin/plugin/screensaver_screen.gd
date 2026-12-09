@@ -333,17 +333,26 @@ static func local_art(item: LibraryItem, kind: int) -> String:
 	if shipped != "":
 		return shipped
 	var appid := 0
+	var url := ""
 	for launch in item.launch_items:
 		appid = SteamApps.appid_of(launch.args)
 		if appid > 0:
+			url = SteamApps.art_url(launch.metadata, kind)
 			break
 	if appid <= 0 or kind < 0 or kind >= SteamApps.ART.size():
 		return ""
 	var path := SteamApps.art_path(SteamApps.steam_root(), appid, kind)
 	if path != "":
 		return path
-	var fetched := SteamApps.art_cache_dir().path_join(str(appid)).path_join(SteamApps.ART[kind][0])
-	return fetched if FileAccess.file_exists(fetched) else ""
+	# What fetch_art kept: from the game's own art URL, else under the layout's fixed name.
+	var cache := SteamApps.art_cache_dir()
+	var kept := [SteamApps.fetched_path(cache, appid, kind)]
+	if url != "":
+		kept.push_front(SteamApps.fetched_path(cache, appid, kind, url))
+	for fetched in kept:
+		if FileAccess.file_exists(fetched):
+			return fetched
+	return ""
 
 
 # --- Bouncing logo --------------------------------------------------------------------------------

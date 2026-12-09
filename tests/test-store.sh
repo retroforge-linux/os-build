@@ -1822,10 +1822,13 @@ elif a[:2] == ["apps", "list"]:
     if os.path.exists(''' + repr(SC_OFFLINE) + r'''):
         fail("network", "no route to host")
     out(type="result", command="apps list", data=[
-        {"app_id": 10, "name": "Owned One", "kind": "game", "os_list": ["windows"]},
+        {"app_id": 10, "name": "Owned One", "kind": "game", "os_list": ["windows"],
+         "art": {"portrait": "https://cdn.example/steam/apps/10/portrait.png?t=1", "header": "", "hero": "file:///etc/x",
+                 "logo": 7}},
         {"app_id": 20, "name": "Owned Two", "kind": "Game", "os_list": ["windows", "linux"]},
         {"app_id": 30, "name": "Some Tool", "kind": "tool", "os_list": ["windows"]},
-        {"app_id": 440, "name": "Installed", "kind": "game", "os_list": ["windows"]}])
+        {"app_id": 440, "name": "Installed", "kind": "game", "os_list": ["windows"],
+         "art": {"portrait": "https://cdn.example/steam/apps/440/abc/library_600x900.jpg"}}])
 elif a[0] == "install":
     if a[1] == "99":
         fail("unknown_app", "app 99 is not in your library")
@@ -1946,6 +1949,17 @@ g = {x["appid"]: x for x in json.loads(r.stdout)["games"]} if r.returncode == 0 
 ok(sorted(g) == [10, 20, 440] and g[440]["installed"] is True and g[10]["installed"] is False and g[20]["name"] == "Owned Two",
    "the installed games, then the account's others; no tools", r.stdout + r.stderr)
 ok(json.loads(r.stdout).get("owned_known") is True and mode(OWNED) == 0o600, "owned known, the list kept (0600)")
+ok(g.get(10, {}).get("art") == {"portrait": "https://cdn.example/steam/apps/10/portrait.png?t=1"} and g.get(20, {}).get("art") == {},
+   "each game with steamcli's art: its https URLs only, {} without any", r.stdout)
+ok(g.get(440, {}).get("art") == {"portrait": "https://cdn.example/steam/apps/440/abc/library_600x900.jpg"},
+   "an installed game (steam-library's) gets the account list's art too", r.stdout)
+with open(OWNED, "w") as f:
+    json.dump([{"appid": 10, "name": "Owned One"}], f)
+reset_calls()
+r = store("steam", "games", env=SENV)
+g = {x["appid"]: x for x in json.loads(r.stdout)["games"]} if r.returncode == 0 else {}
+ok(any("apps" in c for c in steamcli_calls()) and g.get(10, {}).get("art", {}).get("portrait", "").endswith("10/portrait.png?t=1"),
+   "a list kept before steamcli gave art: listed again, within 6 h too", str(steamcli_calls()) + r.stdout)
 reset_calls()
 store("steam", "games", env=SENV)
 ok(not any("apps" in c for c in steamcli_calls()), "listed again within 6 h: from the kept list", str(steamcli_calls()))

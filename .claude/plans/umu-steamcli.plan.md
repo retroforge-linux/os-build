@@ -20,6 +20,7 @@ updates and Steam Cloud go through our umu-style launcher and
 | D5 | **steamcli packaged from its release binary** (packages/steamcli, sha256 from SHA256SUMS; 0 LSE atomics). |
 | D6 | **Steam's own library** for steamcli installs (`--library ~/.local/share/Steam`): OGUI, compatdata, shadercache and the opt-in client share it. |
 | D7 | **Steam API without a client** (achievements, stats, playtime): later. Plan: games that ship a Steam API library get Valve's minimal client beside them; longer term SteamInRust's steamclient crate (MIT) as our own steamclient + a `steamcli serve` relay. No SteamStub support either way. |
+| D8 | **Steam art from steamcli** (user, 2026-12-09: "shouldn't the fix go in steamcli"; done on steamcli main, release 0.1.6): with no client there is no `appcache/librarycache`, and Valve's fixed-name CDN path had no portrait for 28 of 165 games (newer games keep art in hashed folders, old ones only a `portrait.png`). `steamcli apps list/info --json` give `art` {portrait, header, hero, logo} as `shared.akamai.steamstatic.com/store_item_assets` URLs, from the store (`StoreBrowse.GetItems`, account's country) over app info (`library_assets_full`, `header_image`); `store steam games` carries them, the cards fetch them (cached per URL hash), the fixed name stays the fallback. Pocket FIT: 161 of 166 games with a portrait (the 5 without are delisted). |
 
 ## Phases
 
@@ -67,3 +68,4 @@ updates and Steam Cloud go through our umu-style launcher and
 - No client process after boot (no prestart since 2026-12-08).
 - Remote Play: Main menu > Steam opens Big Picture, a stream starts, OGUI's Exit closes the client.
 - Pause game in menus still freezes a game the client started (retroforge-steam-keep pause).
+- Steam cards show art for the games that had none (PEAK, S.T.A.L.K.E.R. EE, Legend of Grimrock: D8); the screensaver shows their banners.

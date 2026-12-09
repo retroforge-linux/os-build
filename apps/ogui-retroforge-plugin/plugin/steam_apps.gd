@@ -28,8 +28,13 @@ const ART := [
 	["library_hero.jpg"],
 	["logo.png"],
 ]
-## Where Valve serves every app's library art (what the OGUI Steam plugin fetches too).
+## Where Valve serves every app's library art (what the OGUI Steam plugin fetches too) under fixed
+## names: what an app's own art URL (ART_KEYS) is not there for. Newer games keep theirs only in hashed
+## folders, and old ones only as portrait.png, both elsewhere (28 of 165 games had no portrait here, Pocket FIT 2026-12-09).
 const ART_CDN := "https://steamcdn-a.akamaihd.net/steam/apps"
+## steamcli's art for a game (`apps list`'s "art", through `store steam games`), per OGUI layout as
+## ART: URLs on Valve's CDN that app info and the store name, hashed folders and portrait.png included.
+const ART_KEYS := ["portrait", "header", "hero", "logo"]
 ## s before art that could not be fetched is tried again.
 const ART_RETRY := 86400
 
@@ -42,8 +47,9 @@ static func steam_root() -> String:
 	return data.path_join("Steam")
 
 
-## steam-library's JSON -> [{"appid": int, "name": String, "installed": bool, "dir": String}], the
-## entries without an app id or a name dropped; [] for anything that is not its JSON.
+## steam-library's JSON (or `store steam games`') -> [{"appid": int, "name": String, "installed": bool,
+## "dir": String, "art": {ART_KEYS: url}}], the entries without an app id or a name dropped, art only its
+## https URLs ({} without any); [] for anything that is not its JSON.
 static func parse_library(text: String) -> Array:
 	var parsed = JSON.parse_string(text)
 	if not parsed is Dictionary or not parsed.get("games") is Array:
@@ -54,8 +60,28 @@ static func parse_library(text: String) -> Array:
 		if not g is Dictionary or not typeof(g.get("appid")) in [TYPE_INT, TYPE_FLOAT] or str(g.get("name", "")) == "":
 			continue
 		games.append({"appid": int(g["appid"]), "name": str(g["name"]), "installed": g.get("installed") == true,
-				"dir": str(g.get("dir", ""))})
+				"dir": str(g.get("dir", "")), "art": _art_urls(g.get("art"))})
 	return games
+
+
+## The https URLs of a game's "art", by ART_KEYS.
+static func _art_urls(art) -> Dictionary:
+	var urls := {}
+	if art is Dictionary:
+		for key in ART_KEYS:
+			var url = art.get(key)
+			if url is String and url.begins_with("https://"):
+				urls[key] = url
+	return urls
+
+
+## The art URL a game's launch metadata (library_steam.gd's: "art") has for an OGUI layout, or "".
+static func art_url(metadata: Dictionary, kind: int) -> String:
+	var art = metadata.get("art")
+	if kind < 0 or kind >= ART_KEYS.size() or not art is Dictionary:
+		return ""
+	var url = art.get(ART_KEYS[kind], "")
+	return url if url is String else ""
 
 
 ## Every "key" "value" line of a text VDF (an .acf is one) as [depth, key, value], depth counting
@@ -266,27 +292,40 @@ static func art_cache_dir() -> String:
 	return cache.path_join("retroforge/steam-art")
 
 
-## An app's art for a layout from Valve's CDN, kept in cache_dir/<appid>/<file>: its path, or "" when
-## it could not be fetched. Only an HTTP error (curl exit 22: the CDN has no such file) is not tried
-## again for ART_RETRY, so a game without that art stays without it; a network failure is tried again
-## at the next ask, as library_store.gd does.
-## Blocks for the download: call it off the main thread. TEST SEAM: RETROFORGE_STEAM_ART_CDN.
-static func fetch_art(cache_dir: String, appid: int, kind: int) -> String:
+## Where fetch_art keeps an app's art for a layout: cache_dir/<appid>/<the layout's file name>, or, for
+## its own art URL, that name with the URL's hash in it (art Valve replaces comes down again).
+static func fetched_path(cache_dir: String, appid: int, kind: int, url := "") -> String:
 	if kind < 0 or kind >= ART.size() or appid <= 0:
 		return ""
 	var file: String = ART[kind][0]
-	var dest := cache_dir.path_join(str(appid)).path_join(file)
+	if url != "":
+		file = "%s-%s.%s" % [file.get_basename(), url.md5_text().left(12), file.get_extension()]
+	return cache_dir.path_join(str(appid)).path_join(file)
+
+
+## An app's art for a layout, kept at fetched_path(): from its own art URL (art_url) when it has one,
+## else from Valve's CDN under the layout's fixed name. Its path, or "" when it could not be fetched.
+## Only an HTTP error (curl exit 22: the CDN has no such file) is not tried again for ART_RETRY, so a
+## game without that art stays without it; a network failure is tried again at the next ask, as
+## library_store.gd does. Blocks for the download: call it off the main thread. TEST SEAM:
+## RETROFORGE_STEAM_ART_CDN (the fixed names' CDN).
+static func fetch_art(cache_dir: String, appid: int, kind: int, url := "") -> String:
+	var dest := fetched_path(cache_dir, appid, kind, url)
+	if dest == "":
+		return ""
 	if FileAccess.file_exists(dest):
 		return dest
 	var missing := dest + ".missing"
 	if FileAccess.file_exists(missing) and Time.get_unix_time_from_system() - FileAccess.get_modified_time(missing) < ART_RETRY:
 		return ""
 	DirAccess.make_dir_recursive_absolute(dest.get_base_dir())
-	var base := OS.get_environment("RETROFORGE_STEAM_ART_CDN")
-	if base == "":
-		base = ART_CDN
+	if url == "":
+		var base := OS.get_environment("RETROFORGE_STEAM_ART_CDN")
+		if base == "":
+			base = ART_CDN
+		url = "%s/%d/%s" % [base, appid, ART[kind][0]]
 	var part := dest + ".part"
-	var code := OS.execute("curl", ["-fsSL", "--max-time", "20", "-o", part, "%s/%d/%s" % [base, appid, file]])
+	var code := OS.execute("curl", ["-fsSL", "--max-time", "20", "-o", part, "--", url])
 	if code == 0 and FileAccess.file_exists(part) and FileAccess.get_size(part) > 0:
 		DirAccess.rename_absolute(part, dest)
 		DirAccess.remove_absolute(missing)

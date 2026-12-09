@@ -146,7 +146,8 @@ func _launch_item(game: Dictionary) -> LibraryLaunchItem:
 	item.tags = PackedStringArray(["retroforge", "steam"])
 	item.categories = PackedStringArray(["game"])
 	item.installed = game["installed"]
-	item.metadata = {"steam_app": game["appid"], "dir": game["dir"]}
+	# "art": steamcli's URLs of the game's art (boxart_retroforge.gd fetches them), {} without steamcli.
+	item.metadata = {"steam_app": game["appid"], "dir": game["dir"], "art": game.get("art", {})}
 	return item
 
 
