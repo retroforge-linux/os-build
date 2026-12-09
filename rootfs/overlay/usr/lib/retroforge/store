@@ -2053,13 +2053,27 @@ def steam_build(appid):
     return build if build in ("linux", "windows") else ""
 
 
+def steam_branch(appid):
+    """The branch the player picked for appid (Game settings > Branch, retroforge-steam-direct's
+    `branch`): "" to keep the one installed (public for a new install)."""
+    try:
+        res = subprocess.run([STEAM_DIRECT, "branch", str(appid)], capture_output=True, text=True, timeout=30,
+                             stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    branch = res.stdout.strip() if res.returncode == 0 else ""
+    return branch if re.fullmatch(r"[A-Za-z0-9_.\-]+", branch) else ""
+
+
 def steam_install(appid):
     """The game's build (steam_build) through steamcli, then what runs that build: for Windows Steam
     Linux Runtime 4 arm64, our Proton and the umu-database; for Linux Valve's FEX tool (app 3127680)
     and the x86 guest. Over the other build (Game settings > Build), steamcli swaps its files."""
     os.makedirs(os.path.join(STEAM_ROOT, "steamapps"), exist_ok=True)
     build = steam_build(appid) or "windows"
-    log(f"steam {appid}: installing its {build.title()} build")
+    branch = steam_branch(appid)
+    log(f"steam {appid}: installing its {build.title()} build" + (f" from branch {branch}" if branch else ""))
+    on_branch = ["--branch", branch] if branch else []
     progress = percent_printer(0, 80)
 
     step = [""]
@@ -2076,7 +2090,7 @@ def steam_install(appid):
             progress(int(float(ev.get("fraction") or 0) * 1000), 1000)
     def install_once():
         try:
-            steamcli(["install", appid, "--os", build], on_event, library=True)
+            steamcli(["install", appid, "--os", build] + on_branch, on_event, library=True)
         except Failed as err:
             # The other build is in (Game settings > Build): steamcli installs one per library. Its
             # uninstall takes the game's folder only: the prefix and shader cache stay, saves with them.
@@ -2084,7 +2098,7 @@ def steam_install(appid):
                 raise
             log(f"steam {appid}: removing the build installed, for its {build.title()} build")
             steamcli(["uninstall", appid, "--yes"], library=True)
-            steamcli(["install", appid, "--os", build], on_event, library=True)
+            steamcli(["install", appid, "--os", build] + on_branch, on_event, library=True)
     say_step("preparing")
     install_tries(install_once)
     say_step("setting_up")  # what runs the build: Proton and the runtime, or FEX and the x86 guest

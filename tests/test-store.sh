@@ -1745,8 +1745,11 @@ elif a[0] == "uninstall":
 ''')
 STEAM_LIB = script("steam-library", 'call()\nprint(json.dumps({"games": [{"appid": 440, "name": "Installed", "installed": True, "dir": "/lib/Installed"}], "owned_known": False}))\n')
 SD_BUILD = os.path.join(FAKE, "steam-direct.build")  # what the fake's `build` prints
+SD_BRANCH = os.path.join(FAKE, "steam-direct.branch")  # what the fake's `branch` prints
 STEAM_DIRECT = script("steam-direct", "call()\nif sys.argv[1] == 'build' and os.path.exists(" + repr(SD_BUILD) + "):\n"
-                      "    print(open(" + repr(SD_BUILD) + ").read().strip())\n")
+                      "    print(open(" + repr(SD_BUILD) + ").read().strip())\n"
+                      "if sys.argv[1] == 'branch' and os.path.exists(" + repr(SD_BRANCH) + "):\n"
+                      "    print(open(" + repr(SD_BRANCH) + ").read().strip())\n")
 SENV = {"RETROFORGE_STEAMCLI": STEAMCLI, "RETROFORGE_STEAM_LIBRARY_CLI": STEAM_LIB, "RETROFORGE_STEAM_DIRECT_CLI": STEAM_DIRECT,
         "RETROFORGE_STEAM_ROOT": STEAM_ROOT_T, "XDG_CACHE_HOME": os.path.join(HOME, ".cache")}
 OWNED = os.path.join(HOME, ".cache", "retroforge", "steamcli-owned.json")
@@ -1851,6 +1854,12 @@ ok(["--json", "--library", STEAM_ROOT_T, "shaders", "fetch", "10", "file"] in sc
 ok(os.path.isfile(os.path.join(STEAM_ROOT_T, "steamapps", "appmanifest_10.acf")), "Steam's app manifest written")
 ok(compat_calls() == ["install --wait"] and ["steam-direct", "check", "10"] in calls() and ["steam-direct", "build", "10"] in calls(),
    "then Proton, and its launch entries cached", str(compat_calls()) + str(calls()[-2:]))
+open(SD_BRANCH, "w").write("beta\n")
+reset_calls()
+r = store("steam", "install", "10", env=SENV)
+ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "windows", "--branch", "beta", "file"] in steamcli_calls(),
+   "the branch picked in Game settings, asked of steamcli", str(steamcli_calls()))
+os.remove(SD_BRANCH)
 r = store("steam", "install", "99", env=SENV)
 ok(r.returncode == 1 and "not in your library" in r.stderr.splitlines()[-1], "steamcli's error is the reason", r.stderr)
 r = store("steam", "install", "../1", env=SENV)
