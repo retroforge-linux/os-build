@@ -415,7 +415,7 @@ def forgotten(appid, launch):
 # The player's per-game choices (Game settings, steam_game_settings.gd), keyed by app id.
 GAMES = os.path.join(os.path.dirname(CONF), "steam-games.json")
 CHOICES = {"tso": ("default", "on", "off"), "driver": ("default", "native", "x86"), "cpus": ("default", "on")}
-SETTING_KEYS = ("tso", "launch", "resolution", "driver", "api", "cpus", "dxvk")
+SETTING_KEYS = ("tso", "launch", "resolution", "driver", "api", "cpus", "dxvk", "build")
 
 
 def read_games():
@@ -428,7 +428,7 @@ def read_games():
 
 
 def game_settings(appid):
-    """tso, launch, resolution, driver, api, cpus and dxvk for appid: "default" for each one not chosen."""
+    """tso, launch, resolution, driver, api, cpus, dxvk and build for appid: "default" for each one not chosen."""
     mine = read_games().get(str(appid))
     mine = mine if isinstance(mine, dict) else {}
     return {k: str(mine.get(k, "default")) for k in SETTING_KEYS}
@@ -821,8 +821,8 @@ def beta_key(sl, appid):
     return ""
 
 
-def launch_entries(app, beta="", every=False):
-    """The launch entries Steam's dialog offers here (64-bit Windows, as a Steam Deck, on branch beta;
+def launch_entries(app, beta="", every=False, build="windows"):
+    """The launch entries Steam's dialog offers here (64-bit, of build, as a Steam Deck, on branch beta;
     all of them with every), in Steam's order: key, description, executable and workingdir (relative),
     arguments."""
     launch = app.get("appinfo", app).get("config", {}).get("launch", {})
@@ -833,7 +833,7 @@ def launch_entries(app, beta="", every=False):
             continue
         config = entry.get("config") if isinstance(entry.get("config"), dict) else {}
         config = {str(k).lower(): str(v) for k, v in config.items()}
-        if not every and (entry.get("type") == "none" or (config.get("oslist") and "windows" not in config["oslist"])
+        if not every and (entry.get("type") == "none" or (config.get("oslist") and build not in config["oslist"])
                           or config.get("osarch", "64") != "64" or config.get("betakey", beta) != beta
                           or config.get("steamdeck") == "0"):
             continue
@@ -1087,24 +1087,33 @@ def info_path(appid):
     return os.path.join(CACHE, f"{appid}.info.json")
 
 
-def steamcli_app(appid):
-    """appid's launch entries from `steamcli apps info`, as the client's app cache node holds them
-    ({"config": {"launch": {...}}}); {} when steamcli gives none (not signed in, offline, a release
-    without them). Its answer is kept, and asked again only when that keeps none."""
+def steamcli_info(appid, field="launch"):
+    """appid's `steamcli apps info`, kept in CACHE; asked again only when the kept one has no field
+    (launch entries for a game, tool_mappings for Steam's tool lists). None when steamcli gives none
+    (not signed in, offline, a release without the field)."""
     try:
         with open(info_path(appid), encoding="utf-8") as f:
             info = json.load(f)
     except (OSError, ValueError):
         info = None
-    if not (isinstance(info, dict) and info.get("launch")) and steamcli_signed_in():
-        info = steamcli_json(["apps", "info", str(appid)], INFO_WAIT)
-        if isinstance(info, dict) and info.get("launch"):
+    if not (isinstance(info, dict) and info.get(field)) and steamcli_signed_in():
+        fresh = steamcli_json(["apps", "info", str(appid)], INFO_WAIT)
+        if isinstance(fresh, dict) and fresh.get(field):
             os.makedirs(CACHE, exist_ok=True)
             tmp = info_path(appid) + ".part"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(info, f)
+                json.dump(fresh, f)
             os.replace(tmp, info_path(appid))
-    entries = info.get("launch") if isinstance(info, dict) else None
+            info = fresh
+    return info if isinstance(info, dict) else None
+
+
+def steamcli_app(appid):
+    """appid's app node from `steamcli apps info` (steamcli_info), as the client's app cache holds
+    the parts we read: config/launch, and common's type, oslist and the Steam Frame and Deck tests'
+    recommended_runtime (steam_tool.py's platforms and valve_tool). {} when steamcli gives no launch entries."""
+    info = steamcli_info(appid)
+    entries = info.get("launch") if info else None
     if not isinstance(entries, list) or not entries:
         return {}
     launch = {}
@@ -1122,7 +1131,110 @@ def steamcli_app(appid):
             "executable": str(e["executable"]), "arguments": str(e.get("arguments", "")),
             "workingdir": str(e.get("working_dir", "")), "description": str(e.get("description", "")),
             "type": str(e.get("kind", "")) or "default", "config": config}
-    return {"config": {"launch": launch}}
+    common = {"type": str(info.get("kind", "")), "oslist": ",".join(str(o) for o in info.get("os_list") or [])}
+    for test, field in (("steam_frame_compatibility", "frame_runtime"), ("steam_deck_compatibility", "deck_runtime")):
+        if info.get(field):
+            common[test] = {"configuration": {"recommended_runtime": str(info[field])}}
+    return {"config": {"launch": launch}, "common": common}
+
+
+# STEAM'S BUILD. Which build of a game with a Linux and a Windows one Steam itself would install on a
+# Linux machine like ours: Windows when Valve's tool mapping (Steam's tool lists, apps 891390 and
+# 3043620), else its Steam Frame test, else its Deck test, recommends a Proton; else its Linux build.
+# A game with one build gets that one. The player's choice (Game settings > Build, `build` in
+# steam-games.json) comes first; then the build installed. A Linux build is x86: it runs through
+# Valve's FEX tool (app 3127680) in our x86 guest (steam-x86-guest), with no Steam runtime
+# (Megabonk on the Duo: on screen in 6 s, not 15; 169% CPU, not 184; the same fps; 903 MB fewer to download).
+# The store's steam install asks `build APPID`, installs it with `--os`, and records it with `built`.
+BUILDS = os.path.join(os.path.dirname(CONF), "steam-builds.json")
+TOOL_LISTS = (891390, 3043620)
+
+
+def valve_mapped():
+    """{app id: tool} of Valve's Linux tool mappings in Steam's tool lists (steamcli's tool_mappings)."""
+    out = {}
+    for listed in TOOL_LISTS:
+        info = steamcli_info(listed, "tool_mappings") or {}
+        for m in info.get("tool_mappings") or []:
+            if isinstance(m, dict) and str(m.get("platform", "linux")).lower() in ("", "linux"):
+                out.setdefault(str(m.get("app_id", "")), str(m.get("tool", "")))
+    return out
+
+
+def steam_build(appid, app):
+    """The build Steam would install (STEAM'S BUILD): "linux" or "windows". Valve's tool mappings from
+    steamcli, and from the client's app cache where there is one."""
+    have = steam_tool.platforms(app)
+    if "linux" not in have:
+        return "windows"
+    if "windows" not in have:
+        return "linux"
+    mapped = valve_mapped()
+    for key, tool in steam_tool.valve_mappings(steam_tool.list_nodes(steam_library(), STEAM_ROOT)).items():
+        mapped.setdefault(key, tool)
+    return "windows" if steam_tool.valve_tool(appid, app, mapped).lower().startswith("proton") else "linux"
+
+
+def installed_build(appid, app=None):
+    """The build installed: as `built` recorded it; for a game installed before that (by the client, or
+    steamcli's Windows-only installs), the build whose launch program is in its folder, Steam's own
+    first; else (no program there yet) Steam's own; "windows" without app info."""
+    try:
+        with open(BUILDS, encoding="utf-8") as f:
+            builds = json.load(f)
+    except (OSError, ValueError):
+        builds = {}
+    build = builds.get(str(appid)) if isinstance(builds, dict) else None
+    if build in ("linux", "windows"):
+        return build
+    sl = steam_library()
+    found = manifest(sl, appid) if app else None
+    if found and found[1].strip("/."):
+        game = os.path.join(found[0], "steamapps", "common", found[1])
+        first = steam_build(appid, app)
+        for b in (first, "windows" if first == "linux" else "linux"):
+            if any(os.path.isfile(os.path.join(game, e["executable"])) for e in launch_entries(app, build=b)):
+                return b
+        return first
+    return "windows"
+
+
+def record_build(appid, build):
+    try:
+        with open(BUILDS, encoding="utf-8") as f:
+            builds = json.load(f)
+    except (OSError, ValueError):
+        builds = {}
+    builds = builds if isinstance(builds, dict) else {}
+    builds[str(appid)] = build
+    os.makedirs(os.path.dirname(BUILDS), exist_ok=True)
+    with open(BUILDS + ".part", "w", encoding="utf-8") as f:
+        json.dump(builds, f)
+    os.replace(BUILDS + ".part", BUILDS)
+
+
+def wanted_build(appid, app, installed):
+    """The build an install gets: the player's choice when the game has it, else the one installed,
+    else Steam's (STEAM'S BUILD)."""
+    have = steam_tool.platforms(app)
+    choice = game_settings(appid)["build"]
+    if choice in have:
+        return choice
+    if installed:
+        return installed_build(appid, app)
+    return steam_build(appid, app)
+
+
+def app_node(sl, appid):
+    """appid's app node: steamcli's (steamcli_app), else the client's app cache, else {}."""
+    app = steamcli_app(appid)
+    if app:
+        return app
+    try:
+        return sl.app_nodes(STEAM_ROOT, {appid}).get(appid, {})
+    except Exception as err:  # the cache missing or unreadable
+        log(f"Steam's app cache: {err}")
+        return {}
 
 
 def runtime_dir(sl):
@@ -1172,20 +1284,18 @@ def built_plan(appid):
     if not installdir.strip("/."):
         raise Refused("its app manifest names no folder")
     game = os.path.join(lib, "steamapps", "common", installdir)
-    app = steamcli_app(appid)
-    if not app:
-        try:
-            app = sl.app_nodes(STEAM_ROOT, {appid}).get(appid, {})
-        except (OSError, sl.Unreadable):
-            app = {}
-    entries = launch_entries(app, beta_key(sl, appid))
+    app = app_node(sl, appid)
+    build = installed_build(appid, app)
+    entries = launch_entries(app, beta_key(sl, appid), build=build)
     if not entries:
-        raise Refused("no Windows launch entry is known for it (steamcli gives none, and no client cache has one)")
+        raise Refused(f"no {build.title()} launch entry is known for it (steamcli gives none, and no client cache has one)")
     choice = game_settings(appid)
     entry = next((e for e in entries if e["key"] == choice["launch"]), entries[0])
     exe = os.path.join(game, entry["executable"])
     if not os.path.isfile(exe):
         raise Refused(f"its program {entry['executable']} is not in {game}")
+    if build == "linux":
+        return linux_plan(appid, app, lib, game, entry, exe, choice, flags)
     runtime = runtime_dir(sl)
     if not runtime:
         raise Refused("Steam Linux Runtime 4 arm64 is not set up")
@@ -1229,7 +1339,59 @@ def built_plan(appid):
     log(f"app {appid}: {entry['executable']} ({entry['description']}) with {os.path.basename(proton)} "
         f"in {os.path.basename(runtime)}")
     return {"command": command, "env": env, "workdir": workdir, "stamp": "", "waiting": bool(flags & 2),
-            "built": True, "prefix": os.path.join(compat, "pfx")}
+            "built": True, "prefix": os.path.join(compat, "pfx"), "lib": lib, "build": "windows"}
+
+
+FEX_TOOL_APP = 3127680
+X86_GUEST = os.environ.get("RETROFORGE_STEAM_X86_GUEST_DIR") or os.path.join(DATA, "retroforge", "fex-guest")
+X86_GUEST_HELPER = os.environ.get("RETROFORGE_STEAM_X86_GUEST_HELPER", "/usr/lib/retroforge/steam-x86-guest")
+
+
+def fex_tool(sl):
+    """Valve's FEX tool's FEX in any Steam library, else ""."""
+    for lib in sl.library_dirs(STEAM_ROOT):
+        path = os.path.join(lib, "steamapps", "common", "FEX-Emu", "usr", "bin", "FEX")
+        if os.access(path, os.X_OK):
+            return path
+    return ""
+
+
+def linux_plan(appid, app, lib, game, entry, exe, choice, flags):
+    """A Linux build's launch (STEAM'S BUILD): its program under Valve's FEX tool in the x86 guest,
+    which run_built mounts and holds; a script through the guest's own bash."""
+    fex = fex_tool(steam_library())
+    if not fex:
+        raise Refused("its Linux build runs through Valve's FEX tool, which is not installed")
+    root = os.path.join(X86_GUEST, "root")
+    with open(exe, "rb") as f:
+        script = f.read(2) == b"#!"
+    args = steam_words(entry["arguments"])
+    workdir = os.path.join(game, entry["workingdir"]) if entry["workingdir"] else os.path.dirname(exe)
+    if not os.path.isdir(workdir):
+        workdir = os.path.dirname(exe)
+    shaders = os.path.join(lib, "steamapps", "shadercache", str(appid))
+    tso = {"on": "1", "off": "0"}.get(choice["tso"]) or tso_hint(app) or "1"
+    env = {"SteamAppId": str(appid), "SteamGameId": str(appid), "SteamOverlayGameId": str(appid),
+           "SteamDeck": "1", "FEX_ROOTFS": root, "FEX_TSOENABLED": tso, "STEAM_COMPAT_SHADER_PATH": shaders}
+    env.update(shader_cache.recording_env(shaders, STEAM_ROOT, DATA))
+    env.update(shader_cache.cache_env(shaders))
+    command = [fex] + ([os.path.join(root, "usr", "bin", "bash")] if script else []) + [exe] + args
+    log(f"app {appid}: {entry['executable']} (Linux build) through FEX, TSO {'on' if tso == '1' else 'off'}")
+    return {"command": command, "env": env, "workdir": workdir, "stamp": "", "waiting": bool(flags & 2),
+            "built": True, "prefix": "", "lib": lib, "build": "linux"}
+
+
+def hold_guest():
+    """The x86 guest mounted and held until this process exits (steam-x86-guest start <pid>); Refused
+    when it is not downloaded yet."""
+    try:
+        # The holder keeps stderr (the session log) until this process exits: never a pipe we read.
+        subprocess.run([X86_GUEST_HELPER, "start", str(os.getpid())], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       env=dict(os.environ, RETROFORGE_STEAM_X86_GUEST_DIR=X86_GUEST), check=False, timeout=180)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise Refused(f"the x86 guest could not be mounted: {err}")
+    if not os.path.isfile(os.path.join(X86_GUEST, "root", "usr", "bin", "bash")):
+        raise Refused("the x86 guest is not downloaded yet: it downloads in the background, try again in a few minutes")
 
 
 def plan(appid):
@@ -1413,8 +1575,8 @@ def clock_set():
     return True
 
 
-def cloud_sync(appid, lib):
-    """`steamcli cloud sync` of appid's Windows saves in lib: True when it synced; False (logged) when it
+def cloud_sync(appid, lib, build="windows"):
+    """`steamcli cloud sync` of appid's saves of build ("windows", "linux") in lib: True when it synced; False (logged) when it
     did not (a conflict, offline, an error), or when steamcli is not signed in."""
     if not steamcli_signed_in():
         log(f"app {appid}: no Steam Cloud sync, steamcli is not signed in")
@@ -1422,7 +1584,7 @@ def cloud_sync(appid, lib):
     if not clock_set():
         log(f"app {appid}: no Steam Cloud sync, the clock is not set yet")
         return False
-    data = steamcli_json(["--library", lib, "cloud", "sync", str(appid), "--os", "windows"], SYNC_WAIT)
+    data = steamcli_json(["--library", lib, "cloud", "sync", str(appid), "--os", build], SYNC_WAIT)
     if not isinstance(data, dict) or "error" in data:
         code = data.get("error") if isinstance(data, dict) else "no answer"
         if code == "cloud_conflict":
@@ -1473,14 +1635,14 @@ def hold_game(appid, lib):
         time.sleep(0.5)
 
 
-def synced_unlocked(appid, lib, held):
+def synced_unlocked(appid, lib, held, build="windows"):
     """cloud_sync with the game's lock let go: steamcli takes that same lock for a sync, and was refused
     it (busy) while the launch held it, so no save ever came down or went up (Megabonk on the Retroid
     Pocket Duo, 2026-12-08). hold_game has stopped a background update first; the lock is taken back
     (hold_game again, the update stopped again should one have started) once the sync is done."""
     if held is not None:
         fcntl.flock(held, fcntl.LOCK_UN)
-    synced = cloud_sync(appid, lib)
+    synced = cloud_sync(appid, lib, build)
     if held is None:
         return synced, None
     os.close(held)
@@ -1492,10 +1654,17 @@ def run_built(appid, launch):
     exit status. This process stays the launch: OGUI's TERM is passed to the game."""
     env = dict(os.environ)
     env.update(launch["env"])
-    lib = os.path.dirname(os.path.dirname(os.path.dirname(env["STEAM_COMPAT_DATA_PATH"])))
+    lib, build = launch["lib"], launch["build"]
+    if build == "linux":
+        try:
+            hold_guest()
+        except Refused as why:
+            log(f"could not start app {appid}: {why}")
+            return 1
     held = hold_game(appid, lib)  # released when this process ends, and for each Cloud sync
-    prepare_prefix(appid, launch, env)
-    synced, held = synced_unlocked(appid, lib, held)
+    if launch["prefix"]:
+        prepare_prefix(appid, launch, env)
+    synced, held = synced_unlocked(appid, lib, held, build)
     mine = re.fullmatch(r"(\d+)x(\d+)", game_settings(appid)["resolution"])
     size = (int(mine.group(1)), int(mine.group(2))) if mine else game_resolution(appid)
     if size:
@@ -1511,7 +1680,7 @@ def run_built(appid, launch):
         signal.signal(sig, lambda s, _f: proc.send_signal(s))
     code = proc.wait()
     if synced:
-        synced_unlocked(appid, lib, held)
+        synced_unlocked(appid, lib, held, build)
     return code
 
 
@@ -1597,15 +1766,24 @@ def main(argv):
             was, now = [(int(m.group(1)), int(m.group(2))) for m in sizes]
             restore_resolution(int(argv[1]), argv[2], was, now)
             return 0
+    if cmd == "build" and len(argv) == 2 and argv[1].isdigit():  # the build `steam install` gets
+        appid = int(argv[1])
+        sl = steam_library()
+        app, installed = app_node(sl, appid), manifest(sl, appid) is not None
+        # Nothing for a game steamcli knows nothing of (not signed in, not on Steam) and not installed.
+        print(wanted_build(appid, app, installed) if app or installed else "")
+        return 0
+    if cmd == "built" and len(argv) == 3 and argv[1].isdigit() and argv[2] in ("linux", "windows"):
+        record_build(int(argv[1]), argv[2])
+        return 0
     if cmd == "game" and len(argv) in (2, 5) and argv[1].isdigit() and (len(argv) == 2 or argv[2] == "set"):
         appid = int(argv[1])
         sl = steam_library()
-        try:
-            app = sl.app_nodes(STEAM_ROOT, {appid}).get(appid, {})
-        except Exception as err:  # the app cache missing or unreadable: no launch options to offer
-            log(f"Steam's app cache: {err}")
-            app = {}
-        entries = launch_entries(app, beta_key(sl, appid))
+        app = app_node(sl, appid)
+        installed = manifest(sl, appid) is not None
+        build = installed_build(appid, app) if installed else wanted_build(appid, app, False)
+        have = [b for b in ("linux", "windows") if b in steam_tool.platforms(app)]
+        entries = launch_entries(app, beta_key(sl, appid), build=build)
         x86 = bool(x86_game(appid))
         game, exe = game_program(appid, app)
         _engine, apis = graphics_api.offered(game, exe) if game and not x86 else (None, [])
@@ -1615,16 +1793,11 @@ def main(argv):
                 or (key == "resolution" and (value == "default" or sane_size(value))) \
                 or (key == "api" and (value == "default" or value in apis)) \
                 or (key == "tool" and (value == "default" or value in [t["name"] for t in steam_tool.choices(sl, STEAM_ROOT, appid, app)["tools"]])) \
-                or (key == "build" and value in steam_tool.choices(sl, STEAM_ROOT, appid, app)["builds"]) \
+                or (key == "build" and (value == "default" or value in have)) \
                 or (key == "dxvk" and value in ["default"] + steam_tool.dxvk_choices())
             if not ok:
                 log(f"not a choice: {key} {value}")
                 return 2
-            if key == "build":  # the tool that runs that build (steam_tool.py: BUILD)
-                key, value = "tool", steam_tool.build_tool(sl, STEAM_ROOT, appid, app, value)
-                if not value:
-                    log(f"app {appid}: no compatibility tool offered runs its {argv[4]} build")
-                    return 1
             if key == "tool":
                 # Steam's own setting, not one of ours: made in Steam (python/steam_tool.py)
                 try:
@@ -1648,14 +1821,19 @@ def main(argv):
                     log(f"could not save {GAMES}: {err}")
                     return 1
         steam = game_resolution(appid)
+        tool = steam_tool.choices(sl, STEAM_ROOT, appid, app)
+        # Builds are ours (STEAM'S BUILD), not Steam's tool: a Build change is saved, then OGUI's Install
+        # downloads that build (the store's `steam install` asks `build`).
+        tool.update(build=build, builds=have, default_build=steam_build(appid, app))
         print(json.dumps({"settings": game_settings(appid),
                           "launch": [{"key": e["key"], "description": e["description"]} for e in entries],
                           "steam_resolution": "%dx%d" % steam if steam else "", "tso_hint": tso_hint(app),
-                          "x86": x86, "apis": apis, "tool": steam_tool.choices(sl, STEAM_ROOT, appid, app),
+                          "x86": x86, "apis": apis, "tool": tool,
                           "dxvk": {"choices": steam_tool.dxvk_choices(),
                                    "default": "sarek" if steam_tool.sarek_default() else "dxvk"}}))
         return 0
     log("usage: retroforge-steam-direct remember|check APPID|run APPID|fex APPID|game APPID [set KEY VALUE]"
+        "|build APPID|built APPID linux|windows"
         "|fastcores APPID PID...")
     return 2
 
