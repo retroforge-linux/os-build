@@ -43,6 +43,9 @@
 # compatdata fex-emu folder (Config.json is written from the copy's template at every launch) and its
 # DiskCache, whose folders are keyed by FEX's own build. Checked on the RG 55G1 (2026-12-09): public and
 # beta were the same build (FEX-2612), bleeding-edge FEX-2612-27-g307d895, a switch 2-3 s.
+# A copy no launch has run, and none fetched, for 30 days (user, 2026-12-09, as the old shader caches)
+# goes at the next launch or update: `.last-used` in its library is touched by both. One a game runs on
+# stays; a game still set to its branch fetches it again at its next launch.
 #
 # Exit 0; 1 when steamcli did not install the branch or the tool is not installed; 2 for a bad invocation
 # or a branch not on offer; 3 while a program runs from the tool; 4 when steamcli is not signed in.
@@ -54,6 +57,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -71,6 +75,7 @@ INFO = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cac
                     "3127680.info.json")
 BUILDS = os.environ.get("RETROFORGE_STEAM_FEX_BUILDS") or os.path.join(DATA, "retroforge", "fex-builds")
 BRANCH_AGE = 6 * 3600  # s a kept list of branches is used for
+STALE_DAYS = 30  # days a copy may go unused (BUILDS PER GAME)
 APPID = 3127680
 OFFERED = (("public", "Stable"), ("beta", "Beta"), ("bleeding-edge", "Bleeding edge"))  # see THE BRANCHES
 FULLY_INSTALLED = 4
@@ -271,6 +276,38 @@ def copies():
     return [b for b in names if os.path.isdir(copy_folder(b))]
 
 
+def used(branch):
+    """BRANCH's copy was run or fetched now (BUILDS PER GAME)."""
+    stamp = os.path.join(BUILDS, branch, ".last-used")
+    try:
+        with open(stamp, "a"):
+            pass
+        os.utime(stamp)
+    except OSError:
+        pass
+
+
+def prune(days=STALE_DAYS):
+    """Copies unused for DAYS go, except one a game runs on; the branches removed."""
+    gone = []
+    for branch in copies():
+        lib = os.path.join(BUILDS, branch)
+        try:
+            last = os.stat(os.path.join(lib, ".last-used")).st_mtime
+        except OSError:
+            try:
+                last = os.stat(lib).st_mtime
+            except OSError:
+                continue
+        if time.time() - last < days * 86400 or in_use(copy_folder(branch)):
+            continue
+        shutil.rmtree(lib, ignore_errors=True)
+        if not os.path.exists(lib):
+            log(f"FEX {branch} copy: unused for {days} days, removed")
+            gone.append(branch)
+    return gone
+
+
 def fex_in(folder):
     path = os.path.join(folder, "usr", "bin", "FEX")
     return path if os.access(path, os.X_OK) else ""
@@ -295,6 +332,7 @@ def fetch(sl, branch):
     if error or not fex_in(folder):
         log(f"steamcli did not install the FEX tool's {branch} branch: {error or 'no FEX in it'}")
         return 1
+    used(branch)
     log(f"FEX {branch} for the games set to it: " + (version(folder) or "installed"))
     return 0
 
@@ -302,6 +340,8 @@ def fetch(sl, branch):
 def path_of(sl, branch, install):
     """(FEX a game set to BRANCH runs, exit status): the tool's own when BRANCH is "default" or the
     tool's branch, else BRANCH's copy, fetched first with install."""
+    if install:  # a launch (on any FEX): the copies left unused go first
+        prune()
     found = manifest(sl)
     if branch in ("", "default") or (found and branch == branch_of(found[1])):
         if not found:
@@ -311,6 +351,8 @@ def path_of(sl, branch, install):
         fex = fex_in(os.path.join(lib, "steamapps", "common", field(app, "installdir") or "FEX-Emu"))
         return fex, 0 if fex else 1
     fex = fex_in(copy_folder(branch))
+    if fex and install:
+        used(branch)
     if fex or not install:
         return fex, 0 if fex else 1
     rc = fetch(sl, branch)
@@ -344,6 +386,7 @@ def main(argv):
             log(f"could not fetch FEX {argv[1]}: {err}")
             return 1
     if argv == ["update"]:
+        prune()  # not refreshed for nothing
         worst = 0
         for branch in copies():
             try:
