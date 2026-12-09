@@ -29,6 +29,7 @@ const SLIDE_SECS := 10.0
 const FADE_SECS := 1.5
 const OPEN_SECS := 1.0
 const GRACE_MS := 400
+const FETCH_PER_SLIDE := 3  # banners fetched while looking for the next slide
 const RELEASE_MS := 2000
 const LOGO_HZ := 30.0
 const LOGO_HEIGHT := 0.3  # of the screen's
@@ -225,10 +226,24 @@ static func _cloud(item: LibraryItem) -> bool:
 	return true
 
 
-## The next game with art on the device, or null when a whole pass of the library found none.
+## A game whose art our provider can fetch (a Steam app, a store's game); a ROM's comes from scraping.
+static func _fetchable(item: LibraryItem) -> bool:
+	if item.get_launch_item(ROM_LIBRARY) or item.get_launch_item(ArtPaths.DESKTOP_LIBRARY):
+		return false
+	for store in STORES:
+		if item.get_launch_item("retroforge-" + store):
+			return true
+	for launch in item.launch_items:
+		if SteamApps.appid_of(launch.args) > 0:
+			return true
+	return false
+
+
+## The next game with art on the device (or fetched now), or null when a whole pass found none.
 func _next_item() -> LibraryItem:
 	var rebuilt := false
 	var looked := 0
+	var fetched := 0
 	while true:
 		if _queue.is_empty():
 			if rebuilt:
@@ -240,6 +255,16 @@ func _next_item() -> LibraryItem:
 		var item: LibraryItem = _queue.pop_front()
 		if local_art(item, BoxArtProvider.LAYOUT.BANNER) != "":
 			return item
+		# Not on the device yet: fetched, a few a slide. Without Steam's client nothing fetches a game's
+		# banner before its page opens, so only the games opened lately were shown (RG 55G1, 2026-12-09:
+		# 2 banners for 70 games). Our art provider keeps what it fetched, and what is not there.
+		if fetched < FETCH_PER_SLIDE and _fetchable(item):
+			fetched += 1
+			var art: Texture2D = await boxart_manager.get_boxart(item, BoxArtProvider.LAYOUT.BANNER)
+			if not showing:
+				return null
+			if art:
+				return item
 		looked += 1
 		if looked % SCAN_BATCH == 0:
 			await get_tree().process_frame
