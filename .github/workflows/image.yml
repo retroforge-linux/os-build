@@ -328,12 +328,17 @@ jobs:
       #
       # The compression itself happens in image/make-sdcard.sh (pigz -6 -> sdcard.img.gz, the only
       # card a build produces), so a local build produces the same file; this step only renames it.
+      # out/images is root-owned (the container wrote it, see the header), so taking the file out of
+      # it needs sudo, and the chown hands it back to the runner for the steps after. A move, not a
+      # copy: a second card would cost the runner's disk another ~5 GiB.
       - name: stage the card
         if: inputs.artifact == 'sdcard'
         run: |
           set -euo pipefail
           mkdir -p upload
-          mv out/images/sdcard.img.gz "upload/retroforge-${RETROFORGE_VERSION:-dev}.img.gz"
+          img="upload/retroforge-${RETROFORGE_VERSION:-dev}.img.gz"
+          sudo mv out/images/sdcard.img.gz "$img"
+          sudo chown "$(id -u):$(id -g)" "$img"
           ls -lh upload/ >> "$GITHUB_STEP_SUMMARY"
           { echo '```'; echo "after build+compress:"; df -h /; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
