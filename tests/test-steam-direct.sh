@@ -967,6 +967,21 @@ rm -f "$T/linux.args"; direct "${LENV[@]}" -- run 5550
   && grep -q "in Steam's scout runtime" <<<"$ERR" \
   && ok "scout installed: FEX, the guest's bash on its run.sh, then the game (a script: through the bash)" || bad "rc=$RC args=$(cat "$T/linux.args" 2>&1) err=$ERR"
 rm -rf "$S/steamapps/common/SteamLinuxRuntime"; reset_built
+# A program that starts another in the background and exits (Braid's launcher): the launch waits for
+# the last of them, then syncs Steam Cloud's saves; the guest is held until then (A LINUX BUILD'S PROCESSES).
+cp "$FT/usr/bin/FEX" "$T/FEX.orig"
+cat >"$FT/usr/bin/FEX" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$@" >"$T/linux.args"
+( exec >/dev/null 2>&1; sleep 1.5; echo "orphan done" >>"$T/steamcli.calls" ) &
+echo "program done" >>"$T/steamcli.calls"
+EOF
+direct "${LENV[@]}" -- run 5550
+[ "$RC" = 0 ] && grep -E "program done|orphan done|cloud sync 5550" "$T/steamcli.calls" | tr '\n' '|' \
+  | grep -q "cloud sync 5550[^|]*|program done|orphan done|[^|]*cloud sync 5550" \
+  && grep -q "its program ended; 1 of its processes still run, waited for" <<<"$ERR" \
+  && ok "a program that leaves a process and exits: the launch waits for it, then the saves go up" || bad "rc=$RC calls=$(cat "$T/steamcli.calls") err=$ERR"
+cp "$T/FEX.orig" "$FT/usr/bin/FEX"; reset_built
 direct "${LENV[@]}" -- run 5550
 [ "$(lenv FEX_ROOTFS)" = "$GD/root" ] && [ "$(lenv FEX_APP_CONFIG_LOCATION)" = "$FXD/" ] && [ "$(lenv FEX_APP_DATA_LOCATION)" = "$FXD/" ] && [ "$(lenv FEX_PORTABLE)" = 1 ] \
   && ok "FEX's root is the guest; its config and data the game's FEX folder, as Valve's tool has them" || bad "$(grep FEX "$T/linux.env")"
