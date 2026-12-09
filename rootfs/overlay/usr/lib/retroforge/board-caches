@@ -34,9 +34,10 @@
 #       (FEX's default without a shader path). Megabonk's was 99 MB after one run.
 #   RPCS3's LLVM objects (~/.cache/rpcs3/cache/**/*.obj), compiled for the host CPU.
 #
-# WHAT STAYS. Steam's per-game Mesa caches (steamapps/shadercache/<appid>/mesa_shader_cache_sf):
-# Steam sees its shader buckets change and prunes the old driver's folders itself ("Pruning old Mesa
-# SF driver directory", logs/shader_log.txt). Fossilize recordings (fozpipelinesv6) and
+# WHAT STAYS. The per-game Mesa caches (steamapps/shadercache/<appid>/mesa_shader_cache_sf, the
+# stores' shadercache/<store>-<game>): shader-replay removes an old driver's folders before the game's
+# next launch (shader_cache.prune_drivers), as Steam's client did ("Pruning old Mesa SF driver
+# directory"). Fossilize recordings (fozpipelinesv6) and
 # DXVK_state_cache: API-level, for any GPU. The emulators' caches (Dolphin, DuckStation, ARMSX2,
 # PPSSPP, Azahar, Cemu, hakuX, Flycast) and OpenGamepadUI's Godot shader_cache: shader lists and
 # SPIR-V that any GPU compiles from (they let a game precompile on the new board), beside Vulkan

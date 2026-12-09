@@ -275,5 +275,27 @@ CASE="no timer"
   && [ ! -e "$ROOT/rootfs/overlay/etc/systemd/system/timers.target.wants/retroforge-shader-replay.timer" ] \
   && ok "nothing in the background: it runs at launch only" || bad "a timer is still shipped"
 
+CASE="old drivers"
+age() {  # age <days> <files...>: read and written that many days ago
+  local d; d=$(date -d "-$1 days" +%Y%m%d%H%M.%S); shift; touch -a -m -t "$d" "$@"
+}
+sf() {  # sf <game folder> <key> <days>: a driver's cache folder, last used that many days ago
+  local d="$1/mesa_shader_cache_sf/$2/Turnip Adreno (TM) 610"
+  mkdir -p "$d"; printf x >"$d/foz_cache.foz"; printf x >"$d/foz_cache_idx.foz"; age "$3" "$d"/* "$d" "$1/mesa_shader_cache_sf/$2"
+}
+G="$T/prune"; sf "$G" current 0; sf "$G" recent 20; sf "$G" gone 45; sf "$G" gone2 400
+run folder "$G"
+[ -d "$G/mesa_shader_cache_sf/current" ] && [ -d "$G/mesa_shader_cache_sf/recent" ] \
+  && ok "a driver's folder used within 30 days of the game's last use stays" || bad "$(ls "$G/mesa_shader_cache_sf")"
+[ ! -e "$G/mesa_shader_cache_sf/gone" ] && [ ! -e "$G/mesa_shader_cache_sf/gone2" ] && grep -q "an old driver's Mesa cache" <<<"$ERR" \
+  && ok "older ones go, and the log says so" || bad "$(ls "$G/mesa_shader_cache_sf") $ERR"
+[ "$RC" = 0 ] && ok "with no recording to replay: exit 0" || bad "rc=$RC"
+G="$T/idle"; sf "$G" a 400; sf "$G" b 405; sf "$G" c 380
+run folder "$G"
+[ "$(ls "$G/mesa_shader_cache_sf" | wc -l)" = 3 ] && ok "a game not played for a year keeps every folder (the game's own last use, not today)" || bad "$(ls "$G/mesa_shader_cache_sf")"
+G="$T/one"; sf "$G" only 900
+run folder "$G"
+[ -d "$G/mesa_shader_cache_sf/only" ] && ok "a lone folder stays" || bad "gone"
+
 echo "shader-replay: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
