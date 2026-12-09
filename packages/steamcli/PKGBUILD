@@ -19,7 +19,7 @@
 # mappings (steam_tool's choice of build).
 
 pkgname=steamcli
-pkgver=0.1.3
+pkgver=0.1.4
 pkgrel=1
 pkgdesc='Headless Steam client: install and update games, sync Steam Cloud saves'
 arch=('aarch64')
@@ -29,7 +29,7 @@ depends=('ca-certificates')
 options=('!strip' '!debug')
 _dir="${pkgname}-${pkgver}-aarch64-linux-musl"
 source=("${_dir}.tar.gz::${url}/releases/download/v${pkgver}/${_dir}.tar.gz")
-sha256sums=('9e4dab8ba44ec803e986cfc607d1b9233e64b1fcc7d9db37b94360d99407069f')
+sha256sums=('3b8aba98e64df1be76f4b1e19b25b37b9d585382a20a9653ba599a2331c0055c')
 
 package() {
   cd "${_dir}"
