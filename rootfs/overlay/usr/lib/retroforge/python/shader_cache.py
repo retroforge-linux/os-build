@@ -50,7 +50,25 @@ def recording_env(shader_path, steam_root, data_home):
     if os.path.isfile(os.path.join(data_home, LAYER)) and os.path.isfile(filt):
         switch = "ENABLE_VK_LAYER_VALVE_steam_fossilize_1"
     elif os.path.isfile(OWN_LAYER) and os.path.isfile(OWN_FILTER):
-        switch, filt = "ENABLE_VK_LAYER_RETROFORGE_fossilize", OWN_FILTER
+        # A copy in the player's data: a Windows game runs in Steam's runtime, whose /usr is its own, and
+        # the layer there could not read the image's ("Failed to parse ApplicationInfoFilter": no engine
+        # buckets, so neither bucket folders nor Steam's engine downloads; Megabonk, RG 55G1, 2026-12-09).
+        switch, filt = "ENABLE_VK_LAYER_RETROFORGE_fossilize", os.path.join(data_home, "retroforge", "fossilize", FILTER)
+        try:
+            with open(OWN_FILTER, "rb") as f:
+                want = f.read()
+            try:
+                with open(filt, "rb") as f:
+                    same = f.read() == want
+            except OSError:
+                same = False
+            if not same:
+                os.makedirs(os.path.dirname(filt), exist_ok=True)
+                with open(filt + ".part", "wb") as f:
+                    f.write(want)
+                os.replace(filt + ".part", filt)
+        except OSError:
+            return {}
     else:
         return {}
     try:

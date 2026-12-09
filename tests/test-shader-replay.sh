@@ -136,9 +136,10 @@ mkdir -p "$T/own"; : >"$T/own/layer.json"; : >"$T/own/filters.json"
 out="$(RETROFORGE_FOSSILIZE_LAYER="$T/own/layer.json" RETROFORGE_FOSSILIZE_FILTER="$T/own/filters.json" PYTHONPATH="$LIB" python3 -c '
 import json, sys, shader_cache as s
 print(json.dumps(s.recording_env(sys.argv[1], sys.argv[2], sys.argv[3]), sort_keys=True))' "$T/g0" "$S" "$DATA")"
-want="{\"ENABLE_VK_LAYER_RETROFORGE_fossilize\": \"1\", \"FOSSILIZE_APPLICATION_INFO_FILTER_PATH\": \"$T/own/filters.json\", \"STEAM_FOSSILIZE_DUMP_PATH\": \"$T/g0/fozpipelinesv6/steamapprun_pipeline_cache\"}"
-[ "$out" = "$want" ] && [ -d "$T/g0/fozpipelinesv6" ] && ok "no Steam client: the image's own layer (its switch, its filter), into the same folder" || bad "$out"
-rm -rf "$T/g0"
+want="{\"ENABLE_VK_LAYER_RETROFORGE_fossilize\": \"1\", \"FOSSILIZE_APPLICATION_INFO_FILTER_PATH\": \"$DATA/retroforge/fossilize/fossilize_engine_filters.json\", \"STEAM_FOSSILIZE_DUMP_PATH\": \"$T/g0/fozpipelinesv6/steamapprun_pipeline_cache\"}"
+[ "$out" = "$want" ] && [ -d "$T/g0/fozpipelinesv6" ] && ok "no Steam client: the image's own layer (its switch, its filter copied where Steam's runtime sees it), into the same folder" || bad "$out"
+[ -f "$DATA/retroforge/fossilize/fossilize_engine_filters.json" ] && ok "the filter's copy is there" || bad "no copy"
+rm -rf "$T/g0" "$DATA/retroforge/fossilize"
 mkdir -p "$DATA/vulkan/implicit_layer.d"; : >"$DATA/vulkan/implicit_layer.d/steamfossilize_arm64.json"; : >"$S/fossilize_engine_filters.json"
 out="$(PYTHONPATH="$LIB" python3 -c '
 import json, sys, shader_cache as s
