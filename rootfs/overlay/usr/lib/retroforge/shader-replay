@@ -36,8 +36,8 @@
 # done for the DXVK it was replayed for, so changing a game's DXVK makes it due again. A game's own
 # PROTON_DXVK_SAREK in its launch options is not read.
 #
-# OLD DRIVERS. Mesa keeps one cache folder per driver build in the game's mesa_shader_cache_sf, and a
-# Mesa update starts new ones; Steam's client pruned the old ones, nothing else does. Before every
+# OLD DRIVERS. Mesa keeps one cache folder per driver build and GPU in the game's mesa_shader_cache_sf,
+# and a Mesa update or a card in another board starts new ones; Steam's client pruned the old ones, nothing else does. Before every
 # launch, folders not used for 30 days before the game's most recently used one are removed
 # (shader_cache.prune_drivers), with or without a replay.
 #
