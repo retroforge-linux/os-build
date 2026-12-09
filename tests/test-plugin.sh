@@ -134,16 +134,20 @@ ok = (0 <= attach.find('_calibrate_row.text = "Panel calibration"') < add
       and "_panel.detach()" in plugin and "panel_client" not in card and '"panel"' not in card)
 sys.exit(0 if ok else 1)
 PY2
-# Asking OGUI for art fetches what is missing (ScreenScraper quota): the screensaver asks only for a
-# game whose art local_art found on the device, for both layouts it shows.
-python3 - "$SRC/screensaver_screen.gd" <<'PY2' && ok "screensaver_screen.gd asks OGUI only for art already on the device" || bad "screensaver_screen.gd may ask OGUI for art that is not on the device (a fetch)"
+# Asking OGUI for art fetches what is missing (ScreenScraper quota for a ROM): the screensaver asks for
+# a ROM's or a desktop app's art only when local_art found it on the device; a Steam or store game's
+# missing banner it may fetch (_fetchable), a few a slide; the logo only when it is on the device.
+python3 - "$SRC/screensaver_screen.gd" <<'PY2' && ok "screensaver_screen.gd fetches only a Steam or store game's banner, a few a slide" || bad "screensaver_screen.gd may ask OGUI for a ROM's art that is not on the device (a fetch)"
 import sys
 s = open(sys.argv[1]).read()
 nxt = s[s.find("func _next_item("):s.find("func _advance(")]
 adv = s[s.find("func _advance("):s.find("func _drop_front(")]
+fet = s[s.find("static func _fetchable("):s.find("func _next_item(")]
 logo_check = adv.find('local_art(item, BoxArtProvider.LAYOUT.LOGO) != ""')
 ok = ('local_art(item, BoxArtProvider.LAYOUT.BANNER) != ""' in nxt
-      and s.count("get_boxart(") == 2 and adv.count("get_boxart(") == 2
+      and nxt.count("get_boxart(") == 1 and "fetched < FETCH_PER_SLIDE and _fetchable(item)" in nxt
+      and "ROM_LIBRARY" in fet and "DESKTOP_LIBRARY" in fet and fet.find("return false") < fet.find("for store in STORES")
+      and s.count("get_boxart(") == 3 and adv.count("get_boxart(") == 2
       and 0 <= logo_check < adv.find("get_boxart(item, BoxArtProvider.LAYOUT.LOGO)"))
 sys.exit(0 if ok else 1)
 PY2
