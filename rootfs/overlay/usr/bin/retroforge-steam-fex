@@ -5,8 +5,7 @@
 #   retroforge-steam-fex status       print (JSON) the branch the tool is on, the FEX version installed,
 #                                     and the branches on offer; {"installed": false} before Steam has
 #                                     installed the tool (it comes with the first x86 game)
-#   retroforge-steam-fex set BRANCH   join BRANCH through the running Steam client, wait for Steam to
-#                                     install it, and print the status
+#   retroforge-steam-fex set BRANCH   install BRANCH of the tool through steamcli, and print the status
 #
 # TWO FEXES. Steam's FEX tool (app 3127680 "FEX", folder FEX-Emu) runs x86 Linux programs: native Linux
 # games (Megabonk, Stardew Valley's Linux build) and the x86 Steam Linux Runtimes around them. Steam keeps
@@ -14,34 +13,33 @@
 # Proton has its own FEX compiled in (libarm64ecfex, libwow64fex: FEX-2610 in Proton-CachyOS ARMv8.0 of
 # 2026-10-15), which changes only with the Proton.
 #
-# THE BRANCHES (MANGMI Air X, 2026-11-28), from the client's app cache (depots/branches):
+# THE BRANCHES (MANGMI Air X, 2026-11-28), from `steamcli apps info 3127680` (kept for BRANCH_AGE s in
+# ~/.cache/retroforge/steam-direct/3127680.info.json), else the client's app cache (depots/branches):
 #   public         Steam's default: FEX-2607-76-g37265b1, built 2026-07-10          "Stable"
 #   beta           FEX-2611, 2026-11-05                                             "Beta"
 #   bleeding-edge  FEX-2611-112-gd663eb8, rebuilt most days                         "Bleeding edge"
 # gamma and previous name public's build and are not offered; a tool the player put on one of those in
 # Steam shows it. The version is the installed tool's own (VERSIONS.txt), so only the branch in use has one.
 #
-# HOW. SteamClient.Apps.JoinAppContentBeta(appid, name), "" for public as Steam's own page passes it, in
-# the client's SharedJSContext page (python/steam_tool.py's client_call). The client writes the branch to the tool's app manifest (UserConfig/BetaKey) at
-# once and downloads the other build, 15-18 MB, with its UI closed too: branch, download and install were
-# done 5 s after the call, three times of three. Not by writing BetaKey while the client is stopped: the
-# client's next start then marks the tool "Update Required" and puts the download off by six hours
-# ("Update delayed for 22033 secs"). So with no client running nothing is changed (exit 4). Nor while
-# Steam runs a game (exit 3): a Linux game may be running on the tool, and waking the client's UI takes
-# memory the game may need.
-# /usr/bin/steam reads the tool's VERSIONS.txt at every launch (its FEXServer pre-start is for FEX before
-# 2611 only), so a change of branch needs nothing else.
+# HOW. `steamcli install 3127680 --os linux --branch BRANCH` into the tool's library: steamcli fetches
+# the branch's build (15-18 MB) and writes it to the tool's app manifest (UserConfig/BetaKey), as the
+# client's Properties > Betas did. No client is needed (none runs in the background any more: the
+# client's JoinAppContentBeta, which this used, did nothing then). Not while a program runs from the
+# tool's folder (exit 3): a Linux game is running on it. Not without a steamcli sign-in (exit 4).
+# /usr/bin/steam and retroforge-steam-direct run the tool's FEX as it is at each launch, so a change of
+# branch needs nothing else.
 #
-# Exit 0; 1 when Steam did not take the branch or the tool is not installed; 2 for a bad invocation or a
-# branch not on offer; 3 while Steam runs a game; 4 when no Steam client runs.
+# Exit 0; 1 when steamcli did not install the branch or the tool is not installed; 2 for a bad invocation
+# or a branch not on offer; 3 while a program runs from the tool; 4 when steamcli is not signed in.
 #
 # TEST SEAMS (tests/test-steam-fex.sh): RETROFORGE_STEAM_ROOT, RETROFORGE_STEAM_LIBRARY (the steam-library
-# whose readers this uses), RETROFORGE_STEAM_FEX_WAIT (s to wait for Steam's install, 60), and
-# python/steam_tool.py's (the client's DevTools port, /proc).
+# whose readers this uses), RETROFORGE_STEAMCLI, RETROFORGE_STEAM_FEX_WAIT (s steamcli's install may take,
+# 600), and python/steam_tool.py's PROC (/proc).
 import importlib.machinery
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -51,18 +49,15 @@ import steam_tool  # noqa: E402
 DATA = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
 STEAM_ROOT = (os.environ.get("RETROFORGE_STEAM_ROOT") or os.path.join(DATA, "Steam")).rstrip("/")
 STEAM_LIBRARY = os.environ.get("RETROFORGE_STEAM_LIBRARY", "/usr/lib/retroforge/steam-library")
-INSTALL_WAIT = float(os.environ.get("RETROFORGE_STEAM_FEX_WAIT", "60"))
+INSTALL_WAIT = float(os.environ.get("RETROFORGE_STEAM_FEX_WAIT", "600"))
+STEAMCLI = os.environ.get("RETROFORGE_STEAMCLI", "steamcli")
+HOME = os.path.expanduser("~")
+INFO = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "retroforge", "steam-direct",
+                    "3127680.info.json")
+BRANCH_AGE = 6 * 3600  # s a kept list of branches is used for
 APPID = 3127680
 OFFERED = (("public", "Stable"), ("beta", "Beta"), ("bleeding-edge", "Bleeding edge"))  # see THE BRANCHES
 FULLY_INSTALLED = 4
-JOIN_JS = """(async () => {
-  if (!window.SteamClient || !SteamClient.Apps || typeof SteamClient.Apps.JoinAppContentBeta !== "function") return "nofn";
-  try { await Promise.race([Promise.resolve(SteamClient.Apps.JoinAppContentBeta(%d, %s)), new Promise(r => setTimeout(r, 3000))]); }
-  catch (e) { return "error"; }
-  return "ok";
-})()"""
-
-
 def log(msg):
     print(f"retroforge-steam-fex: {msg}", file=sys.stderr, flush=True)
 
@@ -99,9 +94,68 @@ def branch_of(app):
     return field(steam_tool.child(app, "UserConfig"), "BetaKey") or "public"
 
 
-def branches(sl):
-    """{name: {buildid, timeupdated, description, pwdrequired}} of the tool, from the client's app cache;
-    {} when it cannot be read."""
+def steamcli_env():
+    return dict(os.environ, STEAMCLI_TOKEN_STORE=os.environ.get("STEAMCLI_TOKEN_STORE", "file"))
+
+
+def signed_in():
+    config = os.environ.get("STEAMCLI_CONFIG_DIR") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "steamcli")
+    return os.path.isfile(os.path.join(config, "credentials.json"))
+
+
+def steamcli(args, timeout):
+    """(result data, error message) of `steamcli --json ARGS`."""
+    try:
+        res = subprocess.run([STEAMCLI, "--json"] + args, env=steamcli_env(), text=True, capture_output=True,
+                             timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return None, str(err)
+    last = None
+    for line in res.stdout.splitlines():
+        try:
+            last = json.loads(line)
+        except ValueError:
+            continue
+    if isinstance(last, dict) and last.get("type") == "result" and res.returncode == 0:
+        return last.get("data"), ""
+    if isinstance(last, dict) and last.get("type") == "error":
+        return None, str(last.get("message", "error"))
+    return None, f"exited {res.returncode}"
+
+
+def steamcli_branches(fresh=False):
+    """The tool's branches from steamcli (THE BRANCHES), as the app cache names their fields; None when
+    steamcli gives none."""
+    info = None
+    try:
+        if not fresh and time.time() - os.path.getmtime(INFO) < BRANCH_AGE:
+            with open(INFO, encoding="utf-8") as f:
+                info = json.load(f)
+    except (OSError, ValueError):
+        info = None
+    if not (isinstance(info, dict) and info.get("branches")) and signed_in():
+        data, _ = steamcli(["apps", "info", str(APPID)], 60)
+        if isinstance(data, dict) and data.get("branches"):
+            os.makedirs(os.path.dirname(INFO), exist_ok=True)
+            with open(INFO + ".part", "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            os.replace(INFO + ".part", INFO)
+            info = data
+    if not (isinstance(info, dict) and isinstance(info.get("branches"), list)):
+        return None
+    return {str(b["name"]): {"buildid": str(b.get("build_id", "")), "timeupdated": str(b.get("updated", "")),
+                             "description": str(b.get("description", "")),
+                             "pwdrequired": "1" if b.get("password_required") else "0"}
+            for b in info["branches"] if isinstance(b, dict) and b.get("name")}
+
+
+def branches(sl, fresh=False):
+    """{name: {buildid, timeupdated, description, pwdrequired}} of the tool, from steamcli, else the
+    client's app cache; {} when neither has them."""
+    found = steamcli_branches(fresh)
+    if found:
+        return found
     try:
         node = sl.app_nodes(STEAM_ROOT, {APPID}).get(APPID, {})
     except (OSError, sl.Unreadable):
@@ -125,12 +179,12 @@ def label(title, branch):
     return f"{title} ({time.strftime('%-d %b %Y', time.gmtime(int(stamp)))})" if stamp.isdigit() and int(stamp) else title
 
 
-def status(sl):
+def status(sl, fresh=False):
     found = manifest(sl)
     if not found:
         return {"installed": False}
     lib, app = found
-    have, mine, flags = branches(sl), branch_of(app), field(app, "StateFlags")
+    have, mine, flags = branches(sl, fresh), branch_of(app), field(app, "StateFlags")
     out = {"installed": True, "branch": mine,
            "version": version(os.path.join(lib, "steamapps", "common", field(app, "installdir") or "FEX-Emu")),
            "branches": [{"name": name, "label": label(title, have[name])} for name, title in OFFERED
@@ -143,46 +197,46 @@ def status(sl):
     return out
 
 
-def joined(sl, branch):
-    """True once the tool's manifest names branch, within steam_tool.SET_WAIT s of the client's call."""
-    deadline = time.monotonic() + steam_tool.SET_WAIT
-    while True:
-        found = manifest(sl)
-        if found and branch_of(found[1]) == branch:
+def in_use(folder):
+    """True while a program runs from the tool's folder (a Linux game on its FEX, or its FEXServer)."""
+    try:
+        pids = [p for p in os.listdir(steam_tool.PROC) if p.isdigit()]
+    except OSError:
+        return False
+    base = os.path.realpath(folder) + os.sep
+    for pid in pids:
+        try:
+            exe = os.readlink(os.path.join(steam_tool.PROC, pid, "exe"))
+        except OSError:
+            continue
+        if exe.startswith(base):
             return True
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.2)
+    return False
 
 
 def join(sl, branch):
-    """Exit status of `set BRANCH` (see HOW); the status is printed when Steam took the branch."""
+    """Exit status of `set BRANCH` (see HOW); the status is printed once steamcli has installed it."""
     now = status(sl)
     if not now["installed"]:
-        log("Steam has not installed its FEX tool yet (it comes with the first x86 game)")
+        log("Steam's FEX tool is not installed yet (it comes with the first x86 game)")
         return 1
     if branch not in [b["name"] for b in now["branches"]]:
         log(f"not a branch on offer: {branch}")
         return 2
     if branch != now["branch"] or now["updating"]:
-        with steam_tool.locked():
-            if steam_tool.game_running():
-                log("the FEX tool stays as it is: Steam is running a game")
-                return 3
-            if not steam_tool.client_pid():
-                log("no Steam client runs: the branch is changed through it (written to the manifest, Steam "
-                    "puts the download off by hours)")
-                return 4
-            took = steam_tool.client_call(JOIN_JS % (APPID, json.dumps("" if branch == "public" else branch)),
-                                          lambda: joined(sl, branch), log, "FEX")
-        if not took:
-            log(f"Steam did not put its FEX tool on {branch}")
+        lib, app = manifest(sl)
+        if in_use(os.path.join(lib, "steamapps", "common", field(app, "installdir") or "FEX-Emu")):
+            log("the FEX tool stays as it is: a game is running on it")
+            return 3
+        if not signed_in():
+            log("steamcli is not signed in (Settings > Stores > Steam): the branch comes through it")
+            return 4
+        _, error = steamcli(["--library", lib, "install", str(APPID), "--os", "linux", "--branch", branch], INSTALL_WAIT)
+        if error:
+            log(f"steamcli did not install the FEX tool's {branch} branch: {error}")
             return 1
-        deadline = time.monotonic() + INSTALL_WAIT
-        while status(sl)["updating"] and time.monotonic() < deadline:
-            time.sleep(0.5)
-        now = status(sl)
-        log(f"Steam's FEX tool is on {branch}: " + ("Steam is still installing it" if now["updating"] else now["version"] or "installed"))
+        now = status(sl, fresh=True)
+        log(f"Steam's FEX tool is on {branch}: " + (now.get("version") or "installed"))
     print(json.dumps(now))
     return 0
 
