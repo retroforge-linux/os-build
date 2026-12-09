@@ -75,7 +75,11 @@ RECORD = os.path.join(CACHE, "retroforge", "shader-replay.json")
 DEVICE_ENV = os.environ.get("RETROFORGE_DEVICE_ENV", "/usr/lib/retroforge/device-env")
 DRIVER = os.environ.get("RETROFORGE_VULKAN_DRIVER", "/usr/lib/libvulkan_freedreno.so")
 LOADER = os.environ.get("RETROFORGE_VULKAN_LOADER", "/usr/lib/libvulkan.so.1")
+# Steam's own, else packages/fossilize's (a card that only ever used steamcli has no Steam client).
+OWN_REPLAY = os.environ.get("RETROFORGE_OWN_FOSSILIZE_REPLAY", "/usr/lib/retroforge/fossilize/fossilize_replay")
 REPLAY = os.environ.get("RETROFORGE_FOSSILIZE_REPLAY") or os.path.join(STEAM_ROOT, "steamrtarm64", "fossilize_replay")
+if not os.access(REPLAY, os.X_OK) and os.access(OWN_REPLAY, os.X_OK):
+    REPLAY = OWN_REPLAY
 PROC = os.environ.get("RETROFORGE_PROC", "/proc")
 CAP = float(os.environ.get("RETROFORGE_SHADER_REPLAY_CAP", "60"))
 THREADS = os.cpu_count() or 1
