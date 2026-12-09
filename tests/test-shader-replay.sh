@@ -293,6 +293,13 @@ run folder "$G"
 G="$T/idle"; sf "$G" a 400; sf "$G" b 405; sf "$G" c 380
 run folder "$G"
 [ "$(ls "$G/mesa_shader_cache_sf" | wc -l)" = 3 ] && ok "a game not played for a year keeps every folder (the game's own last use, not today)" || bad "$(ls "$G/mesa_shader_cache_sf")"
+G="$T/moved"; sf "$G" k 0; sf "$G" old 45; d="$G/mesa_shader_cache_sf/k/Turnip Adreno (TM) 650"
+mkdir -p "$d"; printf x >"$d/foz_cache.foz"; age 0 "$d"/* "$d"
+age 45 "$G/mesa_shader_cache_sf/k/Turnip Adreno (TM) 610"/* "$G/mesa_shader_cache_sf/k/Turnip Adreno (TM) 610"
+run folder "$G"
+[ ! -e "$G/mesa_shader_cache_sf/k/Turnip Adreno (TM) 610" ] && [ -d "$d" ] \
+  && ok "a card in another board: the old GPU's folder beside the new one, same driver, goes" || bad "$(ls "$G/mesa_shader_cache_sf/k")"
+[ ! -e "$G/mesa_shader_cache_sf/old" ] && ok "and a key left empty goes with its last folder" || bad "$(ls "$G/mesa_shader_cache_sf")"
 G="$T/one"; sf "$G" only 900
 run folder "$G"
 [ -d "$G/mesa_shader_cache_sf/only" ] && ok "a lone folder stays" || bad "gone"

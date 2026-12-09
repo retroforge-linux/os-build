@@ -15,9 +15,9 @@
 #       one engine bucket (bucket.json names it: DXVK and its major version). Its pipelines refer to set
 #       layouts and samplers that only the mixed download holds
 #   mesa_shader_cache_sf/   Mesa's cache the game runs with (Proton points MESA_SHADER_CACHE_DIR here):
-#       one folder per driver build (<key>/<GPU name>/foz_cache*.foz), the key Mesa's own hash of the
-#       driver, so a Mesa update starts new ones. Steam's client pruned the old ones; prune_drivers does
-#       without it
+#       one folder per driver build and GPU (<key>/<GPU name>/foz_cache*.foz), the key Mesa's own hash
+#       of the driver, so a Mesa update or another board starts new ones. Steam's client pruned the old
+#       ones; prune_drivers does without it
 #
 # WHY ONE IDENTITY. fossilize_replay makes one Vulkan device, from the first application entry in its
 # database, and Mesa keys its cache by that application's engine too (drirc), so a pipeline replayed
@@ -91,12 +91,15 @@ STALE_DAYS = 30
 
 
 def prune_drivers(shader_path, days=STALE_DAYS):
-    """Remove the game's Mesa cache folders of driver builds it no longer runs with: [(folder, bytes)].
-    Mesa names each folder by its own hash of the driver build, which nothing outside Mesa can compute,
-    so use decides: a driver reads its folder whenever the game starts (/home is relatime: the read
-    moves the access time at least once a day), and one not read or written for `days` before the
-    game's most recently used folder belongs to a build that is gone. Measured against the game's own
-    last use, not today: a game not played for a year keeps every folder, and the clock does not matter."""
+    """Remove the game's Mesa cache folders of driver builds and GPUs it no longer runs with:
+    [(folder, bytes)]. Mesa keeps <key>/<GPU name>/ per cache, the key its own hash of the driver build,
+    which nothing outside Mesa can compute, so use decides: a driver reads its folder whenever the game
+    starts (/home is relatime: the read moves the access time at least once a day), and one not read or
+    written for `days` before the game's most recently used folder belongs to a build that is gone, or
+    to a GPU the card has left (a move to another board with the same Mesa puts the new GPU beside the
+    old one under the same key). Measured against the game's own last use, not today: a game not played
+    for a year keeps every folder, a card back in its old board within `days` finds its cache, and the
+    clock does not matter. A key left empty goes too."""
     root = os.path.join(shader_path, MESA_SF)
     try:
         keys = [e.path for e in os.scandir(root) if e.is_dir(follow_symlinks=False)]
@@ -105,30 +108,39 @@ def prune_drivers(shader_path, days=STALE_DAYS):
     used = {}
     for key in keys:
         try:
-            last = os.stat(key, follow_symlinks=False).st_mtime_ns
+            gpus = [e.path for e in os.scandir(key) if e.is_dir(follow_symlinks=False)]
         except OSError:
             continue
-        size = 0
-        for path, _dirs, files in os.walk(key):
-            for name in files:
-                try:
-                    st = os.stat(os.path.join(path, name), follow_symlinks=False)
-                except OSError:
-                    continue
-                last = max(last, st.st_atime_ns, st.st_mtime_ns)
-                size += st.st_size
-        used[key] = (last, size)
+        for folder in gpus:
+            try:
+                last = os.stat(folder, follow_symlinks=False).st_mtime_ns
+            except OSError:
+                continue
+            size = 0
+            for path, _dirs, files in os.walk(folder):
+                for name in files:
+                    try:
+                        st = os.stat(os.path.join(path, name), follow_symlinks=False)
+                    except OSError:
+                        continue
+                    last = max(last, st.st_atime_ns, st.st_mtime_ns)
+                    size += st.st_size
+            used[folder] = (last, size)
     if len(used) < 2:
         return []
     cut = max(last for last, _size in used.values()) - days * 86400 * 10**9
     gone = []
-    for key, (last, size) in sorted(used.items()):
+    for folder, (last, size) in sorted(used.items()):
         if last < cut:
             try:
-                shutil.rmtree(key)
+                shutil.rmtree(folder)
             except OSError:
                 continue
-            gone.append((key, size))
+            gone.append((folder, size))
+            try:
+                os.rmdir(os.path.dirname(folder))  # its key, when nothing else is in it
+            except OSError:
+                pass
     return gone
 
 
