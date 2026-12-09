@@ -89,14 +89,19 @@ static func playstation_art(kind: int) -> String:
 ## A Steam game's art, or null: any card that launches a Steam game, ours or another library's.
 func _steam_art(item: LibraryItem, kind: LAYOUT) -> Texture2D:
 	var appid := 0
+	var url := ""
 	for launch in item.launch_items:
 		appid = SteamApps.appid_of(launch.args)
 		if appid > 0:
+			url = SteamApps.art_url(launch.metadata, kind)
 			break
 	if appid <= 0:
 		return null
-	# What the client cached, else fetched from Valve's CDN (worker thread: it may download).
+	# What the client cached, else fetched from Valve's CDN: the game's own art URL (steamcli's), else
+	# the layout's fixed name (worker thread: it may download).
 	var path := SteamApps.art_path(SteamApps.steam_root(), appid, kind)
+	if path == "" and url != "":
+		path = await _art.run(SteamApps.fetch_art.bind(SteamApps.art_cache_dir(), appid, kind, url))
 	if path == "":
 		path = await _art.run(SteamApps.fetch_art.bind(SteamApps.art_cache_dir(), appid, kind))
 	if path == "":

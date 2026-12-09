@@ -139,7 +139,8 @@
 # Steam client: its sign-in is Steam's own QR code, scanned with the Steam app on a phone (`qr` events
 # with the PNG, base64), its login kept in steamcli's 0600 credentials.json. `games` is steam-library's
 # list (installed games and what a signed-in client cached) with the account's other games from
-# `steamcli apps list` (asked again when 6 h old, kept when that fails). Installs and uninstalls go into
+# `steamcli apps list` (asked again when 6 h old, kept when that fails), each with steamcli's art URLs
+# (the cards fetch them: the client's library cache is gone with the client). Installs and uninstalls go into
 # Steam's own library (~/.local/share/Steam), so a client opened later finds them, and an install brings
 # what a launch runs in, as the other stores' do, then caches the game's launch entries
 # (retroforge-steam-direct check). Launches are /usr/bin/steam's (retroforge-steam-direct's built one).
@@ -2105,14 +2106,28 @@ def steam_sign_out():
         pass
 
 
+STEAM_ART_KEYS = ("portrait", "header", "hero", "logo")
+
+
+def steam_art(art):
+    """steamcli's art of a game (`apps list`'s "art"): its https URLs, by STEAM_ART_KEYS."""
+    if not isinstance(art, dict):
+        return {}
+    return {k: art[k] for k in STEAM_ART_KEYS if isinstance(art.get(k), str) and art[k].startswith("https://")}
+
+
 def steam_games():
-    """steam-library's games and the account's others: {"games": [...], "owned_known": true}."""
+    """steam-library's games and the account's others, each with steamcli's art URLs ("art", {} when it
+    has none): {"games": [...], "owned_known": true}."""
     owned = read_json(STEAM_OWNED, None)
     age = time.time() - os.path.getmtime(STEAM_OWNED) if owned is not None else None
-    if owned is None or age > STEAM_OWNED_AGE:
+    # A list kept before steamcli gave art (0.1.6) has no "art": listed again.
+    artless = isinstance(owned, list) and owned and not any(isinstance(g, dict) and "art" in g for g in owned)
+    if owned is None or age > STEAM_OWNED_AGE or artless:
         try:
             listed = steamcli(["apps", "list"]) or []
-            owned = [{"appid": int(a["app_id"]), "name": str(a.get("name", ""))} for a in listed
+            owned = [{"appid": int(a["app_id"]), "name": str(a.get("name", "")), "art": steam_art(a.get("art"))}
+                     for a in listed
                      if isinstance(a, dict) and str(a.get("kind", "game")).lower() == "game" and a.get("app_id")]
             write_private(STEAM_OWNED, json.dumps(owned))
         except Failed as err:
@@ -2124,9 +2139,10 @@ def steam_games():
     except (OSError, ValueError, subprocess.TimeoutExpired) as err:
         log(f"steam-library: {err}")
         local = {}
-    games = [g for g in local.get("games", []) if isinstance(g, dict)]
+    art = {g["appid"]: g.get("art", {}) for g in owned}
+    games = [dict(g, art=art.get(g.get("appid"), {})) for g in local.get("games", []) if isinstance(g, dict)]
     have = {g.get("appid") for g in games}
-    games += [dict(g, installed=False, dir="") for g in owned if g["appid"] not in have]
+    games += [dict(g, installed=False, dir="", art=g.get("art", {})) for g in owned if g["appid"] not in have]
     return {"games": games, "owned_known": True}
 
 

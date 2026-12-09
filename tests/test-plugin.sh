@@ -1664,7 +1664,14 @@ func test_steam_apps() -> void:
 		SteamApps.library_dirs(root), PackedStringArray([root, sd]))
 	var games := SteamApps.parse_library('{"games": [{"appid": 1145360, "name": "Hades", "installed": true, "dir": "/x/Hades"}, {"appid": 413150, "name": "Stardew Valley", "installed": false, "dir": ""}, {"appid": "x", "name": "No Id"}, {"appid": 9, "name": ""}], "owned_known": true}')
 	check("steam library: steam-library's games, installed or not; an entry without an id or a name dropped",
-		games, [{"appid": 1145360, "name": "Hades", "installed": true, "dir": "/x/Hades"}, {"appid": 413150, "name": "Stardew Valley", "installed": false, "dir": ""}])
+		games, [{"appid": 1145360, "name": "Hades", "installed": true, "dir": "/x/Hades", "art": {}}, {"appid": 413150, "name": "Stardew Valley", "installed": false, "dir": "", "art": {}}])
+	var with_art := SteamApps.parse_library('{"games": [{"appid": 3527290, "name": "PEAK", "installed": false, "dir": "", "art": {"portrait": "https://cdn/3527290/480bd8/library_600x900.jpg", "header": "", "hero": "file:///etc/passwd", "logo": 5, "other": "https://x"}}]}')
+	check("steam library: steamcli's art kept, its https URLs only, by layout",
+		with_art[0]["art"], {"portrait": "https://cdn/3527290/480bd8/library_600x900.jpg"})
+	var meta := {"art": with_art[0]["art"]}
+	check("steam art: the URL a card's metadata has for a layout; none for the others, a bad layout, or no art",
+		[SteamApps.art_url(meta, 0), SteamApps.art_url(meta, 3), SteamApps.art_url(meta, 9), SteamApps.art_url({}, 0)],
+		["https://cdn/3527290/480bd8/library_600x900.jpg", "", "", ""])
 	check("steam library: anything that is not its JSON is no games",
 		[SteamApps.parse_library(""), SteamApps.parse_library("[1]"), SteamApps.parse_library('{"games": 3}')], [[], [], []])
 	write(sd + "/steamapps/appmanifest_268910.acf", acf("268910", "Cuphead", 1026, "Cuphead", '\t"BytesToDownload"\t\t"4000"\n\t"BytesDownloaded"\t\t"1000"\n'))
@@ -1748,6 +1755,23 @@ func test_steam_apps() -> void:
 	write(cdn + "/413150/logo.png", "logo")
 	check("steam art fetch: not asked again for a day", SteamApps.fetch_art(art, 413150, 3), "")
 	check("steam art fetch: no app id or no such layout: nothing asked", [SteamApps.fetch_art(art, 0, 0), SteamApps.fetch_art(art, 413150, 9)], ["", ""])
+	# A game's own art URL (steamcli's): fetched from there, kept under a name with the URL's hash.
+	write("$T/own/3527290/480bd8/library_600x900.jpg", "own")
+	write("$T/own/220900/portrait.png", "old")
+	var own := "file://$T/own/3527290/480bd8/library_600x900.jpg"
+	var own_got := SteamApps.fetch_art(art, 3527290, 0, own)
+	check("steam art fetch: from the game's own URL (a hashed folder), kept apart from the fixed name",
+		[own_got, FileAccess.get_file_as_string(own_got), own_got == SteamApps.fetched_path(art, 3527290, 0)],
+		[SteamApps.fetched_path(art, 3527290, 0, own), "own", false])
+	check("steam art fetch: kept per URL: the same URL from the cache, a new one (art Valve replaced) fetched anew",
+		[SteamApps.fetch_art(art, 3527290, 0, own) == own_got,
+		 FileAccess.get_file_as_string(SteamApps.fetch_art(art, 3527290, 0, "file://$T/own/220900/portrait.png"))],
+		[true, "old"])
+	check("steam art fetch: a URL with nothing there: none, marked for that URL only",
+		[SteamApps.fetch_art(art, 3527290, 3, "file://$T/own/3527290/no/logo.png"),
+		 FileAccess.file_exists(SteamApps.fetched_path(art, 3527290, 3, "file://$T/own/3527290/no/logo.png") + ".missing"),
+		 FileAccess.file_exists(SteamApps.fetched_path(art, 3527290, 3) + ".missing")],
+		["", true, false])
 	OS.set_environment("RETROFORGE_STEAM_ART_CDN", "http://127.0.0.1:9")
 	check("steam art fetch: an unreachable CDN (a network stall): none, no mark, asked again next time",
 		[SteamApps.fetch_art(art, 413150, 2), FileAccess.file_exists(art + "/413150/library_hero.jpg.missing")], ["", false])
