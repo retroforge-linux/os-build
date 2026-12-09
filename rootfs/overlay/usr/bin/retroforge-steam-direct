@@ -1652,13 +1652,13 @@ def cloud_sync(appid, lib, build="windows"):
     return True
 
 
-UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "steam-update.pid")
+UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "update.pid")
 UPDATE_WAIT = 60  # s for a stopped update to let go of the game
 
 
 def hold_game(appid, lib):
     """steamcli's lock on the game (steamapps/.steamcli-<appid>.lock, flock), held while it runs, so an
-    update leaves it alone. The background update (store steam update) holding it is stopped first: the
+    update leaves it alone. The background update (store update) holding it is stopped first: the
     game comes before it, and the next update finishes it. None when it cannot be had (the game starts
     anyway, said)."""
     path = os.path.join(lib, "steamapps", f".steamcli-{appid}.lock")

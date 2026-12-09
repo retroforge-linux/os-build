@@ -437,7 +437,7 @@ func _add_playtogether_screen(buttons: Node, holder: Node) -> void:
 
 
 ## Main menu > Downloads, under Play Together (or Steam, or Apps): the Apps screen's layout with three
-## entries, Downloading, Steam updates and Finished (downloads_page.gd). The entry counts what is going
+## entries, Downloading, Updates and Finished (downloads_page.gd). The entry counts what is going
 ## on: "Downloads (2)".
 func _add_downloads_screen(buttons: Node, holder: Node) -> void:
 	var screen_state := State.new()

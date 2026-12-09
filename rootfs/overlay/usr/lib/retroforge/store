@@ -143,14 +143,14 @@
 # Steam's own library (~/.local/share/Steam), so a client opened later finds them, and an install brings
 # what a launch runs in, as the other stores' do, then caches the game's launch entries
 # (retroforge-steam-direct check). Launches are /usr/bin/steam's (retroforge-steam-direct's built one).
-# `update` is `steamcli update --all`, which retroforge-session runs in the background (15 min after the
-# shell, then every 6 h): not while a Proton game plays, and a game started during it stops it, as its
-# pid is in <runtime>/retroforge/steam-update.pid (retroforge-steam-direct, which then holds the game's
-# steamcli lock while it runs). The next run picks up where it stopped. Each run writes what it does to
-# <state>/retroforge/steam-update.json (state running|done|failed|stopped|skipped, started, finished,
-# current {name, percent}, updated, failed, message), which Main menu > Downloads shows; `update-now`
-# starts one in the same user unit (retroforge-steam-update) as retroforge-session's, `update-stop`
-# stops it.
+# Updates are the same for Steam, GOG and Epic (UPDATES below): `store update`, which retroforge-session
+# runs in the background (15 min after the shell, then every 6 h), not while a Proton game plays; a game
+# started during it stops it, as its pid is in <runtime>/retroforge/update.pid (retroforge-steam-direct
+# for a Steam game, holding its steamcli lock; `store launch` for a GOG or Epic game, holding its own).
+# The next run picks up where it stopped. Each run writes what it does to <state>/retroforge/update.json
+# (state running|done|checked|failed|stopped|skipped, started, finished, current {name, percent}, updated,
+# failed, waiting, message), which Main menu > Downloads shows; `update-now` starts one in the same user
+# unit (retroforge-store-update) as retroforge-session's, `update-stop` stops it.
 #
 # TEST SEAMS (tests/test-store.sh, tests/test-store-browser.sh): RETROFORGE_STORE_DATA (for <data>/retroforge/stores),
 # RETROFORGE_STORE_PINS, RETROFORGE_STORE_TOOL_<NAME> (a tool's command, instead of the set-up one),
@@ -164,7 +164,9 @@
 # RETROFORGE_TIMESYNC_DIR (/run/systemd/timesync) and RETROFORGE_CLOCK_WAIT (s, 30): the clock's sync.
 import base64
 import csv
+import fcntl
 import hashlib
+import io
 import json
 import os
 import re
@@ -1239,6 +1241,35 @@ class Epic:
         if gid not in self.installed():
             raise Failed(error.split(": ", 1)[-1] if error else f"legendary install exited {code}")
 
+    def check(self):
+        """The installed games, each with whether Epic has a newer version than the one installed
+        (legendary list-installed --check-updates: it refreshes its assets, then compares)."""
+        res = self.run(["list-installed", "--check-updates", "--csv"], check=True)
+        mine, apps = self.installed(), []
+        for row in list(csv.reader(io.StringIO(res.stdout)))[1:]:
+            if len(row) >= 5 and row[0] in mine:
+                apps.append({"app_id": row[0], "name": row[1] or row[0], "update": row[4] == "True"})
+        return apps
+
+    def update(self, gid, progress):
+        """The installed game brought to Epic's newest version, where it is (legendary's --update-only:
+        it fetches only what changed). legendary exits 0 also when it failed: read from installed.json."""
+        was = self.installed().get(gid, {}).get("version")
+        code, error = follow(self.tool, ["-y", "install", gid, "--update-only", "--platform", "Windows", "--skip-sdl",
+                                         "--skip-dlcs", "--max-shared-memory", MAX_MEMORY_MIB, "--max-workers", MAX_WORKERS],
+                             r"= Progress: (\d+(?:\.\d+)?)%", progress, env=self.env)
+        now = self.installed().get(gid, {}).get("version")
+        if code != 0 or error or (now == was and self.latest(gid) not in (None, now)):
+            raise Failed(error.split(": ", 1)[-1] if error else f"legendary install --update-only exited {code}")
+
+    def latest(self, gid):
+        """Epic's newest version of the game, as legendary last fetched it (assets.json), else None."""
+        assets = read_json(os.path.join(self.cfg, "assets.json"), {})
+        for asset in (assets.get("Windows", []) if isinstance(assets, dict) else []):
+            if isinstance(asset, dict) and asset.get("app_name") == gid:
+                return asset.get("build_version")
+        return None
+
     def uninstall(self, gid):
         self.run(["-y", "uninstall", gid])
         if gid in self.installed():
@@ -1498,10 +1529,41 @@ class Gog:
             have = set()
         return [b for b in ("linux", "windows") if b == installed or (b in have and (b == "windows" or ready))]
 
-    def install(self, gid, progress):
-        """The build wanted_build() names. Over the other one, installed (Build row): beside it, which
-        is removed once this one is in, so a failed download leaves the game as it was."""
-        platform = self.wanted_build(gid)
+    @staticmethod
+    def build_of(info):
+        """The build gogdl's info names: its build id, else (a Linux installer) its version."""
+        return str(info.get("buildId", "") or info.get("versionName", ""))
+
+    def check(self):
+        """The installed games, each with whether GOG's newest build of its platform (gogdl info) is not
+        the one installed (its record's build, else its etag). A game gogdl cannot ask is left out."""
+        titles = {str(g.get("id")): str(g.get("title", "")) for g in read_json(os.path.join(DATA, "gog-games.json"), [])
+                  if isinstance(g, dict)}
+        apps = []
+        for gid, rec in self.installed().items():
+            try:
+                info = json.loads(self.run(["info", gid, "--os", rec.get("platform", "windows"),
+                                            "--lang", rec.get("lang", "en-US")]).stdout or "{}")
+            except (Failed, ValueError) as err:
+                log(f"gog {gid}: no update check ({err})")
+                continue
+            latest, had = self.build_of(info), str(rec.get("build", ""))
+            if had:
+                update = latest != "" and latest != had
+            else:
+                update = info.get("versionEtag", "") not in ("", rec.get("etag", ""))
+            apps.append({"app_id": gid, "name": titles.get(gid) or gid, "update": update})
+        return apps
+
+    def update(self, gid, progress):
+        """The installed build brought to GOG's newest (gogdl's download into the same folder fetches
+        only what changed), whatever Game settings' Build says: a Build change is an install."""
+        self.install(gid, progress, self.platform(gid))
+
+    def install(self, gid, progress, platform=None):
+        """The build wanted_build() names (platform: this one). Over the other one, installed (Build
+        row): beside it, which is removed once this one is in, so a failed download leaves the game as it was."""
+        platform = platform or self.wanted_build(gid)
         info = json.loads(self.run(["info", gid, "--os", platform, "--lang", "en-US"]).stdout or "{}")
         folder = info.get("folder_name")
         if not folder:
@@ -1528,7 +1590,7 @@ class Gog:
             # (left behind, a later Windows install would take its files as there and fetch only changes)
             self._remove_build(gid, old, manifest=platform != "windows")
         records[gid] = {"path": path, "support": support if platform == "windows" else "", "platform": platform,
-                        "build": info.get("buildId", "") or info.get("versionName", ""),
+                        "build": self.build_of(info),
                         "etag": info.get("versionEtag", ""), "lang": "en-US"}
         write_private(self.records, json.dumps(records))
 
@@ -1865,19 +1927,22 @@ STEAM_DIRECT = os.environ.get("RETROFORGE_STEAM_DIRECT_CLI", "/usr/bin/retroforg
 STEAM_OWNED = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
                            "retroforge", "steamcli-owned.json")
 STEAM_OWNED_AGE = 6 * 3600
-STEAM_UPDATE_STATUS = os.path.join(STATE_DIR, "steam-update.json")
-STEAM_UPDATE_UNIT = "retroforge-steam-update"
+# UPDATES. Steam's, GOG's and Epic's installed games are updated the same way: `store check` asks each
+# store signed in which have an update waiting (<state>/retroforge/<store>-updates.json: {"checked": unix
+# time, "apps": [{"app_id", "name", "update"}]}, read by Downloads > Updates and a game's page); `store
+# update` (retroforge-session's schedule, Update now) updates them, one store after another, in one unit,
+# saying what it does in update.json. Xbox Cloud Gaming installs nothing.
+UPDATE_STORES = ("steam", "gog", "epic")
+UPDATE_STATUS = os.path.join(STATE_DIR, "update.json")
+UPDATE_UNIT = "retroforge-store-update"
 # How update-now starts the unit, and update-stop stops it (tests: other commands).
-STEAM_UPDATE_START = os.environ.get("RETROFORGE_STEAM_UPDATE_START",
-                                    f"systemd-run --user --quiet --collect --unit={STEAM_UPDATE_UNIT} "
-                                    "-p Nice=10 -p IOSchedulingClass=idle --")
-STEAM_UPDATE_STOP = os.environ.get("RETROFORGE_STEAM_UPDATE_STOP", f"systemctl --user stop {STEAM_UPDATE_UNIT}")
-STEAM_UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "steam-update.pid")
-# The installed games with an update waiting (`steam check`, steamcli update --check): {"checked": unix
-# time, "apps": [{"app_id", "name", "update"}]}, read by Downloads > Steam updates and a game's page.
-STEAM_UPDATES = os.path.join(STATE_DIR, "steam-updates.json")
+UPDATE_START = os.environ.get("RETROFORGE_UPDATE_START",
+                              f"systemd-run --user --quiet --collect --unit={UPDATE_UNIT} "
+                              "-p Nice=10 -p IOSchedulingClass=idle --")
+UPDATE_STOP = os.environ.get("RETROFORGE_UPDATE_STOP", f"systemctl --user stop {UPDATE_UNIT}")
+UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "update.pid")
 # Settings > Stores: {"auto": false} leaves the scheduled run to checking (default: it installs them).
-STEAM_UPDATE_SETTINGS = os.path.join(CONFIG_HOME, "retroforge", "steam-update-settings.json")
+UPDATE_SETTINGS = os.path.join(CONFIG_HOME, "retroforge", "update-settings.json")
 # A Proton game, through the client or not: its runtime's command line (Steam's, ours).
 GAME_PATTERN = os.environ.get("RETROFORGE_STEAM_GAME_PATTERN", "waitforexitandrun")
 
@@ -2102,7 +2167,7 @@ def steam_install(appid):
     say_step("preparing")
     install_tries(install_once)
     say_step("setting_up")  # what runs the build: Proton and the runtime, or FEX and the x86 guest
-    steam_updates_done([appid])
+    updates_done("steam", [appid])
     if build == "linux":
         linux_tools(percent_printer(80, 99))
     else:
@@ -2160,135 +2225,260 @@ def steam_game_playing():
     return False
 
 
-def steam_update_status(**fields):
-    """steam-update.json, written whole (write_private) so Downloads never reads half of it."""
-    write_private(STEAM_UPDATE_STATUS, json.dumps(fields))
+UPDATE_WAIT = 60  # s for a stopped update to let go of a game started during it
 
 
-def steam_update_skipped(message):
+def game_lock(store, gid):
+    """A GOG or Epic game's lock (flock on <data>/locks/<store>-<gid>.lock), as steamcli's is for a Steam
+    game: an update holds it while it changes the game's files, a launch while the game runs. An open
+    fd once held, None while the other holds it."""
+    path = os.path.join(DATA, "locks", f"{store}-{gid}.lock")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except BlockingIOError:
+        os.close(fd)
+        return None
+
+
+def hold_game(store, gid):
+    """The game's lock for its launch: an update holding it (the background run's) is stopped first, as
+    retroforge-steam-direct does for a Steam game; the next run finishes it. After UPDATE_WAIT s the
+    game starts anyway."""
+    fd, deadline = game_lock(store, gid), time.monotonic() + UPDATE_WAIT
+    if fd is None:
+        try:
+            os.kill(int(open(UPDATE_PID).read().split()[0]), signal.SIGTERM)
+            log(f"{store} {gid} was being updated: the update is stopped (the next one finishes it)")
+        except (OSError, ValueError, IndexError):
+            log(f"{store} {gid} is being updated: waiting for it")
+    while fd is None and time.monotonic() < deadline:
+        time.sleep(0.5)
+        fd = game_lock(store, gid)
+    if fd is None:
+        log(f"{store} {gid} is still being updated after {UPDATE_WAIT} s: starting it anyway")
+    return fd
+
+
+def update_store_game(store, obj, gid, progress):
+    """One GOG or Epic game brought up to date under its lock; Failed while it runs."""
+    fd = game_lock(store, gid)
+    if fd is None:
+        raise Failed("it is running")
+    try:
+        install_tries(lambda: obj.update(gid, progress))
+    finally:
+        os.close(fd)
+    updates_done(store, [gid])
+
+
+def update_status(**fields):
+    """update.json, written whole (write_private) so Downloads never reads half of it."""
+    write_private(UPDATE_STATUS, json.dumps(fields))
+
+
+def update_skipped(message):
     """A run that did not happen: said beside the last one that did, which stays."""
-    last = read_json(STEAM_UPDATE_STATUS, {})
+    last = read_json(UPDATE_STATUS, {})
     last = last if isinstance(last, dict) and last.get("state") not in (None, "running", "skipped") else {"state": "skipped"}
-    steam_update_status(**dict(last, skipped=message, skipped_at=int(time.time())))
+    update_status(**dict(last, skipped=message, skipped_at=int(time.time())))
 
 
-def steam_auto_update():
+def auto_update():
     """Whether the scheduled run installs the updates it finds (Settings > Stores; on unless turned off)."""
-    conf = read_json(STEAM_UPDATE_SETTINGS, {})
+    conf = read_json(UPDATE_SETTINGS, {})
     return not (isinstance(conf, dict) and conf.get("auto") is False)
 
 
-def steam_set_auto_update(on):
-    os.makedirs(os.path.dirname(STEAM_UPDATE_SETTINGS), exist_ok=True)
-    write_private(STEAM_UPDATE_SETTINGS, json.dumps({"auto": bool(on)}))
+def set_auto_update(on):
+    os.makedirs(os.path.dirname(UPDATE_SETTINGS), exist_ok=True)
+    write_private(UPDATE_SETTINGS, json.dumps({"auto": bool(on)}))
 
 
-def steam_updates():
-    data = read_json(STEAM_UPDATES, {})
+def updates_file(store):
+    return os.path.join(STATE_DIR, f"{store}-updates.json")
+
+
+def known_updates(store):
+    data = read_json(updates_file(store), {})
     return data if isinstance(data, dict) and isinstance(data.get("apps"), list) else {}
 
 
-def steam_check(max_age=0):
-    """steam-updates.json as it is when it is younger than max_age s, else asked again of Steam
-    (`steamcli update --check --all`: nothing downloaded, no game's lock taken)."""
-    known = steam_updates()
+def update_signed_in(store):
+    """Whether the store's games can be checked: signed in, and (GOG, Epic) its tool set up."""
+    if store == "steam":
+        return steam_status()["signed_in"]
+    obj = STORES[store]()
+    return bool(obj.status().get("signed_in")) and bool(tool_command(obj.tool))
+
+
+def check_store(store, max_age=0):
+    """<store>-updates.json as it is when it is younger than max_age s, else asked again of the store:
+    nothing downloaded. Steam: steamcli update --check (no game's lock taken); GOG: gogdl's newest build
+    of each installed game against the one installed; Epic: legendary list-installed --check-updates."""
+    known = known_updates(store)
     if max_age and time.time() - int(known.get("checked", 0)) < max_age:
         return known
-    if not steam_status()["signed_in"]:
-        raise NotReady("not signed in to Steam")
-    data = steamcli(["update", "--check", "--all"], library=True)
-    apps = [{"app_id": int(a["app_id"]), "name": str(a.get("name") or a["app_id"]), "update": bool(a.get("update"))}
-            for a in (data if isinstance(data, list) else []) if isinstance(a, dict) and str(a.get("app_id", "")).isdigit()
-            and not a.get("error")]
+    if not update_signed_in(store):
+        raise NotReady(f"not signed in to {STORE_TITLES[store]}")
+    if store == "steam":
+        data = steamcli(["update", "--check", "--all"], library=True)
+        apps = [{"app_id": int(a["app_id"]), "name": str(a.get("name") or a["app_id"]), "update": bool(a.get("update"))}
+                for a in (data if isinstance(data, list) else []) if isinstance(a, dict)
+                and str(a.get("app_id", "")).isdigit() and not a.get("error")]
+    else:
+        apps = STORES[store]().check()
     known = {"checked": int(time.time()), "apps": apps}
-    write_private(STEAM_UPDATES, json.dumps(known))
+    write_private(updates_file(store), json.dumps(known))
     return known
 
 
-def steam_updates_done(appids):
-    """appids are up to date now (an install, an update): no longer waiting."""
-    known = steam_updates()
-    ids = {int(a) for a in appids}
-    if known and any(a.get("update") and a.get("app_id") in ids for a in known["apps"]):
+def check_all(max_age=0):
+    """check_store for every store signed in: {store: its list}; a store that cannot be asked keeps
+    the list it had."""
+    out = {}
+    for store in UPDATE_STORES:
+        try:
+            if update_signed_in(store):
+                out[store] = check_store(store, max_age)
+        except Failed as err:
+            log(f"{store}: no update check ({err})")
+            if known_updates(store):
+                out[store] = known_updates(store)
+    return out
+
+
+def updates_done(store, ids):
+    """ids are up to date now (an install, an update): no longer waiting."""
+    known = known_updates(store)
+    ids = {str(i) for i in ids}
+    if known and any(a.get("update") and str(a.get("app_id")) in ids for a in known["apps"]):
         for a in known["apps"]:
-            if a.get("app_id") in ids:
+            if str(a.get("app_id")) in ids:
                 a["update"] = False
-        write_private(STEAM_UPDATES, json.dumps(known))
+        write_private(updates_file(store), json.dumps(known))
 
 
-def steam_update(scheduled=False):
-    """Every installed Steam game with an update waiting brought up to date (steamcli's own lock skips one
-    already being worked on); nothing while a Proton game plays or when signed out. A scheduled run with
-    automatic updates off (Settings > Stores) only checks. What it does goes to steam-update.json."""
+def waiting_names():
+    return [a["name"] for store in UPDATE_STORES for a in known_updates(store).get("apps", []) if a.get("update")]
+
+
+def update_all(scheduled=False):
+    """Every installed Steam, GOG and Epic game with an update waiting brought up to date, one store
+    after another; nothing while a game plays or when no store is signed in. A scheduled run with
+    automatic updates off (Settings > Stores) only checks. What it does goes to update.json."""
     started = int(time.time())
-    if not steam_status()["signed_in"]:
-        log("not signed in to Steam: no update")
-        steam_update_skipped("Not signed in to Steam.")
+    stores = [st for st in UPDATE_STORES if update_signed_in(st)]
+    if not stores:
+        log("not signed in to a store: no update")
+        update_skipped("Not signed in to a store.")
         return
     if steam_game_playing():
         log("a game is running: no update now")
-        steam_update_skipped("A game was running.")
+        update_skipped("A game was running.")
         return
-    os.makedirs(os.path.dirname(STEAM_UPDATE_PID), exist_ok=True)
-    with open(STEAM_UPDATE_PID, "w") as f:
+    os.makedirs(os.path.dirname(UPDATE_PID), exist_ok=True)
+    with open(UPDATE_PID, "w") as f:
         f.write(f"{os.getpid()}\n")
-    names, outcomes, shown = {}, [], [0.0, None]
-    steam_update_status(state="running", started=started)
+    updated, failed, shown = [], [], [0.0, None]
+    update_status(state="running", started=started)
 
-    def on_event(ev):
-        kind = ev.get("type")
-        if kind == "progress":
-            names[ev.get("app_id")] = str(ev.get("name") or ev.get("app_id"))
-            current = {"name": names[ev.get("app_id")], "percent": int(float(ev.get("fraction") or 0) * 100)}
-            if current != shown[1] and (time.monotonic() - shown[0] >= 1 or ev.get("phase") == "done"):
-                shown[:] = [time.monotonic(), current]
-                steam_update_status(state="running", started=started, current=current)
-        elif kind == "result" and isinstance(ev.get("data"), list):
-            outcomes.extend(o for o in ev["data"] if isinstance(o, dict))
+    def show(name, percent, force=False):
+        current = {"name": name, "percent": int(percent)}
+        if current != shown[1] and (force or time.monotonic() - shown[0] >= 1):
+            shown[:] = [time.monotonic(), current]
+            update_status(state="running", started=started, current=current)
     state, message = "done", ""
     try:
-        try:
-            waiting = [str(a["app_id"]) for a in steam_check()["apps"] if a.get("update")]
-        except Failed as err:  # a steamcli before 0.1.4 has no --check: it updates every game
-            log(f"no update check ({err}): updating every game")
-            waiting = None
-        if scheduled and not steam_auto_update():
-            state = "checked"
-            log(f"automatic updates are off: {len(waiting or [])} waiting")
-        elif waiting is None:
-            steamcli(["update", "--all"], on_event, library=True)
-        elif waiting:
-            steamcli(["update"] + waiting, on_event, library=True)
+        for store in stores:
+            if STOPPED:
+                break
+            try:
+                waiting = [a for a in check_store(store)["apps"] if a.get("update")]
+            except Failed as err:
+                if store != "steam":
+                    log(f"{store}: no update check ({err})")
+                    continue
+                log(f"no update check ({err}): updating every Steam game")  # a steamcli before 0.1.4
+                waiting = None
+            if scheduled and not auto_update():
+                state = "checked"
+                continue
+            if store == "steam":
+                steam_update_games(waiting, show, updated, failed)
+                continue
+            obj = STORES[store]()
+            for app in waiting:
+                if STOPPED:
+                    break
+                gid, name = str(app["app_id"]), str(app.get("name") or app["app_id"])
+                show(name, 0, force=True)
+                try:
+                    update_store_game(store, obj, gid, lambda done, total, n=name: show(n, done * 100 // max(total, 1)))
+                    updated.append(name)
+                except NotReady:
+                    raise
+                except Failed as err:
+                    if STOPPED:  # a game started: stopped, not failed (the next run finishes it)
+                        break
+                    log(f"{store} {gid}: could not update: {err}")
+                    failed.append(name)
+        if state == "checked":
+            log(f"automatic updates are off: {len(waiting_names())} waiting")
+        if STOPPED:
+            state, message = "stopped", "Stopped."
     except Failed as err:
         state, message = ("stopped", "Stopped.") if STOPPED else ("failed", str(err))
         raise
     finally:
         try:
-            os.remove(STEAM_UPDATE_PID)
+            os.remove(UPDATE_PID)
         except OSError:
             pass
-
-        def name(o):
-            return str((o.get("outcome") or {}).get("name") or names.get(o.get("app_id")) or o.get("app_id"))
-        updated = [name(o) for o in outcomes if o.get("outcome") and not o["outcome"].get("up_to_date")]
-        failed = [name(o) for o in outcomes if o.get("error")]
         if updated:
             log("updated: " + ", ".join(updated))
-        steam_updates_done([o["app_id"] for o in outcomes if o.get("outcome") and str(o.get("app_id", "")).isdigit()])
-        if state == "done":  # a new version may come with a new pre-cache
-            for o in outcomes:
-                if o.get("outcome") and not o["outcome"].get("up_to_date") and o.get("app_id") \
-                        and installed_os(str(o["app_id"])) != "linux":
-                    steam_shaders(o["app_id"])
-        waiting_now = [a["name"] for a in steam_updates().get("apps", []) if a.get("update")]
-        steam_update_status(state=state, started=started, finished=int(time.time()), updated=updated,
-                            failed=failed, message=message, waiting=waiting_now)
+        update_status(state=state, started=started, finished=int(time.time()), updated=updated,
+                      failed=failed, message=message, waiting=waiting_names())
 
 
-def steam_update_now():
+def steam_update_games(waiting, show, updated, failed):
+    """Steam's part of update_all: steamcli updates the games waiting (its own lock skips one already
+    being worked on), all of them when it cannot say which (waiting None); a new version's shader
+    pre-cache follows."""
+    if waiting == []:
+        return
+    names, outcomes, fresh = {}, [], []
+
+    def on_event(ev):
+        kind = ev.get("type")
+        if kind == "progress":
+            names[ev.get("app_id")] = str(ev.get("name") or ev.get("app_id"))
+            show(names[ev.get("app_id")], float(ev.get("fraction") or 0) * 100, force=ev.get("phase") == "done")
+        elif kind == "result" and isinstance(ev.get("data"), list):
+            outcomes.extend(o for o in ev["data"] if isinstance(o, dict))
+    try:
+        if waiting is None:
+            steamcli(["update", "--all"], on_event, library=True)
+        else:
+            steamcli(["update"] + [str(a["app_id"]) for a in waiting], on_event, library=True)
+    finally:
+        def name(o):
+            return str((o.get("outcome") or {}).get("name") or names.get(o.get("app_id")) or o.get("app_id"))
+        fresh = [o for o in outcomes if o.get("outcome") and not o["outcome"].get("up_to_date")]
+        updated.extend(name(o) for o in fresh)
+        failed.extend(name(o) for o in outcomes if o.get("error"))
+        updates_done("steam", [o["app_id"] for o in outcomes if o.get("outcome") and str(o.get("app_id", "")).isdigit()])
+    for o in fresh:  # a new version may come with a new pre-cache
+        if o.get("app_id") and installed_os(str(o["app_id"])) != "linux":
+            steam_shaders(o["app_id"])
+
+
+def update_now():
     """A run in the background, in the unit retroforge-session's runs use: refused while one runs."""
     try:
-        res = subprocess.run(shlex.split(STEAM_UPDATE_START) + [os.path.abspath(sys.argv[0]), "steam", "update"],
+        res = subprocess.run(shlex.split(UPDATE_START) + [os.path.abspath(sys.argv[0]), "update"],
                              capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as err:
         raise Failed(f"could not start the update: {err}")
@@ -2297,15 +2487,42 @@ def steam_update_now():
                      f"could not start the update: {res.stderr.strip() or res.returncode}")
 
 
-def steam_update_stop():
-    subprocess.run(shlex.split(STEAM_UPDATE_STOP), capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+def update_stop():
+    subprocess.run(shlex.split(UPDATE_STOP), capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+
+
+def max_age_of(rest):
+    return int(rest[1]) if len(rest) == 2 and rest[0] == "--max-age" and rest[1].isdigit() else 0
+
+
+def updates_main(verb, rest):
+    """store update [--scheduled] | update-now | update-stop | check [--max-age N] | auto-update [on|off]"""
+    if verb == "update":
+        os.nice(10)
+    try:
+        if verb == "update":
+            update_all(scheduled=rest == ["--scheduled"])
+        elif verb == "update-now":
+            update_now()
+        elif verb == "update-stop":
+            update_stop()
+        elif verb == "check":
+            print(json.dumps(check_all(max_age_of(rest))))
+        elif verb == "auto-update":
+            if rest in (["on"], ["off"]):
+                set_auto_update(rest[0] == "on")
+            print(json.dumps({"auto": auto_update()}))
+    except Failed as err:
+        log(str(err))
+        return err.code
+    return 0
 
 
 def steam_main(verb, rest):
     if verb in ("install", "uninstall") and not (len(rest) == 1 and rest[0].isdigit()):
         print(f"usage: store steam {verb} <app id>", file=sys.stderr)
         return 2
-    if verb in ("games", "install", "uninstall", "update"):
+    if verb in ("games", "install", "uninstall"):
         os.nice(10)
     try:
         if verb == "status":
@@ -2324,19 +2541,8 @@ def steam_main(verb, rest):
             steam_install(rest[0])
         elif verb == "uninstall":
             steamcli(["uninstall", rest[0], "--yes"], library=True)
-        elif verb == "update":
-            steam_update(scheduled=rest == ["--scheduled"])
         elif verb == "check":
-            age = int(rest[1]) if len(rest) == 2 and rest[0] == "--max-age" and rest[1].isdigit() else 0
-            print(json.dumps(steam_check(age)))
-        elif verb == "auto-update":
-            if rest in (["on"], ["off"]):
-                steam_set_auto_update(rest[0] == "on")
-            print(json.dumps({"auto": steam_auto_update()}))
-        elif verb == "update-now":
-            steam_update_now()
-        elif verb == "update-stop":
-            steam_update_stop()
+            print(json.dumps(check_store("steam", max_age_of(rest))))
         else:
             print(f"store: steam has no {verb}", file=sys.stderr)
             return 2
@@ -2347,6 +2553,7 @@ def steam_main(verb, rest):
 
 
 STORES = {"gog": Gog, "epic": Epic, "xbox": Xbox}
+STORE_TITLES = {"steam": "Steam", "gog": "GOG", "epic": "Epic Games", "xbox": "Xbox Cloud Gaming"}
 
 
 def art_path(store, gid, key, url):
@@ -2453,6 +2660,7 @@ def size_display(store, gid):
 def launch(store, gid):
     """Saves down, the game, saves up. No upload after a failed download: this device's saves could
     then be older than the cloud's and still win."""
+    held = hold_game(store.name, gid)  # kept until this process ends: no update while the game runs
     exe, args, workdir, game_dir = store.launch_info(gid)
     linux = store.platform(gid) == "linux"
     api = "" if linux else game_choice(store.name, gid, "api")
@@ -2637,19 +2845,23 @@ def main(argv):
         except Failed as err:
             log(str(err))
             return err.code
+    if len(argv) >= 2 and argv[1] in ("update", "update-now", "update-stop", "check", "auto-update"):
+        return updates_main(argv[1], argv[2:])
     if len(argv) >= 3 and argv[1] == "steam":
         return steam_main(argv[2], argv[3:])
     if len(argv) < 3 or argv[1] not in STORES:
         print("usage: store <gog|epic|xbox|steam> status|setup|sign-in|sign-out|games|install <id>|uninstall <id>|launch <id>"
-              "|game <id> [set KEY VALUE]", file=sys.stderr)
+              "|game <id> [set KEY VALUE]|check [--max-age N]|update <id>\n"
+              "       store update [--scheduled]|update-now|update-stop|check [--max-age N]|auto-update [on|off]",
+              file=sys.stderr)
         return 2
     store, verb, rest = STORES[argv[1]](), argv[2], argv[3:]
-    if store.tool is None and verb in ("install", "uninstall", "game"):  # Xbox: nothing installed (XBOX above)
+    if store.tool is None and verb in ("install", "uninstall", "game", "check", "update"):  # Xbox: nothing installed (XBOX above)
         print(f"store: {store.name} has no {verb}", file=sys.stderr)
         return 2
-    if verb in ("setup", "games", "art", "install", "uninstall"):
+    if verb in ("setup", "games", "art", "install", "uninstall", "update"):
         os.nice(10)  # behind OGUI and a running game: a download decompresses on every core
-    if verb in ("install", "uninstall", "launch") and len(rest) != 1:
+    if verb in ("install", "uninstall", "launch", "update") and len(rest) != 1:
         print(f"usage: store {store.name} {verb} <id>", file=sys.stderr)
         return 2
     if verb == "game" and not (len(rest) == 1 or (len(rest) == 4 and rest[1] == "set")):
@@ -2688,6 +2900,13 @@ def main(argv):
             print("100%", flush=True)
         elif verb == "uninstall":
             store.uninstall(rest[0])
+        elif verb == "check":
+            print(json.dumps(check_store(store.name, max_age_of(rest))))
+        elif verb == "update":  # OGUI's Update (the game's page, Downloads > Updates): its progress on the card
+            if rest[0] not in store.installed():
+                raise Failed("it is not installed")
+            update_store_game(store.name, store, rest[0], percent_printer(0, 99))
+            print("100%", flush=True)
         elif verb == "launch":
             return stream(store, rest[0]) if store.tool is None else launch(store, rest[0])
         elif verb == "game":

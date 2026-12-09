@@ -222,6 +222,20 @@ elif a[0] == "list":
         {"app_name": "Extras", "app_title": "Game Two Content", "metadata": {"categories": [
             {"path": "public"}, {"path": "digitalextras"}, {"path": "games"}, {"path": "applications"}]}},
         {"app_name": "Asset", "app_title": "An Unreal asset", "metadata": {"categories": [{"path": "assets"}]}}]))
+elif a[0] == "list-installed":  # --check-updates --csv: legendary 0.21.1's columns
+    new = os.environ.get("FAKE_EPIC_NEW")  # Epic has v2 of every installed game
+    print("App name,App title,Installed version,Available version,Update available,Install size,Install path,Platform")
+    for app, g in installed.items():
+        have = g.get("version", "v1")
+        print(f"{app},{g.get('title', 'Game Two')},{have},{'v2' if new else have},{new is not None and have != 'v2'},1,{g['install_path']},Windows")
+elif a[0] == "install" and "--update-only" in a:
+    app = a[1]
+    print("[DLManager] INFO: = Progress: 40.00% (1/2), Running for 00:00:01, ETA: 00:00:01", file=sys.stderr, flush=True)
+    if os.environ.get("FAKE_EPIC_UPDATE_FAIL"):
+        print("[DLManager] ERROR: Installation failed after 3 seconds.", file=sys.stderr)
+    else:
+        installed[app]["version"] = "v2"
+        json.dump(installed, open(inst, "w"))
 elif a[0] == "install":
     app = a[1]
     base = a[a.index("--base-path") + 1]
@@ -280,7 +294,8 @@ elif a[0] == "info" and a[a.index("--os") + 1] == "linux":
     # gogdl's Linux manager names the folder from the Windows build: UnknownGame without one (game 3)
     print(json.dumps({"folder_name": "UnknownGame" if a[1] == "3" else f"Game {a[1]}", "versionName": "1.0 linux"}))
 elif a[0] == "info":
-    print(json.dumps({"folder_name": "Game One" if a[1] == "1" else f"Game {a[1]}", "buildId": "b1", "versionEtag": "e1"}))
+    print(json.dumps({"folder_name": "Game One" if a[1] == "1" else f"Game {a[1]}", "buildId": os.environ.get("FAKE_GOG_BUILD", "b1"),
+                      "versionEtag": "e1"}))
 elif a[0] == "download" and os.environ.get("FAKE_DL_FAIL"):
     print("[DOWNLOAD] ERROR: connection reset", file=sys.stderr)
     sys.exit(1)
@@ -1460,6 +1475,65 @@ for gid in ("3", "4"):
 ok(os.listdir(os.path.join(DATA, "games", "gog-linux")) == []
    and not {"3", "4"} & set(json.load(open(os.path.join(DATA, "gog-installed.json")))), "uninstall: each Linux build's folder and record go")
 
+# ---- updates ---------------------------------------------------------------------------------------
+CASE = "gog and epic updates"
+# As Steam's (user, 2026-12-09: "updates are handled the same across all the stores (except cloud)"):
+# `<store> check` lists the installed games with whether one waits, `<store> update <id>` updates one
+# (OGUI's Update), `store update` all of them, a scheduled run with automatic updates off only checks.
+STATE_RF = os.path.join(HOME, ".local", "state", "retroforge")
+URUN = os.path.join(T, "run-u")
+os.makedirs(URUN, exist_ok=True)
+GENV = {"XDG_RUNTIME_DIR": URUN, "RETROFORGE_STEAM_GAME_PATTERN": "rf-test-no-game-zz9"}
+r = store("gog", "check", env=dict(GENV, FAKE_GOG_BUILD="b2"))
+g = json.loads(r.stdout or "{}")
+gu = {a["app_id"]: a for a in json.load(open(os.path.join(STATE_RF, "gog-updates.json")))["apps"]}
+ok(r.returncode == 0 and ("1", True) in [(a["app_id"], a["update"]) for a in g.get("apps", [])]
+   and gu["1"]["name"] == "Game One" and set(gu) == set(json.load(open(os.path.join(DATA, "gog-installed.json")))),
+   "gog: a newer build than the installed one waits (gog-updates.json)", r.stdout + r.stderr)
+r = store("epic", "check", env=dict(GENV, FAKE_EPIC_NEW="1"))
+g = json.loads(r.stdout or "{}")
+ok(r.returncode == 0 and ("Fortnite2", True) in [(a["app_id"], a["update"]) for a in g.get("apps", [])]
+   and {a["app_id"] for a in g["apps"]} == set(json.load(open(os.path.join(CONF, "legendary", "installed.json")))),
+   "epic: legendary's check-updates, installed games only", r.stdout + r.stderr)
+reset_calls()
+r = store("check", "--max-age", "3600", env=GENV)
+g = json.loads(r.stdout or "{}")
+ok(r.returncode == 0 and set(g) == {"gog", "epic"} and not [c for c in calls() if c[0] in ("gogdl", "legendary")],
+   "store check: every store signed in, a recent check kept (no network)", r.stdout + r.stderr + str(calls()))
+r = store("xbox", "check", env=GENV)
+ok(r.returncode == 2, "Xbox Cloud Gaming installs nothing: no check", r.stderr)
+r = store("gog", "update", "1", env=dict(GENV, FAKE_GOG_BUILD="b2"))
+rec = json.load(open(os.path.join(DATA, "gog-installed.json")))["1"]
+ok(r.returncode == 0 and "100%" in r.stdout and rec["build"] == "b2" and rec["platform"] == "windows"
+   and not {a["app_id"]: a for a in json.load(open(os.path.join(STATE_RF, "gog-updates.json")))["apps"]}["1"]["update"],
+   "gog update: the same build, brought to the newest; no longer waiting", r.stdout + r.stderr + str(rec))
+import fcntl
+lock = os.path.join(DATA, "locks", "epic-Fortnite2.lock")
+os.makedirs(os.path.dirname(lock), exist_ok=True)
+held = os.open(lock, os.O_RDWR | os.O_CREAT)
+fcntl.flock(held, fcntl.LOCK_EX)  # the game is running (its launch holds it)
+r = store("epic", "update", "Fortnite2", env=dict(GENV, FAKE_EPIC_NEW="1"))
+os.close(held)
+ok(r.returncode == 1 and "it is running" in r.stderr, "a running game is not updated under it", r.stderr)
+r = store("epic", "update", "Fortnite2", env=dict(GENV, FAKE_EPIC_NEW="1", FAKE_EPIC_UPDATE_FAIL="1"))
+ok(r.returncode == 1 and "Installation failed" in r.stderr, "legendary's failure (it exits 0) is a failure", r.stderr)
+store("auto-update", "off", env=GENV)
+reset_calls()
+r = store("update", "--scheduled", env=dict(GENV, FAKE_EPIC_NEW="1"))
+st = json.load(open(os.path.join(STATE_RF, "update.json")))
+ok(r.returncode == 0 and st.get("state") == "checked" and "Game Two" in st.get("waiting", [])
+   and not [c for c in calls() if c[0] == "legendary" and "--update-only" in c],
+   "automatic updates off: the scheduled run checks every store, installs nothing", str(st) + r.stderr)
+store("auto-update", "on", env=GENV)
+reset_calls()
+r = store("update", env=dict(GENV, FAKE_EPIC_NEW="1"))
+st = json.load(open(os.path.join(STATE_RF, "update.json")))
+up = [c for c in calls() if c[0] == "legendary" and "--update-only" in c]
+ok(r.returncode == 0 and st.get("state") == "done" and "Game Two" in st.get("updated", []) and st.get("waiting") == [] and up,
+   "store update: Epic's waiting game updated, said in update.json", str(st) + r.stderr)
+ok(json.load(open(os.path.join(CONF, "legendary", "installed.json")))["Fortnite2"]["version"] == "v2",
+   "installed at Epic's newest version")
+
 # ---- uninstall, sign-out -------------------------------------------------------------------------
 CASE = "uninstall"
 r = store("epic", "uninstall", "Fortnite2")
@@ -1734,7 +1808,7 @@ elif a[0] == "update" and "--check" in a:
     out(type="result", command="update", data=[{"app_id": 10, "name": "Owned One", "update": True},
                                                {"app_id": 11, "name": "Owned Two", "update": False}])
 elif a[0] == "update":
-    pidfile = os.path.join(os.environ["XDG_RUNTIME_DIR"], "retroforge", "steam-update.pid")
+    pidfile = os.path.join(os.environ["XDG_RUNTIME_DIR"], "retroforge", "update.pid")
     call("pid=" + open(pidfile).read().strip())
     out(type="progress", app_id=10, name="Owned One", phase="done", fraction=1.0, downloaded=0,
         download_total=0, written=0, write_total=0, bytes_per_sec=0)
@@ -1910,7 +1984,7 @@ RUNDIR = os.path.join(T, "run")
 os.makedirs(RUNDIR, exist_ok=True)
 UENV = dict(SENV, XDG_RUNTIME_DIR=RUNDIR, RETROFORGE_STEAM_GAME_PATTERN="rf-test-no-game-zz9")
 reset_calls()
-r = store("steam", "update", env=UENV)
+r = store("update", env=UENV)
 up = [c for c in steamcli_calls() if "update" in c]
 ok(r.returncode == 0 and up[:2] == [["--json", "--library", STEAM_ROOT_T, "update", "--check", "--all", "file"],
                                     ["--json", "--library", STEAM_ROOT_T, "update", "10", "file"]]
@@ -1921,15 +1995,15 @@ uw = json.load(open(UPDATES))
 ok(uw.get("checked") and [(a["app_id"], a["update"]) for a in uw["apps"]] == [(10, False), (11, False)],
    "steam-updates.json: what was checked; the game updated no longer waiting", str(uw))
 ok(any(c[-1].startswith("pid=") and c[-1] != "pid=" for c in steamcli_calls() if "update" in c)
-   and not os.path.exists(os.path.join(RUNDIR, "retroforge", "steam-update.pid")),
+   and not os.path.exists(os.path.join(RUNDIR, "retroforge", "update.pid")),
    "its pid is there while it runs (a game started then stops it), gone after")
-UPDATE_STATUS = os.path.join(HOME, ".local", "state", "retroforge", "steam-update.json")
+UPDATE_STATUS = os.path.join(HOME, ".local", "state", "retroforge", "update.json")
 st = json.load(open(UPDATE_STATUS))
 ok(st.get("state") == "done" and st.get("updated") == ["Owned One"] and st.get("failed") == [] and st.get("finished", 0) >= st.get("started", 1),
-   "steam-update.json: done, what it updated (Main menu > Downloads)", str(st))
+   "update.json: done, what it updated (Main menu > Downloads)", str(st))
 game = subprocess.Popen(["sleep", "30"])  # stands in for a playing game
 reset_calls()
-r = store("steam", "update", env=dict(UENV, RETROFORGE_STEAM_GAME_PATTERN="^sleep 30$"))
+r = store("update", env=dict(UENV, RETROFORGE_STEAM_GAME_PATTERN="^sleep 30$"))
 game.kill()
 ok(r.returncode == 0 and not steamcli_calls() and "a game is running" in r.stderr, "a game playing: no update", r.stderr)
 st = json.load(open(UPDATE_STATUS))
@@ -1938,23 +2012,23 @@ ok(st.get("state") == "done" and st.get("updated") == ["Owned One"] and st.get("
 NOCHECK = os.path.join(FAKE, "steamcli.nocheck")
 open(NOCHECK, "w").close()
 reset_calls()
-r = store("steam", "update", env=UENV)
+r = store("update", env=UENV)
 ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "update", "--all", "file"] in steamcli_calls(),
    "a steamcli without --check: every game updated, as before", str(steamcli_calls()) + r.stderr)
 os.remove(NOCHECK)
 reset_calls()
-r = store("steam", "auto-update", "off", env=UENV)
+r = store("auto-update", "off", env=UENV)
 ok(r.returncode == 0 and json.loads(r.stdout) == {"auto": False}, "automatic updates turned off", r.stdout + r.stderr)
-r = store("steam", "update", "--scheduled", env=UENV)
+r = store("update", "--scheduled", env=UENV)
 st = json.load(open(UPDATE_STATUS))
 ok(r.returncode == 0 and not any(c[3:4] == ["update"] and "--check" not in c for c in steamcli_calls())
    and st.get("state") == "checked" and st.get("waiting") == ["Owned One"],
    "off: a scheduled run only checks, and says what waits", str(steamcli_calls()) + str(st))
 reset_calls()
-r = store("steam", "update", env=UENV)
+r = store("update", env=UENV)
 ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "update", "10", "file"] in steamcli_calls(),
    "Update now still installs them", str(steamcli_calls()))
-r = store("steam", "auto-update", "on", env=UENV)
+r = store("auto-update", "on", env=UENV)
 ok(json.loads(r.stdout) == {"auto": True}, "and on again", r.stdout)
 reset_calls()
 r = store("steam", "check", "--max-age", "3600", env=UENV)
@@ -1966,17 +2040,17 @@ START_LOG = os.path.join(FAKE, "update-start.log")
 START = script("update-start", f"""
 open({START_LOG!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")
 if os.environ.get("FAKE_RUNNING"):
-    print("Failed to start transient service unit: Unit retroforge-steam-update.service was already loaded", file=sys.stderr)
+    print("Failed to start transient service unit: Unit retroforge-store-update.service was already loaded", file=sys.stderr)
     sys.exit(1)
 """)
 STOP = script("update-stop", f"open({START_LOG!r}, 'a').write('stop\\n')\n")
-NENV = dict(UENV, RETROFORGE_STEAM_UPDATE_START=START, RETROFORGE_STEAM_UPDATE_STOP=STOP)
-r = store("steam", "update-now", env=NENV)
-ok(r.returncode == 0 and open(START_LOG).read().split() == [STORE, "steam", "update"],
+NENV = dict(UENV, RETROFORGE_UPDATE_START=START, RETROFORGE_UPDATE_STOP=STOP)
+r = store("update-now", env=NENV)
+ok(r.returncode == 0 and open(START_LOG).read().split() == [STORE, "update"],
    "Update now: the update, in the background unit", r.stderr + open(START_LOG).read())
-r = store("steam", "update-now", env=dict(NENV, FAKE_RUNNING="1"))
+r = store("update-now", env=dict(NENV, FAKE_RUNNING="1"))
 ok(r.returncode == 1 and "an update is already running" in r.stderr, "one already running: said", r.stderr)
-r = store("steam", "update-stop", env=NENV)
+r = store("update-stop", env=NENV)
 ok(r.returncode == 0 and open(START_LOG).read().splitlines()[-1] == "stop", "Stop: the unit is stopped", r.stderr)
 
 CASE = "steam sign-out"
@@ -1986,7 +2060,7 @@ ok(r.returncode == 0 and not os.path.exists(os.path.join(SC_CONF, "credentials.j
    "the login and the account's list are gone", r.stderr)
 ok(json.loads(store("steam", "status", env=SENV).stdout)["signed_in"] is False, "status: signed out")
 reset_calls()
-r = store("steam", "update", env=UENV)
+r = store("update", env=UENV)
 ok(r.returncode == 0 and not steamcli_calls() and "not signed in" in r.stderr, "signed out: no update", r.stderr)
 
 print(f"\n{PASS} passed, {FAIL} failed")
