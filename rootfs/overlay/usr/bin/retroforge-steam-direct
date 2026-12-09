@@ -415,7 +415,7 @@ def forgotten(appid, launch):
 # The player's per-game choices (Game settings, steam_game_settings.gd), keyed by app id.
 GAMES = os.path.join(os.path.dirname(CONF), "steam-games.json")
 CHOICES = {"tso": ("default", "on", "off"), "driver": ("default", "native", "x86"), "cpus": ("default", "on")}
-SETTING_KEYS = ("tso", "launch", "resolution", "driver", "api", "cpus", "dxvk", "build")
+SETTING_KEYS = ("tso", "launch", "resolution", "driver", "api", "cpus", "dxvk", "build", "branch")
 
 
 def read_games():
@@ -1140,7 +1140,28 @@ def steamcli_app(appid):
             common[test] = {"configuration": {"recommended_runtime": str(info[field])}}
     if str(info.get("frame_tso", "")) in ("0", "1"):  # steamcli 0.1.3 on: Valve's FEX TSO for it (tso_hint)
         common.setdefault("steam_frame_compatibility", {"configuration": {}})["configuration"]["tso_enable"] = str(info["frame_tso"])
-    return {"config": {"launch": launch}, "common": common}
+    branches = {}
+    for b in info.get("branches") or []:
+        if isinstance(b, dict) and b.get("name"):
+            branches[str(b["name"])] = {"description": str(b.get("description", "")),
+                                        "pwdrequired": "1" if b.get("password_required") else "0"}
+    node = {"config": {"launch": launch}, "common": common}
+    if branches:
+        node["depots"] = {"branches": branches}
+    return node
+
+
+def offered_branches(app):
+    """The branches Game settings > Branch offers: every one of the game's that needs no password (the
+    client's depots/branches, or steamcli's), public first: [{name, description}]."""
+    branches = ((app or {}).get("depots") or {}).get("branches") or {}
+    out = [{"name": str(name), "description": str(b.get("description", "")) if isinstance(b, dict) else ""}
+           for name, b in branches.items()
+           if not (isinstance(b, dict) and str(b.get("pwdrequired", "0")) == "1")]
+    out.sort(key=lambda b: b["name"] != "public")
+    if not any(b["name"] == "public" for b in out):
+        out.insert(0, {"name": "public", "description": ""})
+    return out
 
 
 # STEAM'S BUILD. Which build of a game with a Linux and a Windows one Steam itself would install on a
@@ -1823,6 +1844,11 @@ def main(argv):
         # Nothing for a game steamcli knows nothing of (not signed in, not on Steam) and not installed.
         print(wanted_build(appid, app, installed) if app or installed else "")
         return 0
+    if cmd == "branch" and len(argv) == 2 and argv[1].isdigit():  # the branch `steam install` asks for
+        # The player's choice (Game settings > Branch); "" keeps the one installed (steamcli's default).
+        choice = game_settings(int(argv[1]))["branch"]
+        print("" if choice == "default" else choice)
+        return 0
     if cmd == "built" and len(argv) == 3 and argv[1].isdigit() and argv[2] in ("linux", "windows"):
         record_build(int(argv[1]), argv[2])
         return 0
@@ -1844,6 +1870,7 @@ def main(argv):
                 or (key == "api" and (value == "default" or value in apis)) \
                 or (key == "tool" and (value == "default" or value in [t["name"] for t in steam_tool.choices(sl, STEAM_ROOT, appid, app)["tools"]])) \
                 or (key == "build" and (value == "default" or value in have)) \
+                or (key == "branch" and (value == "default" or value in [b["name"] for b in offered_branches(app)])) \
                 or (key == "dxvk" and value in ["default"] + steam_tool.dxvk_choices())
             if not ok:
                 log(f"not a choice: {key} {value}")
@@ -1875,6 +1902,9 @@ def main(argv):
         # Builds are ours (STEAM'S BUILD), not Steam's tool: a Build change is saved, then OGUI's Install
         # downloads that build (the store's `steam install` asks `build`).
         tool.update(build=build, builds=have, default_build=steam_build(appid, app))
+        # Branches are ours too: a Branch change is saved, then OGUI's Install downloads that branch.
+        tool.update(branch=(beta_key(sl, appid) or "public") if installed else "public",
+                    branches=offered_branches(app))
         print(json.dumps({"settings": game_settings(appid),
                           "launch": [{"key": e["key"], "description": e["description"]} for e in entries],
                           "steam_resolution": "%dx%d" % steam if steam else "", "tso_hint": tso_hint(app),
@@ -1883,7 +1913,7 @@ def main(argv):
                                    "default": "sarek" if steam_tool.sarek_default() else "dxvk"}}))
         return 0
     log("usage: retroforge-steam-direct remember|check APPID|run APPID|fex APPID|game APPID [set KEY VALUE]"
-        "|build APPID|built APPID linux|windows"
+        "|build APPID|branch APPID|built APPID linux|windows"
         "|fastcores APPID PID...")
     return 2
 

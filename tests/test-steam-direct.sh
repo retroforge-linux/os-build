@@ -386,7 +386,7 @@ rm -rf "$S/compatibilitytools.d" "$S/config/config.vdf"
 CASE="run: per-game choices"
 GAMES="$H/.config/retroforge/steam-games.json"
 direct -- game 1145360
-[ "$RC" = 0 ] && python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["settings"] == {"tso": "default", "launch": "default", "resolution": "default", "driver": "default", "api": "default", "cpus": "default", "dxvk": "default", "build": "default"}, d; assert d["apis"] == [], d; assert d["x86"] is False, d; assert d["tso_hint"] == "0", d; assert [e["key"] for e in d["launch"]] == ["0", "1", "2", "3", "4", "15"], d; assert d["launch"][-1]["description"] == "Hades (Steam Deck)", d; assert "direct" not in d, d' "$OUT" \
+[ "$RC" = 0 ] && python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["settings"] == {"tso": "default", "launch": "default", "resolution": "default", "driver": "default", "api": "default", "cpus": "default", "dxvk": "default", "build": "default", "branch": "default"}, d; assert d["apis"] == [], d; assert d["x86"] is False, d; assert d["tso_hint"] == "0", d; assert [e["key"] for e in d["launch"]] == ["0", "1", "2", "3", "4", "15"], d; assert d["launch"][-1]["description"] == "Hades (Steam Deck)", d; assert "direct" not in d, d' "$OUT" \
   && ok "game: every choice at its default, and the launch entries Steam's dialog offers here, in its order" || bad "rc=$RC out=$OUT err=$ERR"
 [ -z "$ERR" ] && ok "game: the current client's app cache shards read without a word" || bad "err=$ERR"
 mkappinfo 29; ENTRIES="$OUT"
@@ -839,7 +839,7 @@ printf '#!/bin/sh\nexit 0\n' >"$B/bin/Game.exe"; printf '#!/bin/sh\nexit 0\n' >"
 acf "$S" 5550 Built 4
 : >"$H/.config/steamcli/credentials.json"
 cat >"$T/info.json" <<'JSON'
-{"type":"result","command":"apps info","data":{"app_id":5550,"kind":"game","os_list":["windows","linux"],"frame_tso":"0","launch":[{"id":"0","executable":"bin\\Game.exe","arguments":"-windowed \"-name=two words\"","working_dir":"bin","description":"Play","kind":"default","os_list":["windows"],"arch":"","beta_key":"","owns_dlc":[]},{"id":"1","executable":"bin\\Game.sh","arguments":"","working_dir":"","description":"Linux","kind":"","os_list":["linux"],"arch":"","beta_key":"","owns_dlc":[]}]}}
+{"type":"result","command":"apps info","data":{"app_id":5550,"kind":"game","os_list":["windows","linux"],"frame_tso":"0","branches":[{"name":"public","description":"","build_id":5,"updated":9,"password_required":false},{"name":"beta","description":"Next update","build_id":6,"updated":10,"password_required":false},{"name":"qa","description":"","build_id":7,"updated":11,"password_required":true}],"launch":[{"id":"0","executable":"bin\\Game.exe","arguments":"-windowed \"-name=two words\"","working_dir":"bin","description":"Play","kind":"default","os_list":["windows"],"arch":"","beta_key":"","owns_dlc":[]},{"id":"1","executable":"bin\\Game.sh","arguments":"","working_dir":"","description":"Linux","kind":"","os_list":["linux"],"arch":"","beta_key":"","owns_dlc":[]}]}}
 JSON
 cat >"$SC" <<EOF
 #!/usr/bin/env bash
@@ -947,6 +947,22 @@ rm "$FT/usr/bin/FEX"; reset_built
 direct "${LENV[@]}" -- run 5550
 [ "$RC" != 0 ] && grep -q "Valve's FEX tool, which is not installed" <<<"$ERR" && ok "no FEX tool: refused, and it says why" || bad "rc=$RC err=$ERR"
 direct "${LENV[@]}" -- built 5550 windows; rm -rf "$FT"
+
+CASE="built: branch"
+# Game settings > Branch: every branch without a password, public first; the choice is what `store
+# steam install` asks for (branch), "" for default (the installed one stays).
+rm -f "$CACHE/5550.info.json"
+direct "${BENV[@]}" -- game 5550
+python3 -c 'import json, sys; t = json.loads(sys.argv[1])["tool"]; assert t["branches"] == [{"name": "public", "description": ""}, {"name": "beta", "description": "Next update"}], t; assert t["branch"] == "public", t' "$OUT" \
+  && ok "the branches offered: public first, none needing a password; on public" || bad "out=$OUT err=$ERR"
+direct "${BENV[@]}" -- branch 5550
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "no choice: no branch asked for" || bad "rc=$RC out=$OUT"
+direct "${BENV[@]}" -- game 5550 set branch qa
+[ "$RC" = 2 ] && ok "a branch needing a password is refused" || bad "rc=$RC err=$ERR"
+direct "${BENV[@]}" -- game 5550 set branch beta
+direct "${BENV[@]}" -- branch 5550
+[ "$OUT" = beta ] && ok "beta chosen: what the install asks for" || bad "out=$OUT err=$ERR"
+direct "${BENV[@]}" -- game 5550 set branch default
 
 CASE="built: update lock"
 # A background update (store steam update) holds steamcli's lock on the game: the launch stops it
