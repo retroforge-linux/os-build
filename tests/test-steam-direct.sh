@@ -489,6 +489,7 @@ PY
 elf "$MB/Megabonk.x86_64" 64 62 1; elf "$MB/bin/tool32" 32 3 1; elf "$MB/UnityPlayer.so" 64 62 0
 elf "$MB/arm/native" 64 183 1; elf "$MB/data/plain" 64 62 1; chmod -x "$MB/data/plain"
 mkdir -p "$FX/AppConfig"; echo '{"ThunksDB": {"GL": 0}}' >"$FX/AppConfig/Steam_3405340_tool32.json"
+direct -- built 3405340 linux  # its Linux build installed (the store's `steam install` records it)
 direct -- fex 3405340
 cfg() { python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(json.dumps(d.get("ThunksDB")), "ours" if d.get("RetroForge") else "theirs")' "$FX/AppConfig/Steam_3405340_$1.json" 2>&1; }
 jget() { python3 -c 'import json, sys; d = json.load(open(sys.argv[1]))
@@ -508,8 +509,8 @@ direct -- game 3405340 set driver native; direct -- fex 3405340
   && ok "native when chosen: FEX's GL and Vulkan thunks on for each x86 program, by app id and program (not its library, not arm64)" || bad "rc=$RC $(ls "$FX/AppConfig") $(cfg Megabonk.x86_64) err=$ERR"
 [ "$(cfg tool32)" = '{"GL": 0} theirs' ] && ok "a file of the player's own is left as it is" || bad "$(cfg tool32)"
 [ "$(jget "$M" Config HostEnv)" = "VK_DRIVER_FILES=$FX/retroforge-vulkan-icd.json" ] && [ "$(jget "$M" AppOverrides '*' HostEnv)" = "VK_INSTANCE_LAYERS=" ] \
-  && [ "$(jget "$FX/retroforge-vulkan-icd.json" ICD library_path)" = /run/host/usr/lib/libvulkan_freedreno.so ] \
-  && ok "the host side gets the device's Turnip (its manifest under /run/host) and none of Steam's x86 layers" || bad "$(cat "$M") $(cat "$FX/retroforge-vulkan-icd.json" 2>&1)"
+  && [ "$(jget "$FX/retroforge-vulkan-icd.json" ICD library_path)" = /usr/lib/libvulkan_freedreno.so ] \
+  && ok "the host side gets the device's Turnip (its own path: a Linux build starts without Valve's container) and none of Steam's x86 layers" || bad "$(cat "$M") $(cat "$FX/retroforge-vulkan-icd.json" 2>&1)"
 [ "$(jget "$M" Config TSOEnabled)" = 1 ] && ok "FEX TSO as Valve runs the game on the Steam Frame (its hint: on)" || bad "$(cat "$M")"
 python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); o = d["DB"]["GL"]["Overlay"]; assert d["DB"]["GL"]["Library"] == "libGL-guest.so"; assert "/run/gfx/main/usr/lib/libGL.so.1" in o and "/usr/lib/pressure-vessel/overrides/lib/x86_64-linux-gnu/libGL.so.1" in o and "/run/gfx/main/usr/lib32/libGL.so.1" in o; assert not any("@PREFIX_LIB@" in p for p in o)
 v = d["DB"]["Vulkan"]; assert v["Library"] == "libvulkan-guest.so"; assert "/usr/lib/x86_64-linux-gnu/libvulkan.so.1" in v["Overlay"]; assert not any("i386" in p or "lib32" in p for p in v["Overlay"]), v' "$FX/ThunksDB.json" \
@@ -540,7 +541,9 @@ rm "$MB/bin/tool32"; direct -- fex 3405340
   && ok "a program gone from the game: our file for it goes" || bad "$(ls "$FX/AppConfig")"
 rm -rf "$FX"; mkdir -p "$S/steamapps/compatdata/3405340/pfx"
 direct -- fex 3405340
-[ ! -e "$FX" ] && ok "a game Proton runs (a prefix in its compat data): left alone" || bad "$(ls -R "$FX")"
+[ -e "$FX" ] && ok "a Windows build's prefix left from before a Build change does not hide the Linux build" || bad "no $FX"
+rm -rf "$FX"; direct -- built 3405340 windows; direct -- fex 3405340
+[ ! -e "$FX" ] && ok "a game whose Windows build is installed: left alone" || bad "$(ls -R "$FX")"
 rm -rf "$S/steamapps/compatdata/3405340"
 direct -- fex 1145360
 [ "$RC" = 0 ] && [ ! -e "$S/steamapps/compatdata/1145360" ] && ok "a game with no x86 program: nothing" || bad "rc=$RC $(ls "$S/steamapps/compatdata" 2>&1)"
