@@ -13,6 +13,8 @@ extends RefCounted
 ## running. That runs in the background (it reads /proc twice, ~0.3 s on the MANGMI Air X, too long
 ## to hold OGUI's frame), and so does its resume except before an exit; a pause and a resume started
 ## together end in the state asked for last.
+## A Steam game started without the client (retroforge-steam-direct, run by OGUI's own reaper) is
+## in OGUI's tree, with no Steam reaper for retroforge-steam-keep to find: it freezes like any app.
 ## Steam's own UI (the Steam Client app) freezes the games started from it the same way, `pause ui`:
 ## OGUI counts them as part of that app, and its own freeze missed them (they run under Steam's reaper,
 ## not in OGUI's tree), so a game started in Big Picture ran on behind the menu.
@@ -109,7 +111,7 @@ func _pause() -> void:
 	if not app or app.state in [RunningApp.STATE.STOPPING, RunningApp.STATE.STOPPED]:
 		return
 	var ui := SteamApps.is_ui_launch(app.launch_item)
-	if app.is_steam_app() or ui:
+	if ui or (app.is_steam_app() and not _clientless(app)):
 		var appid := SteamApps.appid_of(app.launch_item.args) if app.launch_item else 0
 		if appid == 0 and not ui:
 			return
@@ -170,6 +172,22 @@ func _on_app_stopped(app: RunningApp) -> void:
 		_paused = app
 		_paused_steam = ""
 		resume(true)
+
+
+## Whether `app`'s own tree runs retroforge-steam-direct: a Steam game started without the client.
+## /proc cmdlines are read by buffer (Godot reads a whole /proc file as empty) with NULs as spaces.
+static func _clientless(app: RunningApp) -> bool:
+	for p in Reaper.pstree(app.pid):
+		var f := FileAccess.open("/proc/%d/cmdline" % p, FileAccess.READ)
+		if f == null:
+			continue
+		var buf := f.get_buffer(4096)
+		for i in buf.size():
+			if buf[i] == 0:
+				buf[i] = 32
+		if buf.get_string_from_utf8().contains("retroforge-steam-direct"):
+			return true
+	return false
 
 
 func _steam_what(target: String) -> String:
