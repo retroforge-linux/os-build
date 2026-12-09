@@ -1,22 +1,25 @@
 # ffmpeg with upstream's fix for V4L2 M2M encoders whose buffers are taller than the frame.
 #
-# Recipe source: the pinned snapshot's own ffmpeg-2:8.1.2-11 (Arch's), read from
-# archlinux-deckard/archlinux/mash-20260801.2.pvt/sources/packages/ffmpeg-2:8.1.2-11.src.tar.gz
-# (sha256 0116fc45d735fe9a2a8e09d994ed257f7bbb83bc4e54abbe842b50bf2fd123be). Over -7 it only
-# comments out the libjxl.so soname depends (libjxl moved to 0.12); libjxl itself stays a depends.
+# Recipe source: the pinned snapshot's own ffmpeg-2:9.0.1-4 (Arch's), read from
+# archlinux-deckard/archlinux/mash-20260901.2.pvt/sources/packages/ffmpeg-2:9.0.1-4.src.tar.gz
+# (sha256 831bb352802509d164c442431c1d8156162db2daba9f86fd25f6c3c585361bfe). Over 8.1.2-11 it
+# drops glslang (--enable-libglslang, depends) for spirv-headers (makedepends) and comments out
+# the libbluray.so and libx265.so soname depends; both libraries stay depends.
 #
 # Why we build it: iris aligns an encoder's input buffers (1280x720 NV12 becomes 1280x736), and
-# 8.1.2 copies as many lines as the buffer has from a frame that has fewer, so h264_v4l2m2m and
-# hevc_v4l2m2m segfault on a 1280x720 input. Upstream fixed the copy on master (b8f159858e, then
-# c0c7f3366a for the multi-plane formats); release/8.1 does not have it. Patches 0002 and 0003
-# are those two commits. Drop them, and this package, once the snapshot's ffmpeg has both.
+# release ffmpeg copies as many lines as the buffer has from a frame that has fewer, so
+# h264_v4l2m2m and hevc_v4l2m2m segfault on a 1280x720 input. Upstream fixed the copy on master
+# (b8f159858e, then c0c7f3366a for the multi-plane formats); neither n9.0.x nor n9.1 has it.
+# Patches 0002 and 0003 are those two commits. 0004 (not upstream) stops the V4L2 decoder
+# asserting while draining. Drop 0002-0003 once the snapshot's ffmpeg has both, and this package
+# once 0004 is upstream too.
 #
 # In PKGS since Play Together (moonlight-qt links it): see source.pin.
 #
 # Deviations from the upstream recipe:
 #   - Its Chromium patch (0001) moved from source=() and prepare() to source.pin's patches:,
 #     beside the backports, because build-overlay.sh stages only the patches a pin lists. It is
-#     applied with patch -p1 instead of git apply -3; all three apply to n8.1.2 at fuzz 0.
+#     applied with patch -p1 instead of git apply -3; all four apply to n9.0.1 at fuzz 0.
 #   - build() puts /usr/bin/core_perl on PATH for pod2man (see there).
 
 # Maintainer: Maxime Gauduin <alucryd@archlinux.org>
@@ -26,8 +29,8 @@
 # Contributor: Paul Mattal <paul@archlinux.org>
 
 pkgname=ffmpeg
-pkgver=8.1.2
-pkgrel=11
+pkgver=9.0.1
+pkgrel=4
 epoch=2
 pkgdesc='Complete solution to record, convert and stream audio and video'
 arch=(x86_64 aarch64)
@@ -44,7 +47,6 @@ depends=(
   fribidi
   glib2
   glibc
-  glslang
   gmp
   gnutls
   gsm
@@ -119,6 +121,7 @@ makedepends=(
   mesa
   nasm
   opencl-headers
+  spirv-headers
   vulkan-headers
 )
 optdepends=(
@@ -141,13 +144,13 @@ provides=(
 source=(
   git+https://git.ffmpeg.org/ffmpeg.git?signed#tag=n${pkgver}
 )
-b2sums=('a2b77f48a12486d07965ffa2f4ff27e04e552b7c8d2dec4a8bf847088d93a5858982636836a13ade2765c8c976ded8908633a8c2f4142e4bbd4ed430f8cc91ce')
+b2sums=('e22f57e76d587eecfdfe3ba0fbfaa37c6c95b43d4fc60da9d4feb11a2c87dcaf7ac891fbaa649289bec4ef40378743d61c77128b7127e8dc42d95f95a60aee69')
 validpgpkeys=(DD1EC9E8DE085C629B3E1846B18E8928B3948D64) # Michael Niedermayer <michael@niedermayer.cc>
 
 prepare() {
   cd ffmpeg
   # build-overlay.sh applies source.pin's patches here: 0001 is the recipe's own Chromium patch
-  # (https://crbug.com/1251779), 0002-0003 the V4L2 encoder fix.
+  # (https://crbug.com/1251779), 0002-0003 the V4L2 encoder fix, 0004 the V4L2 decoder drain fix.
 }
 
 build() {
@@ -182,7 +185,6 @@ build() {
     --enable-libdvdread \
     --enable-libfreetype \
     --enable-libfribidi \
-    --enable-libglslang \
     --enable-libgsm \
     --enable-libharfbuzz \
     --enable-libiec61883 \
@@ -238,7 +240,7 @@ build() {
 package() {
   depends+=(
     libass.so
-    libbluray.so
+#   libbluray.so
     libbs2b.so
     libdav1d.so
     libfreetype.so
@@ -257,7 +259,7 @@ package() {
     libvorbis.so
     libvpx.so
     libx264.so
-    libx265.so
+#   libx265.so
     libxvidcore.so
     libzimg.so
     libzmq.so
