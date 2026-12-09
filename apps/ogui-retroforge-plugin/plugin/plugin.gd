@@ -82,6 +82,7 @@ var _osk_haptics: RefCounted  # osk_haptics.gd: Settings > Controllers > Keyboar
 var _osk_sounds: RefCounted  # osk_sounds.gd: Settings > Controllers > Keyboard sounds
 var _buttons: RefCounted  # button_layout.gd
 var _pause: RefCounted  # pause_on_menu.gd: Settings > Games > Pause game in menus
+var _cloud: RefCounted  # cloud_conflict.gd: which saves to keep when Steam Cloud's and this device's differ
 var _background: RefCounted  # background_freeze.gd: background work frozen while a game runs
 var _fast_cores: RefCounted  # fast_cores_setting.gd: Settings > Games > Fast cores only
 var _crash_dumps: RefCounted  # crash_dumps_setting.gd: Settings > Developer > Game crash dumps
@@ -184,6 +185,7 @@ func _ready() -> void:
 		_layout.section(developer, "Debugging")
 	_background = load(plugin_base.path_join("background_freeze.gd")).new().setup()
 	_pause = load(plugin_base.path_join("pause_on_menu.gd")).new().setup(get_tree())
+	_cloud = load(plugin_base.path_join("cloud_conflict.gd")).new().setup(get_tree())
 	if not _pause.attach(games):
 		logger.warn("OGUI general settings layout not found; no pause-in-menus toggle")
 	_fast_cores = load(plugin_base.path_join("fast_cores_setting.gd")).new().setup(get_tree())

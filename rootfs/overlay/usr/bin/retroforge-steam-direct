@@ -99,6 +99,7 @@
 # XDG_CONFIG_HOME, XDG_CACHE_HOME,
 # RETROFORGE_STEAM_XWAYLAND (a JSON file standing in for the game's X server), RETROFORGE_STEAM_DETACH
 # (what starts the restore-resolution watcher: systemd-run).
+import contextlib
 import ctypes
 import fcntl
 import glob
@@ -108,6 +109,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -148,6 +150,7 @@ COMPAT_TOOLS = os.environ.get("RETROFORGE_STEAM_COMPAT_TOOLS", "/usr/lib/retrofo
 RUNTIME_NAME = "SteamLinuxRuntime_4-arm64"
 INFO_WAIT = 30  # s `steamcli apps info` may take (a sign-in to Steam, then one app's info)
 SYNC_WAIT = 300  # s one `steamcli cloud sync` may take
+CONFLICT_WAIT = float(os.environ.get("RETROFORGE_STEAM_CONFLICT_WAIT", "300"))  # s the player has to answer
 LAUNCH = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] Game process added : AppID (\d+) "(.*)", ProcID \d+')
 
 
@@ -1041,8 +1044,13 @@ def compat_config(manifests, appid):
 # when the player opens Steam, and steamcli finds the saves in it.
 # STEAM CLOUD: `steamcli cloud sync` before the game (the prefix set up first: a save path resolves in
 # it, and an empty new prefix must not look newer than the Cloud) and after it, while steamcli is
-# signed in. A conflict (saves changed here and in the Cloud since the last sync) syncs nothing and is
-# logged; nothing goes up after a sync that did not come down.
+# signed in. A conflict (saves changed here and in the Cloud since the last sync) syncs nothing: before
+# the game, the player is asked (user, 2026-12-09, as Steam does): cloud-conflict.json in ASK_DIR
+# ({token, appid, name, local, remote, files}: the newest time of each side, Unix s) for the plugin's
+# dialog, which answers in cloud-conflict.answer ({token, side: local|remote}). Both copies are kept in
+# SAVE_BACKUPS/steam-<appid>/<time>-<this-device|cloud>/ first; "local" fetches the Cloud copy (to keep
+# it), puts this device's back and sends it up. No answer in CONFLICT_WAIT s: the game starts on this
+# device's saves and nothing is synced, logged. Nothing goes up after a sync that did not come down.
 # NO STEAM API: a game's steam_api finds no client, so no achievements, stats, playtime or Steam Input,
 # and a game that needs Steam (Steam DRM, an online check) closes. Linux builds (x86, through Steam's
 # FEX tool and x86 runtimes) are not built here: they go to Steam's logged launch or the client.
@@ -1652,19 +1660,26 @@ def clock_set():
     return True
 
 
-def cloud_sync(appid, lib, build="windows"):
-    """`steamcli cloud sync` of appid's saves of build ("windows", "linux") in lib: True when it synced; False (logged) when it
-    did not (a conflict, offline, an error), or when steamcli is not signed in."""
+CONFLICTED = set()  # appids whose last cloud_sync met a conflict
+
+
+def cloud_sync(appid, lib, build="windows", prefer=None):
+    """`steamcli cloud sync` of appid's saves of build ("windows", "linux") in lib (conflicts settled for
+    prefer, "local" or "remote"): True when it synced; False (logged) when it did not (a conflict:
+    appid in CONFLICTED, offline, an error), or when steamcli is not signed in."""
+    CONFLICTED.discard(appid)
     if not steamcli_signed_in():
         log(f"app {appid}: no Steam Cloud sync, steamcli is not signed in")
         return False
     if not clock_set():
         log(f"app {appid}: no Steam Cloud sync, the clock is not set yet")
         return False
-    data = steamcli_json(["--library", lib, "cloud", "sync", str(appid), "--os", build], SYNC_WAIT)
+    data = steamcli_json(["--library", lib, "cloud", "sync", str(appid), "--os", build]
+                         + (["--prefer", prefer] if prefer else []), SYNC_WAIT)
     if not isinstance(data, dict) or "error" in data:
         code = data.get("error") if isinstance(data, dict) else "no answer"
         if code == "cloud_conflict":
+            CONFLICTED.add(appid)
             log(f"app {appid}: its saves changed here and in Steam Cloud: nothing synced (steamcli cloud sync "
                 f"{appid} --prefer local|remote settles it)")
         elif code != "no_cloud":
@@ -1673,6 +1688,103 @@ def cloud_sync(appid, lib, build="windows"):
     moved = [f for f in data.get("files", []) if isinstance(f, dict) and f.get("action") not in ("in_sync", "skip")]
     log(f"app {appid}: Steam Cloud synced ({len(moved)} file(s) changed)")
     return True
+
+
+ASK_DIR = os.environ.get("RETROFORGE_STEAM_ASK_DIR") or os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge")
+SAVE_BACKUPS = os.path.join(DATA, "retroforge", "save-backups")
+
+
+def conflicting(appid, lib, build):
+    """(game name, the conflicting files of `steamcli cloud sync --dry-run`), or (name, [])."""
+    data = steamcli_json(["--library", lib, "cloud", "sync", str(appid), "--os", build, "--dry-run"], SYNC_WAIT)
+    if not isinstance(data, dict) or "error" in data:
+        return "", []
+    files = [f for f in data.get("files", []) if isinstance(f, dict) and f.get("action") == "conflict"]
+    return str(data.get("name") or ""), files
+
+
+def ask(appid, name, files):
+    """The player's "local" or "remote" for appid's conflict (see STEAM CLOUD), else None."""
+    newest = lambda side: max((int((f.get(side) or {}).get("time", 0)) for f in files), default=0)  # noqa: E731
+    token = f"{appid}-{os.getpid()}-{time.time_ns()}"
+    request, answer = os.path.join(ASK_DIR, "cloud-conflict.json"), os.path.join(ASK_DIR, "cloud-conflict.answer")
+    try:
+        os.makedirs(ASK_DIR, exist_ok=True)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(answer)
+        with open(request + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"token": token, "appid": appid, "name": name or f"App {appid}", "local": newest("local"),
+                       "remote": newest("remote"), "files": len(files)}, f)
+        os.replace(request + ".tmp", request)
+    except OSError as err:
+        log(f"app {appid}: could not ask about the Cloud conflict ({err})")
+        return None
+    log(f"app {appid}: asking which saves to keep, this device's or Steam Cloud's")
+    side, deadline = None, time.monotonic() + CONFLICT_WAIT
+    while time.monotonic() < deadline:
+        try:
+            with open(answer, encoding="utf-8") as f:
+                got = json.load(f)
+        except (OSError, ValueError):
+            time.sleep(0.5)
+            continue
+        if isinstance(got, dict) and got.get("token") == token and got.get("side") in ("local", "remote"):
+            side = got["side"]
+            break
+        time.sleep(0.5)
+    for path in (request, answer):
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+    if side is None:
+        log(f"app {appid}: no answer about the Cloud conflict in {CONFLICT_WAIT:.0f} s")
+    return side
+
+
+def keep_copy(appid, files, label, stamp):
+    """The files as they are here now, copied to SAVE_BACKUPS (see STEAM CLOUD): {cloud name: copy}."""
+    dest = os.path.join(SAVE_BACKUPS, f"steam-{appid}", f"{stamp}-{label}")
+    kept = {}
+    for f in files:
+        src, rel = f.get("path"), os.path.normpath(str(f.get("name", "")).lstrip("/"))
+        if not src or not os.path.isfile(src) or rel.startswith("..") or rel in ("", "."):
+            continue
+        target = os.path.join(dest, rel)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copy2(src, target)
+        kept[f["name"]] = target
+    return kept
+
+
+def settle(appid, lib, build):
+    """Ask about appid's conflict and settle it (see STEAM CLOUD): True once synced."""
+    name, files = conflicting(appid, lib, build)
+    if not files:
+        return cloud_sync(appid, lib, build)  # settled meanwhile
+    side = ask(appid, name, files)
+    if side is None:
+        return False
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    try:
+        mine = keep_copy(appid, files, "this-device", stamp)
+    except OSError as err:
+        log(f"app {appid}: could not keep this device's saves ({err}): nothing synced")
+        return False
+    if side == "remote":
+        done = cloud_sync(appid, lib, build, prefer="remote")
+        log(f"app {appid}: Steam Cloud's saves kept" + ("" if done else ": the sync failed") + f"; this device's in {SAVE_BACKUPS}")
+        return done
+    # This device's: the Cloud copy comes down to be kept, then this device's goes back and up.
+    done = cloud_sync(appid, lib, build, prefer="remote")
+    if done:
+        with contextlib.suppress(OSError):
+            keep_copy(appid, files, "cloud", stamp)
+    for f in files:
+        if f.get("name") in mine and f.get("path"):
+            with contextlib.suppress(OSError):
+                shutil.copy2(mine[f["name"]], f["path"])
+    done = done and cloud_sync(appid, lib, build)
+    log(f"app {appid}: this device's saves kept" + ("" if done else ": the sync failed") + f"; Steam Cloud's in {SAVE_BACKUPS}")
+    return done
 
 
 UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "update.pid")
@@ -1714,14 +1826,14 @@ def hold_game(appid, lib):
         time.sleep(0.5)
 
 
-def synced_unlocked(appid, lib, held, build="windows"):
+def synced_unlocked(appid, lib, held, build="windows", step=None):
     """cloud_sync with the game's lock let go: steamcli takes that same lock for a sync, and was refused
     it (busy) while the launch held it, so no save ever came down or went up (Megabonk on the Retroid
     Pocket Duo, 2026-12-08). hold_game has stopped a background update first; the lock is taken back
     (hold_game again, the update stopped again should one have started) once the sync is done."""
     if held is not None:
         fcntl.flock(held, fcntl.LOCK_UN)
-    synced = cloud_sync(appid, lib, build)
+    synced = step() if step else cloud_sync(appid, lib, build)
     if held is None:
         return synced, None
     os.close(held)
@@ -1744,6 +1856,8 @@ def run_built(appid, launch):
     if launch["prefix"]:
         prepare_prefix(appid, launch, env)
     synced, held = synced_unlocked(appid, lib, held, build)
+    if not synced and appid in CONFLICTED:
+        synced, held = synced_unlocked(appid, lib, held, build, lambda: settle(appid, lib, build))
     mine = re.fullmatch(r"(\d+)x(\d+)", game_settings(appid)["resolution"])
     size = (int(mine.group(1)), int(mine.group(2))) if mine else game_resolution(appid)
     if size:
