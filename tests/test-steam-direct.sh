@@ -918,6 +918,14 @@ grep -q -- "shaders fetch 5550" "$T/units" 2>/dev/null && ok "in its own unit: n
 reset_built
 direct "${BENV[@]}" -- run 5550
 ! grep -q wineboot "$T/entry.calls" && ok "a prefix already set up is not set up again" || bad "calls=$(cat "$T/entry.calls")"
+# Steam's entries name files as Windows does, in any case: Braid's says Braid.exe, its depot ships
+# braid.exe (Pocket FIT, 2026-12-09: refused as "not in" the folder, then sent to a client not there).
+mv "$B/bin" "$B/BIN"; mv "$B/BIN/Game.exe" "$B/BIN/game.exe"
+reset_built
+direct "${BENV[@]}" -- run 5550
+[ "$RC" = 0 ] && grep -qx -- "$B/BIN/game.exe" "$T/built.args" && [ "$(cat "$T/built.cwd")" = "$B/BIN" ] \
+  && ok "an entry's program and working folder found whatever their case (bin\\Game.exe as BIN/game.exe)" || bad "rc=$RC err=$ERR args=$(cat "$T/built.args" 2>&1)"
+mv "$B/BIN/game.exe" "$B/BIN/Game.exe"; mv "$B/BIN" "$B/bin"
 
 CASE="built: linux"
 # A Linux build (STEAM'S BUILD): its entry's program under Valve's FEX tool in the x86 guest, no Proton
@@ -942,6 +950,13 @@ lenv() { grep -m1 "^$1=" "$T/linux.env" | cut -d= -f2-; }
 FXD="$S/steamapps/compatdata/5550/fex-emu"
 [ "$RC" = 0 ] && [ "$(cat "$T/linux.args" 2>&1)" = "$(printf '%s\n' "$GD/root/usr/bin/bash" "$B/bin/Game.sh")" ] && [ ! -e "$T/entry.calls" ] \
   && ok "the Linux entry's program (a script: through the guest's own bash) under the FEX tool, no runtime or Proton" || bad "rc=$RC args=$(cat "$T/linux.args" 2>&1) entry=$(cat "$T/entry.calls" 2>&1) err=$ERR"
+# A Linux build's names are exact (the kernel starts it; Steam would fail on a wrong case too).
+mv "$B/bin/Game.sh" "$B/bin/game.sh"; reset_built; rm -f "$T/linux.args"
+direct "${LENV[@]}" -- run 5550
+[ ! -e "$T/linux.args" ] && grep -q "its program bin/Game.sh is not in" <<<"$ERR" \
+  && ok "a Linux entry's program in another case: not found (only a Windows build's case is Windows')" || bad "rc=$RC args=$(cat "$T/linux.args" 2>&1) err=$ERR"
+mv "$B/bin/game.sh" "$B/bin/Game.sh"; reset_built
+direct "${LENV[@]}" -- run 5550
 [ "$(lenv FEX_ROOTFS)" = "$GD/root" ] && [ "$(lenv FEX_APP_CONFIG_LOCATION)" = "$FXD/" ] && [ "$(lenv FEX_APP_DATA_LOCATION)" = "$FXD/" ] && [ "$(lenv FEX_PORTABLE)" = 1 ] \
   && ok "FEX's root is the guest; its config and data the game's FEX folder, as Valve's tool has them" || bad "$(grep FEX "$T/linux.env")"
 [ "$(cat "$FXD/Config.json" 2>&1)" = "{\"Config\": {\"RootFS\": \"$GD/root/\", \"ThunkHostLibs\": \"$FT/usr/lib\"}}" ] \
