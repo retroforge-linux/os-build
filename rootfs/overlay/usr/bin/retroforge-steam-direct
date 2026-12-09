@@ -1203,8 +1203,9 @@ def offered_branches(app):
 # 3043620), else its Steam Frame test, else its Deck test, recommends a Proton; else its Linux build.
 # A game with one build gets that one. The player's choice (Game settings > Build, `build` in
 # steam-games.json) comes first; then the build installed. A Linux build is x86: it runs through
-# Valve's FEX tool (app 3127680) in our x86 guest (steam-x86-guest), with no Steam runtime
-# (Megabonk on the Duo: on screen in 6 s, not 15; 169% CPU, not 184; the same fps; 903 MB fewer to download).
+# Valve's FEX tool (app 3127680) in our x86 guest (steam-x86-guest), with no Steam container runtime
+# (Megabonk on the Duo: on screen in 6 s, not 15; 169% CPU, not 184; the same fps; 903 MB fewer to download),
+# but in the LD_LIBRARY_PATH one of Steam's scout runtime when it is there (SCOUT).
 # The store's steam install asks `build APPID`, installs it with `--os`, and records it with `built`.
 BUILDS = os.path.join(os.path.dirname(CONF), "steam-builds.json")
 TOOL_LISTS = (891390, 3043620)
@@ -1402,6 +1403,24 @@ def built_plan(appid):
 
 
 FEX_TOOL_APP = 3127680
+# SCOUT. Steam runs a native Linux game in its scout runtime unless the game names another (Valve's tool
+# lists name none but sniper for two games and Lepton for two; 2026-12-09): on the Deck in the
+# scout-on-soldier container, on a desktop in the LD_LIBRARY_PATH runtime its client starts in. We take
+# the second, from the same place: Steam Linux Runtime 1.0 (scout), app 1070560, which the store installs
+# with a Linux build. Its steam-runtime/run.sh puts the guest's own library folders first and the
+# runtime's after them, so it only fills what the guest lacks: Braid's launcher wants i386 libXft,
+# fontconfig and FLTK, which the guest does not have (Pocket FIT, 2026-12-09). Not installed: the build
+# runs without it, as before.
+SCOUT_APP = 1070560
+
+
+def scout_run(sl):
+    """Steam's scout runtime's run.sh in any Steam library, else "" (SCOUT)."""
+    for lib in sl.library_dirs(STEAM_ROOT):
+        path = os.path.join(lib, "steamapps", "common", "SteamLinuxRuntime", "steam-runtime", "run.sh")
+        if os.path.isfile(path):
+            return path
+    return ""
 X86_GUEST = os.environ.get("RETROFORGE_STEAM_X86_GUEST_DIR") or os.path.join(DATA, "retroforge", "fex-guest")
 X86_GUEST_HELPER = os.environ.get("RETROFORGE_STEAM_X86_GUEST_HELPER", "/usr/lib/retroforge/steam-x86-guest")
 
@@ -1437,8 +1456,10 @@ def fex_tool(sl):
 
 def linux_plan(appid, app, lib, game, entry, exe, choice, flags):
     """A Linux build's launch (STEAM'S BUILD): its program under Valve's FEX tool in the x86 guest,
-    which run_built mounts and holds; a script through the guest's own bash."""
-    fex = game_fex(appid, steam_library())
+    which run_built mounts and holds, in Steam's scout runtime when it is there (SCOUT); a script
+    through the guest's own bash."""
+    sl = steam_library()
+    fex = game_fex(appid, sl)
     if not fex:
         raise Refused("its Linux build runs through Valve's FEX tool, which is not installed")
     root = os.path.join(X86_GUEST, "root")
@@ -1461,8 +1482,13 @@ def linux_plan(appid, app, lib, game, entry, exe, choice, flags):
            "tu_override_uncached_as_cache_coherent": "true"}
     env.update(shader_cache.recording_env(shaders, STEAM_ROOT, DATA))
     env.update(shader_cache.cache_env(shaders))
-    command = [fex] + ([os.path.join(root, "usr", "bin", "bash")] if script else []) + [exe] + args
-    log(f"app {appid}: {entry['executable']} (Linux build) through FEX, TSO {'on' if tso == '1' else 'off'}")
+    bash = os.path.join(root, "usr", "bin", "bash")
+    scout = scout_run(sl)
+    # run.sh is a bash script, and FEX starts only an x86 program: through the guest's bash; it then
+    # execs the game, inside the emulation.
+    command = [fex] + ([bash, scout] if scout else []) + ([bash] if script else []) + [exe] + args
+    log(f"app {appid}: {entry['executable']} (Linux build) through FEX, TSO {'on' if tso == '1' else 'off'}, "
+        + ("in Steam's scout runtime" if scout else f"without Steam's scout runtime (app {SCOUT_APP} is not installed)"))
     return {"command": command, "env": env, "workdir": workdir, "stamp": "", "waiting": bool(flags & 2),
             "built": True, "prefix": "", "lib": lib, "build": "linux"}
 
