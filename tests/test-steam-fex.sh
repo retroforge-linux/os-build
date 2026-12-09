@@ -241,6 +241,22 @@ fex path public-not --install; [ "$RC" = 2 ] || bad "unknown branch with --insta
 mv "$B/bleeding-edge" "$T/be-gone"; fex path bleeding-edge --install
 [ "$RC" = 4 ] && [ -z "$OUT" ] && grep -q "not signed in" <<<"$ERR" && ok "a copy to fetch without a sign-in: exit 4" || bad "rc=$RC err=$ERR"
 
+CASE="unused copies"  # user, 2026-12-09: a copy unused for 30 days goes
+mv "$T/be-gone" "$B/bleeding-edge"; signed_in; reset
+touch -d "-31 days" "$B/bleeding-edge/.last-used"; touch -d "-29 days" "$B/beta/.last-used"
+fex path beta --install
+[ "$RC" = 0 ] && [ ! -d "$B/bleeding-edge" ] && [ -d "$B/beta" ] && grep -q "bleeding-edge copy: unused for 30 days, removed" <<<"$ERR" \
+  && ok "a launch removes a copy unused for 31 days, keeps one used 29 days ago" || bad "rc=$RC err=$ERR"
+[ "$(find "$B/beta/.last-used" -mmin -1)" ] && ok "the launch marks its copy used" || bad "stamp=$(ls -l "$B/beta/.last-used")"
+touch -d "-40 days" "$B/beta/.last-used"; mkdir -p "$T/proc/8500"; ln -s "$B/beta/steamapps/common/FEX-Emu/usr/bin/FEX" "$T/proc/8500/exe"
+fex path default --install
+[ "$RC" = 0 ] && [ -d "$B/beta" ] && ok "a copy a game runs on stays, however old its stamp" || bad "rc=$RC err=$ERR"
+unlink "$T/proc/8500/exe"; rmdir "$T/proc/8500"; reset
+fex update
+[ "$RC" = 0 ] && [ ! -d "$B/beta" ] && [ "$(installs)" = 0 ] && ok "update removes an unused copy instead of refreshing it" || bad "rc=$RC calls=$(cat "$T/sc/calls")"
+fex get beta
+[ "$RC" = 0 ] && [ "$(find "$B/beta/.last-used" -mmin -1)" ] && ok "a fetched copy counts as used" || bad "rc=$RC"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
