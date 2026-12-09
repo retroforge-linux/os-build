@@ -2,17 +2,17 @@ extends RefCounted
 ## Settings > Games > "FEX for Linux games": the branch of Steam's FEX tool, which runs x86 Linux
 ## games (its Properties > Betas in Steam): Stable, Beta or Bleeding edge. Steam keeps one FEX tool for
 ## every game, so this is one setting, not a game's; Windows games use the FEX inside their Proton.
-## /usr/bin/retroforge-steam-fex says what the tool is on and what it can be (`status`) and has the
-## running Steam client change it (`set`: ~15 s, with Steam's download of the other build, 15-18 MB).
-## It changes nothing while Steam runs a game (exit 3) or while no Steam client runs (exit 4), and
+## /usr/bin/retroforge-steam-fex says what the tool is on and what it can be (`status`) and has
+## steamcli download the other build (`set`: a few seconds, 15-18 MB).
+## It changes nothing while a Linux game runs on it (exit 3) or without a Steam sign-in (exit 4), and
 ## the row says which. The row shows from the start, off until the status is read (~0.2 s), so the
 ## page's focus order is the same before and after; before Steam has installed the tool (it comes with
 ## the first x86 game) it stays off and says so.
 
 const TOOL := "/usr/bin/retroforge-steam-fex"
 const ABOUT := "The FEX build Steam runs x86 Linux games with. Stable is the one Valve ships; Beta and Bleeding edge are newer and less tested. Windows games use the FEX inside their Proton."
-const CHANGING := "Changing it in Steam..."
-const MISSING := "Steam installs its FEX with the first Linux game."
+const CHANGING := "Downloading it..."
+const MISSING := "It comes with the first Linux game."
 
 var notification_manager := load("res://core/global/notification_manager.tres")
 var dropdown_scene := load("res://core/ui/components/dropdown.tscn") as PackedScene
@@ -121,9 +121,9 @@ func _on_selected(index: int) -> void:
 		return
 	logger.warn("retroforge-steam-fex set %s exited %d: %s" % [want, code, cmd.stderr])
 	match code:
-		3: _notify("Close the Steam game that is running first")
-		4: _notify("Steam is not running: start it once (Main menu > Steam), then choose again")
-		_: _notify("Steam did not change its FEX")
+		3: _notify("Close the Linux game that is running first")
+		4: _notify("Sign in to Steam first (Settings > Stores)")
+		_: _notify("Could not download that FEX build")
 	if is_instance_valid(row):
 		_load_status(row)
 
