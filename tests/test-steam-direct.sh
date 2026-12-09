@@ -849,7 +849,14 @@ case "\$*" in
     if [ -e "$T/sc.nolaunch" ]; then echo '{"type":"result","command":"apps info","data":{"app_id":5550,"launch":[]}}'
     else cat "$T/info.json"; fi ;;
   *"cloud sync"*)
-    if [ -e "$T/sc.conflict" ]; then echo '{"type":"error","code":"cloud_conflict","message":"conflict","exit":1}'; exit 1; fi
+    if [ -e "$T/sc.conflict" ]; then
+      case "\$*" in
+        *--dry-run*) echo '{"type":"result","command":"cloud sync","data":{"name":"Test Game","dry_run":true,"files":[{"name":"saves/slot1","action":"conflict","path":"$T/save/slot1","local":{"size":4,"time":1000},"remote":{"size":6,"time":2000}}]}}'; exit 0 ;;
+        *"--prefer remote"*) printf theirs >"$T/save/slot1"; rm -f "$T/sc.conflict" ;;
+        *"--prefer local"*) rm -f "$T/sc.conflict" ;;
+        *) echo '{"type":"error","code":"cloud_conflict","message":"conflict","exit":1}'; exit 1 ;;
+      esac
+    fi
     # The real one takes the game's lock for a sync too (install/layout.rs): busy while anyone holds it
     # (Retroid Pocket Duo, 2026-12-08: the launch held it, and Megabonk's saves never came down).
     lib=\$(sed -n 's/.*--library \([^ ]*\) .*/\1/p' <<<"\$*"); app=\$(sed -n 's/.*cloud sync \([0-9]*\).*/\1/p' <<<"\$*")
@@ -1016,10 +1023,34 @@ fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 PY
 
 CASE="built: cloud"
+# A conflict asks the player (user, 2026-12-09): cloud-conflict.json, answered by the plugin's dialog.
+CENV=(RETROFORGE_STEAM_ASK_DIR="$T/ask" RETROFORGE_STEAM_CONFLICT_WAIT=5)
+SB="$H/.local/share/retroforge/save-backups/steam-5550"
+answer_with() {  # answer_with local|remote: the plugin's answer, once the launch asks
+  ( for _ in $(seq 100); do [ -f "$T/ask/cloud-conflict.json" ] && break; sleep 0.1; done
+    python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); json.dump({"token": r["token"], "side": sys.argv[3]}, open(sys.argv[2], "w")); open(sys.argv[2] + ".req", "w").write(json.dumps(r))' \
+      "$T/ask/cloud-conflict.json" "$T/ask/cloud-conflict.answer" "$1" ) &
+}
+plain_syncs() { grep 'cloud sync' "$T/steamcli.calls" | grep -vc -- '--dry-run\|--prefer'; }
+mkdir -p "$T/save"; printf mine >"$T/save/slot1"; rm -rf "$SB"
 reset_built; : >"$T/sc.conflict"
-direct "${BENV[@]}" -- run 5550
-[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ "$(grep -c 'cloud sync' "$T/steamcli.calls")" = 1 ] && grep -q "nothing synced" <<<"$ERR" \
-  && ok "a conflict: the game still starts, nothing goes up after it, and that is said" || bad "rc=$RC calls=$(cat "$T/steamcli.calls" 2>&1) err=$ERR"
+direct "${BENV[@]}" RETROFORGE_STEAM_CONFLICT_WAIT=1 RETROFORGE_STEAM_ASK_DIR="$T/ask" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ "$(plain_syncs)" = 1 ] && grep -q "nothing synced" <<<"$ERR" && grep -q "no answer about the Cloud conflict" <<<"$ERR" \
+  && [ ! -e "$T/ask/cloud-conflict.json" ] && [ "$(cat "$T/save/slot1")" = mine ] \
+  && ok "a conflict nobody answers: the game still starts on this device's saves, nothing goes up, and that is said" || bad "rc=$RC calls=$(cat "$T/steamcli.calls" 2>&1) err=$ERR"
+reset_built; : >"$T/sc.conflict"; answer_with remote
+direct "${BENV[@]}" "${CENV[@]}" -- run 5550; wait
+python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if (r["appid"], r["name"], r["local"], r["remote"], r["files"]) == (5550, "Test Game", 1000, 2000, 1) else 1)' "$T/ask/cloud-conflict.answer.req" \
+  && ok "the question names the game and both sides' newest times" || bad "req=$(cat "$T/ask/cloud-conflict.answer.req")"
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ "$(cat "$T/save/slot1")" = theirs ] && [ "$(cat "$SB"/*-this-device/saves/slot1)" = mine ] \
+  && grep -q -- "cloud sync 5550 --os windows --prefer remote" "$T/steamcli.calls" && [ "$(plain_syncs)" = 2 ] && [ ! -e "$T/ask/cloud-conflict.json" ] \
+  && ok "Use Cloud: the Cloud's saves come down, this device's are kept aside, and the sync after the game runs" || bad "rc=$RC save=$(cat "$T/save/slot1") calls=$(cat "$T/steamcli.calls") err=$ERR"
+rm -rf "$SB" "$T/ask"; printf mine >"$T/save/slot1"; reset_built; : >"$T/sc.conflict"; answer_with local
+direct "${BENV[@]}" "${CENV[@]}" -- run 5550; wait
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ "$(cat "$T/save/slot1")" = mine ] && [ "$(cat "$SB"/*-cloud/saves/slot1)" = theirs ] \
+  && [ "$(cat "$SB"/*-this-device/saves/slot1)" = mine ] && [ "$(plain_syncs)" = 3 ] \
+  && ok "Use this device: the Cloud's copy is kept aside, this device's goes back and up" || bad "rc=$RC save=$(cat "$T/save/slot1") calls=$(cat "$T/steamcli.calls") err=$ERR"
+rm -rf "$SB" "$T/ask" "$T/save"
 rm -f "$T/sc.conflict" "$H/.config/steamcli/credentials.json"; reset_built
 direct "${BENV[@]}" -- run 5550
 [ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ ! -e "$T/steamcli.calls" ] && grep -q "steamcli is not signed in" <<<"$ERR" \
