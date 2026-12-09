@@ -650,14 +650,14 @@ else
   printf '#!/bin/sh\necho "store $*" >> "%s/log"\n' "$T" >"$T/store-fake"
   chmod +x "$T/bin/steamcli" "$T/store-fake"
   UPDATE_DELAY=0.3 RETROFORGE_STEAM_UPDATE_EVERY=0.3 RETROFORGE_STORE_TOOL="$T/store-fake" RETROFORGE_STEAM_UPDATE_RUN=env run_session
-  if waitfor '[ "$(grep -c "^store steam update$" "$T/log")" -ge 2 ]'; then
-    ok "RETROFORGE_STEAM_UPDATE_DELAY s after the shell, then every RETROFORGE_STEAM_UPDATE_EVERY s: store steam update"
+  if waitfor '[ "$(grep -c "^store steam update --scheduled$" "$T/log")" -ge 2 ]'; then
+    ok "RETROFORGE_STEAM_UPDATE_DELAY s after the shell, then every RETROFORGE_STEAM_UPDATE_EVERY s: store steam update --scheduled"
   else
     bad "no background update: $(grep '^store' "$T/log") $(tail -3 "$T/session.out")"
   fi
   touch "$T/client-exit"; waitfor "! kill -0 $spid 2>/dev/null"; wait "$spid" 2>/dev/null
-  n=$(grep -c "^store steam update$" "$T/log"); sleep 1
-  [ "$(grep -c "^store steam update$" "$T/log")" -le $((n + 1)) ] \
+  n=$(grep -c "^store steam update --scheduled$" "$T/log"); sleep 1
+  [ "$(grep -c "^store steam update --scheduled$" "$T/log")" -le $((n + 1)) ] \
     && ok "no more updates once the session is over" || bad "updates go on after the session"
   rm -f "$T/bin/steamcli"
 fi
