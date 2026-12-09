@@ -198,6 +198,14 @@ CASE="the same GPU and driver"
 run steam 100; run steam 200
 [ "$(calls)" = 4 ] && ok "a folder done for this GPU and driver starts at once" || bad "calls=$(calls)"
 
+CASE="a newer download"
+# steamcli shaders fetch brought a newer download of Steam's: the folder is due again, then done again.
+touch -d "+1 min" "$F/steam_pipeline_cache.foz"; before="$(ls "$T"/calls.* 2>/dev/null)"
+run steam 100; run steam 100
+new="$(comm -13 <(printf '%s\n' "$before") <(ls "$T"/calls.* 2>/dev/null))"
+[ "$(grep -c . <<<"$new")" = 1 ] && ok "a download newer than the replay: replayed once more, then done" || bad "new=$new $ERR"
+rm -f $new
+
 CASE="a Mesa change"
 printf 'driver two\n' >"$T/libvulkan_freedreno.so"; run steam 100
 [ "$(calls)" = 5 ] && grep -q "changed" <<<"$ERR" && ok "a new driver: the game is replayed again, and said why" || bad "calls=$(calls) $ERR"

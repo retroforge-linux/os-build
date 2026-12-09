@@ -39,7 +39,8 @@
 # WHEN. Just before the game starts, from its launch, and only when it is due: the record
 # (~/.cache/retroforge/shader-replay.json) holds one GPU (device-env's RETROFORGE_GPU_CHIP_ID, else its
 # SoC class) and one Vulkan driver (the sha256 of /usr/lib/libvulkan_freedreno.so) with the folders done
-# for them. Either changing (a Mesa update, a card in another board) makes every folder due again; a
+# for them. Either changing (a Mesa update, a card in another board) makes every folder due again, and
+# a download of Steam's newer than a folder's replay (steamcli shaders fetch) makes that folder due; a
 # folder done for this pair, or with no recording of its own, starts at once. The replay uses every core
 # and is cut off after CAP seconds (60): the game then starts as it would have, and its folder is due
 # again at its next launch. Only games that are played are compiled, and nothing runs in the
@@ -253,8 +254,12 @@ def one(folder, dxvk=None):
     DXVK the game starts with ("sarek", "dxvk", "" for not known), or a function that says it."""
     if not folder or not (os.path.isfile(REPLAY) and os.access(REPLAY, os.X_OK)):
         return 0  # no shader folder, or no Steam to replay with
-    if not shader_cache.folder_files(folder)[0]:
+    recordings, downloads = shader_cache.folder_files(folder)
+    if not recordings:
         return 0  # nothing recorded of this game yet
+    # Steam's downloads as they are now: one newer than the folder's replay (steamcli shaders fetch after
+    # a play or an update) makes it due again, for this GPU and driver too.
+    pulled = max((os.stat(p).st_mtime_ns for p, _b in downloads if os.path.isfile(p)), default=0)
     dxvk = (dxvk() if callable(dxvk) else dxvk) or ""
     key = f"{folder}#{dxvk}" if dxvk else folder  # done for the DXVK it was replayed for
     record = load()
@@ -270,7 +275,7 @@ def one(folder, dxvk=None):
     elif record.get("driver_stat") != stamp:
         record["driver_stat"] = stamp
         save(record)
-    if key in record.get("done", []):
+    if key in record.get("done", []) and pulled <= record.get("pulled", {}).get(key, 0):
         return 0
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="shader-replay.") as tmp:
@@ -281,8 +286,10 @@ def one(folder, dxvk=None):
             log(f"{folder}: cut off after {CAP:.0f} s: the game starts now, the rest at its next launch")
             return 0
     record = load()
-    if record.get("gpu") == board and record.get("driver") == drv and key not in record.get("done", []):
-        record["done"] = record.get("done", []) + [key]
+    if record.get("gpu") == board and record.get("driver") == drv:
+        if key not in record.get("done", []):
+            record["done"] = record.get("done", []) + [key]
+        record.setdefault("pulled", {})[key] = pulled
         save(record)
     log(f"{folder}: done in {time.monotonic() - start:.1f} s")
     return 0
