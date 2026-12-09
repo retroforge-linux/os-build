@@ -31,7 +31,7 @@ index 0aeff10..b79b563 100644
 +	update_button = (load("res://core/ui/components/card_icon_button.tscn") as PackedScene).instantiate()
 +	update_button.name = "UpdateButton"
 +	update_button.custom_minimum_size = Vector2(28, 28)
-+	update_button.texture = load("res://assets/icons/download.svg")
++	update_button.texture = load("res://assets/ui/icons/upgrade.svg")
 +	update_button.tooltip_text = "Update"
 +	update_button.visible = false
 +	var bar := delete_container.get_parent()
