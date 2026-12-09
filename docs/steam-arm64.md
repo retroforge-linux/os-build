@@ -1182,8 +1182,11 @@ them. Either changing (a Mesa update, the card in another board) makes every gam
 for this pair, one with no recording of its own, or one Steam already runs starts at once. A due game is
 replayed with every core, cut off after 60 s (the game then starts as it would have, and is due again at
 its next launch). Nothing runs in the background, and only games that are played are compiled: Megabonk
-took 21 s on the Pocket FIT Elite at half its cores and idle priority. Without Steam installed there is
-no `fossilize_replay`, and nothing happens. Earlier, from 2026-12-03 to 12-04, Steam's background
+took 21 s on the Pocket FIT Elite at half its cores and idle priority. Without Steam's client (a card
+that only uses steamcli), the image's own Fossilize (`packages/fossilize`: the layer under Steam's
+variable names, switched on by `ENABLE_VK_LAYER_RETROFORGE_fossilize=1`, its engine filter, and
+`fossilize_replay`) records and replays instead; Steam's is used whenever it is installed, and the two
+are never switched on together. Earlier, from 2026-12-03 to 12-04, Steam's background
 processing was turned on for the Adreno 7xx with the image's loader given to the whole client
 (53d7cc76): reverted, since that replay compiled under zink's identity. Background processing is on
 again since 2026-12-06 (above), on every board and without the loader.

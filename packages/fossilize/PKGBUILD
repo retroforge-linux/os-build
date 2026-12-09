@@ -1,0 +1,94 @@
+# retroforge fossilize — Valve's Fossilize Vulkan pipeline recorder (the layer) and fossilize_replay,
+# built FROM SOURCE for the games we start without Steam's client. MIT.
+#
+# WHY. Steam's client brings its own arm64 Fossilize (steamrtarm64/fossilize_replay and the layer
+# it registers as ~/.local/share/vulkan/implicit_layer.d/steamfossilize_arm64.json). A card that only
+# ever used steamcli has neither, so its games were never recorded and /usr/lib/retroforge/shader-replay
+# had nothing to replay with, Steam's shader downloads included. This package is what both use when
+# Steam's own is not installed (python/shader_cache.py, shader-replay).
+#
+# THE LAYER is built as Steam's (Fossilize's fossilize_layer.vpc): VK_LAYER_steam_fossilize, reading
+# STEAM_FOSSILIZE_DUMP_PATH and the other STEAM_FOSSILIZE_* variables, so its recordings land where
+# Steam's do, in the same form. Its manifest has its own name and switch
+# (ENABLE_VK_LAYER_RETROFORGE_fossilize=1), so it never runs beside Steam's: recording_env turns on
+# one or the other. The engine filter Steam keeps in its root comes from Fossilize's filters/.
+#
+# To bump: change _commit to a newer master commit and the submodule commits to its gitlinks
+# (gh api "repos/ValveSoftware/Fossilize/contents/<path>?ref=<commit>" --jq .sha).
+
+pkgname=fossilize
+_commit=556da9ff7d7616704dda515756219ab1dab693ec
+pkgver=r20260924.556da9f
+pkgrel=1
+pkgdesc='Vulkan pipeline recording layer and fossilize_replay (Valve Fossilize)'
+arch=('aarch64')
+url='https://github.com/ValveSoftware/Fossilize'
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'vulkan-icd-loader')
+makedepends=('cmake' 'git' 'python')
+_subs=(
+  "rapidjson https://github.com/miloyip/rapidjson 8f4c021fa2f1e001d2376095928fc0532adf2ae6"
+  "cli/volk https://github.com/zeux/volk 8a2387afabdf1336f132e0a8bf38701df9838130"
+  "cli/SPIRV-Cross https://github.com/KhronosGroup/SPIRV-Cross a0fba56c34a6700f1724bf9b751da5b488a3775c"
+  "cli/SPIRV-Tools https://github.com/KhronosGroup/SPIRV-Tools d7ca4efbbe36709fc49e1a102cdbe1d970d5eb7e"
+  "cli/SPIRV-Headers https://github.com/KhronosGroup/SPIRV-Headers 496543121ce6419f23d6fa5d7194ba66c36212d2"
+  "cli/dirent https://github.com/tronkko/dirent c885633e126a3a949ec0497273ec13e2c03e862c"
+)
+source=("git+${url}.git#commit=${_commit}")
+sha256sums=('SKIP')
+
+prepare() {
+  cd Fossilize
+  # build-overlay.sh inserts the source.pin patches here, after the first `cd`.
+  local s path repo commit
+  for s in "${_subs[@]}"; do
+    read -r path repo commit <<<"$s"
+    [ -e "$path/.git" ] || git init -q "$path"
+    git -C "$path" fetch -q --depth 1 "$repo" "$commit"
+    git -C "$path" checkout -q -f FETCH_HEAD
+  done
+}
+
+build() {
+  local steam=(
+    -DVK_LAYER_fossilize='\"VK_LAYER_steam_fossilize\"'
+    -DFOSSILIZE_DUMP_PATH_ENV='\"STEAM_FOSSILIZE_DUMP_PATH\"'
+    -DFOSSILIZE_DUMP_PATH_READ_ONLY_ENV='\"STEAM_FOSSILIZE_DUMP_PATH_READ_ONLY\"'
+    -DFOSSILIZE_IDENTIFIER_DUMP_PATH_ENV='\"STEAM_FOSSILIZE_IDENTIFIER_DUMP_PATH\"'
+    -DFOSSILIZE_LAST_USE_TAG_ENV='\"STEAM_FOSSILIZE_LAST_USE_TAG\"'
+    -DFOSSILIZE_PRECOMPILE_QA_ENV='\"STEAM_FOSSILIZE_PRECOMPILE_QA\"'
+    -DFOSSILIZE_PIPELINE_USE_DUMP_PATH_ENV='\"STEAM_FOSSILIZE_PIPELINE_USE_DUMP_PATH\"'
+  )
+  cmake -S Fossilize -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_CXX_FLAGS="${CXXFLAGS} ${steam[*]}" -DFOSSILIZE_TESTS=OFF
+  cmake --build build --target fossilize-replay VkLayer_fossilize
+}
+
+package() {
+  install -Dm755 build/cli/fossilize-replay "${pkgdir}/usr/lib/retroforge/fossilize/fossilize_replay"
+  install -Dm755 build/layer/libVkLayer_fossilize.so \
+    "${pkgdir}/usr/lib/retroforge/fossilize/libVkLayer_steam_fossilize.so"
+  install -Dm644 Fossilize/filters/fossilize_engine_filters.json \
+    "${pkgdir}/usr/share/retroforge/fossilize/fossilize_engine_filters.json"
+  install -d "${pkgdir}/usr/share/vulkan/implicit_layer.d"
+  cat >"${pkgdir}/usr/share/vulkan/implicit_layer.d/retroforge_fossilize.json" <<'JSON'
+{
+    "file_format_version": "1.0.0",
+    "layer": {
+        "name": "VK_LAYER_RETROFORGE_fossilize",
+        "type": "GLOBAL",
+        "library_path": "/usr/lib/retroforge/fossilize/libVkLayer_steam_fossilize.so",
+        "api_version": "1.4.303",
+        "implementation_version": "1",
+        "description": "Fossilize capture layer (Steam's names), for games started without Steam's client",
+        "functions": {
+            "vkGetInstanceProcAddr": "VK_LAYER_fossilize_GetInstanceProcAddr",
+            "vkGetDeviceProcAddr": "VK_LAYER_fossilize_GetDeviceProcAddr"
+        },
+        "enable_environment": { "ENABLE_VK_LAYER_RETROFORGE_fossilize": "1" },
+        "disable_environment": { "DISABLE_VK_LAYER_RETROFORGE_fossilize": "1" }
+    }
+}
+JSON
+  install -Dm644 Fossilize/LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

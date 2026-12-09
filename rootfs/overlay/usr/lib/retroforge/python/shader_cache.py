@@ -35,20 +35,29 @@ RECORDING = "steamapprun_pipeline_cache"
 DOWNLOAD = "steam_pipeline_cache.foz"
 LAYER = os.path.join("vulkan", "implicit_layer.d", "steamfossilize_arm64.json")
 FILTER = "fossilize_engine_filters.json"
+# packages/fossilize: the same layer under Steam's variable names, with its own switch, for a card
+# without Steam's client (one that only ever used steamcli).
+OWN_LAYER = os.environ.get("RETROFORGE_FOSSILIZE_LAYER", "/usr/share/vulkan/implicit_layer.d/retroforge_fossilize.json")
+OWN_FILTER = os.environ.get("RETROFORGE_FOSSILIZE_FILTER", "/usr/share/retroforge/fossilize/" + FILTER)
 
 
 def recording_env(shader_path, steam_root, data_home):
     """The variables with which Steam's client has its Fossilize layer record a game, for a launch
-    without the client: {} when Steam's layer (registered in data_home) or its engine filter (in
-    steam_root) is not installed. The layer writes into <shader path>/fozpipelinesv6, made here."""
+    without the client: Steam's layer (registered in data_home) with its engine filter (in steam_root)
+    when both are installed, else packages/fossilize's, else {}. Only one is ever switched on. The
+    layer writes into <shader path>/fozpipelinesv6, made here."""
     filt = os.path.join(steam_root, FILTER)
-    if not (os.path.isfile(os.path.join(data_home, LAYER)) and os.path.isfile(filt)):
+    if os.path.isfile(os.path.join(data_home, LAYER)) and os.path.isfile(filt):
+        switch = "ENABLE_VK_LAYER_VALVE_steam_fossilize_1"
+    elif os.path.isfile(OWN_LAYER) and os.path.isfile(OWN_FILTER):
+        switch, filt = "ENABLE_VK_LAYER_RETROFORGE_fossilize", OWN_FILTER
+    else:
         return {}
     try:
         os.makedirs(os.path.join(shader_path, FOZ_DIR), exist_ok=True)
     except OSError:
         return {}
-    return {"ENABLE_VK_LAYER_VALVE_steam_fossilize_1": "1",
+    return {switch: "1",
             "STEAM_FOSSILIZE_DUMP_PATH": os.path.join(shader_path, FOZ_DIR, RECORDING),
             "FOSSILIZE_APPLICATION_INFO_FILTER_PATH": filt}
 
