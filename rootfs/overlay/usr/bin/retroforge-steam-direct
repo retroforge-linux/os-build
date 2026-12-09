@@ -1653,6 +1653,7 @@ def cloud_sync(appid, lib, build="windows"):
 
 
 UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "update.pid")
+BACKGROUND = os.environ.get("RETROFORGE_BACKGROUND", "/usr/lib/retroforge/background")
 UPDATE_WAIT = 60  # s for a stopped update to let go of the game
 
 
@@ -1748,8 +1749,11 @@ def fetch_shaders(appid, lib, held):
         return
     if held is not None:
         os.close(held)
+    cmd = [STEAMCLI, "--library", lib, "shaders", "fetch", str(appid)]
+    if os.access(BACKGROUND, os.X_OK):  # frozen while a game runs (/usr/lib/retroforge/background)
+        cmd = [BACKGROUND, "run", "--"] + cmd
     try:
-        subprocess.Popen([STEAMCLI, "--library", lib, "shaders", "fetch", str(appid)], stdin=subprocess.DEVNULL,
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError as err:
         log(f"app {appid}: no shader pre-cache ({err})")

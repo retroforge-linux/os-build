@@ -435,14 +435,18 @@ exec 3<&-
 # .claude/plans/umu-steamcli.plan.md): RETROFORGE_UPDATE_DELAY s (900) after the shell, then every
 # RETROFORGE_UPDATE_EVERY s (6 h), at a low priority in a user unit of its own. It skips a run while a
 # game plays, and a game started during one stops it; with automatic updates off (Settings > Stores) a
-# run only checks which games have one. `off` leaves updates out.
+# run only checks which games have one. `off` leaves updates out. It runs in retroforge-background.slice
+# (/usr/lib/retroforge/background), which the OGUI plugin freezes while a game runs; a session starts
+# with it thawed (a freeze left by an OGUI that died during a game holds nothing past it).
+BACKGROUND=${RETROFORGE_BACKGROUND:-/usr/lib/retroforge/background}
+[ -x "$BACKGROUND" ] && "$BACKGROUND" thaw
 case "${RETROFORGE_UPDATE_DELAY:=900}" in
   off) ;;
   *)
     if [ -x "${RETROFORGE_STORE_TOOL:=/usr/lib/retroforge/store}" ]; then
       ( sleep "$RETROFORGE_UPDATE_DELAY"
         while kill -0 "$CLIENT_PID" 2>/dev/null; do
-          ${RETROFORGE_UPDATE_RUN:-systemd-run --user --quiet --collect --wait --unit=retroforge-store-update -p Nice=10 -p IOSchedulingClass=idle} \
+          ${RETROFORGE_UPDATE_RUN:-$BACKGROUND run --wait --unit=retroforge-store-update -p Nice=10 -p IOSchedulingClass=idle --} \
             "$RETROFORGE_STORE_TOOL" update --scheduled || true
           sleep "${RETROFORGE_UPDATE_EVERY:-21600}"
         done

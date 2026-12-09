@@ -2208,6 +2208,9 @@ def steam_shaders(appid):
         log(f"steam {appid}: no shader pre-cache ({err})")
 
 
+PLAYING = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "playing")
+
+
 def steam_game_playing():
     """Whether one of the player's processes is a game (GAME_PATTERN in its command line)."""
     for pid in os.listdir("/proc"):
@@ -2375,7 +2378,9 @@ def update_all(scheduled=False):
         log("not signed in to a store: no update")
         update_skipped("Not signed in to a store.")
         return
-    if steam_game_playing():
+    # A scheduled run also waits for any game, emulator or app OGUI started (the background mark,
+    # /usr/lib/retroforge/background); Update now is the player's own, and runs beside those.
+    if (scheduled and os.path.exists(PLAYING)) or steam_game_playing():
         log("a game is running: no update now")
         update_skipped("A game was running.")
         return
