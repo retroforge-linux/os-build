@@ -13,6 +13,7 @@ extends Library
 const Runner := preload("store_runner.gd")
 const Spawn := preload("spawn.gd")
 const TOOL := "/usr/lib/retroforge/store"
+const BACKGROUND := "/usr/lib/retroforge/background"
 const TITLES := {"gog": "GOG", "epic": "Epic Games", "xbox": "Xbox Cloud Gaming"}
 ## `store games`' art keys, by OGUI BoxArtProvider.LAYOUT (as steam_apps.gd ART).
 const ART_KEYS := ["portrait", "landscape", "hero", "logo"]
@@ -82,7 +83,12 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
 	_drop_stale(items)
 	logger.info("Found %d %s game(s), %d installed" % [items.size(), TITLES[store], installed])
 	if not items.is_empty():
-		Spawn.run(tool, [store, "art"])  # the covers into the cache before the cards ask (store's ART)
+		# The covers into the cache before the cards ask (store's ART), as background work: frozen while a
+		# game runs (/usr/lib/retroforge/background).
+		if FileAccess.file_exists(BACKGROUND):
+			Spawn.run(BACKGROUND, ["run", "--", tool, store, "art"])
+		else:
+			Spawn.run(tool, [store, "art"])
 	return items
 
 
