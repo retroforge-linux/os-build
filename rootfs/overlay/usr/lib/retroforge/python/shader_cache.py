@@ -7,6 +7,8 @@
 #   fozpipelinesv6/steamapprun_pipeline_cache.<bucket>/   what Steam's Fossilize layer recorded of the
 #       game on this device: steamapp_pipeline_cache.foz (merged by the client) and
 #       steamapprun_pipeline_cache.<uuid>.<n>.foz (one per run, before a merge)
+#   fozpipelinesv6/steamapprun_pipeline_cache.<hash>.<n>.foz   a recording made without the engine filter
+#       (the layer could not read it): no bucket folder, every engine in one file
 #   fozpipelinesv6/steam_pipeline_cache.foz               Steam's download for the game: every
 #       player's recordings of it, every engine mixed
 #   fozpipelinesv6/steamapprun_pipeline_cache.<bucket>/steam_pipeline_cache.foz   Steam's download for
@@ -168,6 +170,9 @@ def folder_files(folder):
         return [], []
     for sub in subs:
         d = os.path.join(foz, sub)
+        if sub.startswith(RECORDING + ".") and sub.endswith(".foz") and os.path.isfile(d):
+            recordings.append(d)  # recorded without the engine filter: no bucket folder
+            continue
         if not (sub.startswith(RECORDING + ".") and os.path.isdir(d)):
             continue
         bucket = None
