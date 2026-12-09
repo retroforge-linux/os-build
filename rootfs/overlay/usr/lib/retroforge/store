@@ -1873,6 +1873,11 @@ STEAM_UPDATE_START = os.environ.get("RETROFORGE_STEAM_UPDATE_START",
                                     "-p Nice=10 -p IOSchedulingClass=idle --")
 STEAM_UPDATE_STOP = os.environ.get("RETROFORGE_STEAM_UPDATE_STOP", f"systemctl --user stop {STEAM_UPDATE_UNIT}")
 STEAM_UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "steam-update.pid")
+# The installed games with an update waiting (`steam check`, steamcli update --check): {"checked": unix
+# time, "apps": [{"app_id", "name", "update"}]}, read by Downloads > Steam updates and a game's page.
+STEAM_UPDATES = os.path.join(STATE_DIR, "steam-updates.json")
+# Settings > Stores: {"auto": false} leaves the scheduled run to checking (default: it installs them).
+STEAM_UPDATE_SETTINGS = os.path.join(CONFIG_HOME, "retroforge", "steam-update-settings.json")
 # A Proton game, through the client or not: its runtime's command line (Steam's, ours).
 GAME_PATTERN = os.environ.get("RETROFORGE_STEAM_GAME_PATTERN", "waitforexitandrun")
 
@@ -2057,8 +2062,17 @@ def steam_install(appid):
     log(f"steam {appid}: installing its {build.title()} build")
     progress = percent_printer(0, 80)
 
+    step = [""]
+
+    def say_step(name):
+        """A step line for Downloads (`{"step": ...}`, store_runner.gd's event), each change once."""
+        if name and name != step[0]:
+            step[0] = name
+            print(json.dumps({"step": name}), flush=True)
+
     def on_event(ev):
         if ev.get("type") == "progress" and str(ev.get("app_id")) == appid:
+            say_step(ev.get("phase"))
             progress(int(float(ev.get("fraction") or 0) * 1000), 1000)
     def install_once():
         try:
@@ -2071,7 +2085,10 @@ def steam_install(appid):
             log(f"steam {appid}: removing the build installed, for its {build.title()} build")
             steamcli(["uninstall", appid, "--yes"], library=True)
             steamcli(["install", appid, "--os", build], on_event, library=True)
+    say_step("preparing")
     install_tries(install_once)
+    say_step("setting_up")  # what runs the build: Proton and the runtime, or FEX and the x86 guest
+    steam_updates_done([appid])
     if build == "linux":
         linux_tools(percent_printer(80, 99))
     else:
@@ -2141,9 +2158,54 @@ def steam_update_skipped(message):
     steam_update_status(**dict(last, skipped=message, skipped_at=int(time.time())))
 
 
-def steam_update():
-    """Every installed Steam game brought up to date (steamcli's own lock skips one already being worked
-    on); nothing while a Proton game plays or when signed out. What it does goes to steam-update.json."""
+def steam_auto_update():
+    """Whether the scheduled run installs the updates it finds (Settings > Stores; on unless turned off)."""
+    conf = read_json(STEAM_UPDATE_SETTINGS, {})
+    return not (isinstance(conf, dict) and conf.get("auto") is False)
+
+
+def steam_set_auto_update(on):
+    os.makedirs(os.path.dirname(STEAM_UPDATE_SETTINGS), exist_ok=True)
+    write_private(STEAM_UPDATE_SETTINGS, json.dumps({"auto": bool(on)}))
+
+
+def steam_updates():
+    data = read_json(STEAM_UPDATES, {})
+    return data if isinstance(data, dict) and isinstance(data.get("apps"), list) else {}
+
+
+def steam_check(max_age=0):
+    """steam-updates.json as it is when it is younger than max_age s, else asked again of Steam
+    (`steamcli update --check --all`: nothing downloaded, no game's lock taken)."""
+    known = steam_updates()
+    if max_age and time.time() - int(known.get("checked", 0)) < max_age:
+        return known
+    if not steam_status()["signed_in"]:
+        raise NotReady("not signed in to Steam")
+    data = steamcli(["update", "--check", "--all"], library=True)
+    apps = [{"app_id": int(a["app_id"]), "name": str(a.get("name") or a["app_id"]), "update": bool(a.get("update"))}
+            for a in (data if isinstance(data, list) else []) if isinstance(a, dict) and str(a.get("app_id", "")).isdigit()
+            and not a.get("error")]
+    known = {"checked": int(time.time()), "apps": apps}
+    write_private(STEAM_UPDATES, json.dumps(known))
+    return known
+
+
+def steam_updates_done(appids):
+    """appids are up to date now (an install, an update): no longer waiting."""
+    known = steam_updates()
+    ids = {int(a) for a in appids}
+    if known and any(a.get("update") and a.get("app_id") in ids for a in known["apps"]):
+        for a in known["apps"]:
+            if a.get("app_id") in ids:
+                a["update"] = False
+        write_private(STEAM_UPDATES, json.dumps(known))
+
+
+def steam_update(scheduled=False):
+    """Every installed Steam game with an update waiting brought up to date (steamcli's own lock skips one
+    already being worked on); nothing while a Proton game plays or when signed out. A scheduled run with
+    automatic updates off (Settings > Stores) only checks. What it does goes to steam-update.json."""
     started = int(time.time())
     if not steam_status()["signed_in"]:
         log("not signed in to Steam: no update")
@@ -2171,7 +2233,18 @@ def steam_update():
             outcomes.extend(o for o in ev["data"] if isinstance(o, dict))
     state, message = "done", ""
     try:
-        steamcli(["update", "--all"], on_event, library=True)
+        try:
+            waiting = [str(a["app_id"]) for a in steam_check()["apps"] if a.get("update")]
+        except Failed as err:  # a steamcli before 0.1.4 has no --check: it updates every game
+            log(f"no update check ({err}): updating every game")
+            waiting = None
+        if scheduled and not steam_auto_update():
+            state = "checked"
+            log(f"automatic updates are off: {len(waiting or [])} waiting")
+        elif waiting is None:
+            steamcli(["update", "--all"], on_event, library=True)
+        elif waiting:
+            steamcli(["update"] + waiting, on_event, library=True)
     except Failed as err:
         state, message = ("stopped", "Stopped.") if STOPPED else ("failed", str(err))
         raise
@@ -2187,13 +2260,15 @@ def steam_update():
         failed = [name(o) for o in outcomes if o.get("error")]
         if updated:
             log("updated: " + ", ".join(updated))
+        steam_updates_done([o["app_id"] for o in outcomes if o.get("outcome") and str(o.get("app_id", "")).isdigit()])
         if state == "done":  # a new version may come with a new pre-cache
             for o in outcomes:
                 if o.get("outcome") and not o["outcome"].get("up_to_date") and o.get("app_id") \
                         and installed_os(str(o["app_id"])) != "linux":
                     steam_shaders(o["app_id"])
+        waiting_now = [a["name"] for a in steam_updates().get("apps", []) if a.get("update")]
         steam_update_status(state=state, started=started, finished=int(time.time()), updated=updated,
-                            failed=failed, message=message)
+                            failed=failed, message=message, waiting=waiting_now)
 
 
 def steam_update_now():
@@ -2236,7 +2311,14 @@ def steam_main(verb, rest):
         elif verb == "uninstall":
             steamcli(["uninstall", rest[0], "--yes"], library=True)
         elif verb == "update":
-            steam_update()
+            steam_update(scheduled=rest == ["--scheduled"])
+        elif verb == "check":
+            age = int(rest[1]) if len(rest) == 2 and rest[0] == "--max-age" and rest[1].isdigit() else 0
+            print(json.dumps(steam_check(age)))
+        elif verb == "auto-update":
+            if rest in (["on"], ["off"]):
+                steam_set_auto_update(rest[0] == "on")
+            print(json.dumps({"auto": steam_auto_update()}))
         elif verb == "update-now":
             steam_update_now()
         elif verb == "update-stop":

@@ -1727,6 +1727,12 @@ elif a[0] == "install":
         open(fex, "w").close()
         os.chmod(fex, 0o755)
     out(type="result", command="install", data={"app_id": int(a[1])})
+elif a[0] == "update" and "--check" in a:
+    if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "steamcli.nocheck")):
+        out(type="error", code="usage", message="unexpected argument '--check' found", exit=2)
+        sys.exit(2)
+    out(type="result", command="update", data=[{"app_id": 10, "name": "Owned One", "update": True},
+                                               {"app_id": 11, "name": "Owned Two", "update": False}])
 elif a[0] == "update":
     pidfile = os.path.join(os.environ["XDG_RUNTIME_DIR"], "retroforge", "steam-update.pid")
     call("pid=" + open(pidfile).read().strip())
@@ -1897,8 +1903,14 @@ UENV = dict(SENV, XDG_RUNTIME_DIR=RUNDIR, RETROFORGE_STEAM_GAME_PATTERN="rf-test
 reset_calls()
 r = store("steam", "update", env=UENV)
 up = [c for c in steamcli_calls() if "update" in c]
-ok(r.returncode == 0 and up and up[0] == ["--json", "--library", STEAM_ROOT_T, "update", "--all", "file"]
-   and "updated: Owned One" in r.stderr, "every installed game, in Steam's library; what it updated is said", str(up) + r.stderr)
+ok(r.returncode == 0 and up[:2] == [["--json", "--library", STEAM_ROOT_T, "update", "--check", "--all", "file"],
+                                    ["--json", "--library", STEAM_ROOT_T, "update", "10", "file"]]
+   and "updated: Owned One" in r.stderr, "checked first, then only the games with an update, in Steam's library; what it updated is said",
+   str(up) + r.stderr)
+UPDATES = os.path.join(HOME, ".local", "state", "retroforge", "steam-updates.json")
+uw = json.load(open(UPDATES))
+ok(uw.get("checked") and [(a["app_id"], a["update"]) for a in uw["apps"]] == [(10, False), (11, False)],
+   "steam-updates.json: what was checked; the game updated no longer waiting", str(uw))
 ok(any(c[-1].startswith("pid=") and c[-1] != "pid=" for c in steamcli_calls() if "update" in c)
    and not os.path.exists(os.path.join(RUNDIR, "retroforge", "steam-update.pid")),
    "its pid is there while it runs (a game started then stops it), gone after")
@@ -1914,6 +1926,33 @@ ok(r.returncode == 0 and not steamcli_calls() and "a game is running" in r.stder
 st = json.load(open(UPDATE_STATUS))
 ok(st.get("state") == "done" and st.get("updated") == ["Owned One"] and st.get("skipped") == "A game was running."
    and st.get("skipped_at"), "a skipped run is said beside the last one, which stays", str(st))
+NOCHECK = os.path.join(FAKE, "steamcli.nocheck")
+open(NOCHECK, "w").close()
+reset_calls()
+r = store("steam", "update", env=UENV)
+ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "update", "--all", "file"] in steamcli_calls(),
+   "a steamcli without --check: every game updated, as before", str(steamcli_calls()) + r.stderr)
+os.remove(NOCHECK)
+reset_calls()
+r = store("steam", "auto-update", "off", env=UENV)
+ok(r.returncode == 0 and json.loads(r.stdout) == {"auto": False}, "automatic updates turned off", r.stdout + r.stderr)
+r = store("steam", "update", "--scheduled", env=UENV)
+st = json.load(open(UPDATE_STATUS))
+ok(r.returncode == 0 and not any(c[3:4] == ["update"] and "--check" not in c for c in steamcli_calls())
+   and st.get("state") == "checked" and st.get("waiting") == ["Owned One"],
+   "off: a scheduled run only checks, and says what waits", str(steamcli_calls()) + str(st))
+reset_calls()
+r = store("steam", "update", env=UENV)
+ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "update", "10", "file"] in steamcli_calls(),
+   "Update now still installs them", str(steamcli_calls()))
+r = store("steam", "auto-update", "on", env=UENV)
+ok(json.loads(r.stdout) == {"auto": True}, "and on again", r.stdout)
+reset_calls()
+r = store("steam", "check", "--max-age", "3600", env=UENV)
+ok(r.returncode == 0 and not steamcli_calls() and json.loads(r.stdout).get("apps"), "a check younger than --max-age: no network",
+   str(steamcli_calls()))
+r = store("steam", "check", env=UENV)
+ok(r.returncode == 0 and len(steamcli_calls()) == 1, "without it: asked of Steam", str(steamcli_calls()))
 START_LOG = os.path.join(FAKE, "update-start.log")
 START = script("update-start", f"""
 open({START_LOG!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")
