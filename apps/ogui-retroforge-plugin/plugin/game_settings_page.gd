@@ -94,6 +94,9 @@ const FEX_TOOL := "/usr/bin/retroforge-steam-fex"
 const Spawn := preload("spawn.gd")
 const BUILD_ITEMS := {"linux": "Linux, through FEX", "windows": "Windows, through Proton"}
 const PROTON_ABOUT := "The Proton this game runs with. Default: the one RetroForge keeps up to date for this device (Main menu > Apps > Proton)."
+## A Windows build with one Proton to run (user, 2026-12-09: shown greyed out, not hidden), and why.
+const ONE_PROTON_LSE := "Only one Proton runs on this device: its CPU has no LSE atomics (ARMv8.0), which the other Proton builds need."
+const ONE_PROTON := "Only one Proton is installed on this device."
 const FIXES_ABOUT := "Per-game fixes from umu-protonfixes and RetroForge's own, applied before the game starts. Off runs the game as it is. Default: On."
 const ONLINE_ABOUT := "Online, the game starts signed in to Epic: online play, and games whose DRM needs it. A game that first asks for Epic's consent can then wait forever. Default: Offline."
 const STORE_RESOLUTION_ABOUT := "The size the game draws at; the display scales it to the panel. Default: Settings > Display."
@@ -478,8 +481,22 @@ func _fill_tool(data: Dictionary) -> void:
 			items.append([str(entry.get("name", "")), str(entry.get("label", ""))])
 	var mine := str(tool.get("choice", "default"))
 	_fill_row(_tool, "tool", items, mine, str(tool.get("other", "")))
-	_tool.description = TOOL_ABOUT
-	_tool.visible = items.size() > 1 or mine != "default"
+	var only_one: bool = items.size() == 1 and mine == "default" and build != "linux"
+	_tool.description = TOOL_ABOUT + (" " + _one_proton() if only_one else "")
+	_tool.visible = items.size() > 1 or mine != "default" or only_one
+	_tool.disabled = only_one
+
+
+## Why a Windows build has one Proton: a CPU without LSE atomics (ARMv8.0, the SM6115) runs only the
+## ARMv8 build; otherwise only one is installed.
+static func _one_proton() -> String:
+	var cpu := FileAccess.get_file_as_string("/proc/cpuinfo")
+	var features := ""
+	for line in cpu.split("\n"):
+		if line.begins_with("Features"):
+			features = line
+			break
+	return ONE_PROTON_LSE if features != "" and not (" atomics" in features) else ONE_PROTON
 
 
 func _fill_steam(data: Dictionary) -> void:
@@ -542,7 +559,10 @@ func _fill_store(data: Dictionary) -> void:
 	_resolution.description = STORE_RESOLUTION_ABOUT
 	_tso.visible = true
 	_fixes.visible = data.get("linux", false) != true  # a GOG Linux build has no Proton fixes
-	_proton.visible = (_values["proton"] as Array).size() > 1
+	var only_one: bool = (_values["proton"] as Array).size() == 1 and data.get("linux", false) != true
+	_proton.description = PROTON_ABOUT + (" " + _one_proton() if only_one else "")
+	_proton.visible = (_values["proton"] as Array).size() > 1 or only_one
+	_proton.disabled = only_one
 	_online.visible = data.get("online", false) == true
 	_resolution.visible = (_values["resolution"] as Array).size() > 1
 
