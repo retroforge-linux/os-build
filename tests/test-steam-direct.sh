@@ -839,7 +839,7 @@ printf '#!/bin/sh\nexit 0\n' >"$B/bin/Game.exe"; printf '#!/bin/sh\nexit 0\n' >"
 acf "$S" 5550 Built 4
 : >"$H/.config/steamcli/credentials.json"
 cat >"$T/info.json" <<'JSON'
-{"type":"result","command":"apps info","data":{"app_id":5550,"launch":[{"id":"0","executable":"bin\\Game.exe","arguments":"-windowed \"-name=two words\"","working_dir":"bin","description":"Play","kind":"default","os_list":["windows"],"arch":"","beta_key":"","owns_dlc":[]},{"id":"1","executable":"bin\\Game.sh","arguments":"","working_dir":"","description":"Linux","kind":"","os_list":["linux"],"arch":"","beta_key":"","owns_dlc":[]}]}}
+{"type":"result","command":"apps info","data":{"app_id":5550,"kind":"game","os_list":["windows","linux"],"frame_tso":"0","launch":[{"id":"0","executable":"bin\\Game.exe","arguments":"-windowed \"-name=two words\"","working_dir":"bin","description":"Play","kind":"default","os_list":["windows"],"arch":"","beta_key":"","owns_dlc":[]},{"id":"1","executable":"bin\\Game.sh","arguments":"","working_dir":"","description":"Linux","kind":"","os_list":["linux"],"arch":"","beta_key":"","owns_dlc":[]}]}}
 JSON
 cat >"$SC" <<EOF
 #!/usr/bin/env bash
@@ -907,6 +907,44 @@ direct "${BENV[@]}" -- run 5550
 reset_built
 direct "${BENV[@]}" -- run 5550
 ! grep -q wineboot "$T/entry.calls" && ok "a prefix already set up is not set up again" || bad "calls=$(cat "$T/entry.calls")"
+
+CASE="built: linux"
+# A Linux build (STEAM'S BUILD): its entry's program under Valve's FEX tool in the x86 guest, no Proton
+# nor runtime; FEX's per-game folder with the tool's config; the guest held; Steam Cloud's Linux saves.
+FT="$S/steamapps/common/FEX-Emu"; GD="$T/guest"
+mkdir -p "$FT/usr/bin" "$GD/root/usr/bin"; : >"$GD/root/usr/bin/bash"
+printf '{"Config": {"RootFS": "@FEX_ROOTFS_PATH@/", "ThunkHostLibs": "@FEX_COMPAT_TOOL@/usr/lib"}}' >"$FT/ConfigTemplate.json"
+cat >"$FT/usr/bin/FEX" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$@" >"$T/linux.args"; pwd >"$T/linux.cwd"; env >"$T/linux.env"
+EOF
+cat >"$T/guest-helper" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >>"$T/guest.calls"
+EOF
+printf '#!/bin/sh\nexit 0\n' >"$B/bin/Game.sh"; chmod +x "$FT/usr/bin/FEX" "$T/guest-helper" "$B/bin/Game.sh"
+LENV=("${BENV[@]}" RETROFORGE_STEAM_X86_GUEST_DIR="$GD" RETROFORGE_STEAM_X86_GUEST_HELPER="$T/guest-helper")
+reset_built; rm -f "$T/guest.calls"
+direct "${LENV[@]}" -- built 5550 linux
+direct "${LENV[@]}" -- run 5550
+lenv() { grep -m1 "^$1=" "$T/linux.env" | cut -d= -f2-; }
+FXD="$S/steamapps/compatdata/5550/fex-emu"
+[ "$RC" = 0 ] && [ "$(cat "$T/linux.args" 2>&1)" = "$(printf '%s\n' "$GD/root/usr/bin/bash" "$B/bin/Game.sh")" ] && [ ! -e "$T/entry.calls" ] \
+  && ok "the Linux entry's program (a script: through the guest's own bash) under the FEX tool, no runtime or Proton" || bad "rc=$RC args=$(cat "$T/linux.args" 2>&1) entry=$(cat "$T/entry.calls" 2>&1) err=$ERR"
+[ "$(lenv FEX_ROOTFS)" = "$GD/root" ] && [ "$(lenv FEX_APP_CONFIG_LOCATION)" = "$FXD/" ] && [ "$(lenv FEX_APP_DATA_LOCATION)" = "$FXD/" ] && [ "$(lenv FEX_PORTABLE)" = 1 ] \
+  && ok "FEX's root is the guest; its config and data the game's FEX folder, as Valve's tool has them" || bad "$(grep FEX "$T/linux.env")"
+[ "$(cat "$FXD/Config.json" 2>&1)" = "{\"Config\": {\"RootFS\": \"$GD/root/\", \"ThunkHostLibs\": \"$FT/usr/lib\"}}" ] \
+  && ok "and its Config.json from the tool's template" || bad "$(cat "$FXD/Config.json" 2>&1)"
+[ "$(lenv FEX_TSOENABLED)" = 0 ] && ok "FEX TSO as Valve's Frame test runs it (steamcli's frame_tso: off)" || bad "tso=$(lenv FEX_TSOENABLED)"
+grep -q "^start [0-9]*$" "$T/guest.calls" && ok "the guest mounted and held for the game" || bad "guest=$(cat "$T/guest.calls" 2>&1)"
+[ "$(grep -c 'cloud sync 5550 --os linux' "$T/steamcli.calls")" = 2 ] && ok "Steam Cloud's Linux saves, before and after" || bad "calls=$(cat "$T/steamcli.calls")"
+direct "${LENV[@]}" -- game 5550
+python3 -c 'import json, sys; d = json.loads(sys.argv[1]); t = d["tool"]; assert d["tso_hint"] == "0", d; assert (t["build"], t["builds"]) == ("linux", ["linux", "windows"]), t; assert [e["description"] for e in d["launch"]] == ["Linux"], d' "$OUT" \
+  && ok "game: its Linux build, both offered, its Linux entries, Valve's TSO hint" || bad "out=$OUT err=$ERR"
+rm "$FT/usr/bin/FEX"; reset_built
+direct "${LENV[@]}" -- run 5550
+[ "$RC" != 0 ] && grep -q "Valve's FEX tool, which is not installed" <<<"$ERR" && ok "no FEX tool: refused, and it says why" || bad "rc=$RC err=$ERR"
+direct "${LENV[@]}" -- built 5550 windows; rm -rf "$FT"
 
 CASE="built: update lock"
 # A background update (store steam update) holds steamcli's lock on the game: the launch stops it

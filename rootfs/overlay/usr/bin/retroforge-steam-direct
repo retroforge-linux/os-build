@@ -1093,7 +1093,12 @@ def steamcli_info(appid, field="launch"):
             info = json.load(f)
     except (OSError, ValueError):
         info = None
-    if not (isinstance(info, dict) and info.get(field)) and steamcli_signed_in():
+    # One kept from a steamcli before 0.1.3 has no frame_tso: asked again, at most once a day.
+    try:
+        old = isinstance(info, dict) and "frame_tso" not in info and time.time() - os.path.getmtime(info_path(appid)) > 86400
+    except OSError:
+        old = False
+    if (old or not (isinstance(info, dict) and info.get(field))) and steamcli_signed_in():
         fresh = steamcli_json(["apps", "info", str(appid)], INFO_WAIT)
         if isinstance(fresh, dict) and fresh.get(field):
             os.makedirs(CACHE, exist_ok=True)
@@ -1108,7 +1113,8 @@ def steamcli_info(appid, field="launch"):
 def steamcli_app(appid):
     """appid's app node from `steamcli apps info` (steamcli_info), as the client's app cache holds
     the parts we read: config/launch, and common's type, oslist and the Steam Frame and Deck tests'
-    recommended_runtime (steam_tool.py's platforms and valve_tool). {} when steamcli gives no launch entries."""
+    recommended_runtime and the Frame test's tso_enable (steam_tool.py's platforms and valve_tool, tso_hint).
+    {} when steamcli gives no launch entries."""
     info = steamcli_info(appid)
     entries = info.get("launch") if info else None
     if not isinstance(entries, list) or not entries:
@@ -1132,6 +1138,8 @@ def steamcli_app(appid):
     for test, field in (("steam_frame_compatibility", "frame_runtime"), ("steam_deck_compatibility", "deck_runtime")):
         if info.get(field):
             common[test] = {"configuration": {"recommended_runtime": str(info[field])}}
+    if str(info.get("frame_tso", "")) in ("0", "1"):  # steamcli 0.1.3 on: Valve's FEX TSO for it (tso_hint)
+        common.setdefault("steam_frame_compatibility", {"configuration": {}})["configuration"]["tso_enable"] = str(info["frame_tso"])
     return {"config": {"launch": launch}, "common": common}
 
 
@@ -1188,11 +1196,10 @@ def installed_build(appid, app=None):
     found = manifest(sl, appid) if app else None
     if found and found[1].strip("/."):
         game = os.path.join(found[0], "steamapps", "common", found[1])
-        first = steam_build(appid, app)
-        for b in (first, "windows" if first == "linux" else "linux"):
-            if any(os.path.isfile(os.path.join(game, e["executable"])) for e in launch_entries(app, build=b)):
-                return b
-        return first
+        there = [b for b in ("windows", "linux")
+                 if any(os.path.isfile(os.path.join(game, e["executable"])) for e in launch_entries(app, build=b))]
+        # Steam's pick (which may ask steamcli for Valve's tool lists) only when the folder does not say.
+        return there[0] if len(there) == 1 else steam_build(appid, app)
     return "windows"
 
 
