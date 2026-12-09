@@ -2060,7 +2060,18 @@ def steam_install(appid):
     def on_event(ev):
         if ev.get("type") == "progress" and str(ev.get("app_id")) == appid:
             progress(int(float(ev.get("fraction") or 0) * 1000), 1000)
-    install_tries(lambda: steamcli(["install", appid, "--os", build], on_event, library=True))
+    def install_once():
+        try:
+            steamcli(["install", appid, "--os", build], on_event, library=True)
+        except Failed as err:
+            # The other build is in (Game settings > Build): steamcli installs one per library. Its
+            # uninstall takes the game's folder only: the prefix and shader cache stay, saves with them.
+            if "`steamcli uninstall` it first" not in str(err):
+                raise
+            log(f"steam {appid}: removing the build installed, for its {build.title()} build")
+            steamcli(["uninstall", appid, "--yes"], library=True)
+            steamcli(["install", appid, "--os", build], on_event, library=True)
+    install_tries(install_once)
     if build == "linux":
         linux_tools(percent_printer(80, 99))
     else:
