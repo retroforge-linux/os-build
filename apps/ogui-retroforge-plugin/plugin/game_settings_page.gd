@@ -12,7 +12,9 @@ extends ScrollContainer
 ## A Windows build's DXVK (DXVK-Sarek or upstream; Default is the GPU's, upstream DXVK) is a
 ## row for Steam and store games, except where only Sarek runs (the Adreno 610/613).
 ## A Steam game with both builds has a Build row too (Default: the build Steam would install); a
-## change downloads the other build through OGUI's Install (`store steam install`). Only a Build row
+## change downloads the other build through OGUI's Install (`store steam install`). One with more than
+## one branch that needs no password (betas) has a Branch row: a change downloads that branch the same
+## way (`store steam install` asks retroforge-steam-direct's `branch`). Only a Build row
 ## swaps builds, after an are-you-sure: a Steam game's Compatibility tool row offers only the tools of
 ## the build it runs.
 ## For both, the graphics API of a Unity, Unreal or Godot game built with more than one
@@ -76,6 +78,7 @@ const TSO_CHOICES := ["default", "on", "off"]
 const TOOL_ABOUT := "What Steam runs this game with, as its Properties > Compatibility in Steam: a Proton for its Windows build, Steam Linux Runtime for its Linux build (all of it through FEX). Build picks the build. Steam downloads a tool that is not installed when the game next starts."
 const DXVK_ABOUT := "The DirectX 9-11 translation the game's Windows build runs with, in RetroForge's Proton. DXVK-Sarek: an older DXVK for GPUs like the Adreno 6xx. DXVK: upstream, newer. Default: this GPU's. Valve's Protons always use DXVK."
 const DXVK_LABELS := {"sarek": "DXVK-Sarek", "dxvk": "DXVK"}
+const BRANCH_ABOUT := "Which of the game's branches is installed, as Steam's Properties > Betas: public, or a beta the developer offers to everyone. Changing it downloads that branch in place of this one."
 const STEAM_BUILD_ABOUT := "Which of the game's builds is installed; at first the one Steam would install. Linux: its Linux build, through FEX. Windows: through Proton. Changing it downloads the other build in place of this one."
 const TOOL_CHANGING := "Changing it in Steam, a few seconds..."
 const TSO_ABOUT := "How closely FEX keeps x86 memory ordering between a game's threads. Off is faster on this CPU; some games then crash or glitch. Default: Valve's tested setting for the game, else On."
@@ -113,6 +116,7 @@ var _steam_item: LibraryLaunchItem  # the Steam game's launch item, which a Buil
 var _steam_installed := false  # whether the Steam game is installed (a tool change then swaps builds)
 var _tool: Control  # OGUI Dropdowns: the Steam or store game's own choices
 var _build: Control
+var _branch: Control
 var _dxvk: Control
 var _tso: Control
 var _proton: Control
@@ -219,6 +223,7 @@ func _build_page() -> void:
 	_store_row.item_selected.connect(_on_store_selected)
 	_rows.add_child(_store_row)
 	_build = _game_dropdown("Build", BUILD_ABOUT, "build")
+	_branch = _game_dropdown("Branch", BRANCH_ABOUT, "branch")
 	_tool = _game_dropdown("Compatibility tool", TOOL_ABOUT, "tool")
 	_dxvk = _game_dropdown("DXVK", DXVK_ABOUT, "dxvk")
 	_tso = _game_dropdown("FEX TSO", TSO_ABOUT, "tso")
@@ -336,7 +341,7 @@ func _on_game_settings_entered(_from: State) -> void:
 ## another one is installed, a graphics API when the game's engine has more than one).
 func _fill_game_rows() -> void:
 	var cmd := _rows_command()
-	for row in [_build, _tool, _dxvk, _tso, _proton, _fixes, _online, _launch, _resolution, _driver, _api, _game_cpus]:
+	for row in [_build, _branch, _tool, _dxvk, _tso, _proton, _fixes, _online, _launch, _resolution, _driver, _api, _game_cpus]:
 		row.visible = false
 	if _item != null:
 		_focus_group.current_focus = _fast_cores
@@ -444,6 +449,18 @@ func _fill_tool(data: Dictionary) -> void:
 		_builds["build"] = _values["build"]
 		_build.description = STEAM_BUILD_ABOUT
 		_build.visible = true
+	var branch := str(tool.get("branch", "public"))
+	var branches := []
+	for b in tool.get("branches", []):
+		if b is Dictionary and str(b.get("name", "")) != "":
+			var bname := str(b["name"])
+			var about := str(b.get("description", ""))
+			branches.append([bname, ("Public" if bname == "public" else bname) + (": " + about if about != "" else "")])
+	if branches.size() > 1:
+		_fill_row(_branch, "branch", branches, branch, branch)
+		_builds["branch"] = _values["branch"]
+		_branch.description = BRANCH_ABOUT
+		_branch.visible = true
 	var ours := func(b: String) -> bool: return build == "" or b == "" or b == build
 	var items := []
 	if ours.call(str(tool.get("default_build", ""))):
@@ -567,10 +584,11 @@ func _on_game_choice(key: String, index: int) -> void:
 	var question := _swap_question(key, index)
 	if question != "":
 		var dialog := get_tree().get_first_node_in_group("dialog") as Dialog
+		var row: Control = _branch if key == "branch" else _build
 		if dialog:
-			dialog.open(_build, question, "Switch", "Cancel")
+			dialog.open(row, question, "Switch", "Cancel")
 			if not await dialog.choice_selected:
-				_build.select(int(_picked.get(key, 0)))
+				row.select(int(_picked.get(key, 0)))
 				return
 		if base != _rows_command():
 			return  # another game's page by now
@@ -602,6 +620,8 @@ func _on_game_choice(key: String, index: int) -> void:
 			notification_manager.show(Notification.new("%sSteam now runs %s" % [_game_title + ": " if _game_title != "" else "", what]))
 		if key == "build" and (_store != "" or _steam_installed):
 			_install_build(str(values[index]))
+		elif key == "branch" and _steam_installed:
+			_install_build("", str(values[index]))
 		elif key == "build" and base == _rows_command():
 			_fill_game_rows()  # the Compatibility tool row now offers the other build's tools
 		return
@@ -620,12 +640,15 @@ func _on_game_choice(key: String, index: int) -> void:
 func _swap_question(key: String, index: int) -> String:
 	var builds: Array = _builds.get(key, [])
 	var was := int(_picked.get(key, -1))
-	if key != "build" or was < 0 or index >= builds.size() or was >= builds.size():
+	if not key in ["build", "branch"] or was < 0 or index >= builds.size() or was >= builds.size():
 		return ""
 	var from := str(builds[was])
 	var to := str(builds[index])
 	if from == "" or to == "" or from == to or (_steam_app > 0 and not _steam_installed):
 		return ""
+	if key == "branch":
+		return "Switch %s to its %s branch?\nIt downloads now, in place of the %s branch." \
+			% [_game_title if _game_title != "" else "this game", to, from]
 	if _steam_app > 0:
 		return "Switch %s to its %s build?\nIt downloads now, in place of the %s build. Steam Cloud keeps each build's saves." \
 			% [_game_title if _game_title != "" else "this game", BUILD_LABELS.get(to, to), BUILD_LABELS.get(from, from)]
@@ -638,7 +661,7 @@ func _swap_question(key: String, index: int) -> String:
 ## A GOG or Steam Build change, saved: the game installs again through OGUI's Install, which
 ## `store gog install` or `store steam install` carries out with the chosen build (its progress on the game's card, as any install). Once it is in,
 ## the page's rows follow the new build (a Windows build's Proton and Game fixes) if it still shows it.
-func _install_build(build: String) -> void:
+func _install_build(build: String, branch := "") -> void:
 	var item := _steam_item if _steam_app > 0 else _store_item
 	var provider := library_manager.get_library_by_id(STEAM_LIBRARY_ID if _steam_app > 0 else "retroforge-" + _store)
 	if not (provider and item):
@@ -650,7 +673,8 @@ func _install_build(build: String) -> void:
 		if game == _rows_command():
 			_fill_game_rows())
 	install_manager.install(request)
-	notification_manager.show(Notification.new("Downloading the %s build: progress on the game's card" % BUILD_LABELS.get(build, build)))
+	var what := "the %s branch" % branch if branch != "" else "the %s build" % BUILD_LABELS.get(build, build)
+	notification_manager.show(Notification.new("Downloading %s: progress on the game's card" % what))
 
 
 ## The game's emulator options, after the fast-cores row. Removed from the tree before they are

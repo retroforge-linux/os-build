@@ -28,6 +28,9 @@ var notification_manager := load("res://core/global/notification_manager.tres")
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
 var setting_scene := load("res://core/ui/components/card_button_setting.tscn") as PackedScene
 var button_scene := load("res://core/ui/components/card_button.tscn") as PackedScene
+var toggle_scene := load("res://core/ui/components/toggle.tscn") as PackedScene
+## The store helper's update settings (store steam auto-update): a test seam.
+var update_settings_path := ""
 var logger := Log.get_logger("RetroForgeStores", Log.LEVEL.INFO)
 var tree: SceneTree
 var tool := TOOL
@@ -74,6 +77,16 @@ func attach(box: Node) -> bool:
 			if node:
 				box.add_child(node)
 				_nodes.append(node)
+		if store == "steam":
+			var auto = toggle_scene.instantiate()
+			auto.name = "RetroForgeSteamAutoUpdate"
+			auto.text = "Install updates automatically"
+			auto.description = "Steam games are checked for updates in the background every 6 hours. On: the updates are installed then too. Off: they wait in Main menu > Downloads > Steam updates and on each game's page."
+			auto.separator_visible = false  # read in _ready, so before add_child
+			box.add_child(auto)
+			_nodes.append(auto)
+			auto.button_pressed = auto_update()  # the setter does not emit toggled
+			auto.toggled.connect(_on_auto_update_toggled.bind(auto))
 		var runner := Runner.new()
 		runner.tool = tool
 		_stores[store] = {"row": row, "cancel": cancel, "qr": qr, "runner": runner, "status": {}, "step": ""}
@@ -91,6 +104,39 @@ func attach(box: Node) -> bool:
 		page.visibility_changed.connect(_on_page_shown.bind(page))
 	refresh()
 	return true
+
+
+func _update_settings_file() -> String:
+	if update_settings_path != "":
+		return update_settings_path
+	var config := OS.get_environment("XDG_CONFIG_HOME")
+	if config == "":
+		config = OS.get_environment("HOME").path_join(".config")
+	return config.path_join("retroforge/steam-update-settings.json")
+
+
+## On unless turned off ({"auto": false}), as the store helper reads it.
+func auto_update() -> bool:
+	var path := _update_settings_file()
+	if not FileAccess.file_exists(path):
+		return true
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return not (data is Dictionary and data.get("auto", true) == false)
+
+
+func _on_auto_update_toggled(on: bool, toggle: Node) -> void:
+	var path := _update_settings_file()
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file:
+		file.store_string(JSON.stringify({"auto": on}))
+		file.close()
+	if auto_update() == on:
+		logger.info("Steam updates: " + ("installed automatically" if on else "checked only"))
+		return
+	notification_manager.show(Notification.new("Could not save Install updates automatically"))
+	if is_instance_valid(toggle):
+		toggle.button_pressed = auto_update()
 
 
 func detach() -> void:

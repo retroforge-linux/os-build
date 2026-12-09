@@ -684,7 +684,7 @@ store = s[s.index("func _fill_store("):s.index("func _fill_api(")]
 assert "_fill_tool(data)" in steam and "_fill_tool(" not in store
 fill = s[s.index("func _fill_tool("):s.index("func _fill_steam(")]
 assert 'data.get("tool", {})' in fill and '_fill_row(_tool, "tool", items, mine, str(tool.get("other", "")))' in fill
-assert "for row in [_build, _tool, _dxvk, _tso, " in s and "_focus_group.current_focus = _store_row if _store_row.visible else _build if _build.visible else _tool if _tool.visible else _tso" in s
+assert "for row in [_build, _branch, _tool, _dxvk, _tso, " in s and "_focus_group.current_focus = _store_row if _store_row.visible else _build if _build.visible else _tool if _tool.visible else _tso" in s
 choice = s[s.index("func _on_game_choice("):s.index("## The game's emulator options")]
 assert 'args.append_array(["set", key, str(values[index])])' in choice and "if code == 3" in choice
 PY4
@@ -707,9 +707,10 @@ tool = s[s.index("func _fill_tool("):s.index("func _fill_steam(")]
 assert 'tool.get("builds", [])' in tool and '_fill_row(_build, "build", builds, build,' in tool and "_build.description = STEAM_BUILD_ABOUT" in tool
 assert 'if ours.call(str(tool.get("default_build", ""))):' in tool and 'ours.call(str(entry.get("build", "")))' in tool
 choice = s[s.index("func _on_game_choice("):s.index("## The are-you-sure")]
-ask, save = choice.index('dialog.open(_build, question, "Switch", "Cancel")'), choice.index("var cmd := Command.create(")
+ask, save = choice.index('dialog.open(row, question, "Switch", "Cancel")'), choice.index("var cmd := Command.create(")
+assert 'var row: Control = _branch if key == "branch" else _build' in choice
 assert choice.index("_swap_question(key, index)") < ask < save
-assert "_build.select(int(_picked.get(key, 0)))" in choice[ask:save] and "return" in choice[ask:save]
+assert "row.select(int(_picked.get(key, 0)))" in choice[ask:save] and "return" in choice[ask:save]
 assert 'if key == "build" and (_store != "" or _steam_installed):\n\t\t\t_install_build(str(values[index]))' in choice
 assert 'var steam_tool := key == "tool"\n' in choice
 assert '" (Steam\'s choice)" if str(b) == steams' in tool
@@ -721,11 +722,17 @@ assert 'const BUILD_ITEMS := {"linux": "Linux, through FEX", "windows": "Windows
 grey, run, back = choice.index("row.disabled = true"), choice.index("cmd.execute()"), choice.index("row.disabled = false")
 assert grey < run < back and "changing.description = TOOL_CHANGING" in choice[grey:run] and '"%sSteam now runs %s"' in choice[back:]
 question = s[s.index("func _swap_question("):s.index("func _install_build(")]
-assert 'key != "build"' in question and "(_steam_app > 0 and not _steam_installed)" in question and "from == to" in question
+assert 'not key in ["build", "branch"]' in question and "(_steam_app > 0 and not _steam_installed)" in question and "from == to" in question
 install = s[s.index("func _install_build("):s.index("## The game's emulator options")]
 assert 'library_manager.get_library_by_id(STEAM_LIBRARY_ID if _steam_app > 0 else "retroforge-" + _store)' in install
 assert "var item := _steam_item if _steam_app > 0 else _store_item" in install
 assert "var request := InstallManager.Request.new(provider, item)" in install and "install_manager.install(request)" in install
+# A Branch row (user, 2026-12-09: every branch that needs no password): from tool.branches, the installed
+# one picked; a change asks first and downloads that branch through the same install.
+assert s.index('_build = _game_dropdown("Build"') < s.index('_branch = _game_dropdown("Branch", BRANCH_ABOUT, "branch")') < s.index('_tool = _game_dropdown(')
+assert 'tool.get("branches", [])' in tool and '_fill_row(_branch, "branch", branches, branch, branch)' in tool and "if branches.size() > 1:" in tool
+assert 'elif key == "branch" and _steam_installed:\n\t\t\t_install_build("", str(values[index]))' in choice
+assert 'if key == "branch":' in question
 # Once the other build is in, the open page's rows follow it (Linux -> Windows brings back Game fixes;
 # Air X, 2026-12-01, the row stayed hidden until the page was opened again).
 assert install.index("request.completed.connect(") < install.index("_fill_game_rows()") < install.index("install_manager.install(request)")
@@ -739,7 +746,7 @@ python3 - "$SRC/game_settings_page.gd" <<'PY7' \
 import sys
 s = open(sys.argv[1]).read()
 assert s.index('_tool = _game_dropdown("Compatibility tool"') < s.index('_dxvk = _game_dropdown("DXVK", DXVK_ABOUT, "dxvk")') < s.index('_tso = _game_dropdown("FEX TSO"')
-assert "for row in [_build, _tool, _dxvk, _tso, " in s
+assert "for row in [_build, _branch, _tool, _dxvk, _tso, " in s
 fill = s[s.index("func _fill_dxvk("):s.index("func _fill_api(")]
 assert 'data.get("dxvk", {})' in fill and '"Default (%s)" % DXVK_LABELS.get(gpu_default, gpu_default)' in fill
 assert '_fill_row(_dxvk, "dxvk", items, mine,' in fill and "_dxvk.visible = windows and not choices.is_empty()" in fill
@@ -3796,6 +3803,25 @@ GD
     fi
   fi
 fi
+
+# Updates (user, 2026-12-09): an Update button beside Play while one waits (OGUI 0093: the library's
+# has_update, InstallManager.update; check_updates as the page opens, store steam check's own limit), and
+# Settings > Stores' Install updates automatically writes what `store steam auto-update` reads.
+python3 - "$SRC/library_steam.gd" "$SRC/store_settings.gd" "$ROOT/packages/opengamepadui" <<'PY8' \
+  && ok "updates: OGUI 0093's Update button, check_updates as a game page opens, the auto-update switch" \
+  || bad "library_steam.gd has no check_updates, or 0093 is missing or not listed, or the auto-update switch does not write steam-update-settings.json"
+import os, sys
+lib, sets = (open(p).read() for p in sys.argv[1:3])
+pkg = sys.argv[3]
+chk = lib[lib.index("func check_updates("):lib.index("## The games with an update waiting")]
+assert '["steam", "check", "--max-age", "600"]' in chk and "WorkerThreadPool.add_task(" in chk and "if _checking:" in chk
+name = "0093-game-page-an-update-button-beside-play-while-an-update-waits.patch"
+patch = open(os.path.join(pkg, "patches", name)).read()
+assert name in open(os.path.join(pkg, "source.pin")).read()
+assert "library.has_update(launch_item)" in patch and "InstallManager.update(req)" in patch and 'library.has_method("check_updates")' in patch
+assert 'auto.text = "Install updates automatically"' in sets and 'retroforge/steam-update-settings.json' in sets
+assert 'file.store_string(JSON.stringify({"auto": on}))' in sets and 'data.get("auto", true) == false' in sets
+PY8
 
 echo
 echo "$PASS passed, $FAIL failed"
