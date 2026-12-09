@@ -42,6 +42,11 @@ var _cancelled := {}  # provider_app_id -> true: Main menu > Downloads' Cancel, 
 ## event, and OGUI crashed opening the game's settings (Retroid Pocket Duo, 2026-12-08). The rescan at
 ## the end (install_completed) shows the new state.
 var _busy := {}
+var _steps := {}  # provider_app_id -> the step an install through steamcli is at (install_step)
+## The store helper's list of games with an update waiting (`store steam check`): a test seam.
+var updates_path := ""
+var _updates := {}  # app id (String) -> true, read again when the file changes
+var _updates_stamp := -1
 
 
 # Set in _ready, not _init: overriding _init skips Library._init, which is what registers the
@@ -156,6 +161,66 @@ func install(item: LibraryLaunchItem) -> void:
 	library_manager.load_library.call_deferred(library_id)
 
 
+## OGUI's Update (InstallManager.update): the game brought up to date through steamcli, as an install of
+## it is (steamcli install of an installed game fetches only what changed).
+func update(item: LibraryLaunchItem) -> void:
+	var done := false
+	_busy[item.provider_app_id] = item.installed
+	if steamcli_signed_in():
+		done = await _through_steamcli(item, "install")
+	_busy.erase(item.provider_app_id)
+	_updates_stamp = -1
+	update_completed.emit(item, done)
+	library_manager.load_library.call_deferred(library_id)
+
+
+## Whether the last check (`store steam check`: the scheduled run, Downloads > Steam updates, a game's
+## page) found an update for the game. Read from the file the store helper keeps, no network.
+func has_update(item: LibraryLaunchItem) -> bool:
+	if not item.installed:
+		return false
+	_read_updates()
+	return _updates.has(item.provider_app_id)
+
+
+## The games with an update waiting, by app id: {app id: name}.
+func updates_waiting() -> Dictionary:
+	_read_updates()
+	return _updates.duplicate()
+
+
+func updates_file() -> String:
+	if updates_path != "":
+		return updates_path
+	var dir := OS.get_environment("XDG_STATE_HOME")
+	if dir == "":
+		dir = OS.get_environment("HOME").path_join(".local/state")
+	return dir.path_join("retroforge/steam-updates.json")
+
+
+func _read_updates() -> void:
+	var path := updates_file()
+	var stamp := FileAccess.get_modified_time(path) if FileAccess.file_exists(path) else 0
+	if stamp == _updates_stamp:
+		return
+	_updates_stamp = stamp
+	_updates.clear()
+	if stamp == 0:
+		return
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not data is Dictionary or not data.get("apps") is Array:
+		return
+	for app in data["apps"]:
+		if app is Dictionary and app.get("update", false):
+			_updates[str(int(app.get("app_id", 0)))] = str(app.get("name", ""))
+
+
+## The step an install or update through steamcli is at, for Downloads: "preparing", "checking",
+## "downloading", "finishing" (steamcli's), "setting_up" (what runs the build), else "".
+func install_step(item: LibraryLaunchItem) -> String:
+	return str(_steps.get(item.provider_app_id, ""))
+
+
 func uninstall(item: LibraryLaunchItem) -> void:
 	var done := false
 	_busy[item.provider_app_id] = item.installed
@@ -177,10 +242,14 @@ func _through_steamcli(item: LibraryLaunchItem, verb: String) -> bool:
 	runner.tool = store_tool
 	_runs[item.provider_app_id] = runner
 	runner.progressed.connect(func(pct: int) -> void: install_progressed.emit(item, pct / 100.0))
+	runner.event.connect(func(ev: Dictionary) -> void:
+		if ev.has("step"):
+			_steps[item.provider_app_id] = str(ev["step"]))
 	logger.info("%s: %s through steamcli" % [item.name, verb])
 	runner.start(["steam", verb, item.provider_app_id])
 	var result: Array = await runner.finished
 	_runs.erase(item.provider_app_id)
+	_steps.erase(item.provider_app_id)
 	var code: int = result[0]
 	if _cancelled.erase(item.provider_app_id):
 		logger.info("%s: %s cancelled" % [item.name, verb])
