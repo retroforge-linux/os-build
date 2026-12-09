@@ -36,6 +36,11 @@
 # done for the DXVK it was replayed for, so changing a game's DXVK makes it due again. A game's own
 # PROTON_DXVK_SAREK in its launch options is not read.
 #
+# OLD DRIVERS. Mesa keeps one cache folder per driver build in the game's mesa_shader_cache_sf, and a
+# Mesa update starts new ones; Steam's client pruned the old ones, nothing else does. Before every
+# launch, folders not used for 30 days before the game's most recently used one are removed
+# (shader_cache.prune_drivers), with or without a replay.
+#
 # WHEN. Just before the game starts, from its launch, and only when it is due: the record
 # (~/.cache/retroforge/shader-replay.json) holds one GPU (device-env's RETROFORGE_GPU_CHIP_ID, else its
 # SoC class) and one Vulkan driver (the sha256 of /usr/lib/libvulkan_freedreno.so) with the folders done
@@ -252,6 +257,9 @@ def do_folder(folder, dxvk, linkdir, tmp, deadline):
 def one(folder, dxvk=None):
     """Replay folder before its game starts when it is due for this GPU and driver; always 0. dxvk: the
     DXVK the game starts with ("sarek", "dxvk", "" for not known), or a function that says it."""
+    for key, size in shader_cache.prune_drivers(folder) if folder else []:
+        log(f"{key}: an old driver's Mesa cache, unused for {shader_cache.STALE_DAYS} days of the game's play:"
+            f" removed ({size >> 10} KiB)")
     if not folder or not (os.path.isfile(REPLAY) and os.access(REPLAY, os.X_OK)):
         return 0  # no shader folder, or no Steam to replay with
     recordings, downloads = shader_cache.folder_files(folder)
