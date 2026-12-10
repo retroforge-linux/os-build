@@ -631,6 +631,25 @@ assert '+		launch_button.text = tr("Resume") if _is_paused() else tr("Install")'
 assert "+	launch_button.disabled = not _can_pause()" in patch and "+			_pausing_library().pause_install(launch_item)" in patch
 assert '+			verb = "paused"' in patch
 PYPAUSE
+# Pause game in menus froze the store sign-in's Chromium whenever the Guide menu opened over it (Air X,
+# 2026-12-10), and would freeze an Xbox Cloud stream's, which then drops: neither is frozen, before
+# either way of freezing (keep's for Steam, suspend for the rest).
+python3 - "$SRC/pause_on_menu.gd" "$SRC/signin_window.gd" <<'PY2' \
+  && ok "Pause game in menus never freezes the store sign-in or an Xbox Cloud stream (Chromium)" \
+  || bad "Pause game in menus freezes the sign-in's or an Xbox Cloud stream's Chromium"
+import sys
+s = open(sys.argv[1]).read()
+w = open(sys.argv[2]).read()
+pause = s[s.index("func _pause() -> void:"):s.index("static func never_frozen(")]
+never = s[s.index("static func never_frozen("):s.index("func _on_in_game_entered(")]
+ok = ('const NAME := "RetroForge store sign-in"' in w
+      and 'const SigninWindow := preload("signin_window.gd")' in s
+      and 'NEVER_FROZEN_LIBRARIES := ["retroforge-xbox"]' in s
+      and "item.name == SigninWindow.NAME" in never and "item._provider_id in NEVER_FROZEN_LIBRARIES" in never
+      and pause.index("if never_frozen(app.launch_item):") < pause.index("OS.create_process(KEEP")
+      and pause.index("if never_frozen(app.launch_item):") < pause.index("app.suspend(true)"))
+sys.exit(0 if ok else 1)
+PY2
 # Signed in to Steam there, Steam games list, install and uninstall through `store steam`, with no
 # client; signed out, through the client as before.
 python3 - "$SRC/library_steam.gd" <<'PY2' \
