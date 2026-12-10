@@ -19,9 +19,15 @@
 # mappings (steam_tool's choice of build).
 # 0.1.6 (2026-12-09): `apps list` and `apps info` give each game's library art as CDN URLs (the store's
 # and app info's), which the Steam cards fetch now that no client keeps a library cache.
+# 0.1.7 (2026-12-09): `game run` answers a game's Steam calls (achievements, stats, friends, lobbies…)
+# through steamcli's steamclient.so, which the archive carries per ~/.steam/sdk* folder: sdkarm64 (Proton
+# ARM64's lsteamclient), sdk64 and sdk32 (x86 Linux games under FEX). Installed under
+# /usr/lib/steamcli/steamclient/<sdk>/; a game's loader needs them as real files in ~/.steam/<sdk>/ (inside
+# Steam's runtime container /usr is the runtime's). The arm64 one's LSE atomics (20) are all outline-atomic
+# helpers with an LL/SC fallback (llvm-objdump, 2026-12-09): it runs on ARMv8.0 too.
 
 pkgname=steamcli
-pkgver=0.1.6
+pkgver=0.1.7
 pkgrel=1
 pkgdesc='Headless Steam client: install and update games, sync Steam Cloud saves'
 arch=('aarch64')
@@ -31,10 +37,14 @@ depends=('ca-certificates')
 options=('!strip' '!debug')
 _dir="${pkgname}-${pkgver}-aarch64-linux-musl"
 source=("${_dir}.tar.gz::${url}/releases/download/v${pkgver}/${_dir}.tar.gz")
-sha256sums=('92974dbe6b418332b5525bedde6b18ceb212d30e0e013a310f45e8a1e289dbab')
+sha256sums=('aba7eeb7b53732bc948d85c55abef0d649936309bab6ebcb6031ec933c6fc40d')
 
 package() {
   cd "${_dir}"
   install -Dm755 steamcli "${pkgdir}/usr/bin/steamcli"
+  local sdk
+  for sdk in sdkarm64 sdk64 sdk32; do
+    install -Dm755 "steamclient/${sdk}/steamclient.so" "${pkgdir}/usr/lib/steamcli/steamclient/${sdk}/steamclient.so"
+  done
   install -Dm644 LICENSE LICENSE-SteamInRust NOTICE -t "${pkgdir}/usr/share/licenses/${pkgname}"
 }
