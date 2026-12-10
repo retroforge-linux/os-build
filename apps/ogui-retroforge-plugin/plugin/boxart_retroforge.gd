@@ -89,24 +89,38 @@ static func playstation_art(kind: int) -> String:
 ## A Steam game's art, or null: any card that launches a Steam game, ours or another library's.
 func _steam_art(item: LibraryItem, kind: LAYOUT) -> Texture2D:
 	var appid := 0
-	var url := ""
+	var meta := {}
 	for launch in item.launch_items:
 		appid = SteamApps.appid_of(launch.args)
 		if appid > 0:
-			url = SteamApps.art_url(launch.metadata, kind)
+			meta = launch.metadata
 			break
 	if appid <= 0:
 		return null
-	# What the client cached, else fetched from Valve's CDN: the game's own art URL (steamcli's), else
-	# the layout's fixed name (worker thread: it may download).
+	var path := await _steam_path(appid, kind, SteamApps.art_url(meta, kind))
+	# No cover anywhere: the game's header, which the card crops to a cover, rather than a blank card.
+	if path == "" and kind == LAYOUT.GRID_PORTRAIT:
+		path = await _steam_path(appid, LAYOUT.GRID_LANDSCAPE, SteamApps.art_url(meta, LAYOUT.GRID_LANDSCAPE))
+	if path == "":
+		return null
+	var texture := await _texture(path, kind, ArtPaths.steam_card_cache_path(ArtPaths.cards_dir(), appid))
+	if not texture:
+		logger.warn("Unreadable art: " + path)
+		if path.begins_with(SteamApps.art_cache_dir() + "/"):
+			DirAccess.remove_absolute(path)  # ours: fetched again at the next ask
+	return texture
+
+
+## A Steam game's art file for a layout, or "": what the client cached, else fetched from Valve's CDN,
+## from the game's own art URL (steamcli's), else under the layout's fixed name (worker thread: it may
+## download).
+func _steam_path(appid: int, kind: LAYOUT, url: String) -> String:
 	var path := SteamApps.art_path(SteamApps.steam_root(), appid, kind)
 	if path == "" and url != "":
 		path = await _art.run(SteamApps.fetch_art.bind(SteamApps.art_cache_dir(), appid, kind, url))
 	if path == "":
 		path = await _art.run(SteamApps.fetch_art.bind(SteamApps.art_cache_dir(), appid, kind))
-	if path == "":
-		return null
-	return await _texture(path, kind, ArtPaths.steam_card_cache_path(ArtPaths.cards_dir(), appid))
+	return path
 
 
 ## A GOG or Epic game's art, or null.

@@ -303,11 +303,17 @@ static func fetched_path(cache_dir: String, appid: int, kind: int, url := "") ->
 	return cache_dir.path_join(str(appid)).path_join(file)
 
 
+## A failure to reach the CDN is said once per run: offline, every card near the screen asks again.
+static var _unreachable_said := false
+
+
 ## An app's art for a layout, kept at fetched_path(): from its own art URL (art_url) when it has one,
 ## else from Valve's CDN under the layout's fixed name. Its path, or "" when it could not be fetched.
 ## Only an HTTP error (curl exit 22: the CDN has no such file) is not tried again for ART_RETRY, so a
 ## game without that art stays without it; a network failure is tried again at the next ask, as
-## library_store.gd does. Blocks for the download: call it off the main thread. TEST SEAM:
+## library_store.gd does. Only an image is kept (is_image): a Wi-Fi sign-in page answering for the CDN
+## was art forever after. Once kept, the layout's other copies for the app go (drop_other_art). Each
+## failure is said on stderr (OGUI's journal). Blocks for the download: call it off the main thread. TEST SEAM:
 ## RETROFORGE_STEAM_ART_CDN (the fixed names' CDN).
 static func fetch_art(cache_dir: String, appid: int, kind: int, url := "") -> String:
 	var dest := fetched_path(cache_dir, appid, kind, url)
@@ -326,16 +332,54 @@ static func fetch_art(cache_dir: String, appid: int, kind: int, url := "") -> St
 		url = "%s/%d/%s" % [base, appid, ART[kind][0]]
 	var part := dest + ".part"
 	var code := OS.execute("curl", ["-fsSL", "--max-time", "20", "-o", part, "--", url])
+	var what := "app %d's %s (%s)" % [appid, ART[kind][0].get_basename(), url]
 	if code == 0 and FileAccess.file_exists(part) and FileAccess.get_size(part) > 0:
+		if not is_image(part):
+			DirAccess.remove_absolute(part)
+			if not _unreachable_said:
+				_unreachable_said = true
+				printerr("RetroForge Steam art: %s is not an image (a Wi-Fi sign-in page?): not kept" % what)
+			return ""
 		DirAccess.rename_absolute(part, dest)
 		DirAccess.remove_absolute(missing)
+		drop_other_art(dest, kind)
 		return dest
 	DirAccess.remove_absolute(part)
 	if code in [22, 37]:  # 37: the file:// test seam's "no such file"
 		var mark := FileAccess.open(missing, FileAccess.WRITE)
 		if mark:
 			mark.close()
+		printerr("RetroForge Steam art: no %s (curl exit %d): not asked again for a day" % [what, code])
+	elif not _unreachable_said:
+		_unreachable_said = true
+		printerr("RetroForge Steam art: %s not fetched (curl exit %d): asked again next time" % [what, code])
 	return ""
+
+
+## Whether the file starts as a JPEG, PNG or WebP image does.
+static func is_image(path: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return false
+	var head := f.get_buffer(12)
+	if head.size() >= 3 and head[0] == 0xFF and head[1] == 0xD8 and head[2] == 0xFF:
+		return true
+	if head.size() >= 4 and head.slice(0, 4) == PackedByteArray([0x89, 0x50, 0x4E, 0x47]):
+		return true
+	return head.size() >= 12 and head.slice(0, 4).get_string_from_ascii() == "RIFF" \
+		and head.slice(8, 12).get_string_from_ascii() == "WEBP"
+
+
+## The layout's other copies of the app's art, once `kept` is: its fixed name, and other URLs' (art
+## Valve replaced; each URL is kept under its own hash), which nothing reads again.
+static func drop_other_art(kept: String, kind: int) -> void:
+	var fixed: String = ART[kind][0]
+	var hashed: String = fixed.get_basename() + "-"
+	for file in DirAccess.get_files_at(kept.get_base_dir()):
+		if file == kept.get_file() or file.ends_with(".part") or file.ends_with(".missing"):
+			continue
+		if file == fixed or file.begins_with(hashed):
+			DirAccess.remove_absolute(kept.get_base_dir().path_join(file))
 
 
 ## What a rescan depends on, for steam_watch.gd, as "path size mtime", sorted: the client's caches
