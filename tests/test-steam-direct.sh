@@ -940,8 +940,38 @@ echo ours32 >"$LIBS/sdk32/steamclient.so"; echo oursarm >"$LIBS/sdkarm64/steamcl
 mkdir -p "$H/.steam"; cp -a "$H/.steam" "$T/dotsteam.orig"; echo 1234 >"$H/.steam/steam.pid"
 dotsteam() { (cd "$H/.steam" && find . -mindepth 1 | sort | while read -r f; do echo "$f -> $(readlink "$f")"; done; cat steam.pid 2>&1); }
 before=$(dotsteam)
+# Valve's client CDN, played by a folder: its manifest names bins_misc_ubuntu12's zip and sha256.
+CDN="$T/client-cdn"; mkdir -p "$CDN"
+client_cdn() {  # $1: the sha256 the manifest gives ("" = the zip's own)
+  python3 - "$CDN" "$1" <<'PY'
+import hashlib, sys, zipfile
+cdn, sha = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(f"{cdn}/pkg.zip", "w") as z:
+    for name in ("steamclient.dll", "steamclient64.dll", "legacycompat/Steam.dll", "GameOverlayRenderer64.dll"):
+        z.writestr(name, "valve " + name)
+data = open(f"{cdn}/pkg.zip", "rb").read()
+sha = sha or hashlib.sha256(data).hexdigest()
+open(f"{cdn}/bins_misc_ubuntu12.zip.0f0f", "wb").write(data)
+open(f"{cdn}/steam_client_ubuntu12", "w").write(
+    '"ubuntu12"\n{\n\t"version"\t\t"1"\n\t"bins_ubuntu12"\n\t{\n\t\t"file"\t\t"other.zip"\n\t}\n'
+    '\t"bins_misc_ubuntu12"\n\t{\n\t\t"file"\t\t"bins_misc_ubuntu12.zip.0f0f"\n\t\t"size"\t\t"%d"\n'
+    '\t\t"sha2"\t\t"%s"\n\t}\n}\n' % (len(data), sha))
+PY
+}
+client_cdn ""
+SAPI=("${BENV[@]}" RETROFORGE_STEAMCLIENT_LIBS="$LIBS" RETROFORGE_STEAM_CLIENT_CDN="file://$CDN")
 reset_built; rm -f "$T/game-run.steam"
-direct "${BENV[@]}" RETROFORGE_STEAMCLIENT_LIBS="$LIBS" -- run 5550
+direct "${SAPI[@]}" -- run 5550
+CL=$(built_env STEAM_COMPAT_CLIENT_INSTALL_PATH)
+[ "$(cat "$CL/legacycompat/steamclient64.dll" 2>&1)" = "valve steamclient64.dll" ] && [ "$(cat "$CL/legacycompat/steamclient.dll")" = "valve steamclient.dll" ] \
+  && [ "$(cat "$CL/legacycompat/Steam.dll")" = "valve legacycompat/Steam.dll" ] \
+  && [ "$(ls -A "$CL/legacycompat" | sort | tr '\n' ' ')" = "Steam.dll steamclient.dll steamclient64.dll " ] && [ ! -e "$CL/legacycompat.part" ] \
+  && ok "a Windows game: Valve's client DLLs fetched from its client CDN into the folder Proton copies from (only those, no zip kept)" \
+  || bad "cl=$CL files=$(ls -A "$CL/legacycompat" 2>&1 | tr '\n' ' ') err=$ERR"
+[ -z "$(built_env UMU_ID)" ] && ! grep -q "^UMU_ID=" "$T/built.env" && [ "$(built_env PROTON_SET_GAME_DRIVE)" = 1 ] \
+  && [ "$(built_env SteamAppId)" = 5550 ] && [ "$(built_env STORE)" = steam ] \
+  && ok "its Steam calls to steamcli: no UMU_ID (Proton's steam.exe, not umu.exe), the game drive kept, SteamAppId for protonfixes" \
+  || bad "umu=$(built_env UMU_ID) drive=$(built_env PROTON_SET_GAME_DRIVE)"
 grep -q -- "^game run 5550 --install-dir $B -- $SLR/_v2-entry-point " "$T/steamcli.calls" && [ -f "$T/built.args" ] \
   && [ "$(head -1 "$T/built.args")" = --verb=waitforexitandrun ] \
   && ok "the game runs under steamcli game run, with its install folder, then the runtime's command as before" || bad "rc=$RC calls=$(cat "$T/steamcli.calls" 2>&1) err=$ERR"
@@ -956,14 +986,27 @@ grep -qE '^[0-9]+$' <<<"$during" && ! grep -qx 1234 <<<"$during" && grep -qx "# 
 grep -q "its Steam calls answered by steamcli" <<<"$ERR" && ok "said in the log" || bad "err=$ERR"
 # A launch that died before putting ~/.steam back: the next one does, then lends it again.
 mv "$H/.steam/sdk32" "$H/.steam/sdk32.steamcli-saved"; mkdir "$H/.steam/sdk32"; : >"$H/.steam/sdk32/.steamcli"
-reset_built
-direct "${BENV[@]}" RETROFORGE_STEAMCLIENT_LIBS="$LIBS" -- run 5550
+reset_built; rm -f "$CDN"/*
+direct "${SAPI[@]}" -- run 5550
 [ "$RC" = 0 ] && [ "$(dotsteam)" = "$before" ] && ok "a launch that died midway: ~/.steam put back by the next one" \
   || bad "rc=$RC $(diff <(echo "$before") <(dotsteam) | tr '\n' ' ')"
+grep -q "game run 5550" "$T/steamcli.calls" && [ -z "$(built_env UMU_ID)" ] \
+  && ok "Valve's DLLs kept: not fetched again (the CDN gone, the game still answered by steamcli)" || bad "calls=$(cat "$T/steamcli.calls" 2>&1) err=$ERR"
+# A package that does not match Valve's manifest (a captive portal, a broken download): nothing kept,
+# and the game starts as before steamcli answered it: umu.exe, ~/.steam untouched.
+rm -rf "$CL/legacycompat"; client_cdn 0000
 reset_built
-direct "${BENV[@]}" RETROFORGE_STEAMCLIENT_LIBS="$T/none" -- run 5550
+direct "${SAPI[@]}" -- run 5550
+[ "$RC" = 0 ] && [ ! -e "$CL/legacycompat" ] && [ ! -e "$CL/legacycompat.part" ] && ! grep -q "game run" "$T/steamcli.calls" \
+  && [ "$(built_env UMU_ID)" = 5550 ] && [ -z "$(built_env PROTON_SET_GAME_DRIVE)" ] && [ "$(dotsteam)" = "$before" ] \
+  && grep -q "does not match the manifest's sha256" <<<"$ERR" \
+  && ok "a package not matching Valve's sha256: not kept, said, and the game runs as before (UMU_ID, no steamcli)" \
+  || bad "rc=$RC files=$(ls -A "$CL" 2>&1 | tr '\n' ' ') umu=$(built_env UMU_ID) err=$ERR"
+reset_built
+direct "${BENV[@]}" RETROFORGE_STEAMCLIENT_LIBS="$T/none" RETROFORGE_STEAM_CLIENT_CDN="file://$CDN" -- run 5550
 ! grep -q "game run" "$T/steamcli.calls" && [ -f "$T/built.args" ] && [ "$(dotsteam)" = "$before" ] \
-  && ok "without steamcli's libraries: the game alone, ~/.steam untouched" || bad "calls=$(cat "$T/steamcli.calls" 2>&1)"
+  && [ "$(built_env UMU_ID)" = 5550 ] && ! grep -q "client DLLs" <<<"$ERR" \
+  && ok "without steamcli's libraries: the game alone with UMU_ID, nothing fetched, ~/.steam untouched" || bad "calls=$(cat "$T/steamcli.calls" 2>&1) err=$ERR"
 rm -rf "$H/.steam"; cp -a "$T/dotsteam.orig" "$H/.steam"
 
 CASE="built: linux"
