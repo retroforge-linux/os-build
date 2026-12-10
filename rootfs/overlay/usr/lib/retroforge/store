@@ -18,8 +18,9 @@
 #   store <gog|epic> game <id> [set KEY VALUE]
 #                                      print (JSON) an installed game's own choices (Game settings >
 #                                      RetroForge, GAME CHOICES below) and what each can be, after saving one
-#   store steam status|sign-in|sign-out|games|install <id>|uninstall <id>|update|update-now|update-stop
-#                                      Steam through steamcli (STEAM below); sign-in shows a QR code
+#   store steam status|sign-in|sign-out|games|owned|install <id>|uninstall <id>|update|update-now|update-stop
+#                                      Steam through steamcli (STEAM below); sign-in shows a QR code; owned
+#                                      lists the account's games again: {"changed": bool}
 #   store browser status               {"ready": bool, "binary": path|null}: the sign-in's Chromium (no network)
 #   store browser setup                that Chromium, into the player's home; N% lines (BROWSER below)
 #
@@ -2136,20 +2137,36 @@ def steam_art(art):
     return {k: art[k] for k in STEAM_ART_KEYS if isinstance(art.get(k), str) and art[k].startswith("https://")}
 
 
+def steam_list_owned():
+    """The account's games as steamcli lists them now ([{"appid", "name", "art"}], no tools), kept in
+    STEAM_OWNED."""
+    listed = steamcli(["apps", "list"]) or []
+    owned = [{"appid": int(a["app_id"]), "name": str(a.get("name", "")), "art": steam_art(a.get("art"))}
+             for a in listed
+             if isinstance(a, dict) and str(a.get("kind", "game")).lower() == "game" and a.get("app_id")]
+    write_private(STEAM_OWNED, json.dumps(owned))
+    return owned
+
+
+def steam_owned_refresh():
+    """`store steam owned`: the account's games listed again (0.9 s on the Air X) over the kept list,
+    which `games` serves for STEAM_OWNED_AGE: {"changed": true} when they differ (a game bought or
+    refunded), which the Steam tab, opened, reloads for."""
+    kept = read_json(STEAM_OWNED, None)
+    return {"changed": steam_list_owned() != kept}
+
+
 def steam_games():
     """steam-library's games and the account's others, each with steamcli's art URLs ("art", {} when it
-    has none): {"games": [...], "owned_known": true}."""
+    has none): {"games": [...], "owned_known": true}. The account's list is the one kept (STEAM_OWNED,
+    STEAM_OWNED_AGE): `owned` lists it again, in the background, when the Steam tab is opened."""
     owned = read_json(STEAM_OWNED, None)
     age = time.time() - os.path.getmtime(STEAM_OWNED) if owned is not None else None
     # A list kept before steamcli gave art (0.1.6) has no "art": listed again.
     artless = isinstance(owned, list) and owned and not any(isinstance(g, dict) and "art" in g for g in owned)
     if owned is None or age > STEAM_OWNED_AGE or artless:
         try:
-            listed = steamcli(["apps", "list"]) or []
-            owned = [{"appid": int(a["app_id"]), "name": str(a.get("name", "")), "art": steam_art(a.get("art"))}
-                     for a in listed
-                     if isinstance(a, dict) and str(a.get("kind", "game")).lower() == "game" and a.get("app_id")]
-            write_private(STEAM_OWNED, json.dumps(owned))
+            owned = steam_list_owned()
         except Failed as err:
             if owned is None:
                 raise
@@ -2595,7 +2612,7 @@ def steam_main(verb, rest):
     if verb in ("install", "uninstall") and not (len(rest) == 1 and rest[0].isdigit()):
         print(f"usage: store steam {verb} <app id>", file=sys.stderr)
         return 2
-    if verb in ("games", "install", "uninstall"):
+    if verb in ("games", "owned", "install", "uninstall"):
         os.nice(10)
     try:
         if verb == "status":
@@ -2610,6 +2627,10 @@ def steam_main(verb, rest):
             if not steam_status()["signed_in"]:
                 raise NotReady("not signed in to Steam")
             print(json.dumps(steam_games()))
+        elif verb == "owned":
+            if not steam_status()["signed_in"]:
+                raise NotReady("not signed in to Steam")
+            print(json.dumps(steam_owned_refresh()))
         elif verb == "install":
             steam_install(rest[0])
         elif verb == "uninstall":

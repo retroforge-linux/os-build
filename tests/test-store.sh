@@ -1916,6 +1916,8 @@ r = store("steam", "status", env=dict(SENV, RETROFORGE_STEAMCLI=os.path.join(FAK
 ok(json.loads(r.stdout).get("ready") is False, "no steamcli: not ready", r.stdout)
 r = store("steam", "games", env=SENV)
 ok(r.returncode == 3, "games signed out: not signed in (3)", r.stderr)
+r = store("steam", "owned", env=SENV)
+ok(r.returncode == 3, "owned signed out: not signed in (3)", r.stderr)
 
 CASE = "steam: the clock"
 # A fresh card's clock is as old as the image until timesyncd has synced it (Retroid Pocket Duo,
@@ -2000,6 +2002,28 @@ ok(r.returncode == 0 and 10 in {x["appid"] for x in json.loads(r.stdout)["games"
 os.remove(OWNED)
 r = store("steam", "games", env=SENV)
 ok(r.returncode == 4, "no list and no network: offline (4)", r.stderr)
+os.remove(SC_OFFLINE)
+
+CASE = "steam owned"
+# A game bought while the kept list is fresh: `games` serves the kept list for 6 h, so the Steam tab,
+# opened, runs `owned` in the background and reloads when it says changed (Braid, Air X 2026-12-10).
+store("steam", "games", env=SENV)
+kept = [g for g in json.load(open(OWNED)) if g["appid"] != 20]  # Owned Two not yet bought
+with open(OWNED, "w") as f:
+    json.dump(kept, f)
+reset_calls()
+r = store("steam", "owned", env=SENV)
+ok(r.returncode == 0 and json.loads(r.stdout) == {"changed": True} and any("apps" in c for c in steamcli_calls()),
+   "a game bought since the kept list: listed again, changed", r.stdout + r.stderr)
+r = store("steam", "games", env=SENV)
+ok(20 in {x["appid"] for x in json.loads(r.stdout)["games"]} and mode(OWNED) == 0o600,
+   "games then has it, from the kept list (0600)", r.stdout)
+r = store("steam", "owned", env=SENV)
+ok(r.returncode == 0 and json.loads(r.stdout) == {"changed": False}, "listed again, nothing new: not changed", r.stdout)
+open(SC_OFFLINE, "w").close()
+before = open(OWNED).read()
+r = store("steam", "owned", env=SENV)
+ok(r.returncode == 4 and open(OWNED).read() == before, "no network: offline (4), the kept list as it was", r.stderr)
 os.remove(SC_OFFLINE)
 
 CASE = "steam install"

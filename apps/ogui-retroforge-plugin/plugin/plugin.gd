@@ -619,6 +619,8 @@ func _refresh_system(system: String) -> void:
 	if not system in _tabs:
 		_tabs[system] = _make_tab()
 		tabs_state.add_tab(_tab_text(system), _tabs[system]["tab"])
+		if system == STEAM_TAB:
+			_watch_steam_tab(_tabs[system]["tab"])
 	var started := Time.get_ticks_msec()
 	var grid: HFlowContainer = _tabs[system]["grid"]
 	for child in grid.get_children():
@@ -628,6 +630,14 @@ func _refresh_system(system: String) -> void:
 	logger.info("%s tab: %d game(s), cards built in %d ms" % [_tab_text(system), items.size(), Time.get_ticks_msec() - started])
 	_hook_search()
 	_filter_tab(system)
+
+
+## The Steam tab shown (picked, or the library opened on it): its games listed again in the
+## background (library_steam.gd refresh_owned), so a game just bought shows.
+func _watch_steam_tab(tab: Control) -> void:
+	tab.visibility_changed.connect(func() -> void:
+		if is_instance_valid(tab) and tab.is_visible_in_tree():
+			steam.refresh_owned())
 
 
 ## OGUI's library search filters only its own grids (Installed, All Games): our tabs follow it too,
