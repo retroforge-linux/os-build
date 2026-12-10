@@ -845,6 +845,9 @@ cat >"$SC" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >>"$T/steamcli.calls"
 case "\$*" in
+  *"game run"*)  # what ~/.steam holds while the game runs, then the game
+    { find "$H/.steam" -mindepth 1 | sort; cat "$H/.steam/steam.pid"; cat "$H/.steam/sdk32/steamclient.so"; echo "store=\$STEAMCLI_TOKEN_STORE"; } >"$T/game-run.steam" 2>&1
+    while [ "\$1" != -- ]; do shift; done; shift; exec "\$@" ;;
   *"apps info 5550"*)
     if [ -e "$T/sc.nolaunch" ]; then echo '{"type":"result","command":"apps info","data":{"app_id":5550,"launch":[]}}'
     else cat "$T/info.json"; fi ;;
@@ -926,6 +929,42 @@ direct "${BENV[@]}" -- run 5550
 [ "$RC" = 0 ] && grep -qx -- "$B/BIN/game.exe" "$T/built.args" && [ "$(cat "$T/built.cwd")" = "$B/BIN" ] \
   && ok "an entry's program and working folder found whatever their case (bin\\Game.exe as BIN/game.exe)" || bad "rc=$RC err=$ERR args=$(cat "$T/built.args" 2>&1)"
 mv "$B/BIN/game.exe" "$B/BIN/Game.exe"; mv "$B/BIN" "$B/bin"
+
+CASE="built: steam api"
+# STEAM'S API: signed in to steamcli with its libraries installed, the game runs under `steamcli game run`
+# and ~/.steam is steamcli's for the run (Braid's steam_api wants steam.pid and sdk32/steamclient.so: "Steam
+# is Required", Air X 2026-12-10); what was there (a client's link) is set aside and put back.
+LIBS="$T/sclibs"; mkdir -p "$LIBS/sdk32" "$LIBS/sdkarm64"
+echo ours32 >"$LIBS/sdk32/steamclient.so"; echo oursarm >"$LIBS/sdkarm64/steamclient.so"
+# ~/.steam here is a client's (links into its Steam folder), with a steam.pid of a client gone
+mkdir -p "$H/.steam"; cp -a "$H/.steam" "$T/dotsteam.orig"; echo 1234 >"$H/.steam/steam.pid"
+dotsteam() { (cd "$H/.steam" && find . -mindepth 1 | sort | while read -r f; do echo "$f -> $(readlink "$f")"; done; cat steam.pid 2>&1); }
+before=$(dotsteam)
+reset_built; rm -f "$T/game-run.steam"
+direct "${BENV[@]}" RETROFORGE_STEAMCLIENT_LIBS="$LIBS" -- run 5550
+grep -q -- "^game run 5550 --install-dir $B -- $SLR/_v2-entry-point " "$T/steamcli.calls" && [ -f "$T/built.args" ] \
+  && [ "$(head -1 "$T/built.args")" = --verb=waitforexitandrun ] \
+  && ok "the game runs under steamcli game run, with its install folder, then the runtime's command as before" || bad "rc=$RC calls=$(cat "$T/steamcli.calls" 2>&1) err=$ERR"
+during=$(cat "$T/game-run.steam" 2>&1)
+grep -qx "$H/.steam/sdk32/steamclient.so" <<<"$during" && grep -qx "$H/.steam/sdkarm64/steamclient.so" <<<"$during" \
+  && grep -qx ours32 <<<"$during" && grep -qx "store=file" <<<"$during" \
+  && ok "during the game: copies of steamcli's libraries in ~/.steam/<sdk> over the client's links, steamcli's login from its file" || bad "during=$during"
+grep -qE '^[0-9]+$' <<<"$during" && ! grep -qx 1234 <<<"$during" && grep -qx "# .steamcli" <<<"$during" \
+  && ok "and steam.pid names a live process (the launch), not the client's old one" || bad "during=$during"
+[ "$(dotsteam)" = "$before" ] && ok "after it ~/.steam is as it was: ours gone, the client's links and steam.pid back" \
+  || bad "$(diff <(echo "$before") <(dotsteam) | tr '\n' ' ')"
+grep -q "its Steam calls answered by steamcli" <<<"$ERR" && ok "said in the log" || bad "err=$ERR"
+# A launch that died before putting ~/.steam back: the next one does, then lends it again.
+mv "$H/.steam/sdk32" "$H/.steam/sdk32.steamcli-saved"; mkdir "$H/.steam/sdk32"; : >"$H/.steam/sdk32/.steamcli"
+reset_built
+direct "${BENV[@]}" RETROFORGE_STEAMCLIENT_LIBS="$LIBS" -- run 5550
+[ "$RC" = 0 ] && [ "$(dotsteam)" = "$before" ] && ok "a launch that died midway: ~/.steam put back by the next one" \
+  || bad "rc=$RC $(diff <(echo "$before") <(dotsteam) | tr '\n' ' ')"
+reset_built
+direct "${BENV[@]}" RETROFORGE_STEAMCLIENT_LIBS="$T/none" -- run 5550
+! grep -q "game run" "$T/steamcli.calls" && [ -f "$T/built.args" ] && [ "$(dotsteam)" = "$before" ] \
+  && ok "without steamcli's libraries: the game alone, ~/.steam untouched" || bad "calls=$(cat "$T/steamcli.calls" 2>&1)"
+rm -rf "$H/.steam"; cp -a "$T/dotsteam.orig" "$H/.steam"
 
 CASE="built: linux"
 # A Linux build (STEAM'S BUILD): its entry's program under Valve's FEX tool in the x86 guest, no Proton
