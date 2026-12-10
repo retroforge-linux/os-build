@@ -18,6 +18,11 @@ extends RefCounted
 ## Steam's own UI (the Steam Client app) freezes the games started from it the same way, `pause ui`:
 ## OGUI counts them as part of that app, and its own freeze missed them (they run under Steam's reaper,
 ## not in OGUI's tree), so a game started in Big Picture ran on behind the menu.
+## Chromium's windows are never frozen: the store sign-in (signin_window.gd) and Xbox Cloud Gaming's
+## streams (library retroforge-xbox). A stream plays on a server, so freezing saves nothing here, and
+## a frozen Chromium stops answering it: the stream drops. The sign-in's pages keep their own timers
+## (a captcha's challenge, the sign-in's requests), and its window was frozen whenever the Guide menu
+## opened over it (Air X, 2026-12-10).
 ## Stored in OGUI's settings, section "retroforge", key "pause_in_menus" (default on).
 ##
 ## The freeze is OGUI's own pause (RunningApp.suspend, is_suspended), so the running game card's
@@ -31,11 +36,14 @@ extends RefCounted
 ## it. Frozen behind the keyboard, a game never saw the keys (Air X, 2026-10-28).
 
 const GeneralBox := preload("general_box.gd")
+const SigninWindow := preload("signin_window.gd")
 const SteamApps := preload("steam_apps.gd")
 const KEEP := "/usr/bin/retroforge-steam-keep"
 const SECTION := "retroforge"
 const RUNNING_GAME_CARD := "res://core/ui/card_ui/navigation/running_game_card.gd"
 const KEY := "pause_in_menus"
+## Libraries whose games are a Chromium window: never frozen (see above).
+const NEVER_FROZEN_LIBRARIES := ["retroforge-xbox"]
 
 var settings := load("res://core/global/settings_manager.tres") as SettingsManager
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
@@ -110,6 +118,8 @@ func _pause() -> void:
 	var app := launch_manager.get_current_app()
 	if not app or app.state in [RunningApp.STATE.STOPPING, RunningApp.STATE.STOPPED]:
 		return
+	if never_frozen(app.launch_item):
+		return
 	var ui := SteamApps.is_ui_launch(app.launch_item)
 	if ui or (app.is_steam_app() and not _clientless(app)):
 		var appid := SteamApps.appid_of(app.launch_item.args) if app.launch_item else 0
@@ -129,6 +139,11 @@ func _pause() -> void:
 		app.suspend(true)
 	_sync_pause_label(app)
 	logger.info("paused " + app.launch_item.name)
+
+
+## Whether the app is a Chromium window this never freezes: the store sign-in, an Xbox Cloud stream.
+static func never_frozen(item: LibraryLaunchItem) -> bool:
+	return item != null and (item.name == SigninWindow.NAME or item._provider_id in NEVER_FROZEN_LIBRARIES)
 
 
 func _on_in_game_entered(_from: State) -> void:
