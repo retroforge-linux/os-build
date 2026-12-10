@@ -5,7 +5,7 @@
 #
 # In PKGS (rootfs/customize-base.sh), so on every image and in rootfs/manifest.lock.
 #
-# Version: 0.1.7 (2026-12-09: `game run` and the steamclient.so games load). See the PKGBUILD header to bump.
+# Version: 0.1.8 (2026-12-10: older games' controller interface; unanswered Steam calls logged per game). See the PKGBUILD header to bump.
 name: steamcli
 pkgbuild_local: PKGBUILD
 pkgrel_suffix: 1
