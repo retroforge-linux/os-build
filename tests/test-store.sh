@@ -482,6 +482,8 @@ while True:
         methods.append("typing" if asks else m["method"])
         if m["method"].startswith("Input.") or m["method"] == "Emulation.setUserAgentOverride":  # what the helper typed, in order
             methods.append(m["method"] + " " + json.dumps(m.get("params", {}), sort_keys=True))
+        if m.get("sessionId", "S1") != "S1":  # a held frame's or worker's (the page's session is S1)
+            methods.append(m["method"] + "@" + m["sessionId"])
         log = json.load(open(sys.argv[0] + ".json"))
         log["methods"] = methods
         json.dump(log, open(sys.argv[0] + ".json", "w"))
@@ -514,6 +516,14 @@ while True:
                 sys.exit(0)
         elif m["method"] == "Target.attachToTarget":
             send({"id": m["id"], "result": {"sessionId": "S1"}})
+        elif m["method"] == "Target.setAutoAttach" and mode == "typing":
+            # the phone page holds Cloudflare's frame, which holds a worker; a page attached is not held here
+            held = {"S1": [("SF", "iframe", "https://challenges.cloudflare.com/x"), ("SP", "page", "https://login.gog.com/")],
+                    "SF": [("SW", "worker", "https://challenges.cloudflare.com/w.js")]}.get(m.get("sessionId"), [])
+            for sid, kind, url in held:
+                send({"method": "Target.attachedToTarget", "sessionId": m.get("sessionId"),
+                      "params": {"sessionId": sid, "waitingForDebugger": True,
+                                 "targetInfo": {"targetId": sid, "type": kind, "url": url}}})
         elif m["method"].startswith("Input."):
             send({"id": m["id"], "sessionId": m.get("sessionId"), "result": {}})
             if mode == "type" and m["params"].get("key") == "Enter" and m["params"].get("type") == "keyUp":
@@ -685,6 +695,19 @@ ok(ua.get("userAgent") == "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/
 methods = log.get("methods", [])
 ok("Page.reload" in methods and methods.index("Page.reload") > methods.index("Emulation.setDeviceMetricsOverride"),
    "then reloaded once, so it is served as a phone's", str(methods))
+# Cloudflare's check runs in a frame of its own: a desktop's under a phone's page, GOG's box failed to
+# "Troubleshooting" (Air X, 2026-12-10). The page holds its frames and workers until they are phones too.
+ok(methods.index("Target.setAutoAttach") < methods.index("Page.reload")
+   and "Emulation.setUserAgentOverride@SF" in methods and "Emulation.setTouchEmulationEnabled@SF" in methods
+   and methods.index("Emulation.setUserAgentOverride@SF") < methods.index("Runtime.runIfWaitingForDebugger@SF")
+   and "Target.setAutoAttach@SF" in methods,
+   "a frame the page starts is held, made a phone (user agent, touch), then let go; its own frames held in turn", str(methods))
+ok(methods.index("Network.setUserAgentOverride@SW") < methods.index("Runtime.runIfWaitingForDebugger@SW")
+   and "Emulation.setUserAgentOverride@SW" not in methods,
+   "a worker the same, through Network (it has no Emulation)", str(methods))
+ok(not any(x.endswith("@SP") for x in methods), "a page among them is left to its own attach", str(methods))
+ua_frame = [json.loads(x.split(" ", 1)[1]) for x in methods if x.startswith("Emulation.setUserAgentOverride ")]
+ok(len(ua_frame) == 2 and ua_frame[0] == ua_frame[1], "the frame's user agent is the page's", str(ua_frame))
 decl = (log.get("declared") or "").split("\n")
 ok(decl[:1] == [os.path.join(PINS, "signin-gamepad.yaml")] and decl[1:2] and decl[1].isdigit()
    and int(decl[1]) != log.get("pid"), "the sign-in's gamepad profile is declared to OGUI while the window is up, as the helper's",

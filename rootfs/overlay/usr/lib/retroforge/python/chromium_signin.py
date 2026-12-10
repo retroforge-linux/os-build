@@ -33,6 +33,10 @@
 # Android user agent and client hints built from this Chromium's own (Browser.getVersion, so they always
 # name its real version), touch, and a mobile viewport of the window's own size, then one reload so the
 # page is served as a phone's. Epic's and GOG's pages, Cloudflare's check included, take it.
+# The page's frames and workers are phones too: Cloudflare's check (Turnstile) runs in a frame of its own
+# (challenges.cloudflare.com), which as a desktop's under a phone's page failed GOG's sign-in at its box,
+# to "Troubleshooting" (Air X, 2026-12-10). Each page has Chromium hold every frame and worker it starts
+# (Target.setAutoAttach, waitForDebuggerOnStart), which gets the same user agent before it runs.
 #
 # THE WINDOW. App mode (one window, no address bar), fullscreen, at screen height / 720 (plan F3: 1.5 on
 # 1080p, a 1280x720 page). Its profile is a private temporary folder, deleted after: no cookie outlives
@@ -83,6 +87,10 @@ TYPING = {"expression": r"""(() => {
   return [location.host, all.indexOf(e), e.name || e.id || e.type || ""].join("|");
 })()""", "returnByValue": True}
 VIEWPORT = {"expression": "[innerWidth, innerHeight]", "returnByValue": True}
+# What a phone page holds until it is a phone too (THE KEYBOARD above): its frames of another site, and its
+# workers. A frame's own frames the same, through its session.
+HOLD = {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True,
+        "filter": [{"type": "iframe"}, {"type": "worker"}]}
 PHONE = "Linux; Android 14; Pixel 8"  # the platform part of the phone's user agent
 PHONE_MODEL = "Pixel 8"
 
@@ -289,6 +297,9 @@ class _Typing:
 
     def take(self, m):
         method, params = m.get("method"), m.get("params", {})
+        if method == "Target.attachedToTarget":
+            self._held(params)
+            return
         if method == "Target.targetCreated":
             info = params.get("targetInfo", {})
             tid = info.get("targetId")
@@ -375,7 +386,26 @@ class _Typing:
         self.pipe.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}, session)
         self.pipe.send("Emulation.setDeviceMetricsOverride",
                        {"width": 0, "height": 0, "deviceScaleFactor": 0, "mobile": True}, session)
+        self.pipe.send("Target.setAutoAttach", HOLD, session)
         self.pipe.send("Page.reload", {}, session)
+
+    def _held(self, params):
+        """A phone page's frame or worker, held before it runs (HOLD): the same phone, then let go. A frame
+        holds its own frames and workers in turn. A page is not ours to let go: attachToTarget's."""
+        session, kind = params.get("sessionId"), params.get("targetInfo", {}).get("type")
+        if not session or kind == "page":
+            return
+        if self.phone:
+            agent, hints = self.phone
+            phone = {"userAgent": agent, "platform": "Linux armv8l", "userAgentMetadata": hints}
+            if kind == "iframe":
+                self.pipe.send("Emulation.setUserAgentOverride", phone, session)
+                self.pipe.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}, session)
+                self.pipe.send("Target.setAutoAttach", HOLD, session)
+            else:  # a worker has no Emulation domain
+                self.pipe.send("Network.setUserAgentOverride", phone, session)
+        if params.get("waitingForDebugger"):
+            self.pipe.send("Runtime.runIfWaitingForDebugger", {}, session)
 
     def _click(self, session, x, y):
         """A left click at the page's CSS pixel (x, y), as a mouse makes it."""
