@@ -687,6 +687,26 @@ ok = ('if _busy.has(key):' in scan and 'game["installed"] = _busy[key]' in scan
               < b.index("library_manager.load_library.call_deferred(library_id)") for b in (inst, uninst)))
 sys.exit(0 if ok else 1)
 PY2
+# A game bought while `store steam games` serves its kept list (6 h) did not show (Braid, Air X
+# 2026-12-10): the Steam tab, shown, lists the account's games again in the background and reloads
+# when they changed; each time it is shown, never during a game, one listing at a time.
+python3 - "$SRC/library_steam.gd" "$SRC/plugin.gd" <<'PY2' \
+  && ok "the Steam tab shown: store steam owned in the background, the library reloaded when it changed" \
+  || bad "the Steam tab does not list the account's games again when shown (a game bought stays hidden)"
+import sys
+s = open(sys.argv[1]).read()
+p = open(sys.argv[2]).read()
+f = s[s.index("func refresh_owned("):s.index("func _games()")]
+w = p[p.index("func _watch_steam_tab("):p.index("func _hook_search()")]
+ok = ("if _owned_checking or not steamcli_signed_in() or not launch_manager.get_running().is_empty():" in f
+      and "OWNED_RECHECK" not in f
+      and 'OS.execute(store_tool, ["steam", "owned"], output)' in f
+      and "WorkerThreadPool.add_task(" in f
+      and f.index('parsed.get("changed") == true') < f.index("library_manager.load_library.call_deferred(library_id)")
+      and "tab.visibility_changed.connect(" in w and "tab.is_visible_in_tree()" in w and "steam.refresh_owned()" in w
+      and "_watch_steam_tab(_tabs[system][\"tab\"])" in p)
+sys.exit(0 if ok else 1)
+PY2
 # Steam's download ends with the client updated and closed: nothing said the next step is opening it,
 # where Steam's own sign-in (QR) comes up.
 grep -q 'elif code == 0 and emu.get("kind") == "steam" and before == null:' "$SRC/apps_page.gd" \

@@ -49,6 +49,7 @@ var updates_path := ""
 var _updates := {}  # app id (String) -> true, read again when the file changes
 var _updates_stamp := -1
 var _checking := false  # a check_updates run is going
+var _owned_checking := false  # a refresh_owned listing is going
 
 
 # Set in _ready, not _init: overriding _init skips Library._init, which is what registers the
@@ -92,6 +93,32 @@ func steamcli_signed_in() -> bool:
 			config = OS.get_environment("HOME").path_join(".config")
 		path = config.path_join("steamcli/credentials.json")
 	return FileAccess.file_exists(path) and FileAccess.file_exists(store_tool)
+
+
+## The Steam tab was shown: the account's games listed again in the background (`store steam owned`,
+## 0.9 s on the Air X), each time, one listing at a time, and the library reloaded when they changed.
+## `store steam games` serves its kept list for 6 h, so a game bought meanwhile only showed after
+## that (Braid, Air X 2026-12-10). Not while a game runs, nor signed out of steamcli.
+func refresh_owned() -> void:
+	if _owned_checking or not steamcli_signed_in() or not launch_manager.get_running().is_empty():
+		return
+	_owned_checking = true
+	var out := []
+	var task := WorkerThreadPool.add_task(func() -> void:
+		var output: Array = []
+		out.append(OS.execute(store_tool, ["steam", "owned"], output))
+		out.append("".join(output)))
+	while not WorkerThreadPool.is_task_completed(task):
+		await get_tree().process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	_owned_checking = false
+	if out.size() < 2 or out[0] != 0:
+		logger.info("store steam owned failed (exit %s): the Steam tab stays as listed" % [out[0] if out.size() > 0 else "?"])
+		return
+	var parsed = JSON.parse_string(str(out[1]).strip_edges())
+	if parsed is Dictionary and parsed.get("changed") == true:
+		logger.info("The account's Steam games changed: reloading")
+		library_manager.load_library.call_deferred(library_id)
 
 
 ## steam-library's games, or `store steam games` when steamcli is signed in (steam-library's after all
