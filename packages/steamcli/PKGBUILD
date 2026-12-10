@@ -25,9 +25,11 @@
 # /usr/lib/steamcli/steamclient/<sdk>/; a game's loader needs them as real files in ~/.steam/<sdk>/ (inside
 # Steam's runtime container /usr is the runtime's). The arm64 one's LSE atomics (20) are all outline-atomic
 # helpers with an LL/SC fallback (llvm-objdump, 2026-12-09): it runs on ARMv8.0 too.
+# 0.1.8 (2026-12-10): the unnumbered controller interface 2014 SDKs ask for (Braid), a placeholder for an
+# interface steamcli does not know, and each run's unanswered Steam calls in <data>/games/<appid>.log.
 
 pkgname=steamcli
-pkgver=0.1.7
+pkgver=0.1.8
 pkgrel=1
 pkgdesc='Headless Steam client: install and update games, sync Steam Cloud saves'
 arch=('aarch64')
@@ -37,7 +39,7 @@ depends=('ca-certificates')
 options=('!strip' '!debug')
 _dir="${pkgname}-${pkgver}-aarch64-linux-musl"
 source=("${_dir}.tar.gz::${url}/releases/download/v${pkgver}/${_dir}.tar.gz")
-sha256sums=('aba7eeb7b53732bc948d85c55abef0d649936309bab6ebcb6031ec933c6fc40d')
+sha256sums=('979ffbbaa3ac1dde33c8bb7df8e5fc15bf66adc230f6fc6ea1affafd65d7749b')
 
 package() {
   cd "${_dir}"
