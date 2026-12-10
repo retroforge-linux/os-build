@@ -103,6 +103,7 @@ import contextlib
 import ctypes
 import fcntl
 import glob
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -115,6 +116,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
+import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "retroforge", "python"))
 import fastcores  # noqa: E402
@@ -1060,7 +1063,7 @@ def compat_config(manifests, appid):
 # (launch_entries: 64-bit Windows, the installed branch, the player's Launch option), with the
 # STEAM_COMPAT_* variables Steam gives a game and UMU_ID set to the app id: umu-protonfixes then runs
 # the game's Steam fixes (gamefixes-steam/<appid>), and Proton starts the game without its steam.exe,
-# which needs a client. So only a Proton with umu-protonfixes runs it (Proton-CachyOS, ours): the game's
+# which needs a client -- unless steamcli answers the game's Steam calls (VALVE'S CLIENT DLLS). So only a Proton with umu-protonfixes runs it (Proton-CachyOS, ours): the game's
 # own tool in Steam's config.vdf when it is one, else the one steam-compat-tools keeps for this CPU. The
 # runtime is Steam's copy when it installed one, else the store's (downloaded with the first install).
 # The prefix is Steam's own, <library>/steamapps/compatdata/<appid>, so the client sees the same one
@@ -1372,7 +1375,7 @@ def built_plan(appid):
     if not os.path.isdir(workdir):
         workdir = os.path.dirname(exe)
     compat = os.path.join(lib, "steamapps", "compatdata", str(appid))
-    client = os.path.join(STORE_DATA, "steam-client")  # empty: Proton copies no client DLLs (store: RUNNING A GAME)
+    client = STEAM_CLIENT  # Valve's client DLLs once a game's Steam calls went to steamcli (VALVE'S CLIENT DLLS)
     dxvk = choice["dxvk"] if choice["dxvk"] in ("sarek", "dxvk") else ("sarek" if steam_tool.sarek_default() else "dxvk")
     env = {
         "SteamAppId": str(appid), "SteamGameId": str(appid), "SteamOverlayGameId": str(appid),
@@ -2017,6 +2020,69 @@ def return_steam_api():
             log(f"~/.steam/{name} not put back: {err}")
 
 
+# VALVE'S CLIENT DLLS. A Windows game's steam_api loads Steam's steamclient(64).dll from the prefix's
+# C:\Program Files (x86)\Steam, where Proton copies them from <STEAM_COMPAT_CLIENT_INSTALL_PATH>/
+# legacycompat; Proton's Wine loads that real DLL and sends its calls to lsteamclient, which goes on to
+# ~/.steam/sdkarm64/steamclient.so (steamcli's, STEAM'S API). No client here, so none was copied, and
+# the game found no Steam (Hollow Knight, Hades, Air X 2026-12-10). The first launch whose Steam calls
+# go to steamcli fetches them from Valve's client CDN, as Steam's installer does: the manifest's
+# CLIENT_PACKAGE, checked against the manifest's sha256, and keeps only CLIENT_DLLS (user's pick
+# 2026-12-10: Valve's own, not a DLL of ours). Such a launch also drops UMU_ID: with it Proton starts
+# the game through umu.exe, made for no Steam, and never loads steamclient (Proton: "Don't use steam if
+# it's not a steam game"); without it, through its steam.exe, as on a Steam Deck. protonfixes then finds
+# the game by SteamAppId; PROTON_SET_GAME_DRIVE keeps the game drive UMU_ID turned on. GOG's and Epic's
+# games (the store) and a launch steamcli does not answer keep UMU_ID. TEST SEAM:
+# RETROFORGE_STEAM_CLIENT_CDN (a file:// folder).
+STEAM_CLIENT = os.path.join(STORE_DATA, "steam-client")
+CLIENT_CDN = os.environ.get("RETROFORGE_STEAM_CLIENT_CDN", "https://client-update.steamstatic.com")
+CLIENT_MANIFEST = "steam_client_ubuntu12"
+CLIENT_PACKAGE = "bins_misc_ubuntu12"
+CLIENT_DLLS = {"steamclient.dll": "steamclient.dll", "steamclient64.dll": "steamclient64.dll",
+               "Steam.dll": "legacycompat/Steam.dll"}  # name -> its path in the package
+
+
+def client_dlls(appid):
+    """Valve's client DLLs in STEAM_CLIENT/legacycompat, fetched once (VALVE'S CLIENT DLLS); whether
+    they are there."""
+    folder = os.path.join(STEAM_CLIENT, "legacycompat")
+    if all(os.path.isfile(os.path.join(folder, name)) for name in CLIENT_DLLS):
+        return True
+    part = folder + ".part"
+    try:
+        if not clock_set():
+            raise OSError("the clock is not set yet")
+        log(f"app {appid}: fetching Steam's client DLLs from Valve ({CLIENT_PACKAGE})")
+        with urllib.request.urlopen(f"{CLIENT_CDN}/{CLIENT_MANIFEST}", timeout=30) as answer:
+            manifest = answer.read().decode("utf-8", "replace")
+        block = re.search(r'"%s"\s*\{([^}]*)\}' % CLIENT_PACKAGE, manifest)
+        fields = dict(re.findall(r'"(\w+)"\s+"([^"]*)"', block.group(1))) if block else {}
+        if not ("file" in fields and "sha2" in fields):
+            raise ValueError(f"{CLIENT_PACKAGE} is not in Valve's manifest")
+        shutil.rmtree(part, ignore_errors=True)
+        os.makedirs(part)
+        package = os.path.join(part, CLIENT_PACKAGE + ".zip")
+        digest = hashlib.sha256()
+        with urllib.request.urlopen(f"{CLIENT_CDN}/{fields['file']}", timeout=60) as answer, \
+                open(package, "wb") as out:
+            while chunk := answer.read(1 << 20):
+                digest.update(chunk)
+                out.write(chunk)
+        if digest.hexdigest() != fields["sha2"].lower():
+            raise ValueError(f"{fields['file']} does not match the manifest's sha256")
+        with zipfile.ZipFile(package) as z:
+            for name, inside in CLIENT_DLLS.items():
+                with z.open(inside) as src, open(os.path.join(part, name), "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+        os.remove(package)
+        shutil.rmtree(folder, ignore_errors=True)
+        os.rename(part, folder)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as err:
+        log(f"app {appid}: Steam's client DLLs not fetched ({err}): its Steam calls stay unanswered")
+        shutil.rmtree(part, ignore_errors=True)
+        return False
+    return True
+
+
 def run_built(appid, launch):
     """The built launch (built_plan): the prefix, Cloud saves down, the game, Cloud saves up; the game's
     exit status. This process stays the launch: OGUI's TERM is passed to the game."""
@@ -2030,6 +2096,12 @@ def run_built(appid, launch):
             log(f"could not start app {appid}: {why}")
             return 1
     held = hold_game(appid, lib)  # released when this process ends, and for each Cloud sync
+    # A Windows game's Steam calls reach steamcli only through Valve's client DLLs (VALVE'S CLIENT DLLS),
+    # in place before Proton's first run, which copies them into the prefix.
+    api = steam_api_ready() and (not launch["prefix"] or client_dlls(appid)) and lend_steam_api(appid)
+    if api and launch["prefix"]:
+        env.pop("UMU_ID", None)
+        env["PROTON_SET_GAME_DRIVE"] = "1"
     if launch["prefix"]:
         prepare_prefix(appid, launch, env)
     synced, held = synced_unlocked(appid, lib, held, build)
@@ -2041,7 +2113,7 @@ def run_built(appid, launch):
         give_resolution(appid, size)
     fast = fastcores.prefix(log, f"app {appid}") if game_settings(appid)["cpus"] == "on" else []
     host = []
-    if steam_api_ready() and lend_steam_api(appid):
+    if api:
         host = [STEAMCLI, "game", "run", str(appid), "--install-dir", launch["game"], "--"]
         log(f"starting app {appid} without any Steam client, its Steam calls answered by steamcli")
     else:
