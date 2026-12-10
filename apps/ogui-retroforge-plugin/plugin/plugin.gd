@@ -615,6 +615,7 @@ func _refresh_system(system: String) -> void:
 		if system in _tabs:
 			tabs_state.remove_tab(_tab_text(system))
 			_tabs.erase(system)
+			_forget_cards()  # the tabs after it moved down one: the remembered cards are by position
 		return
 	if not system in _tabs:
 		_tabs[system] = _make_tab()
@@ -713,7 +714,35 @@ func _build_card(item: LibraryItem, tab: ScrollContainer) -> Control:
 		menu_state_machine.push_state(launcher_state)
 	card.button_up.connect(on_button_up)
 	card.focus_entered.connect(_scroll_to_card.bind(card, tab))
+	card.focus_entered.connect(_remember_card.bind(card, tab))
 	return card
+
+
+## The card goes in library_menu.gd's _current_selection, as its own cards do (_on_focus_updated),
+## which it focuses again when the library is back from a game's page: without it, B from a game
+## on the Steam tab put the focus, and the tab's scroll, back on its first game (Air X, 2026-12-10).
+## By the tab's position, as the library menu keeps it.
+func _remember_card(card: Control, tab: ScrollContainer) -> void:
+	var menu := _library_menu(tab)
+	if menu:
+		(menu.get("_current_selection") as Dictionary)[tab.get_index()] = card
+
+
+func _forget_cards() -> void:
+	for system in _tabs:
+		var menu := _library_menu(_tabs[system]["tab"])
+		if menu:
+			(menu.get("_current_selection") as Dictionary).clear()
+			return
+
+
+## The library menu (library_menu.gd) a tab of ours is in: the first node above it keeping
+## _current_selection.
+func _library_menu(tab: Node) -> Node:
+	var node := tab.get_parent()
+	while node and not "_current_selection" in node:
+		node = node.get_parent()
+	return node
 
 
 ## library_menu.gd's _on_focus_updated: a smooth scroll that puts the card a third of its height

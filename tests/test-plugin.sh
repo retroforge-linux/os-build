@@ -687,6 +687,21 @@ ok = ('if _busy.has(key):' in scan and 'game["installed"] = _busy[key]' in scan
               < b.index("library_manager.load_library.call_deferred(library_id)") for b in (inst, uninst)))
 sys.exit(0 if ok else 1)
 PY2
+# B from a game's page on a tab of ours (Steam) focused, and scrolled to, its first game: library_menu.gd
+# refocuses the card it remembers per tab (_current_selection), which only its own cards told it.
+python3 - "$SRC/plugin.gd" <<'PY2' \
+  && ok "our tabs' cards are remembered by the library menu (B from a game's page keeps the place)" \
+  || bad "our tabs' cards are not remembered: B from a game's page scrolls back to the first game"
+import sys
+s = open(sys.argv[1]).read()
+b = s[s.index("func _build_card("):s.index("func _remember_card(")]
+r = s[s.index("func _remember_card("):s.index("func _forget_cards(")]
+f = s[s.index("func _refresh_system("):s.index("func _watch_steam_tab(")]
+ok = ("card.focus_entered.connect(_remember_card.bind(card, tab))" in b
+      and "(menu.get(\"_current_selection\") as Dictionary)[tab.get_index()] = card" in r
+      and f.index("tabs_state.remove_tab(") < f.index("_forget_cards()"))
+sys.exit(0 if ok else 1)
+PY2
 # A Steam game with no cover kept a blank card: its header is cropped to one. An unreadable file of
 # ours is said and removed, so it is fetched again (art audit, Air X 2026-12-10).
 python3 - "$SRC/boxart_retroforge.gd" <<'PY2' \
