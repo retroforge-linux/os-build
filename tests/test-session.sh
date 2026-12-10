@@ -658,6 +658,29 @@ else
   n=$(grep -c "^store update --scheduled$" "$T/log"); sleep 1
   [ "$(grep -c "^store update --scheduled$" "$T/log")" -le $((n + 1)) ] \
     && ok "no more updates once the session is over" || bad "updates go on after the session"
+  # Update while playing on (`store play-updates`): started outside the background slice, which a game freezes.
+  rm -f "$T/client-exit"; : >"$T/log"
+  cat >"$T/store-fake" <<EOF
+#!/bin/sh
+echo "store \$*" >> "$T/log"
+[ "\$1" = play-updates ] && echo '{"while_playing": true}'
+exit 0
+EOF
+  cat >"$T/playing-run" <<EOF
+#!/bin/sh
+echo playing-run >> "$T/log"
+exec "\$@"
+EOF
+  chmod +x "$T/playing-run"
+  UPDATE_DELAY=0.3 RETROFORGE_UPDATE_EVERY=0.3 RETROFORGE_STORE_TOOL="$T/store-fake" RETROFORGE_UPDATE_RUN=false \
+    RETROFORGE_UPDATE_PLAYING_RUN="$T/playing-run" run_session
+  waitfor 'grep -qx client-up "$T/log"'
+  if waitfor '[ "$(grep -c "^store update --scheduled$" "$T/log")" -ge 1 ]' && grep -qx playing-run "$T/log"; then
+    ok "Update while playing on: the run starts outside the background slice (a unit of its own)"
+  else
+    bad "while playing: $(cat "$T/log") | $(tail -5 "$T/session.out")"
+  fi
+  touch "$T/client-exit"; waitfor "! kill -0 $spid 2>/dev/null"; wait "$spid" 2>/dev/null
 fi
 
 # -------------------------------------------------------------------------------------------------

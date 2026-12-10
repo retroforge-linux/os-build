@@ -437,7 +437,10 @@ exec 3<&-
 # game plays, and a game started during one stops it; with automatic updates off (Settings > Stores) a
 # run only checks which games have one. `off` leaves updates out. It runs in retroforge-background.slice
 # (/usr/lib/retroforge/background), which the OGUI plugin freezes while a game runs; a session starts
-# with it thawed (a freeze left by an OGUI that died during a game holds nothing past it).
+# with it thawed (a freeze left by an OGUI that died during a game holds nothing past it). With
+# Settings > Stores > Update while playing on (`store play-updates`, user 2026-12-10) a run starts in a
+# unit of its own outside that slice, at the same priority, and goes on while a game runs.
+# TEST SEAMS: RETROFORGE_UPDATE_RUN, RETROFORGE_UPDATE_PLAYING_RUN (the two ways a run is started).
 BACKGROUND=${RETROFORGE_BACKGROUND:-/usr/lib/retroforge/background}
 [ -x "$BACKGROUND" ] && "$BACKGROUND" thaw
 case "${RETROFORGE_UPDATE_DELAY:=900}" in
@@ -446,8 +449,12 @@ case "${RETROFORGE_UPDATE_DELAY:=900}" in
     if [ -x "${RETROFORGE_STORE_TOOL:=/usr/lib/retroforge/store}" ]; then
       ( sleep "$RETROFORGE_UPDATE_DELAY"
         while kill -0 "$CLIENT_PID" 2>/dev/null; do
-          ${RETROFORGE_UPDATE_RUN:-$BACKGROUND run --wait --unit=retroforge-store-update -p Nice=10 -p IOSchedulingClass=idle --} \
-            "$RETROFORGE_STORE_TOOL" update --scheduled || true
+          if "$RETROFORGE_STORE_TOOL" play-updates 2>/dev/null | grep -q '"while_playing": true'; then
+            run=${RETROFORGE_UPDATE_PLAYING_RUN:-systemd-run --user --quiet --collect --wait --unit=retroforge-store-update -p Nice=10 -p IOSchedulingClass=idle --}
+          else
+            run=${RETROFORGE_UPDATE_RUN:-$BACKGROUND run --wait --unit=retroforge-store-update -p Nice=10 -p IOSchedulingClass=idle --}
+          fi
+          $run "$RETROFORGE_STORE_TOOL" update --scheduled || true
           sleep "${RETROFORGE_UPDATE_EVERY:-21600}"
         done
       ) </dev/null >/dev/null 2>&1 &

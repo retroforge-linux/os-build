@@ -96,6 +96,16 @@ func attach(box: Node) -> bool:
 	_nodes.append(auto)
 	auto.button_pressed = auto_update()  # the setter does not emit toggled
 	auto.toggled.connect(_on_auto_update_toggled.bind(auto))
+	# Under it (user, 2026-12-10): the scheduled run waits for a game's end unless this is on.
+	var playing = toggle_scene.instantiate()
+	playing.name = "RetroForgePlayUpdates"
+	playing.text = "Update while playing"
+	playing.description = "On: the background check and its updates go on while a game plays, at low priority (the game itself is updated after it ends). Off: they wait until no game runs."
+	playing.separator_visible = false
+	box.add_child(playing)
+	_nodes.append(playing)
+	playing.button_pressed = _update_setting("while_playing", false)
+	playing.toggled.connect(_on_update_setting_toggled.bind("while_playing", "Update while playing", playing))
 	# The page (a ScrollContainer, steam_settings.gd) shows: the rows' state, and the tools set up.
 	var page: Node = box
 	while page and not page is ScrollContainer:
@@ -115,28 +125,46 @@ func _update_settings_file() -> String:
 	return config.path_join("retroforge/update-settings.json")
 
 
-## On unless turned off ({"auto": false}), as the store helper reads it.
-func auto_update() -> bool:
+## The update switches as saved (the store helper's update-settings.json), {} when none is.
+func _update_settings() -> Dictionary:
 	var path := _update_settings_file()
 	if not FileAccess.file_exists(path):
-		return true
+		return {}
 	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
-	return not (data is Dictionary and data.get("auto", true) == false)
+	return data if data is Dictionary else {}
+
+
+## A switch as the store helper reads it: true only as true, false only as false, else the default.
+func _update_setting(key: String, default: bool) -> bool:
+	var value = _update_settings().get(key, default)
+	return value if value is bool else default
+
+
+## On unless turned off ({"auto": false}), as the store helper reads it.
+func auto_update() -> bool:
+	return _update_setting("auto", true)
 
 
 func _on_auto_update_toggled(on: bool, toggle: Node) -> void:
+	_on_update_setting_toggled(on, "auto", "Install updates automatically", toggle)
+
+
+## One switch saved, the other kept.
+func _on_update_setting_toggled(on: bool, key: String, title: String, toggle: Node) -> void:
+	var settings := _update_settings()
+	settings[key] = on
 	var path := _update_settings_file()
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file:
-		file.store_string(JSON.stringify({"auto": on}))
+		file.store_string(JSON.stringify(settings))
 		file.close()
-	if auto_update() == on:
-		logger.info("Store updates: " + ("installed automatically" if on else "checked only"))
+	if _update_setting(key, not on) == on:
+		logger.info("Store updates: %s %s" % [title, "on" if on else "off"])
 		return
-	notification_manager.show(Notification.new("Could not save Install updates automatically"))
+	notification_manager.show(Notification.new("Could not save " + title))
 	if is_instance_valid(toggle):
-		toggle.button_pressed = auto_update()
+		toggle.button_pressed = _update_setting(key, not on)
 
 
 func detach() -> void:

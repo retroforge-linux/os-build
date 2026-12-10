@@ -4020,7 +4020,7 @@ fi
 # has_update, InstallManager.update; check_updates as the page opens, store steam check's own limit), and
 # Settings > Stores' Install updates automatically writes what `store steam auto-update` reads.
 python3 - "$SRC/library_steam.gd" "$SRC/store_settings.gd" "$ROOT/packages/opengamepadui" <<'PY8' \
-  && ok "updates: OGUI 0093's Update button, check_updates as a game page opens, the auto-update switch" \
+  && ok "updates: OGUI 0093's Update button, check_updates as a game page opens, the auto-update and Update while playing switches" \
   || bad "library_steam.gd has no check_updates, or 0093 is missing or not listed, or the auto-update switch does not write update-settings.json"
 import os, sys
 lib, sets = (open(p).read() for p in sys.argv[1:3])
@@ -4032,7 +4032,10 @@ patch = open(os.path.join(pkg, "patches", name)).read()
 assert name in open(os.path.join(pkg, "source.pin")).read()
 assert "library.has_update(launch_item)" in patch and "InstallManager.update(req)" in patch and 'library.has_method("check_updates")' in patch
 assert 'auto.text = "Install updates automatically"' in sets and 'retroforge/update-settings.json' in sets
-assert 'file.store_string(JSON.stringify({"auto": on}))' in sets and 'data.get("auto", true) == false' in sets
+# Saved beside each other (Update while playing, user 2026-12-10): one switch never drops the other's key.
+assert 'settings[key] = on' in sets and 'file.store_string(JSON.stringify(settings))' in sets and 'return _update_setting("auto", true)' in sets
+assert 'playing.text = "Update while playing"' in sets and '_update_setting("while_playing", false)' in sets
+assert sets.index('playing.name = "RetroForgePlayUpdates"') > sets.index('auto.name = "RetroForgeAutoUpdate"')
 # One switch under all the stores, not Steam's row only.
 assert sets.index('auto.name = "RetroForgeAutoUpdate"') > sets.index("for store in STORES:") and 'if store == "steam":\n\t\t\tvar auto' not in sets
 PY8
