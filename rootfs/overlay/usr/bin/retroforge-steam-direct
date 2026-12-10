@@ -2083,13 +2083,70 @@ def client_dlls(appid):
     return True
 
 
+# A LINUX BUILD'S PADS. Steam gives a game SDL mappings for the pads connected (SDL_GAMECONTROLLERCONFIG);
+# without them an SDL older than the pad knows it only as a joystick, and a game using SDL's game
+# controller API sees none: Braid's SDL (2015) maps Xbox 360 pads only, and InputPlumber's pad is an
+# Xbox One Elite 2 (045e:0b00), so Braid took no input (Air X, 2026-12-10). So a Linux build gets a
+# mapping per gamepad, made from its evdev buttons and axes in the order SDL numbers them (buttons
+# BTN_JOYSTICK..KEY_MAX, then BTN_MISC..BTN_JOYSTICK; axes in code order, the hats apart), under SDL's
+# GUID for it (bus, vendor, product, version, little-endian 16-bit each). A newer SDL that knows the
+# pad maps it the same way. Its audio driver too: SDL_AUDIODRIVER's list (session.conf) is SDL 2.0.22+;
+# an older SDL fails it ("Audio target 'pipewire,pulseaudio' not available": Braid silent), and
+# every SDL2 has pulseaudio (pipewire-pulse). TEST SEAM: RETROFORGE_SYS_INPUT (/sys/class/input).
+SYS_INPUT = os.environ.get("RETROFORGE_SYS_INPUT", "/sys/class/input")
+BTN_MISC, BTN_JOYSTICK, KEY_MAX, ABS_HAT0X, ABS_HAT3Y, ABS_MISC = 0x100, 0x120, 0x2ff, 0x10, 0x17, 0x28
+PAD_BUTTONS = {"a": 0x130, "b": 0x131, "x": 0x133, "y": 0x134, "leftshoulder": 0x136, "rightshoulder": 0x137,
+               "back": 0x13a, "start": 0x13b, "guide": 0x13c, "leftstick": 0x13d, "rightstick": 0x13e}
+PAD_AXES = {"leftx": 0x00, "lefty": 0x01, "lefttrigger": 0x02, "rightx": 0x03, "righty": 0x04, "righttrigger": 0x05}
+PAD_DPAD = {"dpup": (0x220, "h0.1"), "dpright": (0x223, "h0.2"), "dpdown": (0x221, "h0.4"), "dpleft": (0x222, "h0.8")}
+
+
+def capability_bits(text):
+    """The set bits of a sysfs capability mask: 64-bit words (the kernel's long, arm64), most
+    significant first."""
+    return {i * 64 + b for i, word in enumerate(reversed(text.split())) for b in range(64) if int(word, 16) >> b & 1}
+
+
+def sdl_pad_mappings():
+    """SDL_GAMECONTROLLERCONFIG lines for the gamepads connected (A LINUX BUILD'S PADS)."""
+    lines = []
+    for event in sorted(glob.glob(os.path.join(SYS_INPUT, "event*"))):
+        dev = os.path.join(event, "device")
+        try:
+            ids = [int(open(os.path.join(dev, "id", k)).read(), 16) for k in ("bustype", "vendor", "product", "version")]
+            keys = capability_bits(open(os.path.join(dev, "capabilities", "key")).read())
+            axes = capability_bits(open(os.path.join(dev, "capabilities", "abs")).read())
+            name = open(os.path.join(dev, "name")).read().strip().replace(",", " ")
+        except (OSError, ValueError):
+            continue
+        if not ({PAD_BUTTONS["a"], PAD_BUTTONS["b"]} <= keys and {0x00, 0x01} <= axes):
+            continue  # not a gamepad (a keyboard, a touch screen, a motion sensor)
+        order = [k for k in range(BTN_JOYSTICK, KEY_MAX + 1) if k in keys] + [k for k in range(BTN_MISC, BTN_JOYSTICK) if k in keys]
+        sticks = [a for a in range(0, ABS_MISC) if a in axes and not ABS_HAT0X <= a <= ABS_HAT3Y]
+        fields = [f"{part}:b{order.index(code)}" for part, code in PAD_BUTTONS.items() if code in keys]
+        fields += [f"{part}:a{sticks.index(code)}" for part, code in PAD_AXES.items() if code in sticks]
+        if {ABS_HAT0X, ABS_HAT0X + 1} <= axes:
+            fields += [f"{part}:{hat}" for part, (_, hat) in PAD_DPAD.items()]
+        else:
+            fields += [f"{part}:b{order.index(code)}" for part, (code, _) in PAD_DPAD.items() if code in keys]
+        guid = "".join(f"{v & 0xff:02x}{v >> 8 & 0xff:02x}0000" for v in ids)
+        line = ",".join([guid, name] + sorted(fields)) + ","
+        if line not in lines:
+            lines.append(line)
+    return lines
+
+
 def run_built(appid, launch):
     """The built launch (built_plan): the prefix, Cloud saves down, the game, Cloud saves up; the game's
     exit status. This process stays the launch: OGUI's TERM is passed to the game."""
     env = dict(os.environ)
     env.update(launch["env"])
     lib, build = launch["lib"], launch["build"]
-    if build == "linux":
+    if build == "linux":  # A LINUX BUILD'S PADS
+        pads = sdl_pad_mappings()
+        if pads:
+            env["SDL_GAMECONTROLLERCONFIG"] = "\n".join(pads + [env.get("SDL_GAMECONTROLLERCONFIG", "")]).strip()
+        env["SDL_AUDIODRIVER"] = "pulseaudio"
         try:
             hold_guest()
         except Refused as why:

@@ -1025,6 +1025,18 @@ echo "\$*" >>"$T/guest.calls"
 EOF
 printf '#!/bin/sh\nexit 0\n' >"$B/bin/Game.sh"; chmod +x "$FT/usr/bin/FEX" "$T/guest-helper" "$B/bin/Game.sh"
 LENV=("${BENV[@]}" RETROFORGE_STEAM_X86_GUEST_DIR="$GD" RETROFORGE_STEAM_X86_GUEST_HELPER="$T/guest-helper")
+# A LINUX BUILD'S PADS: InputPlumber's Elite 2 pad (the Air X's capabilities), a keyboard (not a pad), and
+# a pad with its D-pad as buttons (no hat, BTN_DPAD_*): event*/device as sysfs has them.
+SI="$T/sys-input"
+sysdev() {  # $1 event, $2 bus vendor product version, $3 name, $4 key mask, $5 abs mask
+  local d="$SI/$1/device"; mkdir -p "$d/id" "$d/capabilities"; set -- "$1" $2 "$3" "$4" "$5"
+  echo "$2" >"$d/id/bustype"; echo "$3" >"$d/id/vendor"; echo "$4" >"$d/id/product"; echo "$5" >"$d/id/version"
+  echo "$6" >"$d/name"; echo "$7" >"$d/capabilities/key"; echo "$8" >"$d/capabilities/abs"
+}
+sysdev event7 "0003 045e 0b00 0001" "Microsoft X-Box One Elite 2 pad" "ff 0 0 0 0 0 0 7cdb000000000000 0 8000000000 0 0" 3003f
+sysdev event9 "0006 dead beef 0001" "InputPlumber Keyboard" "ffffffff 0 0 fffffffffffffffe" 0
+sysdev event5 "0003 1234 5678 0100" "Buttons, Pad" "0 0 0 f00000000 0 0 0 7cdb000000000000 0 0 0 0" 3f
+LENV+=(RETROFORGE_SYS_INPUT="$SI")
 reset_built; rm -f "$T/guest.calls"
 direct "${LENV[@]}" -- built 5550 linux
 direct "${LENV[@]}" -- run 5550
@@ -1032,6 +1044,13 @@ lenv() { grep -m1 "^$1=" "$T/linux.env" | cut -d= -f2-; }
 FXD="$S/steamapps/compatdata/5550/fex-emu"
 [ "$RC" = 0 ] && [ "$(cat "$T/linux.args" 2>&1)" = "$(printf '%s\n' "$GD/root/usr/bin/bash" "$B/bin/Game.sh")" ] && [ ! -e "$T/entry.calls" ] \
   && ok "the Linux entry's program (a script: through the guest's own bash) under the FEX tool, no runtime or Proton" || bad "rc=$RC args=$(cat "$T/linux.args" 2>&1) entry=$(cat "$T/entry.calls" 2>&1) err=$ERR"
+pads=$(sed 's/^SDL_GAMECONTROLLERCONFIG=//' "$T/linux.env")  # one mapping a line, env's dump of the value
+grep -qx "030000005e040000000b000001000000,Microsoft X-Box One Elite 2 pad,a:b0,b:b1,back:b6,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b8,leftshoulder:b4,leftstick:b9,lefttrigger:a2,leftx:a0,lefty:a1,rightshoulder:b5,rightstick:b10,righttrigger:a5,rightx:a3,righty:a4,start:b7,x:b2,y:b3," <<<"$pads" \
+  && ok "an SDL mapping for InputPlumber's Elite 2 pad, as SDL numbers its buttons and axes (old SDLs know only the 360 pad)" || bad "pads=$pads"
+grep -qx "03000000341200007856000000010000,Buttons  Pad,a:b0,b:b1,back:b6,dpdown:b12,dpleft:b13,dpright:b14,dpup:b11,guide:b8,leftshoulder:b4,leftstick:b9,lefttrigger:a2,leftx:a0,lefty:a1,rightshoulder:b5,rightstick:b10,righttrigger:a5,rightx:a3,righty:a4,start:b7,x:b2,y:b3," <<<"$pads" \
+  && ok "a pad with no hat: its D-pad buttons (numbered after the face buttons, as SDL does); a comma in its name dropped" || bad "pads=$pads"
+! grep -q "Keyboard" <<<"$pads" && ok "a keyboard gets no mapping" || bad "pads=$pads"
+[ "$(lenv SDL_AUDIODRIVER)" = pulseaudio ] && ok "SDL's audio driver one name every SDL2 knows (Braid's 2015 SDL failed the list: silent)" || bad "audio=$(lenv SDL_AUDIODRIVER)"
 # A Linux build's names are exact (the kernel starts it; Steam would fail on a wrong case too).
 mv "$B/bin/Game.sh" "$B/bin/game.sh"; reset_built; rm -f "$T/linux.args"
 direct "${LENV[@]}" -- run 5550
