@@ -1399,7 +1399,7 @@ def built_plan(appid):
     log(f"app {appid}: {entry['executable']} ({entry['description']}) with {os.path.basename(proton)} "
         f"in {os.path.basename(runtime)}")
     return {"command": command, "env": env, "workdir": workdir, "stamp": "", "waiting": bool(flags & 2),
-            "built": True, "prefix": os.path.join(compat, "pfx"), "lib": lib, "build": "windows"}
+            "built": True, "prefix": os.path.join(compat, "pfx"), "lib": lib, "build": "windows", "game": game}
 
 
 FEX_TOOL_APP = 3127680
@@ -1490,7 +1490,7 @@ def linux_plan(appid, app, lib, game, entry, exe, choice, flags):
     log(f"app {appid}: {entry['executable']} (Linux build) through FEX, TSO {'on' if tso == '1' else 'off'}, "
         + ("in Steam's scout runtime" if scout else f"without Steam's scout runtime (app {SCOUT_APP} is not installed)"))
     return {"command": command, "env": env, "workdir": workdir, "stamp": "", "waiting": bool(flags & 2),
-            "built": True, "prefix": "", "lib": lib, "build": "linux"}
+            "built": True, "prefix": "", "lib": lib, "build": "linux", "game": game}
 
 
 def fex_config(folder, tool, root):
@@ -1941,6 +1941,82 @@ def synced_unlocked(appid, lib, held, build="windows", step=None):
     return synced, hold_game(appid, lib)
 
 
+# STEAM'S API. A game's steam_api finds Steam through ~/.steam: steam.pid (a live process: Steam runs) and
+# <sdk>/steamclient.so, which it loads (Braid's 2015 libsteam_api.so: "%s/.steam/%s" with steam.pid and
+# sdk32; Proton's lsteamclient: sdkarm64, sdk64 or sdk32). Without a client neither is there, and Braid
+# quit "Steam is Required" (Air X, 2026-12-10). Signed in to steamcli, a built launch runs under
+# `steamcli game run`, which answers the game's Steam calls (achievements, stats, friends...) as the
+# account, online or from its cache offline, and ~/.steam gets steamcli's libraries
+# (/usr/lib/steamcli/steamclient/<sdk>/) and this process's pid for the game's run. They are copies:
+# inside Steam's runtime container /usr is the runtime's. Whatever ~/.steam held there (the client's
+# own, a link into its folder) is set aside under <name>.steamcli-saved and put back after, so a client
+# installed too is left as it was; a launch that died before putting it back is undone by the next.
+STEAMCLIENT_LIBS = os.environ.get("RETROFORGE_STEAMCLIENT_LIBS", "/usr/lib/steamcli/steamclient")
+DOT_STEAM = os.path.join(HOME, ".steam")
+STEAM_SDKS = ("sdkarm64", "sdk64", "sdk32")
+LENT = ".steamcli"  # in a ~/.steam/<sdk> folder of ours
+SAVED = ".steamcli-saved"
+
+
+def steam_api_ready():
+    """Whether the game's Steam calls can go to steamcli (STEAM'S API): signed in, its libraries there."""
+    return steamcli_signed_in() and any(
+        os.path.isfile(os.path.join(STEAMCLIENT_LIBS, sdk, "steamclient.so")) for sdk in STEAM_SDKS)
+
+
+def lent(path):
+    """Whether path is ours (lend_steam_api): an sdk folder holding LENT, or the pid file we wrote."""
+    if os.path.isdir(path) and not os.path.islink(path):
+        return os.path.exists(os.path.join(path, LENT))
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip().endswith(LENT)
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def lend_steam_api(appid):
+    """~/.steam's steam.pid and <sdk>/steamclient.so made steamcli's for this launch (STEAM'S API);
+    True when they are."""
+    return_steam_api()  # a launch that died before putting ~/.steam back
+    try:
+        os.makedirs(DOT_STEAM, exist_ok=True)
+        for name in ("steam.pid",) + STEAM_SDKS:
+            path = os.path.join(DOT_STEAM, name)
+            if os.path.lexists(path):
+                os.rename(path, path + SAVED)
+        for sdk in STEAM_SDKS:
+            lib = os.path.join(STEAMCLIENT_LIBS, sdk, "steamclient.so")
+            if os.path.isfile(lib):
+                folder = os.path.join(DOT_STEAM, sdk)
+                os.makedirs(folder)
+                shutil.copy(lib, os.path.join(folder, "steamclient.so"))
+                open(os.path.join(folder, LENT), "w").close()
+        with open(os.path.join(DOT_STEAM, "steam.pid"), "w", encoding="utf-8") as f:
+            f.write(f"{os.getpid()}\n# {LENT}\n")
+    except OSError as err:
+        log(f"app {appid}: its Steam calls stay unanswered: ~/.steam could not be set up ({err})")
+        return_steam_api()
+        return False
+    return True
+
+
+def return_steam_api():
+    """~/.steam as it was before lend_steam_api: ours removed, what was set aside put back."""
+    for name in ("steam.pid",) + STEAM_SDKS:
+        path = os.path.join(DOT_STEAM, name)
+        try:
+            if lent(path):
+                if os.path.isdir(path):
+                    shutil.rmtree(path)
+                else:
+                    os.remove(path)
+            if os.path.lexists(path + SAVED) and not os.path.lexists(path):
+                os.rename(path + SAVED, path)
+        except OSError as err:
+            log(f"~/.steam/{name} not put back: {err}")
+
+
 def run_built(appid, launch):
     """The built launch (built_plan): the prefix, Cloud saves down, the game, Cloud saves up; the game's
     exit status. This process stays the launch: OGUI's TERM is passed to the game."""
@@ -1964,12 +2040,20 @@ def run_built(appid, launch):
     if size:
         give_resolution(appid, size)
     fast = fastcores.prefix(log, f"app {appid}") if game_settings(appid)["cpus"] == "on" else []
-    log(f"starting app {appid} without any Steam client")
+    host = []
+    if steam_api_ready() and lend_steam_api(appid):
+        host = [STEAMCLI, "game", "run", str(appid), "--install-dir", launch["game"], "--"]
+        log(f"starting app {appid} without any Steam client, its Steam calls answered by steamcli")
+    else:
+        log(f"starting app {appid} without any Steam client")
     tree = build == "linux" and adopt_orphans()
     try:
-        proc = subprocess.Popen(fast + launch["command"], cwd=launch["workdir"], env=env, preexec_fn=game_child)
+        proc = subprocess.Popen(fast + host + launch["command"], cwd=launch["workdir"], env=steamcli_env() | env if host else env,
+                                preexec_fn=game_child)
     except OSError as err:
         log(f"could not start app {appid}: {err}")
+        if host:
+            return_steam_api()
         return 1
 
     def forward(sig, _frame):
@@ -1981,6 +2065,8 @@ def run_built(appid, launch):
     code = proc.wait()
     if tree:
         wait_orphans(appid)
+    if host:
+        return_steam_api()
     if synced:
         synced_unlocked(appid, lib, held, build)
     if build != "linux":
