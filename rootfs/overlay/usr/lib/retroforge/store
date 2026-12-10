@@ -1988,7 +1988,9 @@ UPDATE_START = os.environ.get("RETROFORGE_UPDATE_START",
                               "-p Nice=10 -p IOSchedulingClass=idle --")
 UPDATE_STOP = os.environ.get("RETROFORGE_UPDATE_STOP", f"systemctl --user stop {UPDATE_UNIT}")
 UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "update.pid")
-# Settings > Stores: {"auto": false} leaves the scheduled run to checking (default: it installs them).
+# Settings > Stores: {"auto": false} leaves the scheduled run to checking (default: it installs them);
+# {"while_playing": true} lets it run while a game plays (default: it waits for the game's end; user,
+# 2026-12-10), outside the background slice the plugin freezes then (retroforge-session).
 UPDATE_SETTINGS = os.path.join(CONFIG_HOME, "retroforge", "update-settings.json")
 # A Proton game, through the client or not: its runtime's command line (Steam's, ours).
 GAME_PATTERN = os.environ.get("RETROFORGE_STEAM_GAME_PATTERN", "waitforexitandrun")
@@ -2368,15 +2370,28 @@ def update_skipped(message):
     update_status(**dict(last, skipped=message, skipped_at=int(time.time())))
 
 
+def update_settings():
+    conf = read_json(UPDATE_SETTINGS, {})
+    return conf if isinstance(conf, dict) else {}
+
+
 def auto_update():
     """Whether the scheduled run installs the updates it finds (Settings > Stores; on unless turned off)."""
-    conf = read_json(UPDATE_SETTINGS, {})
-    return not (isinstance(conf, dict) and conf.get("auto") is False)
+    return update_settings().get("auto") is not False
 
 
-def set_auto_update(on):
+def play_updates():
+    """Whether the scheduled run goes on while a game plays (Settings > Stores > Update while playing; off
+    unless turned on)."""
+    return update_settings().get("while_playing") is True
+
+
+def set_update_setting(key, on):
+    """One of Settings > Stores' update switches saved, the other kept."""
+    conf = update_settings()
+    conf[key] = bool(on)
     os.makedirs(os.path.dirname(UPDATE_SETTINGS), exist_ok=True)
-    write_private(UPDATE_SETTINGS, json.dumps({"auto": bool(on)}))
+    write_private(UPDATE_SETTINGS, json.dumps(conf))
 
 
 def updates_file(store):
@@ -2458,8 +2473,11 @@ def update_all(scheduled=False):
         update_skipped("Not signed in to a store.")
         return
     # A scheduled run also waits for any game, emulator or app OGUI started (the background mark,
-    # /usr/lib/retroforge/background); Update now is the player's own, and runs beside those.
-    if (scheduled and os.path.exists(PLAYING)) or steam_game_playing():
+    # /usr/lib/retroforge/background); Update now is the player's own, and runs beside those. With
+    # Update while playing on, a scheduled run goes on beside a game: the game's own update waits, its
+    # lock held (steamcli's skips it; a GOG or Epic one is passed over below).
+    while_playing = scheduled and play_updates()
+    if not while_playing and ((scheduled and os.path.exists(PLAYING)) or steam_game_playing()):
         log("a game is running: no update now")
         update_skipped("A game was running.")
         return
@@ -2498,6 +2516,12 @@ def update_all(scheduled=False):
                 if STOPPED:
                     break
                 gid, name = str(app["app_id"]), str(app.get("name") or app["app_id"])
+                if while_playing:
+                    held = game_lock(store, gid)
+                    if held is None:
+                        log(f"{store} {gid}: playing: its update waits for the next run")
+                        continue
+                    os.close(held)
                 show(name, 0, force=True)
                 try:
                     update_store_game(store, obj, gid, lambda done, total, n=name: show(n, done * 100 // max(total, 1)))
@@ -2586,7 +2610,8 @@ def max_age_of(rest):
 
 
 def updates_main(verb, rest):
-    """store update [--scheduled] | update-now | update-stop | check [--max-age N] | auto-update [on|off]"""
+    """store update [--scheduled] | update-now | update-stop | check [--max-age N] | auto-update [on|off] |
+    play-updates [on|off]"""
     if verb == "update":
         os.nice(10)
     try:
@@ -2600,8 +2625,12 @@ def updates_main(verb, rest):
             print(json.dumps(check_all(max_age_of(rest))))
         elif verb == "auto-update":
             if rest in (["on"], ["off"]):
-                set_auto_update(rest[0] == "on")
+                set_update_setting("auto", rest[0] == "on")
             print(json.dumps({"auto": auto_update()}))
+        elif verb == "play-updates":
+            if rest in (["on"], ["off"]):
+                set_update_setting("while_playing", rest[0] == "on")
+            print(json.dumps({"while_playing": play_updates()}))
     except Failed as err:
         log(str(err))
         return err.code
@@ -2940,14 +2969,15 @@ def main(argv):
         except Failed as err:
             log(str(err))
             return err.code
-    if len(argv) >= 2 and argv[1] in ("update", "update-now", "update-stop", "check", "auto-update"):
+    if len(argv) >= 2 and argv[1] in ("update", "update-now", "update-stop", "check", "auto-update", "play-updates"):
         return updates_main(argv[1], argv[2:])
     if len(argv) >= 3 and argv[1] == "steam":
         return steam_main(argv[2], argv[3:])
     if len(argv) < 3 or argv[1] not in STORES:
         print("usage: store <gog|epic|xbox|steam> status|setup|sign-in|sign-out|games|install <id>|uninstall <id>|launch <id>"
               "|game <id> [set KEY VALUE]|check [--max-age N]|update <id>\n"
-              "       store update [--scheduled]|update-now|update-stop|check [--max-age N]|auto-update [on|off]",
+              "       store update [--scheduled]|update-now|update-stop|check [--max-age N]|auto-update [on|off]"
+              "|play-updates [on|off]",
               file=sys.stderr)
         return 2
     store, verb, rest = STORES[argv[1]](), argv[2], argv[3:]

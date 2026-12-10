@@ -2156,6 +2156,31 @@ ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "update", "10", "
    "Update now still installs them", str(steamcli_calls()))
 r = store("auto-update", "on", env=UENV)
 ok(json.loads(r.stdout) == {"auto": True}, "and on again", r.stdout)
+# Update while playing (user, 2026-12-10): off unless turned on; on, a scheduled run goes on beside a game.
+r = store("play-updates", env=UENV)
+ok(r.returncode == 0 and json.loads(r.stdout) == {"while_playing": False}, "Update while playing: off unless turned on", r.stdout + r.stderr)
+mark = os.path.join(RUNDIR, "retroforge", "playing")
+os.makedirs(os.path.dirname(mark), exist_ok=True)
+open(mark, "w").close()  # a game OGUI started (the background mark)
+game = subprocess.Popen(["sleep", "30"])
+reset_calls()
+r = store("update", "--scheduled", env=dict(UENV, RETROFORGE_STEAM_GAME_PATTERN="^sleep 30$"))
+ok(r.returncode == 0 and not any(c[3:4] == ["update"] for c in steamcli_calls()) and "a game is running" in r.stderr,
+   "off: a scheduled run waits for the game", str(steamcli_calls()) + r.stderr)
+r = store("play-updates", "on", env=UENV)
+ok(json.loads(r.stdout) == {"while_playing": True} and json.load(open(os.path.join(HOME, ".config", "retroforge", "update-settings.json"))) == {"auto": True, "while_playing": True},
+   "on: saved beside Install updates automatically, which stays", r.stdout)
+reset_calls()
+r = store("update", "--scheduled", env=dict(UENV, RETROFORGE_STEAM_GAME_PATTERN="^sleep 30$"))
+ok(r.returncode == 0 and any(c[3:4] == ["update"] and "--check" not in c for c in steamcli_calls()) and "a game is running" not in r.stderr,
+   "on: a scheduled run updates while a game plays (steamcli's lock passes over the game itself)", str(steamcli_calls()) + r.stderr)
+reset_calls()
+r = store("update", env=dict(UENV, RETROFORGE_STEAM_GAME_PATTERN="^sleep 30$"))
+ok(r.returncode == 0 and "a game is running" in r.stderr, "Update now is the player's own: as before", r.stderr)
+game.kill()
+os.remove(mark)
+r = store("play-updates", "off", env=UENV)
+ok(json.loads(r.stdout) == {"while_playing": False}, "and off again", r.stdout)
 reset_calls()
 r = store("steam", "check", "--max-age", "3600", env=UENV)
 ok(r.returncode == 0 and not steamcli_calls() and json.loads(r.stdout).get("apps"), "a check younger than --max-age: no network",

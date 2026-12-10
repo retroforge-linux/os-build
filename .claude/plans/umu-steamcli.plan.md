@@ -62,6 +62,17 @@ updates and Steam Cloud go through our umu-style launcher and
    steamcli's after a session (HW check: conflict dialog?).
 5. **Steam API** (D7).
 
+6. **Client removed** (user, 2026-12-10: next, after the gaps below). Remote Play goes to Valve's Steam
+   Link ARM client (`steamlink`, Raspberry Pi build), its hardware decode fixed from outside (env, shims,
+   our own libraries beside it: never Valve's binaries, D-no-modification). Known from 2026-12-09: its
+   closed display code crashed under gamescope; HW decode worked through drmprime. Gaps to close first:
+   an achievement unlock reaching the profile; a SteamStub-wrapped game; Workshop subscriptions and
+   downloads; owned DLC installed with the game; then Steam Input (Linux builds, glyphs, motion) and an
+   IMU pad, parked (research 2026-12-10: InputPlumber reads IMUs only over IIO, ours are behind SSC).
+7. **Background while playing** (user, 2026-12-10): Settings > Stores > Update while playing (off by
+   default): off, scheduled updates wait for the game's end; on, they run during it at low priority.
+   Insights and fstrim already wait for a game's end (wait-no-game).
+
 ## Open checks (hardware)
 
 - A steamcli-installed Windows game starts from OGUI with no client installed; saves come down/up.
