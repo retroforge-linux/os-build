@@ -687,6 +687,19 @@ ok = ('if _busy.has(key):' in scan and 'game["installed"] = _busy[key]' in scan
               < b.index("library_manager.load_library.call_deferred(library_id)") for b in (inst, uninst)))
 sys.exit(0 if ok else 1)
 PY2
+# A Steam game with no cover kept a blank card: its header is cropped to one. An unreadable file of
+# ours is said and removed, so it is fetched again (art audit, Air X 2026-12-10).
+python3 - "$SRC/boxart_retroforge.gd" <<'PY2' \
+  && ok "a Steam card without a cover uses the game's header; unreadable art of ours is said and fetched again" \
+  || bad "a Steam card without a cover stays blank, or unreadable art stays for good"
+import sys
+s = open(sys.argv[1]).read()
+f = s[s.index("func _steam_art("):s.index("func _steam_path(")]
+ok = (f.index("if path == \"\" and kind == LAYOUT.GRID_PORTRAIT:") < f.index("_steam_path(appid, LAYOUT.GRID_LANDSCAPE")
+      and 'logger.warn("Unreadable art: " + path)' in f
+      and "DirAccess.remove_absolute(path)" in f and "SteamApps.art_cache_dir()" in f)
+sys.exit(0 if ok else 1)
+PY2
 # A game bought while `store steam games` serves its kept list (6 h) did not show (Braid, Air X
 # 2026-12-10): the Steam tab, shown, lists the account's games again in the background and reloads
 # when they changed; each time it is shown, never during a game, one listing at a time.
@@ -1784,28 +1797,46 @@ func test_steam_apps() -> void:
 	var cdn := "$T/cdn"
 	var art := "$T/steam-art"
 	OS.set_environment("RETROFORGE_STEAM_ART_CDN", "file://" + cdn)
-	write(cdn + "/413150/library_600x900.jpg", "card")
+	var webp := "RIFF0000WEBP"  # an image's first bytes (is_image), in plain text
+	write(cdn + "/413150/library_600x900.jpg", webp + "card")
 	var got := SteamApps.fetch_art(art, 413150, 0)
 	check("steam art fetch: an owned game's card art from Valve's CDN, kept in the cache",
-		[got, FileAccess.get_file_as_string(got)], [art + "/413150/library_600x900.jpg", "card"])
+		[got, FileAccess.get_file_as_string(got)], [art + "/413150/library_600x900.jpg", webp + "card"])
 	DirAccess.remove_absolute(cdn + "/413150/library_600x900.jpg")
 	check("steam art fetch: kept art is not fetched again", SteamApps.fetch_art(art, 413150, 0), art + "/413150/library_600x900.jpg")
 	check("steam art fetch: art the CDN does not have: none, and a mark", [SteamApps.fetch_art(art, 413150, 3), FileAccess.file_exists(art + "/413150/logo.png.missing")], ["", true])
-	write(cdn + "/413150/logo.png", "logo")
+	write(cdn + "/413150/logo.png", webp + "logo")
 	check("steam art fetch: not asked again for a day", SteamApps.fetch_art(art, 413150, 3), "")
 	check("steam art fetch: no app id or no such layout: nothing asked", [SteamApps.fetch_art(art, 0, 0), SteamApps.fetch_art(art, 413150, 9)], ["", ""])
 	# A game's own art URL (steamcli's): fetched from there, kept under a name with the URL's hash.
-	write("$T/own/3527290/480bd8/library_600x900.jpg", "own")
-	write("$T/own/220900/portrait.png", "old")
+	write("$T/own/3527290/480bd8/library_600x900.jpg", webp + "own")
+	write("$T/own/220900/portrait.png", webp + "old")
 	var own := "file://$T/own/3527290/480bd8/library_600x900.jpg"
 	var own_got := SteamApps.fetch_art(art, 3527290, 0, own)
 	check("steam art fetch: from the game's own URL (a hashed folder), kept apart from the fixed name",
 		[own_got, FileAccess.get_file_as_string(own_got), own_got == SteamApps.fetched_path(art, 3527290, 0)],
-		[SteamApps.fetched_path(art, 3527290, 0, own), "own", false])
+		[SteamApps.fetched_path(art, 3527290, 0, own), webp + "own", false])
 	check("steam art fetch: kept per URL: the same URL from the cache, a new one (art Valve replaced) fetched anew",
 		[SteamApps.fetch_art(art, 3527290, 0, own) == own_got,
 		 FileAccess.get_file_as_string(SteamApps.fetch_art(art, 3527290, 0, "file://$T/own/220900/portrait.png"))],
-		[true, "old"])
+		[true, webp + "old"])
+	check("steam art fetch: the replaced URL's copy goes once the new one is kept (nothing reads it again)",
+		FileAccess.file_exists(own_got), false)
+	write(art + "/3527290/library_600x900.jpg", webp + "fixed")
+	write("$T/own/3527290/new/library_600x900.jpg", webp + "new")
+	var newest := SteamApps.fetch_art(art, 3527290, 0, "file://$T/own/3527290/new/library_600x900.jpg")
+	check("steam art fetch: and the fixed name's copy too, and only that layout's",
+		[DirAccess.get_files_at(art + "/3527290").has("library_600x900.jpg"), FileAccess.file_exists(newest)], [false, true])
+	# A Wi-Fi sign-in page answering for the CDN was kept as art for good.
+	write("$T/own/4000/portal.jpg", "<html>Sign in to the Wi-Fi</html>")
+	check("steam art fetch: what is not an image is not kept, nor marked (asked again)",
+		[SteamApps.fetch_art(art, 4000, 0, "file://$T/own/4000/portal.jpg"),
+		 FileAccess.file_exists(SteamApps.fetched_path(art, 4000, 0, "file://$T/own/4000/portal.jpg")),
+		 FileAccess.file_exists(SteamApps.fetched_path(art, 4000, 0, "file://$T/own/4000/portal.jpg") + ".missing")],
+		["", false, false])
+	check("steam art: JPEG, PNG and WebP are images, text is not",
+		[SteamApps.is_image(own_got if FileAccess.file_exists(own_got) else newest), SteamApps.is_image("$T/own/4000/portal.jpg")],
+		[true, false])
 	check("steam art fetch: a URL with nothing there: none, marked for that URL only",
 		[SteamApps.fetch_art(art, 3527290, 3, "file://$T/own/3527290/no/logo.png"),
 		 FileAccess.file_exists(SteamApps.fetched_path(art, 3527290, 3, "file://$T/own/3527290/no/logo.png") + ".missing"),
