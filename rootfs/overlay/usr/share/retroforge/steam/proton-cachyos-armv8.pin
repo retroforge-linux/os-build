@@ -9,8 +9,7 @@
 # is set (the store's launcher sets it), and it carries DXVK-Sarek (PROTON_DXVK_SAREK=1, which
 # steam-compat-tools turns on in it on the Adreno 610/613) and umu-protonfixes.
 #
-# Downloaded on demand: on these CPUs as part of Steam Client's install (steam-install), which then makes it
-# Steam's default (retroforge-steam-proton), and at a GOG or Epic game's first install (the store). Fields
+# Downloaded on demand, on these CPUs, with the first Windows game (Steam, GOG or Epic) or from Apps > Proton. Fields
 # as in proton-cachyos-arm64.pin; sidecar: is the checksum file's suffix after the asset's name.
 name: proton-cachyos-armv8
 releases: https://api.github.com/repos/retroforge-linux/proton-cachyos-armv8/releases

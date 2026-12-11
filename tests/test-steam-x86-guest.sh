@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Offline test for /usr/lib/retroforge/steam-x86-guest and its block in /usr/bin/steam: the x86 guest
+# Offline test for /usr/lib/retroforge/steam-x86-guest: the x86 guest
 # (FEX's ArchLinux RootFS) that gives x86 Steam games a GPU driver under Valve's FEX tool.
 #
 #   tests/test-steam-x86-guest.sh
 #
 # WHY THIS EXISTS. None of it runs before a player picks an x86 game, and each rule below fails as a
 # game with no GPU driver, a 1.4 GB download that never finishes, a dead mount in the home, or a
-# `steam` that waits minutes before the client starts:
+# launch that waits minutes before the game starts:
 #   helper, a fixed pin (version + url + sha256):
 #   - downloads the pinned image, refuses it unless the sha256 matches, renames it into place, and
 #     resumes a download that was cut short (Range) instead of starting over;
@@ -31,12 +31,6 @@
 #     the unit is refused (an SSH login), fails or mounts nothing, and it says why;
 #   - released through retroforge-x86-guest-release@<user>, never with fusermount; the holder too;
 #   - RETROFORGE_X86_GUEST_KERNEL=0: FUSE only. tests/test-steam-x86-guest-kernel.sh tests root's half.
-#   wrapper:
-#   - the client starts without waiting for the download, which goes on detached after `steam` exits;
-#   - with a channel, every start checks it in the background; a move is mounted once no steam has the old one;
-#   - STEAM_COMPAT_GRAPHICS_PROVIDER and ~/.steam/sdk32, sdk64 are set up;
-#   - mounted before the client starts, released when the last `steam` exits, never by a second one;
-#   - RETROFORGE_STEAM_X86_GUEST=0 turns all of it off.
 # squashfuse, fusermount3 and systemctl are stubs that edit a fake mount table, as in test-portmaster.sh;
 # systemctl refuses unless a case says otherwise ($T/kernel-mode), as for an SSH login. FEX's
 # server is a local HTTP server that honours Range and can be slowed down or cut off. xxhsum is the
@@ -45,9 +39,8 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HELPER="$ROOT/rootfs/overlay/usr/lib/retroforge/steam-x86-guest"
-WRAP="$ROOT/rootfs/overlay/usr/bin/steam"
 PIN_REAL="$ROOT/rootfs/overlay/usr/share/retroforge/steam/x86-guest.pin"
-for f in "$HELPER" "$WRAP" "$PIN_REAL"; do [ -f "$f" ] || { echo "missing: $f" >&2; exit 1; }; done
+for f in "$HELPER" "$PIN_REAL"; do [ -f "$f" ] || { echo "missing: $f" >&2; exit 1; }; done
 
 PASS=0; FAIL=0; SKIP=0; CASE=""
 ok()   { PASS=$((PASS+1)); printf '  ok   %s -- %s\n' "$CASE" "$1"; }
@@ -644,149 +637,6 @@ CASE="a pin with both a channel and a url"
 echo "url: $URL/v1.sqsh" >>"$PIN"
 helper fetch
 [ "$RC" = 1 ] && grep -q "either channel, distro and type or version, url and sha256" <<<"$ERR" && ok "refused" || bad "rc=$RC err=$ERR"
-settle
-
-# ================================================================================================
-# The wrapper, with the bootstrap stubbed and the real helper: a fake client records how it was
-# started.
-W="$T/w"; mkdir -p "$W/rt"
-WHOME="$W/home"; WROOT="$WHOME/.local/share/Steam"; WGUEST="$WHOME/.local/share/retroforge/fex-guest"
-cat >"$W/rt/run" <<EOF
-#!/usr/bin/env bash
-n=\$(( \$(cat "$W/count" 2>/dev/null || echo 0) + 1 )); echo "\$n" >"$W/count"
-{
-  echo "provider: \${STEAM_COMPAT_GRAPHICS_PROVIDER-unset}"
-  [ -f "$WGUEST/root/graphics_provider.json" ] && echo "mounted: yes" || echo "mounted: no"
-  ls "$WGUEST"/*.sqsh >/dev/null 2>&1 && echo "image: yes" || echo "image: no"
-  echo "mounted image: \$(cat "$WGUEST/root/.image" 2>/dev/null)"
-} >"$W/call\$n"
-codes=(\$(cat "$W/codes")); c="\${codes[\$((n-1))]:-0}"
-if [ "\$c" = S ]; then
-  trap 'exit 143' TERM; echo \$\$ >"$W/runpid"
-  while :; do sleep 0.1; done
-fi
-exit "\$c"
-EOF
-cat >"$W/bootstrap" <<EOF
-#!/usr/bin/env bash
-mkdir -p "\$RETROFORGE_STEAM_ROOT/steamrtarm64"; echo "$W/rt/run"
-EOF
-cat >"$W/helper" <<EOF
-#!/usr/bin/env bash
-echo "helper \$*" >>"$T/calls"
-exec python3 "$HELPER" "\$@"
-EOF
-chmod +x "$W/rt/run" "$W/bootstrap" "$W/helper"
-# RETROFORGE_STEAM_DIRECT_CLI names no such file (test-steam-direct.sh): every launch here goes to the
-# client.
-WENV=(env -u RETROFORGE_STEAM_ROOT -u XDG_DATA_HOME -u RETROFORGE_STEAM_X86_GUEST -u STEAM_COMPAT_GRAPHICS_PROVIDER
-      -u RETROFORGE_STEAM_X86_GUEST_DIR HOME="$WHOME" RETROFORGE_STEAM_BOOTSTRAP="$W/bootstrap"
-      RETROFORGE_STEAM_X86_GUEST_HELPER="$W/helper" RETROFORGE_CPUINFO=/dev/null
-      RETROFORGE_STEAM_DIRECT_CLI="$W/no-direct-cli")
-w_mounted() { in_table "$WGUEST/root"; }
-w_unmounted() { ! w_mounted; }
-wrap() {  # wrap <exit codes of successive runs> [args...]
-  echo "$1" >"$W/codes"; shift; rm -f "$W/count" "$W"/call*
-  "${WENV[@]}" bash "$WRAP" "$@" >"$W/out" 2>"$W/err"; WRC=$?
-  WERR="$(cat "$W/err")"
-}
-start_bg() {  # start_bg: a wrapper whose client runs until TERMed; WPID
-  echo S >"$W/codes"; rm -f "$W/count" "$W"/call* "$W/runpid"
-  "${WENV[@]}" bash "$WRAP" steam://rungameid/1 >/dev/null 2>"$W/err" &
-  WPID=$!
-  until_true 100 test -s "$W/runpid"
-}
-image_there() { ls "$WGUEST"/*.sqsh >/dev/null 2>&1; }
-
-CASE="wrapper: first start"
-mkimage "$SRV/w.sqsh" wrapper; mkpin 2026-07-01 w.sqsh
-echo 3 >"$SRV/.delay"; reset_calls
-wrap 0 steam://rungameid/42
-[ "$WRC" = 0 ] && grep -qx "image: no" "$W/call1" && ok "the client starts at once, before the download is done" || bad "rc=$WRC $(cat "$W/call1" 2>&1) $WERR"
-grep -qx "provider: unset" "$W/call1" && ok "no STEAM_COMPAT_GRAPHICS_PROVIDER yet: pressure-vessel would abort a container on the missing file" || bad "$(cat "$W/call1")"
-grep -q "the x86 guest is not in place yet" "$W/err" && ok "and says x86 games get it from the next start" || bad "stderr: $(cat "$W/err")"
-[ "$(readlink "$WHOME/.steam/sdk64")" = "$WROOT/linux64" ] && [ "$(readlink "$WHOME/.steam/sdk32")" = "$WROOT/linux32" ] \
-  && ok "~/.steam/sdk64 and sdk32 point at the client's linux64 and linux32" || bad "links: $(ls -la "$WHOME/.steam")"
-grep -q "^helper start [0-9]" "$T/calls" && ok "steam ran the helper's start with its PID" || bad "calls: $(cat "$T/calls")"
-! image_there && ok "steam is gone, the download is not done yet" || bad "the wrapper waited for the download"
-until_true 100 image_there && cmp -s "$WGUEST/fex-rootfs-archlinux-2026-07-01.sqsh" "$SRV/w.sqsh" \
-  && ok "the detached download finishes after steam exits" || bad "no image: $(ls -A "$WGUEST")"
-settle
-w_unmounted && ok "and is not mounted with no steam running" || bad "mounts: $(cat "$T/mounts")"
-grep -q "downloading the x86 guest" "$W/err" && grep -q "the x86 guest is in place" "$W/err" && ok "its log goes to steam's stderr" || bad "stderr: $(cat "$W/err")"
-echo 0 >"$SRV/.delay"
-
-CASE="wrapper: downloaded"
-reset_calls
-wrap 0 steam://rungameid/42
-grep -qx "mounted: yes" "$W/call1" && ok "mounted before the client starts" || bad "$(cat "$W/call1" 2>&1) $WERR"
-grep -qx "provider: $WGUEST/root/graphics_provider.json" "$W/call1" && ok "STEAM_COMPAT_GRAPHICS_PROVIDER=<guest>/root/graphics_provider.json" || bad "$(cat "$W/call1")"
-! grep -q "not in place yet" <<<"$WERR" && ok "and no word about the guest missing" || bad "stderr: $WERR"
-settle
-[ ! -s "$T/requests" ] && ok "no download" || bad "requests: $(cat "$T/requests")"
-w_unmounted && grep -qF "fusermount -u -z $WGUEST/root" "$T/calls" && ok "released (lazily) once steam exits" || bad "mounts: $(cat "$T/mounts") calls: $(cat "$T/calls")"
-
-CASE="wrapper: a second steam"
-reset_calls
-start_bg
-w_mounted && ok "the first steam mounted it" || bad "not mounted: $(cat "$W/err")"
-wrap 0 steam://rungameid/2
-second="$(grep "^helper start" "$T/calls" | tail -1 | cut -d' ' -f3)"
-until_true 50 sh -c "! pgrep -f 'steam-x86-guest start $second' >/dev/null"
-[ "$(calls squashfuse)" = 1 ] && ok "the second does not mount again" || bad "calls: $(cat "$T/calls")"
-w_mounted && ok "and leaves it mounted when it exits" || bad "the second steam unmounted the first one's guest"
-kill -TERM "$WPID"; wait "$WPID"
-until_true 50 w_unmounted && ok "the first releases it when it exits" || bad "mounts: $(cat "$T/mounts")"
-settle
-
-CASE="wrapper: download done while steam runs"
-rm -f "$WGUEST"/*.sqsh; mkimage "$SRV/w2.sqsh" wrapper2; mkpin 2026-08-01 w2.sqsh
-echo 1 >"$SRV/.delay"; reset_calls
-start_bg
-grep -qx "mounted: no" "$W/call1" && grep -qx "provider: unset" "$W/call1" && ok "steam starts with nothing mounted and no provider" || bad "$(cat "$W/call1" 2>&1)"
-until_true 100 w_mounted && ok "mounted when the download finishes, while steam runs" || bad "mounts: $(cat "$T/mounts") err: $(cat "$W/err")"
-kill -TERM "$WPID"; wait "$WPID"
-until_true 50 w_unmounted && ok "released when steam exits" || bad "mounts: $(cat "$T/mounts")"
-echo 0 >"$SRV/.delay"
-settle
-
-CASE="wrapper: dead mount from a killed squashfuse"
-RETROFORGE_STEAM_X86_GUEST_DIR="$WGUEST" python3 "$HELPER" mount 2>/dev/null
-rm -f "$WGUEST/root/graphics_provider.json"; reset_calls
-wrap 0
-grep -qx "mounted: yes" "$W/call1" && [ "$(calls squashfuse)" = 1 ] && ok "replaced before the client starts" || bad "$(cat "$W/call1") calls: $(cat "$T/calls")"
-until_true 50 w_unmounted && ok "and released after" || bad "mounts: $(cat "$T/mounts")"
-settle
-
-CASE="wrapper: a channel"
-WOLD="$WGUEST/fex-rootfs-archlinux-2026-08-01.sqsh"   # the fixed pin's, from above: current, not mounted
-mkdir -p "$SRV/ArchLinux/2027-04-01"; SQ="$SRV/ArchLinux/2027-04-01/ArchLinux.sqsh"; mkimage "$SQ" wrapper3; H="$(xxh3 "$SQ")"
-mklinks "$LINKS" "$URL/ArchLinux/2027-04-01/ArchLinux.sqsh" "$H"; mkchan "$URL/RootFS_links.json"
-WNEW="$WGUEST/fex-rootfs-archlinux-2027-04-01-$H.sqsh"; reset_calls
-start_bg
-grep -qx "mounted image: $WOLD" "$W/call1" && ok "steam starts at once, with the installed image mounted" || bad "$(cat "$W/call1" 2>&1) $(cat "$W/err")"
-until_true 100 test -f "$WNEW" && ok "the channel's newer image arrives in the background while steam runs" || bad "$(ls -A "$WGUEST") err: $(cat "$W/err")"
-grep -qxF "$WOLD" "$WGUEST/root/.image" && [ -f "$WOLD" ] && ok "the running steam keeps the old one" || bad "$(cat "$WGUEST/root/.image" 2>&1) $(ls -A "$WGUEST")"
-kill -TERM "$WPID"; wait "$WPID"
-until_true 50 w_unmounted && until_true 20 test ! -e "$WOLD" && ok "steam gone: released, then the old image is removed" || bad "mounts: $(cat "$T/mounts") $(ls -A "$WGUEST")"
-settle
-wrap 0 steam://rungameid/3
-grep -qx "mounted image: $WNEW" "$W/call1" && ok "the next steam has the new one" || bad "$(cat "$W/call1" 2>&1) $WERR"
-settle
-
-CASE="wrapper: opted out"
-rm -rf "$WGUEST" "$WHOME/.steam"; reset_calls
-echo 0 >"$W/codes"; rm -f "$W/count" "$W"/call*
-"${WENV[@]}" RETROFORGE_STEAM_X86_GUEST=0 bash "$WRAP" >/dev/null 2>"$W/err"
-grep -qx "provider: unset" "$W/call1" && ok "RETROFORGE_STEAM_X86_GUEST=0: no STEAM_COMPAT_GRAPHICS_PROVIDER" || bad "$(cat "$W/call1")"
-[ ! -s "$T/calls" ] && [ ! -e "$WGUEST" ] && ok "no helper run, no download, nothing created" || bad "calls: $(cat "$T/calls") $(ls -A "$WGUEST" 2>&1)"
-[ -L "$WHOME/.steam/sdk64" ] && ok "the sdk links are still made" || bad "$(ls -la "$WHOME/.steam")"
-
-CASE="wrapper: ~/.steam/sdk64 is a real folder"
-rm -f "$WHOME/.steam/sdk64"; mkdir -p "$WHOME/.steam/sdk64"
-wrap 0
-[ -d "$WHOME/.steam/sdk64" ] && [ ! -L "$WHOME/.steam/sdk64" ] && grep -q "sdk64 is a directory, not a link; leaving it alone" <<<"$WERR" \
-  && ok "left alone, and said so" || bad "$(ls -la "$WHOME/.steam")"
 settle
 
 echo

@@ -2,10 +2,8 @@
 # steam-compat-tools — Proton-CachyOS's arm64 build, as rebuilt by retroforge-linux/proton-cachyos-armv8
 # for ARMv8.1 and later (on ARMv8.0 CPUs its ARMv8.0 build instead, below), as a Steam compatibility tool
 # kept on its newest release, with DXVK-Sarek on in it where the GPU needs it. Run by
-# /usr/bin/retroforge-proton (the player's Download / Update in Apps > Proton, and
-# Steam Client's install on the boards where the tool is Steam's own: ARMv8.0 CPUs, GPUs that need
-# Sarek), by /usr/bin/retroforge-steam-proton (those boards, at each `steam` start) and by the store's
-# launcher.
+# /usr/bin/retroforge-proton (the player's Download / Update in Apps > Proton) and by the store
+# (a Windows game's first install), and read by retroforge-steam-direct and the store's launcher.
 #
 #   steam-compat-tools install [--wait]
 #                               install or update the tool, and DXVK-Sarek on or off in every tool of

@@ -19,8 +19,6 @@ const Credits := preload("credits.gd")
 
 
 static func rows(id: String, emu: Dictionary, check: Dictionary) -> Dictionary:
-	if emu.get("kind") == "steam":
-		return steam_rows(id, emu)
 	var installed = emu.get("installed")
 	var tested = emu.get("tested")
 	var follows: bool = emu.get("follows_latest", false) == true
@@ -89,28 +87,6 @@ static func rows(id: String, emu: Dictionary, check: Dictionary) -> Dictionary:
 ## Whether an install changed nothing: the same build in `list` before and after.
 static func unchanged(before: Dictionary, after: Dictionary) -> bool:
 	return before.get("installed") == after.get("installed")
-
-
-## Steam Client (retroforge-emu's "kind": "steam"): Download until installed, then Open (Steam's own
-## UI) and Repair (the install again: it fetches only what is missing). Valve's client updates
-## itself, so there is no Update, Check or Revert.
-static func steam_rows(id: String, emu: Dictionary) -> Dictionary:
-	var mb := int(emu.get("size", 0)) / 1048576
-	var install := ["install", id]
-	var repair := {"text": "Repair", "button": "Repair", "args": install,
-		"description": "Downloads again whatever of it is missing."}
-	var main := {"button": "Open", "args": []}
-	var extra := []
-	if emu.get("installed") == null:
-		main.text = "Not installed"
-		main.button = "Download"
-		main.args = install
-		main.description = "Valve's Steam for arm64, with what x86 games need under FEX: about %d MB. Updates itself once installed." % mb
-	else:
-		main.text = "Installed"
-		main.description = "Opens Steam. It updates itself."
-		extra.append(repair)
-	return {"main": main, "tested": null, "extra": extra}
 
 
 static func _v(tag) -> String:

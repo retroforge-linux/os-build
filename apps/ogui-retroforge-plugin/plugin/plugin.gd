@@ -59,7 +59,6 @@ var _tabs := {}
 var _scroll_tween: Tween  # a library tab's scroll to its focused card (_scroll_to_card)
 var _emulators_button: Control
 var _emulators_screen: Control
-var _steam_button: Control  # Main menu > Steam (_add_menu_button)
 var _playtogether_button: Control  # Main menu > Play Together
 var _playtogether_screen: Control  # apps_screen.gd with playtogether_page.gd
 var _downloads_button: Control  # Main menu > Downloads
@@ -243,7 +242,9 @@ func _ready() -> void:
 	_stores_page = load(plugin_base.path_join("steam_settings.gd")).new().setup(get_tree(), "Stores")
 	_store_rows = load(plugin_base.path_join("store_settings.gd")).new().setup(get_tree())
 	if _stores_page.attach() and _store_rows.attach(_stores_page.box):
+		# A sign-in or sign-out lists the store's games again: Steam's "Sign in to Steam" card goes or comes.
 		_store_rows.changed.connect(func(store: String) -> void: library_manager.load_library("retroforge-" + store))
+		steam.sign_in_requested.connect(_open_stores)
 	else:
 		_stores_page.detach()
 		logger.warn("OGUI settings menu layout or the store tool not found; no Settings > Stores")
@@ -271,7 +272,7 @@ func unload() -> void:
 	_tabs.clear()
 	if main_menu_state.state_entered.is_connected(_show_app_buttons):
 		main_menu_state.state_entered.disconnect(_show_app_buttons)
-	for node in [_emulators_button, _emulators_screen, _steam_button, _playtogether_button, _playtogether_screen,
+	for node in [_emulators_button, _emulators_screen, _playtogether_button, _playtogether_screen,
 			_downloads_button, _downloads_screen]:
 		if is_instance_valid(node):
 			node.queue_free()
@@ -392,7 +393,6 @@ func _add_emulators_screen() -> void:
 	buttons.add_child(_emulators_button)
 	if library_button:
 		buttons.move_child(_emulators_button, library_button.get_index() + 1)
-	_steam_button = _add_menu_button(buttons, "RetroForgeSteamButton", "Steam", _emulators_button, _open_steam)
 	_add_playtogether_screen(buttons, holder)
 	_add_downloads_screen(buttons, holder)
 	main_menu_state.state_entered.connect(_show_app_buttons)
@@ -423,9 +423,9 @@ func _screen_button(node_name: String, text: String, screen_state: State) -> Con
 	return button
 
 
-## Main menu > Play Together (.claude/plans/play-together.plan.md, D5), right under Apps (and Steam
-## when shown): the Apps screen's layout with two entries, Host and Join (playtogether_page.gd). Left
-## out when the image has no Play Together CLI.
+## Main menu > Play Together (.claude/plans/play-together.plan.md, D5), right under Apps: the Apps
+## screen's layout with two entries, Host and Join (playtogether_page.gd). Left out when the image
+## has no Play Together CLI.
 func _add_playtogether_screen(buttons: Node, holder: Node) -> void:
 	if not playtogether or not playtogether.cli.available():
 		return
@@ -438,11 +438,11 @@ func _add_playtogether_screen(buttons: Node, holder: Node) -> void:
 	_playtogether_screen.page.hosts_changed.connect(func() -> void: library_manager.load_library(PLAYTOGETHER_LIBRARY_ID))
 	_playtogether_button = _screen_button("RetroForgePlayTogetherButton", "Play Together", screen_state)
 	buttons.add_child(_playtogether_button)
-	buttons.move_child(_playtogether_button, _steam_button.get_index() + 1)
+	buttons.move_child(_playtogether_button, _emulators_button.get_index() + 1)
 	logger.info("Main menu > Play Together added")
 
 
-## Main menu > Downloads, under Play Together (or Steam, or Apps): the Apps screen's layout with three
+## Main menu > Downloads, under Play Together (or Apps): the Apps screen's layout with three
 ## entries, Downloading, Updates and Finished (downloads_page.gd). The entry counts what is going
 ## on: "Downloads (2)".
 func _add_downloads_screen(buttons: Node, holder: Node) -> void:
@@ -454,7 +454,7 @@ func _add_downloads_screen(buttons: Node, holder: Node) -> void:
 	holder.add_child(_downloads_screen)
 	_downloads_button = _screen_button("RetroForgeDownloadsButton", "Downloads", screen_state)
 	buttons.add_child(_downloads_button)
-	var after: Control = _playtogether_button if _playtogether_button else _steam_button
+	var after: Control = _playtogether_button if _playtogether_button else _emulators_button
 	buttons.move_child(_downloads_button, after.get_index() + 1)
 	_downloads_screen.page.activity_changed.connect(_count_downloads)
 	logger.info("Main menu > Downloads added")
@@ -473,9 +473,8 @@ func _add_proton_rows(box: Node) -> void:
 	_tool.attach(box)
 
 
-## Main menu > Steam, under Apps while Steam Client is installed and its install is not running
-## (looked at each time the main menu opens): what Apps > Steam Client's Open starts. The launch's in-game state closes the main
-## menu; the popup machine is cleared as OGUI's own buttons do.
+## A main menu entry that calls `on_press`, after `after`: the popup machine is cleared, which closes
+## the main menu, as OGUI's own buttons do.
 func _add_menu_button(buttons: Node, node_name: String, text: String, after: Control, on_press: Callable) -> Control:
 	var button: Control = load("res://core/ui/components/card_button.tscn").instantiate()
 	button.name = node_name
@@ -492,24 +491,15 @@ func _add_menu_button(buttons: Node, node_name: String, text: String, after: Con
 	return button
 
 
+## The main menu opens: Downloads' count is read again.
 func _show_app_buttons(_from: State) -> void:
-	_steam_button.visible = SteamApps.client_installed(SteamApps.steam_root()) and not SteamApps.install_running()
 	_count_downloads()
-
-
-func _open_steam() -> void:
-	var item := LibraryLaunchItem.new()
-	item.name = "Steam"
-	item.command = "steam"
-	item.args = SteamApps.ui_args("steam://open/bigpicture")
-	item.installed = true
-	launch_manager.launch(item)
 
 
 ## Automatic rescan: reload our library once ~/roms or an SD card's ROMs changed and settled
 ## (rom_watch.gd; a card inserted or removed is such a change), and the
-## Steam games once the client's app manifests did (steam_watch.gd). Never while a game runs (Steam's
-## own UI counts), nor while our own reload of that library is still going.
+## Steam games once their app manifests did (steam_watch.gd). Never while a game runs, nor while our
+## own reload of that library is still going.
 func _on_rescan_timer() -> void:
 	var running := not launch_manager.get_running().is_empty()
 	if _watch.poll(_rescanning or running):
@@ -558,14 +548,13 @@ func _on_library_loaded(library_id: String) -> void:
 		_refresh_system(system)
 
 
-## Steam writes a desktop shortcut for each game it installs (~/.local/share/applications/<Game>.desktop,
-## `steam steam://rungameid/<appid>`), and OGUI's desktop library lists it beside our Steam library's
-## entry for the same game, on the same card. The card then launched through the shortcut: Steam came
-## up in its desktop mode over the game, with a "Launching..." dialog the controller could not reach
-## (patch 0021 gives such shortcuts the gamepad flags), and Hades showed on Home twice, once without
-## its cover (HW, KONKR Pocket FIT, 2026-10-21). Our library lists every Steam game, so the shortcut's
-## entry is dropped as it arrives: one entry per Steam game, ours. Deferred: this runs inside
-## LibraryManager's own signal.
+## Leftovers of Valve's client, which the image no longer has: it wrote a desktop shortcut for each
+## game it installed (~/.local/share/applications/<Game>.desktop, `steam steam://rungameid/<appid>`),
+## and players' homes may keep them. OGUI's desktop library lists one beside our Steam library's entry
+## for the same game, on the same card, which then launched through the shortcut, and Hades showed on
+## Home twice, once without its cover (HW, KONKR Pocket FIT, 2026-10-21). Our library lists every Steam
+## game, so the shortcut's entry is dropped as it arrives: one entry per Steam game, ours. Deferred:
+## this runs inside LibraryManager's own signal.
 func _drop_steam_shortcut(item: LibraryLaunchItem) -> void:
 	if item._provider_id == DESKTOP_LIBRARY_ID and item.command == "steam" and SteamApps.appid_of(item.args) > 0:
 		library_manager.remove_library_launch_item.call_deferred(DESKTOP_LIBRARY_ID, item.name)
@@ -605,10 +594,12 @@ func _items_for(system: String) -> Array[LibraryItem]:
 
 func _refresh_system(system: String) -> void:
 	var items := _items_for(system)
-	if system == "xbox":  # Remote Play first, before the catalog's games
+	# Remote Play first, before the Xbox catalog's games; "Sign in to Steam" first, before the installed games.
+	var first := {"xbox": ["retroforge-xbox", "remoteplay"], STEAM_TAB: [STEAM_LIBRARY_ID, steam.SIGN_IN_ID]}
+	if system in first:
 		for i in items.size():
-			var launch := items[i].get_launch_item("retroforge-xbox")
-			if launch != null and launch.provider_app_id == "remoteplay":
+			var launch := items[i].get_launch_item(first[system][0])
+			if launch != null and launch.provider_app_id == first[system][1]:
 				items.push_front(items.pop_at(i))
 				break
 	if items.is_empty():
@@ -700,7 +691,8 @@ func _make_tab() -> Dictionary:
 	return {"tab": tab, "grid": grid}
 
 
-## As library_menu.gd's _build_card: pressing the card opens OGUI's game launch menu. Its art is
+## As library_menu.gd's _build_card: pressing the card opens OGUI's game launch menu, except the Steam
+## tab's "Sign in to Steam" card (library_steam.gd SIGN_IN_ID), which opens Settings > Stores. Its art is
 ## not awaited: the card goes in the grid at once and its texture lands when ready, so cards whose
 ## card image must be composed (boxart_retroforge.gd, on worker threads) build in parallel instead
 ## of one after another (300 new cards: 15.9 s one by one on the ACE, 2026-10-17).
@@ -709,13 +701,23 @@ func _make_tab() -> Dictionary:
 func _build_card(item: LibraryItem, tab: ScrollContainer) -> Control:
 	var card = card_scene.instantiate()
 	card.set_library_item(item)
+	var steam_launch := item.get_launch_item(STEAM_LIBRARY_ID)
 	var on_button_up := func():
+		if steam_launch and steam_launch.provider_app_id == steam.SIGN_IN_ID:
+			_open_stores()
+			return
 		launcher_state.data = {"item": item}
 		menu_state_machine.push_state(launcher_state)
 	card.button_up.connect(on_button_up)
 	card.focus_entered.connect(_scroll_to_card.bind(card, tab))
 	card.focus_entered.connect(_remember_card.bind(card, tab))
 	return card
+
+
+## Settings > Stores, where Steam's sign-in is (store_settings.gd): the "Sign in to Steam" card's target.
+func _open_stores() -> void:
+	if not (_stores_page and _stores_page.open()):
+		logger.warn("no Settings > Stores to open for Steam's sign-in")
 
 
 ## The card goes in library_menu.gd's _current_selection, as its own cards do (_on_focus_updated),

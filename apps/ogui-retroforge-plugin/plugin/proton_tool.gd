@@ -62,7 +62,7 @@ func detach() -> void:
 
 
 ## What `retroforge-proton status` reports: {name, display_name, author, homepage, installed (a tag or
-## null), armv8, steam_default (Steam uses it by default on this board: an ARMv8.0 CPU, or a GPU that
+## null), armv8, steam_default (Steam games take it by default on this board: an ARMv8.0 CPU, or a GPU that
 ## needs DXVK-Sarek)}, or {} when it cannot run.
 func status() -> Dictionary:
 	var output: Array = []
@@ -86,16 +86,12 @@ func _label(now: Dictionary) -> void:
 		_row.description = _shown
 		return
 	_row.text = _title(now)
-	var ours: bool = now.get("steam_default", false)
-	var steam := "Steam uses it for every Windows game not set to another tool." if ours \
-		else "In Steam, select it for a game: Properties > Compatibility."
+	var chosen := "Windows games from Steam, GOG and Epic run with it, unless a game's Game settings choose another."
 	if now.get("installed") != null:
-		_row.description = "Installed: %s. GOG and Epic games run with it. %s" % [now["installed"], steam]
+		_row.description = "Installed: %s. %s" % [now["installed"], chosen]
 		_row.button_text = "Update"
 	else:
-		var comes := "It comes with Steam Client and with the first GOG or Epic game you install." if ours \
-			else "GOG and Epic games download it at their first install."
-		_row.description = "Not installed. %s %s" % [comes, steam]
+		_row.description = "Not installed. It comes with the first Windows game you install from Steam, GOG or Epic. " + chosen
 		_row.button_text = "Download"
 
 
@@ -151,10 +147,8 @@ func install() -> void:
 	var installed = now.get("installed")
 	if code == 0 and installed != null and installed == before.get("installed"):
 		_notify(tool_name + " is up to date")
-	elif code == 0 and installed != null and now.get("steam_default", false):
-		_notify(tool_name + " installed")
 	elif code == 0 and installed != null:
-		_notify(tool_name + " installed. Restart Steam to select it for a game.")
+		_notify(tool_name + " installed")
 	else:
 		logger.warn("retroforge-proton install exited %d (now %s): %s" % [code, now, cmd.stderr])
 		_notify("Could not download %s. Check the network connection." % tool_name)
