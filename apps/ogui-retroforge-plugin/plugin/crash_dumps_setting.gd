@@ -3,7 +3,7 @@ extends RefCounted
 ## is gone at once (systemd-coredump logs the crash); on, its core is kept for coredumpctl, which holds
 ## the crashed game's memory until it is written (41-46 s for Ghostrunner on the MANGMI Air X).
 ## GAME_CORE_DUMPS=on|off in ~/.config/retroforge/game-core-dumps.conf, which python/crash_dumps.py
-## (retroforge-launch, the store tool) and /usr/bin/steam read at each launch; a running game keeps how
+## (retroforge-launch, the store tool) and retroforge-steam-direct read at each launch; a running game keeps how
 ## it started.
 
 const GeneralBox := preload("general_box.gd")

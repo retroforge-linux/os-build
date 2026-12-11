@@ -818,16 +818,16 @@ grep -q 'library_manager.library_launch_item_added.connect(_drop_steam_shortcut)
   && grep -q 'add_library(steam)' "$SRC/plugin.gd" \
   && ok "the Steam games' library is added, under the id the tab and the art provider look for" \
   || bad "library_steam.gd is not added, or its id differs between library_steam.gd, plugin.gd and boxart_retroforge.gd"
-# Starting Steam games without the client (retroforge-steam-direct) is /usr/bin/steam's choice at each
-# launch, so a game's launch item stays `steam ... steam://rungameid/<appid>` (OGUI's Steam handling
-# keys on that argument). Nothing of Steam's runs in the background.
+# A Steam game starts as `retroforge-steam-direct launch steam://rungameid/<appid>`: OGUI's Steam handling
+# keys on that argument. Nothing of Steam's runs in the background.
 grep -q 'steam-install-app\|_quiet_install' "$SRC/library_steam.gd" \
   && bad "library_steam.gd still tries a background install (it needed the kept client)" \
   || ok "library_steam.gd has no background install through the client"
 
-grep -q '^	item.command = "steam"$' "$SRC/library_steam.gd" && grep -q '^	item.args = SteamApps.launch_args(game\["appid"\])$' "$SRC/library_steam.gd" \
-  && ok "a Steam game launches through /usr/bin/steam, which decides whether the client starts" \
-  || bad "library_steam.gd no longer launches games through steam, which starts them without the client"
+grep -q '^	item.command = SteamApps.LAUNCHER$' "$SRC/library_steam.gd" && grep -q '^	item.args = SteamApps.launch_args(game\["appid"\])$' "$SRC/library_steam.gd" \
+  && grep -q '^const LAUNCHER := "/usr/bin/retroforge-steam-direct"$' "$SRC/steam_apps.gd" \
+  && ok "a Steam game launches through retroforge-steam-direct launch" \
+  || bad "library_steam.gd does not launch games through retroforge-steam-direct"
 ! grep -q 'steam_keep.gd\|steam_direct.gd\|steam_rows' "$SRC/plugin.gd" "$SRC/apps_page.gd" \
   && [ ! -e "$SRC/steam_keep.gd" ] && [ ! -e "$SRC/steam_direct.gd" ] \
   && ok "no keep-running or start-without-Steam toggles" \
@@ -1789,9 +1789,9 @@ func test_steam_apps() -> void:
 	check("steam install: done once fully installed with nothing still going",
 		[SteamApps.install_complete(4), SteamApps.install_complete(6), SteamApps.install_complete(1026), SteamApps.install_complete(4 | 0x100000), SteamApps.install_complete(0)],
 		[true, false, false, false, false])
-	check("steam: launched as the OGUI Steam plugin does, with the rungameid OGUI takes the app id from",
+	check("steam: launched by retroforge-steam-direct launch, with the rungameid OGUI takes the app id from",
 		SteamApps.launch_args(1145360),
-		PackedStringArray(["-gamepadui", "-steamos3", "-steampal", "-steamdeck", "-silent", "steam://rungameid/1145360"]))
+		PackedStringArray(["launch", "steam://rungameid/1145360"]))
 	check("steam: the app a launch starts, from its rungameid: ours, a Steam shortcut's, the Steam plugin's; none otherwise",
 		[SteamApps.appid_of(SteamApps.launch_args(1145360)), SteamApps.appid_of(PackedStringArray(["-silent", "steam://rungameid/413150"])),
 		 SteamApps.appid_of(PackedStringArray(["steam://open/bigpicture"])), SteamApps.appid_of(PackedStringArray(["steam://rungameid/x"])), SteamApps.appid_of(PackedStringArray())],

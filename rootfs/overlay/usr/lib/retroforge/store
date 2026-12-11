@@ -58,7 +58,7 @@
 # with its Linux build (OpenGL) and 33 with the Windows one (D3D11 through DXVK), on the same CPU time
 # (2026-12-01). gogdl takes it from GOG's installer (its data/noarch: start.sh, game/, support/) into
 # games/gog-linux/<id>/, since a game with no Windows build gets gogdl's folder name UnknownGame. A launch
-# holds the guest mounted while it runs (steam-x86-guest start <its pid>, as /usr/bin/steam does) and runs
+# holds the guest mounted while it runs (steam-x86-guest start <its pid>, as retroforge-steam-direct does) and runs
 #   <FEX tool>/usr/bin/FEX <guest>/usr/bin/bash start.sh
 # with FEX_ROOTFS on the guest and FEX_TSOENABLED from the game's tso. The guest's own bash, by path:
 # a program FEX is handed is the host's file. No Proton, no prefix, no graphics API choice, no cloud
@@ -144,7 +144,7 @@
 # (the cards fetch them: the client's library cache is gone with the client). Installs and uninstalls go into
 # Steam's own library (~/.local/share/Steam), so a client opened later finds them, and an install brings
 # what a launch runs in, as the other stores' do, then caches the game's launch entries
-# (retroforge-steam-direct check). Launches are /usr/bin/steam's (retroforge-steam-direct's built one).
+# (retroforge-steam-direct check). Launches are retroforge-steam-direct's.
 # Updates are the same for Steam, GOG and Epic (UPDATES below): `store update`, which retroforge-session
 # runs in the background (15 min after the shell, then every 6 h), not while a Proton game plays; a game
 # started during it stops it, as its pid is in <runtime>/retroforge/update.pid (retroforge-steam-direct
@@ -209,7 +209,7 @@ GAME_PROFILE_DECL = os.environ.get("RETROFORGE_GAME_PROFILE",
 STEAM_ROOT = os.environ.get("RETROFORGE_STEAM_ROOT") or os.path.join(DATA_HOME, "Steam")
 COMPAT_TOOLS = os.environ.get("RETROFORGE_STEAM_COMPAT_TOOLS", "/usr/lib/retroforge/steam-compat-tools")
 SHADER_REPLAY = os.environ.get("RETROFORGE_SHADER_REPLAY_CLI", "/usr/lib/retroforge/shader-replay")
-# A Linux build's FEX and x86 guest (LINUX BUILDS), where /usr/bin/steam has them.
+# A Linux build's FEX and x86 guest (LINUX BUILDS), where retroforge-steam-direct has them.
 FEX_TOOL = os.environ.get("RETROFORGE_STEAM_FEX") or os.path.join(STEAM_ROOT, "steamapps", "common", "FEX-Emu")
 X86_GUEST_HELPER = os.environ.get("RETROFORGE_STEAM_X86_GUEST_HELPER", "/usr/lib/retroforge/steam-x86-guest")
 FEX_CLI = os.environ.get("RETROFORGE_STEAM_FEX_CLI", "/usr/bin/retroforge-steam-fex")

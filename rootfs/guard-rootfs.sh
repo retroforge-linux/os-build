@@ -812,9 +812,8 @@ fi
 # on its own; the image would simply grow gigabytes and carry dead services. Named paths rather than a
 # glob over names, so a typo'd entry is visible in review.
 #
-# No Steam client, shipped or downloaded (umu-steamcli-clientless, user 2026-12-10). The plugin launches a
-# game with `steam ... steam://rungameid/<id>`, so the image carries /usr/bin/steam, which only hands the
-# game to retroforge-steam-direct: Proton-CachyOS + Steam Linux Runtime 4 arm64 for a Windows build, FEX
+# No Steam client, shipped or downloaded (umu-steamcli-clientless, user 2026-12-10), and no `steam` command:
+# the plugin starts a game with `retroforge-steam-direct launch steam://rungameid/<id>`: Proton-CachyOS + Steam Linux Runtime 4 arm64 for a Windows build, FEX
 # in our x86 guest for an x86 Linux one, steamcli for sign-in, installs, updates, cloud and the game's
 # Steam calls. What those need is downloaded into the player's home on first use, each by a helper whose
 # channel pin is in usr/share/retroforge/steam/:
@@ -858,7 +857,7 @@ REMOVED=(
   usr/lib/retroforge/steamcmd
   usr/lib/retroforge/steam-bootstrap usr/lib/retroforge/steam-install usr/lib/retroforge/steam-install-app
   usr/lib/retroforge/steam-shader-background usr/lib/retroforge/steam-bin usr/bin/retroforge-steam-keep
-  usr/bin/retroforge-steam-proton usr/share/retroforge/steam/steam.pin
+  usr/bin/retroforge-steam-proton usr/share/retroforge/steam/steam.pin usr/bin/steam
 )
 removed_bad=0
 for n in "${REMOVED[@]}"; do

@@ -1,5 +1,5 @@
 # crash_dumps — Settings > General > "Game crash dumps" (crash_dumps_setting.gd), for retroforge-launch
-# (emulators), the store tool (GOG, Epic) and, in shell, /usr/bin/steam (Steam games).
+# (emulators), the store tool (GOG, Epic) and retroforge-steam-direct launch (Steam games).
 #
 # Off, the default: games start with RLIMIT_CORE 0, so systemd-coredump logs a crash in the journal (no
 # stack) and reads nothing. A core holds the crashed game's memory until it is written: 41-46 s for

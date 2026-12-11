@@ -3,7 +3,7 @@ extends ScrollContainer
 ## Game settings > RetroForge: per-ROM options, in the screen the gear on OGUI's launch menu opens.
 ## For Steam games: their compatibility tool (retroforge-steam-direct `set tool`, python/steam_tool.py),
 ## FEX TSO, launch option and resolution, which retroforge-steam-direct
-## keeps and uses when it starts the game; and an x86 game's graphics driver, which /usr/bin/steam sets
+## keeps and uses when it starts the game; and an x86 game's graphics driver, which retroforge-steam-direct sets
 ## before every launch of it. For an installed GOG
 ## or Epic game: its FEX TSO, Proton, game fixes, (Epic) online and resolution, which `store <s>
 ## launch` reads (its GAME CHOICES); and a GOG game's build, Linux or Windows, whose change OGUI's

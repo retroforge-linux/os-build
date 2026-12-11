@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # steam-x86-guest — the x86 guest Valve's FEX tool needs for x86 Steam games: downloaded into the
-# player's home, and mounted while /usr/bin/steam runs.
+# player's home, and mounted while retroforge-steam-direct runs.
 #
 # Valve's arm64 client runs x86 games and x86 Protons through its FEX tool (Steam app 3127680). That
 # tool needs an x86_64 + i386 "graphics provider": a tree with ld.so, glibc, x86 Mesa (Turnip) and
@@ -37,7 +37,7 @@
 #   steam-x86-guest release      unmount fex-guest/root, unless a `steam` is still running; then remove the
 #                                images that were kept only because they were mounted.
 #
-# Who uses the mount: for each running /usr/bin/steam, a holder process holds fex-guest/.users.lock
+# Who uses the mount: for each running retroforge-steam-direct, a holder process holds fex-guest/.users.lock
 # SHARED. `start` forks it before mounting, outside the steam's process tree (OGUI's Exit reaps that
 # tree), with TERM, INT and HUP ignored; it waits for the steam's PID to exit (a pidfd), whatever ends
 # it, SIGKILL included, then lets go of the lock and releases. `release` and `fetch` try the lock
@@ -75,7 +75,7 @@
 # stderr that went away is ignored rather than ending the download.
 #
 # TEST SEAMS (tests/test-steam-x86-guest.sh): RETROFORGE_STEAM_X86_GUEST_DIR (also set by
-# /usr/bin/steam), RETROFORGE_STEAM_X86_GUEST_PIN, RETROFORGE_MOUNTS, RETROFORGE_SQUASHFUSE,
+# retroforge-steam-direct), RETROFORGE_STEAM_X86_GUEST_PIN, RETROFORGE_MOUNTS, RETROFORGE_SQUASHFUSE,
 # RETROFORGE_FUSERMOUNT, RETROFORGE_XXHSUM, RETROFORGE_X86_MESA, RETROFORGE_FUSE_OVERLAYFS,
 # RETROFORGE_SYSTEMCTL, RETROFORGE_X86_GUEST_KERNEL (0: FUSE only).
 import fcntl

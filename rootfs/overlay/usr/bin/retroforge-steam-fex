@@ -33,7 +33,7 @@
 # client's Properties > Betas did. No client is needed (none runs in the background any more: the
 # client's JoinAppContentBeta, which this used, did nothing then). Not while a program runs from the
 # tool's folder (exit 3): a Linux game is running on it. Not without a steamcli sign-in (exit 4).
-# /usr/bin/steam and retroforge-steam-direct run the tool's FEX as it is at each launch, so a change of
+# retroforge-steam-direct runs the tool's FEX as it is at each launch, so a change of
 # branch needs nothing else.
 #
 # BUILDS PER GAME (user, 2026-12-09: "move it to game settings", the global choice kept as the default).

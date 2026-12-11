@@ -3,9 +3,8 @@ extends Library
 ## The player's Steam games, without Valve's client (.claude/plans/umu-steamcli.plan.md). Signed in to
 ## Steam in Settings > Stores (steamcli), the list is `store steam games`: every game the account owns,
 ## installed or not. Install, Update and Uninstall are `store steam install|uninstall <appid>`, into
-## Steam's folder, their progress on the card. An installed game launches as the OGUI Steam plugin
-## started one, `steam ... -silent steam://rungameid/<appid>` (/usr/bin/steam runs it through
-## retroforge-steam-direct): OGUI takes the Steam app id from that argument
+## Steam's folder, their progress on the card. An installed game launches as
+## `retroforge-steam-direct launch steam://rungameid/<appid>`: OGUI takes the Steam app id from that argument
 ## (LibraryLaunchItem.get_app_id), so gamescope focuses the game's window, and runs its Steam handling
 ## (RunningApp.is_steam_app).
 ##
@@ -185,7 +184,7 @@ func _launch_item(game: Dictionary) -> LibraryLaunchItem:
 	var item := LibraryLaunchItem.new()
 	item.name = game["name"]
 	item.provider_app_id = str(game["appid"])
-	item.command = "steam"
+	item.command = SteamApps.LAUNCHER
 	item.args = SteamApps.launch_args(game["appid"])
 	item.tags = PackedStringArray(["retroforge", "steam"])
 	item.categories = PackedStringArray(["game"])

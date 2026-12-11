@@ -102,7 +102,7 @@
 # own build needs the kernel's LSE emulation there, which costs ~0.3-0.5 us per atomic. The folders of
 # the Valve-based ARMv8.0 builds this took before (DROPPED) are removed once it is in place.
 #
-# TEST SEAMS (tests/test-steam-compat-tools.sh): RETROFORGE_STEAM_ROOT (also set by /usr/bin/steam),
+# TEST SEAMS (tests/test-steam-compat-tools.sh): RETROFORGE_STEAM_ROOT (also set by retroforge-steam-direct launch),
 # RETROFORGE_STEAM_COMPAT_PIN (whose releases: can point at a fake API), RETROFORGE_STEAM_PINS (the pins'
 # folder), RETROFORGE_CPUINFO, RETROFORGE_DEVICE_ENV, RETROFORGE_STEAM_SAREK.
 import fcntl
