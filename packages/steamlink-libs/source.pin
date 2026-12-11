@@ -1,0 +1,21 @@
+# steamlink-libs — local PKGBUILD (packages/steamlink-libs/PKGBUILD): FFmpeg 7.1.2 with only the
+# V4L2 M2M H.264/HEVC decoders, and libjpeg-turbo 3.1.2 (jpeg62 ABI), under
+# /usr/lib/retroforge/steamlink/lib. Valve's Steam Link (Raspberry Pi trixie arm64, downloaded by
+# retroforge-emu from Valve) links libavcodec.so.61, libavutil.so.59 and libjpeg.so.62; the image
+# has none of them. Only Steam Link's launch puts the folder on LD_LIBRARY_PATH.
+#
+# Patches:
+#   0001  packages/ffmpeg's V4L2 fixes (0002-0004) rebased on 7.1.2.
+#   0002  LibreELEC's v4l2-drmprime (tree c4af961996), squashed: DRM_PRIME frames from the V4L2
+#         decoders, the hw config Steam Link asks for (HW-tested on the Air X 2026-12-09).
+#   0003  a NULL DRM device opens /dev/dri/renderD128 (Steam Link names none), never card0.
+#
+# Fields (see packages/README.md):
+#   name           pkgname (must match the PKGBUILD); also the work/ build-dir + repo entry
+#   pkgbuild_local path (relative to this dir) to the checked-in PKGBUILD to build
+#   pkgrel_suffix  numeric suffix appended to the PKGBUILD's pkgrel so pacman prefers our build
+#   patches        applied -p1 in order after prepare()'s `cd ffmpeg-<ver>`
+name: steamlink-libs
+pkgbuild_local: PKGBUILD
+pkgrel_suffix: 1
+patches: 0001-avcodec-v4l2-our-ffmpeg-fixes-on-7.1.2.patch 0002-avcodec-v4l2m2m-drm-prime-output-libreelec.patch 0003-hwcontext_drm-default-to-the-render-node.patch

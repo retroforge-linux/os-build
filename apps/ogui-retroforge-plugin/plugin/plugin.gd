@@ -34,6 +34,11 @@ const APP_DESKTOP_FILES := [
 	"/usr/share/applications/tv-commander.desktop",
 ]
 const SteamApps := preload("steam_apps.gd")
+## Valve's Steam Link (Remote Play from a PC running Steam): retroforge-emu unpacks it here (catalog
+## "steamlink", its emulator.json); Main menu > Steam Link is there while its program is.
+const STEAMLINK := "steamlink"
+const STEAMLINK_PROGRAM := ".local/share/retroforge/steamlink/bin/shell"
+const EMU_LAUNCHER := "/usr/bin/retroforge-launch"
 const StoreChoice := preload("store_choice.gd")
 ## Seconds between two looks at ~/roms and an SD card's roms folder (rom_watch.gd): a copied ROM
 ## shows up 5-10 s after the copy ends, and a card's games 5-10 s after it is mounted or pulled out.
@@ -59,6 +64,7 @@ var _tabs := {}
 var _scroll_tween: Tween  # a library tab's scroll to its focused card (_scroll_to_card)
 var _emulators_button: Control
 var _emulators_screen: Control
+var _steamlink_button: Control  # Main menu > Steam Link, while Steam Link is installed
 var _playtogether_button: Control  # Main menu > Play Together
 var _playtogether_screen: Control  # apps_screen.gd with playtogether_page.gd
 var _downloads_button: Control  # Main menu > Downloads
@@ -272,7 +278,7 @@ func unload() -> void:
 	_tabs.clear()
 	if main_menu_state.state_entered.is_connected(_show_app_buttons):
 		main_menu_state.state_entered.disconnect(_show_app_buttons)
-	for node in [_emulators_button, _emulators_screen, _playtogether_button, _playtogether_screen,
+	for node in [_emulators_button, _emulators_screen, _steamlink_button, _playtogether_button, _playtogether_screen,
 			_downloads_button, _downloads_screen]:
 		if is_instance_valid(node):
 			node.queue_free()
@@ -393,6 +399,8 @@ func _add_emulators_screen() -> void:
 	buttons.add_child(_emulators_button)
 	if library_button:
 		buttons.move_child(_emulators_button, library_button.get_index() + 1)
+	_steamlink_button = _add_menu_button(buttons, "RetroForgeSteamLinkButton", "Steam Link", _emulators_button,
+		_open_steamlink)
 	_add_playtogether_screen(buttons, holder)
 	_add_downloads_screen(buttons, holder)
 	main_menu_state.state_entered.connect(_show_app_buttons)
@@ -423,7 +431,7 @@ func _screen_button(node_name: String, text: String, screen_state: State) -> Con
 	return button
 
 
-## Main menu > Play Together (.claude/plans/play-together.plan.md, D5), right under Apps: the Apps
+## Main menu > Play Together (.claude/plans/play-together.plan.md, D5), under Apps and Steam Link: the Apps
 ## screen's layout with two entries, Host and Join (playtogether_page.gd). Left out when the image
 ## has no Play Together CLI.
 func _add_playtogether_screen(buttons: Node, holder: Node) -> void:
@@ -438,7 +446,7 @@ func _add_playtogether_screen(buttons: Node, holder: Node) -> void:
 	_playtogether_screen.page.hosts_changed.connect(func() -> void: library_manager.load_library(PLAYTOGETHER_LIBRARY_ID))
 	_playtogether_button = _screen_button("RetroForgePlayTogetherButton", "Play Together", screen_state)
 	buttons.add_child(_playtogether_button)
-	buttons.move_child(_playtogether_button, _emulators_button.get_index() + 1)
+	buttons.move_child(_playtogether_button, _steamlink_button.get_index() + 1)
 	logger.info("Main menu > Play Together added")
 
 
@@ -491,9 +499,26 @@ func _add_menu_button(buttons: Node, node_name: String, text: String, after: Con
 	return button
 
 
-## The main menu opens: Downloads' count is read again.
+## The main menu opens: Downloads' count is read again, and Steam Link's entry shows while it is installed.
 func _show_app_buttons(_from: State) -> void:
+	if is_instance_valid(_steamlink_button):
+		_steamlink_button.visible = steamlink_installed()
 	_count_downloads()
+
+
+static func steamlink_installed() -> bool:
+	return FileAccess.file_exists(OS.get_environment("HOME").path_join(STEAMLINK_PROGRAM))
+
+
+## Main menu > Steam Link: its own UI, as Apps > Steam Link > Open starts it.
+func _open_steamlink() -> void:
+	var item := LibraryLaunchItem.new()
+	item.name = "Steam Link"
+	item.command = EMU_LAUNCHER
+	item.args = PackedStringArray(["--gui", STEAMLINK])
+	item.installed = true
+	item._provider_id = LIBRARY_ID  # its EXIT hook reports a missing emulator
+	launch_manager.launch(item)
 
 
 ## Automatic rescan: reload our library once ~/roms or an SD card's ROMs changed and settled

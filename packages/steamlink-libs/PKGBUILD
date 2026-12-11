@@ -1,0 +1,68 @@
+# steamlink-libs — the libraries Valve's Steam Link (Raspberry Pi trixie arm64 build) links that the
+# image does not have, in a private folder only Steam Link's launch puts on LD_LIBRARY_PATH
+# (usr/share/retroforge/emulators/steamlink/emulator.json). See source.pin.
+#
+#   FFmpeg 7.1.2 (libavcodec.so.61, libavutil.so.59): the image's ffmpeg is 9.x. Only the V4L2 M2M
+#     H.264/HEVC decoders, with LibreELEC's DRM_PRIME output (patches 0002-0003), so Steam Link
+#     decodes on iris; no software decoders, or avcodec_find_decoder() would hand it those first.
+#   libjpeg-turbo 3.1.2 built with the jpeg62 ABI (libjpeg.so.62): Steam Link's Qt JPEG plugin. The
+#     image's libjpeg-turbo is the jpeg8 ABI (libjpeg.so.8).
+#
+# -march=armv8-a+crc: the fleet floor (packages/README.md, CPU baseline).
+
+pkgname=steamlink-libs
+pkgver=7.1.2
+pkgrel=1
+_jpegver=3.1.2
+pkgdesc="FFmpeg 7.1 (V4L2 DRM_PRIME decoders) and libjpeg 62 for Valve's Steam Link, private to it"
+arch=('aarch64')
+url='https://ffmpeg.org'
+license=('LGPL-2.1-or-later' 'BSD-3-Clause' 'IJG')
+depends=('glibc' 'libdrm')
+makedepends=('cmake')
+source=("https://ffmpeg.org/releases/ffmpeg-${pkgver}.tar.xz"
+        "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/${_jpegver}/libjpeg-turbo-${_jpegver}.tar.gz")
+sha256sums=('089bc60fb59d6aecc5d994ff530fd0dcb3ee39aa55867849a2bbc4e555f9c304'
+            '8f0012234b464ce50890c490f18194f913a7b1f4e6a03d6644179fa0f867d0cf')
+
+_dest=/usr/lib/retroforge/steamlink
+
+prepare() {
+  cd "ffmpeg-${pkgver}"
+}
+
+build() {
+  export CFLAGS="${CFLAGS} -march=armv8-a+crc -moutline-atomics"
+  cd "${srcdir}/ffmpeg-${pkgver}"
+  ./configure \
+    --prefix="${_dest}" --libdir="${_dest}/lib" --shlibdir="${_dest}/lib" \
+    --enable-shared --disable-static --disable-programs --disable-doc \
+    --disable-everything --disable-avformat --disable-avdevice --disable-avfilter \
+    --disable-swscale --disable-swresample --disable-network --disable-autodetect \
+    --enable-v4l2-m2m --enable-libdrm \
+    --enable-decoder=h264_v4l2m2m,hevc_v4l2m2m \
+    --enable-parser=h264,hevc --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb \
+    --extra-cflags="${CFLAGS}" --extra-ldflags="${LDFLAGS}"
+  make
+
+  cmake -S "${srcdir}/libjpeg-turbo-${_jpegver}" -B "${srcdir}/build-jpeg" \
+    -DCMAKE_BUILD_TYPE=None \
+    -DCMAKE_INSTALL_PREFIX="${_dest}" -DCMAKE_INSTALL_LIBDIR="${_dest}/lib" \
+    -DENABLE_STATIC=OFF -DWITH_TURBOJPEG=OFF -DWITH_JPEG8=OFF -DWITH_JPEG7=OFF
+  cmake --build "${srcdir}/build-jpeg"
+}
+
+package() {
+  cd "${srcdir}/ffmpeg-${pkgver}"
+  make DESTDIR="${pkgdir}" install
+  DESTDIR="${pkgdir}" cmake --install "${srcdir}/build-jpeg"
+  # Libraries only: no headers, pkg-config files, tools or docs in the image.
+  find "${pkgdir}${_dest}" -mindepth 1 -maxdepth 1 ! -name lib -exec rm -rf {} +
+  rm -rf "${pkgdir}${_dest}/lib/pkgconfig" "${pkgdir}${_dest}/lib/cmake"
+  find "${pkgdir}${_dest}/lib" -name '*.so' -type l -delete
+  test -e "${pkgdir}${_dest}/lib/libavcodec.so.61"
+  test -e "${pkgdir}${_dest}/lib/libavutil.so.59"
+  test -e "${pkgdir}${_dest}/lib/libjpeg.so.62"
+  install -Dm644 "${srcdir}/ffmpeg-${pkgver}/COPYING.LGPLv2.1" "${pkgdir}/usr/share/licenses/${pkgname}/ffmpeg-COPYING.LGPLv2.1"
+  install -Dm644 "${srcdir}/libjpeg-turbo-${_jpegver}/LICENSE.md" "${pkgdir}/usr/share/licenses/${pkgname}/libjpeg-turbo-LICENSE.md"
+}
