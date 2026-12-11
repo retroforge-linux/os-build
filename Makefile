@@ -540,6 +540,7 @@ test: verify-lock ## Run every offline suite (host, no build needed)
 	bash $(TESTS_DIR)/test-playtogether.sh
 	bash $(TESTS_DIR)/test-tv-commander.sh
 	bash $(TESTS_DIR)/test-oom.sh
+	bash $(TESTS_DIR)/test-audio-config.sh
 	bash $(TESTS_DIR)/test-key-drift.sh
 	bash $(TESTS_DIR)/test-portmaster.sh
 	bash $(TESTS_DIR)/test-shares.sh
