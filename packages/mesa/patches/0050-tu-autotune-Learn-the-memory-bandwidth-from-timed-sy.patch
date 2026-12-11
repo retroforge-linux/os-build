@@ -1,0 +1,297 @@
+From bf56a8c6ec131e446a029b26e6ceeee93ae72d75 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 10 Dec 2026 18:04:08 -0800
+Subject: [PATCH] tu/autotune: Learn the memory bandwidth from timed sysmem
+ passes
+
+The costs table has one memory bandwidth per GPU, but boards with the
+same GPU differ a lot, and the DDR frequency follows the GPU clock. The
+figure is what prices every byte in sysmem, so a row taken on a fast
+board sends passes to sysmem on a slow one.
+
+With adapt on, a sysmem pass that is mostly bytes now also updates a
+device-wide bandwidth scale. It is used for the modes a pass has not
+been timed in yet. Modes that were timed keep their own measured ratio
+against the table, as before. Draws into GMEM are left alone, since
+w_draw already ties them to the GPU's own rate.
+
+TU_AUTOTUNE_ADAPT takes "bw" next to "hash" and "probe".
+---
+ src/freedreno/vulkan/tu_autotune.cc | 111 ++++++++++++++++++++--------
+ src/freedreno/vulkan/tu_autotune.h  |  11 ++-
+ 2 files changed, 91 insertions(+), 31 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 57e2bf8763f..1cc329a3646 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -281,8 +281,9 @@ tu_autotune::atomic_config_t::compare_and_store(config_t expected, config_t upda
+                                               std::memory_order_acquire, std::memory_order_relaxed);
+ }
+ 
+-/* Corrections from measured times: "hash" learns measured / predicted per render pass and draw count, and "probe" now
+- * and then runs the other mode when the two are close. TU_AUTOTUNE_FLAGS=adapt turns on both.
++/* Corrections from measured times: "hash" learns measured / predicted per render pass and draw count, "probe" now
++ * and then runs the other mode when the two are close, and "bw" learns the device's memory bandwidth from sysmem
++ * passes. TU_AUTOTUNE_FLAGS=adapt turns on all three.
+  */
+ static tu_autotune::adapt_config
+ parse_adapt_config(bool flag)
+@@ -290,16 +291,17 @@ parse_adapt_config(bool flag)
+    tu_autotune::adapt_config cfg;
+    const char *env = os_get_option("TU_AUTOTUNE_ADAPT");
+    if (!env) {
+-      cfg.hash = cfg.probe = flag;
++      cfg.hash = cfg.probe = cfg.bw = flag;
+       return cfg;
+    }
+ 
+    bool all = strstr(env, "all") != NULL;
+    cfg.hash = all || strstr(env, "hash") != NULL;
+    cfg.probe = all || strstr(env, "probe") != NULL;
++   cfg.bw = all || strstr(env, "bw") != NULL;
+    cfg.log = strstr(env, "log") != NULL;
+    if (flag && !cfg.enabled())
+-      cfg.hash = cfg.probe = true;
++      cfg.hash = cfg.probe = cfg.bw = true;
+ 
+    const char *band = os_get_option("TU_AUTOTUNE_ADAPT_BAND");
+    int lo, hi;
+@@ -590,6 +592,8 @@ struct tu_autotune::rp_entry {
+ 
+    /* Estimate per mode (0 sysmem, 1 gmem), in us, or in bytes without costs. */
+    float pred_us[2] = { 0.0f, 0.0f };
++   /* The part of the sysmem estimate that is bytes over bandwidth, and its colour share. */
++   float sys_bytes_us = 0.0f, sys_color_us = 0.0f;
+    bool probe = false;
+    bool single_prim = false; /* uses SINGLE_PRIM_MODE in sysmem, which the costs don't price */
+    uint8_t adapt_bucket = 0; /* draw count bucket the adaptive layers used */
+@@ -1157,15 +1161,43 @@ struct tu_autotune::rp_history {
+          h.last_ns[m].store(os_time_get_nano(), std::memory_order_relaxed);
+       }
+ 
++      if (at.adapt_cfg.bw && entry.sysmem && !entry.single_prim)
++         adapt_update_bw(entry, at, measured, pred);
++
+       if (at.adapt_cfg.log) {
+          mesa_logi("autotune-adapt %016" PRIx64 "/%u: measured %s%s %.1f us, predicted %.1f, raw %.4f, ratio %.3f "
+-                   "(n=%u)",
++                   "(n=%u), bw x%.3f (n=%u)",
+                    hash, entry.adapt_bucket, render_mode_str(entry.sysmem ? render_mode::SYSMEM : render_mode::GMEM),
+                    entry.probe ? " probe" : "", measured, pred, raw, ratio,
+-                   h.count[m].load(std::memory_order_relaxed));
++                   h.count[m].load(std::memory_order_relaxed), at.adapt.bw_scale.load(std::memory_order_relaxed),
++                   at.adapt.bw_count.load(std::memory_order_relaxed));
+       }
+    }
+ 
++   /* Memory bandwidth differs between boards with the same GPU, and with the DDR frequency the GPU clock votes for.
++    * A sysmem pass that is mostly bytes says what it is now: the time left after the other costs is bytes / bandwidth.
++    */
++   void adapt_update_bw(const rp_entry &entry, tu_autotune &at, double measured, double pred)
++   {
++      constexpr double MIN_BYTE_SHARE = 0.7;
++      constexpr double MIN_SCALE = 0.25, MAX_SCALE = 4.0;
++
++      /* Depth bytes carry a weight of their own, so they only ride along. */
++      if (entry.sys_color_us < MIN_BYTE_SHARE * pred)
++         return;
++      const double rest = MAX2(pred - entry.sys_bytes_us, 0.0);
++      if (measured <= rest)
++         return;
++
++      const double sample = CLAMP(entry.sys_bytes_us / (measured - rest), MIN_SCALE, MAX_SCALE);
++      const uint32_t n = at.adapt.bw_count.load(std::memory_order_relaxed);
++      float scale = at.adapt.bw_scale.load(std::memory_order_relaxed);
++      scale += (float) (MAX2(1.0 / (n + 1), 0.1) * (sample - scale));
++      at.adapt.bw_scale.store(scale, std::memory_order_relaxed);
++      if (n < UINT32_MAX)
++         at.adapt.bw_count.store(n + 1, std::memory_order_relaxed);
++   }
++
+    /** Bandwidth Estimation Algorithm **/
+    struct bandwidth_algo {
+     private:
+@@ -1200,7 +1232,10 @@ struct tu_autotune::rp_history {
+                                    bool exact_replay,
+                                    const struct tu_autotune_calib *calib,
+                                    float margin,
+-                                   double pred[2])
++                                   double bw_scale,
++                                   double pred[2],
++                                   double scaled[2],
++                                   double sys_bytes_us[2])
+       {
+          uint32_t pass_pixel_count = 0;
+          if (cmd_state->per_layer_render_area) {
+@@ -1303,18 +1338,28 @@ struct tu_autotune::rp_history {
+             const double shade_sys = (double) samples_sys * shade_per_sample;
+             const double shade_gmem = (double) samples_gmem * shade_per_sample;
+ 
+-            sysmem_us = ((double) sysmem_bandwidth + d_color_sys + d_depth_sys * w_depth_sys) /
+-                           calib->bw_bytes_per_us +
+-                        draws * render_draw_us + shade_sys;
+-            gmem_us = (g_att + d_color_gmem * calib->w_draw + d_depth_gmem * w_depth_gmem) /
+-                         calib->bw_bytes_per_us +
+-                      (hw_binning ? draws * calib->t_draw_binning_us : 0.0) +
+-                      (double) replays * ib1 * calib->t_dword_us +
+-                      skip_bins * (calib->t_draw_us + ib2_per_draw * calib->t_state_skip_us) +
+-                      vis_bins * render_draw_us + (double) bin_count * calib->t_bin_us + shade_gmem;
+-            select_sysmem = gmem_us >= sysmem_us * (1.0 - margin);
++            const double sys_color_us = ((double) sysmem_bandwidth + d_color_sys) / calib->bw_bytes_per_us;
++            const double sys_depth_us = d_depth_sys * w_depth_sys / calib->bw_bytes_per_us;
++            const double sys_rest_us = draws * render_draw_us + shade_sys;
++            const double gmem_att_us = g_att / calib->bw_bytes_per_us;
++            const double gmem_rest_us =
++               (d_color_gmem * calib->w_draw + d_depth_gmem * w_depth_gmem) / calib->bw_bytes_per_us +
++               (hw_binning ? draws * calib->t_draw_binning_us : 0.0) +
++               (double) replays * ib1 * calib->t_dword_us +
++               skip_bins * (calib->t_draw_us + ib2_per_draw * calib->t_state_skip_us) +
++               vis_bins * render_draw_us + (double) bin_count * calib->t_bin_us + shade_gmem;
++            sysmem_us = sys_color_us + sys_depth_us + sys_rest_us;
++            gmem_us = gmem_att_us + gmem_rest_us;
+             pred[0] = sysmem_us;
+             pred[1] = gmem_us;
++            /* Sysmem draws and GMEM's loads and stores go through memory. Draws into GMEM go at the GPU's own rate,
++             * which w_draw already expresses against the row's bandwidth, so they stay as they are.
++             */
++            scaled[0] = (sys_color_us + sys_depth_us) / bw_scale + sys_rest_us;
++            scaled[1] = gmem_att_us / bw_scale + gmem_rest_us;
++            sys_bytes_us[0] = sys_color_us + sys_depth_us;
++            sys_bytes_us[1] = sys_color_us;
++            select_sysmem = scaled[1] >= scaled[0] * (1.0 - margin);
+          } else {
+             /* Drawcalls access the memory in SYSMEM rendering (ignoring CCU). */
+             sysmem_bandwidth += total_draw_call_bandwidth;
+@@ -1325,14 +1370,14 @@ struct tu_autotune::rp_history {
+             gmem_bandwidth = (gmem_bandwidth * 11 + total_draw_call_bandwidth) / 10;
+ 
+             select_sysmem = sysmem_bandwidth <= gmem_bandwidth;
+-            pred[0] = (double) sysmem_bandwidth;
+-            pred[1] = (double) gmem_bandwidth;
++            pred[0] = scaled[0] = (double) sysmem_bandwidth;
++            pred[1] = scaled[1] = (double) gmem_bandwidth;
+          }
+          render_mode mode = select_sysmem ? render_mode::SYSMEM : render_mode::GMEM;
+ 
+          /* Nothing to learn from before the first samples. */
+          if (rp_state->drawcall_count && mean_samples == 0)
+-            pred[0] = pred[1] = 0.0;
++            pred[0] = pred[1] = scaled[0] = scaled[1] = 0.0;
+ 
+          UNUSED const VkExtent2D &extent = cmd_state->render_areas[0].extent;
+          at_log_bandwidth_h(
+@@ -1953,8 +1998,9 @@ tu_autotune::tu_autotune(struct tu_device *device, VkResult &result)
+ {
+    adapt_cfg = parse_adapt_config(active_config.load().test(mod_flag::ADAPT));
+    if (adapt_cfg.enabled() && (TU_DEBUG(STARTUP) || adapt_cfg.log)) {
+-      mesa_logi("autotune adapt: hash=%d probe=%d band=%.2f-%.2f probe_interval=%" PRIu64 " ms reprobe=%" PRIu64 " ms",
+-                adapt_cfg.hash, adapt_cfg.probe, adapt_cfg.band_lo, adapt_cfg.band_hi,
++      mesa_logi("autotune adapt: hash=%d probe=%d bw=%d band=%.2f-%.2f probe_interval=%" PRIu64 " ms reprobe=%" PRIu64
++                " ms",
++                adapt_cfg.hash, adapt_cfg.probe, adapt_cfg.bw, adapt_cfg.band_lo, adapt_cfg.band_hi,
+                 adapt_cfg.probe_interval_ns / 1000000, adapt_cfg.reprobe_ns / 1000000);
+    }
+ 
+@@ -2246,19 +2292,26 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+ 
+    if (config.is_enabled(algorithm::BANDWIDTH)) {
+       const struct tu_cs *draw_cs = &cmd_buffer->draw_cs;
+-      double pred[2] = { 0.0, 0.0 };
++      /* A few samples first, so one slow pass at start-up doesn't set it. */
++      constexpr uint32_t MIN_BW_SAMPLES = 8;
++      const double bw_scale = adapt_cfg.bw && adapt.bw_count.load(std::memory_order_relaxed) >= MIN_BW_SAMPLES
++                                 ? adapt.bw_scale.load(std::memory_order_relaxed)
++                                 : 1.0;
++      double pred[2] = { 0.0, 0.0 }, scaled[2] = { 0.0, 0.0 }, sys_bytes_us[2] = { 0.0, 0.0 };
+       render_mode mode = history.bandwidth.get_optimal_mode(history, cmd_state, pass, framebuffer, rp_state,
+                                                             tu_cs_total_dwords(draw_cs), draw_cs->draw_state_dwords,
+                                                             draw_cs->load_payload_dwords +
+                                                                draw_cs->draw_state_payload_dwords,
+                                                             calib_payload, calib_exact_replay, &calib, calib_margin,
+-                                                            pred);
++                                                            bw_scale, pred, scaled, sys_bytes_us);
+ 
+       rp_entry &entry = **rp_ctx;
+       entry.pred_us[0] = pred[0];
+       entry.pred_us[1] = pred[1];
++      entry.sys_bytes_us = sys_bytes_us[0];
++      entry.sys_color_us = sys_bytes_us[1];
+       if (adapt_cfg.enabled())
+-         mode = adapt_decide(history, entry, pred, mode, rp_state->drawcall_count, single_prim);
++         mode = adapt_decide(history, entry, pred, scaled, mode, rp_state->drawcall_count, single_prim);
+       return mode;
+    }
+ 
+@@ -2266,8 +2319,8 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+ }
+ 
+ tu_autotune::render_mode
+-tu_autotune::adapt_decide(rp_history &history, rp_entry &entry, const double pred[2], render_mode model_mode,
+-                          uint32_t draws, bool single_prim)
++tu_autotune::adapt_decide(rp_history &history, rp_entry &entry, const double pred[2], const double scaled[2],
++                          render_mode model_mode, uint32_t draws, bool single_prim)
+ {
+    constexpr uint32_t MIN_DECISIONS_BEFORE_PROBE = 3;
+ 
+@@ -2281,12 +2334,12 @@ tu_autotune::adapt_decide(rp_history &history, rp_entry &entry, const double pre
+    auto &h = history.adapt[bucket];
+ 
+    /* Each mode's estimate corrected by what was measured in that mode for this pass. A mode that hasn't run keeps the
+-    * table's estimate, since other passes' errors say little about it.
++    * table's estimate at the learned bandwidth, since other passes' errors say little else about it.
+     */
+    double adj[2];
+    for (int m = 0; m < 2; m++) {
+       const bool measured = adapt_cfg.hash && h.count[m].load(std::memory_order_relaxed) > 0;
+-      adj[m] = pred[m] * (measured ? h.ratio[m].load(std::memory_order_relaxed) : 1.0);
++      adj[m] = measured ? pred[m] * h.ratio[m].load(std::memory_order_relaxed) : scaled[m];
+    }
+ 
+    /* The costs have no term for SINGLE_PRIM_MODE's flushes, so for a pass that uses them the estimates say little
+diff --git a/src/freedreno/vulkan/tu_autotune.h b/src/freedreno/vulkan/tu_autotune.h
+index 6d0193c78bb..7385264f88f 100644
+--- a/src/freedreno/vulkan/tu_autotune.h
++++ b/src/freedreno/vulkan/tu_autotune.h
+@@ -273,21 +273,27 @@ struct tu_autotune {
+    struct adapt_config {
+       bool hash = false;
+       bool probe = false;
++      bool bw = false;
+       bool log = false;
+       float band_lo = 0.7f, band_hi = 1.5f;      /* gmem/sysmem range where probing is allowed */
+       uint64_t probe_interval_ns = 500'000'000;  /* at most one probe per interval */
+       uint64_t reprobe_ns = 10'000'000'000;      /* measurements older than this can be probed again */
+       bool enabled() const
+       {
+-         return hash || probe;
++         return hash || probe || bw;
+       }
+    } adapt_cfg;
+ 
+    struct adapt_state {
+       std::atomic<uint64_t> last_probe_ns;
++      /* real / table memory bandwidth, from timed sysmem passes */
++      std::atomic<float> bw_scale;
++      std::atomic<uint32_t> bw_count;
+       adapt_state()
+       {
+          last_probe_ns = 0;
++         bw_scale = 1.0f;
++         bw_count = 0;
+       }
+    } adapt;
+ 
+@@ -344,7 +350,8 @@ struct tu_autotune {
+    /* Note: For preemption latency tracking to work, key_opt from emit_preempt_latency_tracking_rp_hash() must be used. */
+    render_mode get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx, rp_key_opt key_opt);
+ 
+-   render_mode adapt_decide(rp_history &history, rp_entry &entry, const double pred[2], render_mode model_mode,
++   render_mode adapt_decide(rp_history &history, rp_entry &entry, const double pred[2], const double scaled[2],
++                            render_mode model_mode,
+                             uint32_t draws, bool single_prim);
+ 
+    /* TU_AUTOTUNE_CALIB=payload: count indirect CP_LOAD_STATE6 payloads as CP work. */
+-- 
+2.56.1
+

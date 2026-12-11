@@ -134,6 +134,15 @@ the iova into the `payload_dwords` field 0017 adds first. It is designated now.
 - **0019** — developer tool: `TU_AUTOTUNE_CALIB=force` probes the costs on the running GPU
   (0.6 s on A610/A613) and `export=<path>` writes them out, which is how table rows are made.
   Also `dump`, `log`, `payload`, `replay` and `noshade`.
+- **0050** (2026-12-10) — adapt also learns the board's memory bandwidth. A table row has one
+  bandwidth per GPU, but the same A650 measured 52.5k B/us on the Flip 2 and 31.9k on the Mini V2
+  (33.5k on the Pocket Max, novadeck's report), and on the Thor it moved 38-54k between boots. A
+  timed sysmem pass whose estimate is at least 70% colour bytes gives real / table bandwidth; the
+  mean of those (10% steps after the first ten, used from the eighth sample, kept within 0.25-4x)
+  scales the sysmem bytes and GMEM's loads and stores for modes a pass has not been timed in.
+  Timed modes keep their own ratio against the table, and draws into GMEM are not scaled (bandwidth
+  / `w_draw` is the same on every A650 board). `TU_AUTOTUNE_ADAPT=hash,probe` leaves it out;
+  `log` prints the scale. Compiled only (Turnip, arm64): not run on a device yet.
 
 ## EGL regression revert (0020), added 2026-11-21
 
