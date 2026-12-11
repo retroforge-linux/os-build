@@ -85,9 +85,11 @@
 # seed provides -- RetroArch's core for the system (installed with RetroArch: "status": "not-installed",
 # the plugin says to download it again) or a BIOS the player copies in (the default status,
 # "missing-file": the plugin names every file of "any", one is enough: the Mega CD BIOS of any
-# region). Checked before a game starts, after the not-installed check; a missing one ends the
-# launch with exit 3 and `<status> <emulator>[ <path>...]` in the status file, without starting the
-# emulator (a core it cannot load, or a BIOS it does not have, is a black screen). Never for --gui.
+# region). A path may also name a folder, which then only has to exist (Eden's keys and NAND under
+# ~/bios/switch, which the player makes). Checked before a game starts, after the not-installed
+# check; a missing one ends the launch with exit 3 and `<status> <emulator>[ <path>...]` in the
+# status file, without starting the emulator (a core it cannot load, or a BIOS it does not have, is
+# a black screen). Never for --gui.
 # Paths are relative to $HOME, no '..', no whitespace (the status line is split on spaces).
 # Open's own (gui_requires): the same entries, checked only for --gui, for an emulator whose UI
 # cannot come up without them (DSperate with no game boots the DS menu, which needs the BIOS and
@@ -360,8 +362,9 @@ def requirement_ok(r):
 
 
 def missing_requirements(entries):
-    """Every entry none of whose files exists under $HOME, in order."""
-    return [r for r in entries if not any(os.path.isfile(os.path.join(HOME, p)) for p in r["any"])]
+    """Every entry none of whose files or folders exists under $HOME, in order."""
+    return [r for r in entries if not any(os.path.isfile(os.path.join(HOME, p)) or os.path.isdir(os.path.join(HOME, p))
+                                          for p in r["any"])]
 
 
 def missing_requirement(entries):

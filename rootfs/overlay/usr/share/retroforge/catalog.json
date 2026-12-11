@@ -244,6 +244,22 @@
         "url": "https://github.com/rfandango/hakuX/blob/master/COPYING"
       }
     },
+    "eden": {
+      "name": "Eden",
+      "author": "The Eden team (based on yuzu)",
+      "systems": [
+        "switch"
+      ],
+      "url": "https://nightly.eden-emu.dev/v1796886898.a5ddb07dd1/Eden-Linux-a5ddb07dd1-aarch64-clang-pgo.AppImage",
+      "tag": "nightly-a5ddb07dd1",
+      "sha256": "0770a088477c1d03351c00add2833de1753a8db2f8b21ef07564af2ddfe0e9f1",
+      "size": 67651426,
+      "homepage": "https://eden-emu.dev/",
+      "licence": {
+        "name": "GPL-3.0-or-later",
+        "url": "https://git.eden-emu.dev/eden-emu/eden/src/branch/master/LICENSE.txt"
+      }
+    },
     "portmaster": {
       "name": "PortMaster",
       "author": "The PortMaster team (PortsMaster)",

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "_source": "ScreenScraper systemeid per RetroForge system: ROCKNIX/emulationstation-next es-app/src/scrapers/ScreenScraper.cpp (MIT, (c) 2014 Alec Lofquist and contributors), each checked against ScreenScraper's systemesListe.php on 2026-10-17 (n64 on 2026-10-20). exts/dirs mirror SYSTEMS in apps/ogui-retroforge-plugin/plugin/library_roms.gd (tests/test-scrape.sh compares them). ports: never scraped.",
+  "_source": "ScreenScraper systemeid per RetroForge system: ROCKNIX/emulationstation-next es-app/src/scrapers/ScreenScraper.cpp (MIT, (c) 2014 Alec Lofquist and contributors), each checked against ScreenScraper's systemesListe.php on 2026-10-17 (n64 on 2026-10-20, switch on 2026-12-09). exts/dirs mirror SYSTEMS in apps/ogui-retroforge-plugin/plugin/library_roms.gd (tests/test-scrape.sh compares them). ports: never scraped.",
   "systems": {
     "gb": {"ss": [9], "exts": ["gb", "zip", "7z"]},
     "gbc": {"ss": [10], "exts": ["gbc", "gb", "zip", "7z"]},
@@ -12,6 +12,7 @@
     "gc": {"ss": [13], "exts": ["iso", "gcm", "gcz", "rvz", "ciso", "wia"]},
     "wii": {"ss": [16], "exts": ["iso", "wbfs", "rvz", "gcz", "ciso", "wia"]},
     "wiiu": {"ss": [18], "exts": ["wua", "wud", "wux", "rpx"]},
+    "switch": {"ss": [225], "exts": ["xci", "nsp", "nca", "nso", "nro", "nsz", "xcz", "nup"]},
     "psx": {"ss": [57], "exts": ["chd", "cue", "pbp", "m3u", "iso"]},
     "ps2": {"ss": [58], "exts": ["chd", "iso", "cso", "zso", "gz", "cue"]},
     "psp": {"ss": [61], "exts": ["iso", "cso", "chd", "pbp"]},

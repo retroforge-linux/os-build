@@ -107,6 +107,11 @@ case \$url in
     src="$W/srv/nightly.AppImage"; [ -f "$W/srv/override" ] && src="$W/srv/override"
     [ -f "\$src" ] || exit 22
     cp "\$src" "\${out:?no -o}" ;;
+  https://files.example/dummy/*/Dummy-aarch64.AppImage)
+    tag=\${url%/*}; tag=\${tag##*/}
+    src="$W/srv/\$tag.AppImage"; [ -f "$W/srv/override" ] && src="$W/srv/override"
+    [ -f "\$src" ] || exit 22
+    cp "\$src" "\${out:?no -o}" ;;
   https://data.example/db)
     [ -f "$W/srv/fail-data" ] && exit 22
     cp "$W/srv/data" "\${out:?no -o}" ;;
@@ -522,6 +527,37 @@ reset; mktar v7.8; extract_catalog v7.8
 python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); c["emulators"]["dummy"]["unpack"]={"to":"x","version":"v"}; json.dump(c, open(sys.argv[1], "w"))' "$W/catalog.json"
 run install dummy
 [ "$RC" = 4 ] && [ ! -e "$W/curl.log" ] && ok "extract with unpack is refused before any download" || bad "rc=$RC"
+
+CASE="direct url"
+# Eden is not on GitHub: the catalog's "url" is the file, its sha256 and size the only check.
+url_catalog() {  # url_catalog <tag> [url] [extra json fields]
+  catalog "$1"
+  python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); e=c["emulators"]["dummy"]; [e.pop(k) for k in ("github","asset")]; e["url"]=sys.argv[2]; e.update(json.loads(sys.argv[3])); json.dump(c, open(sys.argv[1], "w"))' \
+    "$W/catalog.json" "${2:-https://files.example/dummy/$1/Dummy-aarch64.AppImage}" "${3:-{\}}"
+}
+reset; url_catalog v1; run install dummy
+[ "$RC" = 0 ] && [ "$(readlink "$D/dummy/current")" = v1.AppImage ] && cmp -s "$D/dummy/v1.AppImage" "$W/srv/v1.AppImage" \
+  && ok "installs the file at the url as <tag>.AppImage" || bad "rc=$RC $ERR"
+! grep -q 'api.github.com' "$W/curl.log" && ok "asks no GitHub API" || bad "called the GitHub API"
+dl="$(grep 'files.example' "$W/curl.log")"
+[[ $dl == *"--proto =https"* && $dl == *"--proto-redir =https"* && $dl == *"--fail"* ]] \
+  && ok "the download is https only, redirects included, --fail" || bad "download curl: $dl"
+pct_only && ok "stdout is only forward N% lines ending at 100%" || bad "stdout was: $(tr '\n' '|' <<<"$OUT")"
+run check dummy
+python3 -c 'import json,sys; a=json.loads(sys.argv[1])["emulators"]["dummy"]; sys.exit(a != {"latest": "v1", "error": None})' "$OUT" \
+  && ok "check answers the pin" || bad "check said: $OUT"
+url_catalog v2; run install dummy
+[ "$RC" = 0 ] && [ "$(readlink "$D/dummy/current")" = v2.AppImage ] && [ -f "$D/dummy/v1.AppImage" ] \
+  && ok "a new pin updates, the previous build kept for rollback" || bad "rc=$RC $ERR"
+reset; url_catalog v1; cp "$W/srv/v3.AppImage" "$W/srv/override"; run install dummy
+[ "$RC" = 4 ] && [ ! -e "$D/dummy/current" ] && [ -z "$(find "$D" -type f)" ] \
+  && ok "bytes that are not the pinned sha256: refused (exit 4), nothing left" || bad "rc=$RC $ERR"
+reset; url_catalog v1 "http://files.example/dummy/v1/Dummy-aarch64.AppImage"; run install dummy
+[ "$RC" = 4 ] && [ ! -e "$W/curl.log" ] && ok "an http:// url is refused before any download" || bad "rc=$RC"
+reset; url_catalog v1 "" '{"tag_pattern": "^v[0-9]+$"}'; run install dummy
+[ "$RC" = 4 ] && [ ! -e "$W/curl.log" ] && ok "a url with a tag_pattern (nothing to ask for a newer build) is refused" || bad "rc=$RC"
+reset; url_catalog v1 "" '{"github": "example/dummy"}'; run install dummy
+[ "$RC" = 4 ] && [ ! -e "$W/curl.log" ] && ok "a url beside a github source is refused" || bad "rc=$RC"
 
 CASE="latest"
 # An entry with "tag_pattern" installs upstream's newest qualifying release, not the pin (plan

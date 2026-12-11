@@ -29,6 +29,7 @@ const SYSTEMS := {
 	"gc": {"name": "GameCube", "exts": ["iso", "gcm", "gcz", "rvz", "ciso", "wia"]},
 	"wii": {"name": "Wii", "exts": ["iso", "wbfs", "rvz", "gcz", "ciso", "wia"]},
 	"wiiu": {"name": "Wii U", "exts": ["wua", "wud", "wux", "rpx"]},
+	"switch": {"name": "Switch", "exts": ["xci", "nsp", "nca", "nso", "nro", "nsz", "xcz", "nup"]},
 	"psx": {"name": "PlayStation", "exts": ["chd", "cue", "pbp", "m3u", "iso"]},
 	"ps2": {"name": "PlayStation 2", "exts": ["chd", "iso", "cso", "zso", "gz", "cue"]},
 	"psp": {"name": "PSP", "exts": ["iso", "cso", "chd", "pbp"]},

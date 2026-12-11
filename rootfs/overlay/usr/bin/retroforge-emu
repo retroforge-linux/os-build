@@ -90,6 +90,13 @@
 # file (a symlink, a hard link, a device). Executable bits are not taken from the archive: the file
 # is always 0755, as an AppImage is.
 #
+# A DIRECT URL (catalog "url": "https://...", in place of "github" and "asset"): an upstream that
+# does not release on GitHub -- Eden, whose builds are on its own eden-emu.dev servers (its GitHub
+# mirror is gone, HTTP 451). There is no release API to ask for a newer build or a digest, so the
+# entry is pinned-only (no "tag_pattern"): install fetches that URL (https, redirects https too)
+# and checks the bytes against the catalog's own sha256 and size, as a tested GitHub install does
+# in step 4. `check` answers the pin without asking anything; a new build is a catalog change (OTA).
+#
 # CORES (catalog "cores", RetroArch): libretro cores installed with the AppImage, after it (progress
 # 0-80 for the AppImage, 80-99 for the cores), updated by every install, one core rolled back with
 # `rollback <emulator> --core=<core>`; `list` and `check` report them under "cores". Sources, layout
@@ -281,6 +288,8 @@ def https_url(a):
 
 def tested_build(e):
     """The pinned asset to fetch: {"url", "tag" (local name), "sha256", "size"}."""
+    if "url" in e:  # A DIRECT URL above: nothing to ask, the catalog's own sha256 and size decide
+        return {"url": direct_url(e), "tag": e["tag"], "sha256": e["sha256"], "size": e["size"]}
     rel = github(f"/repos/{e['github']}/releases/tags/{e['tag']}")
     assets = matching_assets(rel, re.compile(e["asset"]))
     if len(assets) != 1:
@@ -291,6 +300,13 @@ def tested_build(e):
         raise Fail(EXIT_VERIFY, f"{e['tag']}/{a.get('name')} on GitHub is not the build RetroForge pinned "
                                 f"(digest {a.get('digest')}, size {a.get('size')})")
     return {"url": url, "tag": e["tag"], "sha256": e["sha256"], "size": e["size"]}
+
+
+def direct_url(e):
+    url = e.get("url")
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise Fail(EXIT_VERIFY, f"refusing a non-https download URL: {url!r}")
+    return url
 
 
 def tag_pattern(e):
@@ -588,6 +604,10 @@ def checked_entry(emu, e):
         raise Fail(EXIT_VERIFY, f"unsafe tag in the catalog: {e.get('tag')!r}")
     if tag_pattern(e) is None and "sha256" not in e:
         raise Fail(EXIT_VERIFY, f"{emu}: a pinned catalog entry needs a sha256")
+    if "url" in e:
+        direct_url(e)
+        if "github" in e or "tag_pattern" in e or "cores" in e:
+            raise Fail(EXIT_VERIFY, f"{emu}: a direct url is pinned-only: no github, tag_pattern or cores")
     if "extract" in e:
         pattern = e["extract"]
         try:

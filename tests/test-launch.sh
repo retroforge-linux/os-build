@@ -1190,6 +1190,18 @@ ln -s /nonexistent "$HOME/bios/cd_u.bin"
 rc=$(RETROFORGE_EMU_DATA_DIR="$REQ" RETROFORGE_LAUNCH_STATUS="$ST" code psx "$ROM")
 [ "$rc" = 3 ] && ok "a dangling link does not count as the file" || bad "a dangling link passed (rc=$rc)"
 rm -f "$HOME/bios/cd_u.bin" "$ST"; reset_logs
+# A folder the player makes (Eden's keys and NAND under ~/bios/switch) counts once it exists.
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["system_requires"] = {"psx": [{"any": ["bios/kdir"]}]}
+json.dump(d, open(sys.argv[2], "w"))' "$DS_DEF" "$REQ/duckstation/emulator.json"
+ln -s /nonexistent "$HOME/bios/kdir"
+rc=$(RETROFORGE_EMU_DATA_DIR="$REQ" RETROFORGE_LAUNCH_STATUS="$ST" code psx "$ROM")
+[ "$rc" = 3 ] && [ "$(cat "$ST" 2>/dev/null)" = "missing-file duckstation bios/kdir" ] && [ ! -e "$T/emu.log" ] \
+  && ok "a required folder that is a dangling link: exit 3, missing-file, no game" || bad "missing folder: rc=$rc status='$(cat "$ST" 2>/dev/null)'"
+rm -f "$HOME/bios/kdir"; mkdir -p "$T/kdir-target"; ln -s "$T/kdir-target" "$HOME/bios/kdir"; reset_logs
+RETROFORGE_EMU_DATA_DIR="$REQ" start_launcher
+wait_for emu_up && ok "a required folder (a link to one) counts: the game starts" || bad "the game did not start: $(cat "$T/launch.err")"
+touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null
+rm -f "$HOME/bios/kdir" "$ST"; reset_logs
 bad_def "system_requires that are not an object" 'd["system_requires"] = [{"any": ["bios/x"]}]'
 bad_def "a system_requires path out of \$HOME (..)" 'd["system_requires"] = {"psx": [{"any": ["../x"]}]}'
 bad_def "a system_requires path that is absolute" 'd["system_requires"] = {"psx": [{"any": ["/etc/passwd"]}]}'
@@ -2867,7 +2879,7 @@ for p in .config/rpcs3/config.yml .config/rpcs3/custom_configs/config_BLUS30443.
 python3 - "$SEED_DIR" <<'PY' && ok "the shipped reset lists: each emulator's per-game settings, nothing broader" || bad "a shipped reset list changed"
 import json, os, sys
 want = {"retroarch": [".config/retroarch/config"], "armsx2": [".config/ARMSX2/gamesettings"],
-        "azahar": [".config/azahar-emu/custom"], "cemu": [".config/Cemu/gameProfiles"],
+        "azahar": [".config/azahar-emu/custom"], "cemu": [".config/Cemu/gameProfiles"], "eden": [".config/eden/custom"],
         "dolphin": [".local/share/dolphin-emu/GameSettings"], "dsperate": [".config/dsperate/games"],
         "duckstation": [".local/share/duckstation/gamesettings"], "ppsspp": [".config/ppsspp/PSP/SYSTEM/*_ppsspp.ini"],
         "rpcs3": [".config/rpcs3/custom_configs", ".config/rpcs3/input_configs"]}

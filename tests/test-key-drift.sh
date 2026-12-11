@@ -107,6 +107,10 @@ for emu, e in json.load(open(catalog))["emulators"].items():
         print(f"ok\t{emu}: no settings keys, nothing to check" if emu not in src
               else f"FAIL\t{emu}: in emu-sources.json but writes no keys")
         continue
+    if emu not in src and "url" in e:
+        # A direct url (Eden): no GitHub release or repo for the weekly check to fetch the source from.
+        print(f"ok\t{emu}: {len(keys)} keys, not checked (a direct url, no GitHub source)")
+        continue
     if emu not in src:
         print(f"FAIL\t{emu}: writes {len(keys)} keys but has no upstream source in emu-sources.json")
         continue

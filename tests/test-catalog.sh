@@ -22,6 +22,8 @@
 #     system launch.conf maps elsewhere, would download fine and then never start; an app (no
 #     systems) is opened from Apps only, so launch.conf must map nothing to it;
 #   - a plain-http URL would let anyone on the path swap the AppImage;
+#   - a direct "url" (Eden: not on GitHub) has no release API to ask for a newer build or a digest:
+#     it must be pinned-only (sha256, no tag_pattern) and name the arm64 build;
 #   - an "unpack" entry (PortMaster, a zip unpacked into the player's home) with a target outside
 #     the home, or "self_update" on an AppImage, would be refused by retroforge-emu at every install.
 #
@@ -79,6 +81,23 @@ for line in open(launch_conf):
 ROLLING = {"latest", "preview", "nightly", "continuous", "dev", "master", "main"}
 REQUIRED = {"name", "author", "systems", "github", "tag", "asset", "sha256", "size", "homepage", "licence"}
 OPTIONAL = {"data", "unpack", "self_update", "tag_pattern", "cores", "extract", "folders"}
+DIRECT = "url"  # in place of "github" and "asset": a pinned file not released on GitHub (Eden)
+
+def check_direct(case, e):
+    """Online: the pinned URL still serves the pinned bytes (no API to ask, so they are hashed)."""
+    h, n = hashlib.sha256(), 0
+    try:
+        with urllib.request.urlopen(e["url"], timeout=60) as r:
+            for block in iter(lambda: r.read(1 << 20), b""):
+                h.update(block)
+                n += len(block)
+    except Exception as err:
+        bad(case, f"{e['url']} not readable: {err}")
+        return
+    if (h.hexdigest(), n) == (e["sha256"], e["size"]):
+        ok(case, "the URL still serves the pinned bytes")
+    else:
+        bad(case, f"{e['url']} is now sha256 {h.hexdigest()}, {n} bytes")
 
 def check_github(case, e, rx):
     url = f"https://api.github.com/repos/{e['github']}/releases/tags/{e['tag']}"
@@ -215,13 +234,22 @@ for emu, e in emus.items():
         bad(case, "id is not [a-z0-9_-]+ (it names a folder and a conf)")
         continue
     nightly = "sha256" not in e  # no tested build: follows a rolling release (Cemu)
+    direct = DIRECT in e
     required = REQUIRED - {"sha256"} if nightly else REQUIRED
+    if direct:
+        required = required - {"github", "asset"} | {DIRECT}
     missing = required - set(e)
     if missing:
         bad(case, f"lacks {sorted(missing)}")
         continue
     ok(case, "has every field")
-    extra = set(e) - REQUIRED - OPTIONAL
+    extra = set(e) - REQUIRED - OPTIONAL - {DIRECT}
+    if direct:
+        mixed = sorted({"github", "asset", "tag_pattern", "cores", "unpack", "extract", "folders"} & set(e))
+        if nightly or mixed:
+            bad(case, f"a direct url is a tested pin only (sha256; no {mixed or 'github/asset/tag_pattern'})")
+        else:
+            ok(case, "direct url: a tested pin, checked against the catalog's sha256 and size")
     if extra:
         bad(case, f"unknown fields {sorted(extra)} (launch settings belong in the image's emulator.json)")
     # Optional data files retroforge-emu fetches after an install (RPCS3's config database): https only,
@@ -331,13 +359,23 @@ for emu, e in emus.items():
             bad(case, f"tag {tag!r} is rolling: its asset can change under the pin")
         else:
             ok(case, f"tested pin is a numbered release ({tag})")
-    if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", e["github"]):
+    if direct:
+        url = e[DIRECT]
+        name = url.rsplit("/", 1)[-1].lower() if isinstance(url, str) else ""
+        if (isinstance(url, str) and re.fullmatch(r"https://[A-Za-z0-9.-]+/\S+", url)
+                and ("arm64" in name or "aarch64" in name)):
+            ok(case, f"source {url} (https, arm64)")
+        else:
+            bad(case, f"url {url!r} must be https and name an arm64/aarch64 file")
+        if net:
+            check_direct(f"emulator {emu} (url)", e)
+    elif re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", e["github"]):
         ok(case, f"source github.com/{e['github']}")
     else:
         bad(case, f"github {e['github']!r} is not owner/repo")
-    pattern = e["asset"]
+    pattern = e.get("asset")
     try:
-        rx = re.compile(pattern)
+        rx = re.compile(pattern) if not direct else None
     except re.error as err:
         rx = None
         bad(case, f"asset pattern does not compile: {err}")
