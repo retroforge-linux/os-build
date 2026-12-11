@@ -944,6 +944,32 @@ reset_calls()
 store("gog", "launch", "1", env={"RETROFORGE_STEAM_ROOT": os.path.join(HOME, "steam")}, unset=["RETROFORGE_STORE_RUNTIME"])
 run = game_run(calls())
 ok(run and run[1] == os.path.join(steam_rt, "_v2-entry-point"), "Steam's runtime when it has one", str(run))
+shutil.rmtree(steam_rt)
+
+# Valve's channel folder half moved on: a newer build's tarball under the old build's SHA256SUMS.
+buf = io.BytesIO()
+with tarfile.open(fileobj=buf, mode="w:xz") as tar:
+    for name, body, perm in (("_v2-entry-point", b"#!/bin/sh\nexit 0\n", 0o755),
+                             ("VERSIONS.txt", b"#Name\tVersion\ndepot\t4.0.2\t\t\t# Overall version number\n", 0o644)):
+        info = tarfile.TarInfo(f"SteamLinuxRuntime_4-arm64/{name}")
+        info.size, info.mode = len(body), perm
+        tar.addfile(info, io.BytesIO(body))
+RT2 = buf.getvalue()
+ROUTES["/repo.steampowered.com/rt/SteamLinuxRuntime_4-arm64.tar.xz"] = RT2
+ROUTES["/repo.steampowered.com/rt/VERSION.txt"] = b"4.0.1b\n"
+ROUTES["/repo.steampowered.com/4.0.2/SHA256SUMS"] = (hashlib.sha256(RT2).hexdigest() + " *SteamLinuxRuntime_4-arm64.tar.xz\n").encode()
+r = store("gog", "install", "1", unset=["RETROFORGE_STORE_RUNTIME"])
+ok(r.returncode == 0 and os.path.isfile(os.path.join(DATA, "runtime", "SteamLinuxRuntime_4-arm64", "VERSIONS.txt"))
+   and "is build 4.0.2" in r.stderr,
+   "a channel tarball newer than its SHA256SUMS: checked against its build's own sums, and set up", r.stderr[-400:])
+ROUTES["/repo.steampowered.com/rt/VERSION.txt"] = b"4.0.1c\n"
+ROUTES["/repo.steampowered.com/4.0.2/SHA256SUMS"] = ("0" * 64 + " *SteamLinuxRuntime_4-arm64.tar.xz\n").encode()
+r = store("gog", "install", "1", unset=["RETROFORGE_STORE_RUNTIME"])
+ok(r.returncode != 0 and "sha256 mismatch" in r.stderr
+   and os.path.isfile(os.path.join(DATA, "runtime", "SteamLinuxRuntime_4-arm64", "VERSIONS.txt")),
+   "and its build's sums not matching either: refused, the runtime set up before kept", r.stderr[-400:])
+ROUTES["/repo.steampowered.com/rt/SteamLinuxRuntime_4-arm64.tar.xz"] = RT
+ROUTES["/repo.steampowered.com/rt/VERSION.txt"] = b"4.0.1\n"
 
 # ---- launch --------------------------------------------------------------------------------------
 CASE = "launch gog"
