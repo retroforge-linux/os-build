@@ -112,11 +112,11 @@ dev_root=$DEVDIR/retroforge-root-$target
 dev_var=$DEVDIR/retroforge-var-$target
 dev_boot=$DEVDIR/retroforge-boot-$target
 # shellcheck disable=SC2086  # DEVTEST is a predicate, not a path
-[ $DEVTEST "$dev_root" ] || die "no block device at $dev_root"
+test $DEVTEST "$dev_root" || die "no block device at $dev_root"
 # shellcheck disable=SC2086
-[ $DEVTEST "$dev_var" ]  || die "no block device at $dev_var"
+test $DEVTEST "$dev_var"  || die "no block device at $dev_var"
 # shellcheck disable=SC2086
-[ $DEVTEST "$dev_boot" ] || die "no block device at $dev_boot"
+test $DEVTEST "$dev_boot" || die "no block device at $dev_boot"
 log "target slot $target ($dev_root)"
 
 # What the entry is written from, asserted HERE -- before step 0, ahead of everything destructive --

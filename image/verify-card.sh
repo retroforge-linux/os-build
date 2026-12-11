@@ -40,6 +40,7 @@ T="$(mktemp -d)"; RAW=""; trap 'rm -rf "$T"; [ -z "$RAW" ] || rm -f "$RAW"' EXIT
 if [ "${IMG%.gz}" != "$IMG" ]; then
   RAW="$(dirname "$IMG")/.verify-$(basename "${IMG%.gz}")"
   echo "[retroforge] unpacking ${IMG#"$ROOT"/}"
+  # shellcheck disable=SC2216  # cp reads its stdin as /dev/stdin, to write the raw image sparse
   if command -v pigz >/dev/null; then pigz -dc "$IMG"; else gzip -dc "$IMG"; fi \
     | cp --sparse=always /dev/stdin "$RAW" || { echo "could not unpack $IMG" >&2; exit 1; }
   SRC="${IMG#"$ROOT"/}"; IMG="$RAW"

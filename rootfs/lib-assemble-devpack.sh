@@ -24,7 +24,8 @@ install -Dm0644 -t "$stage/usr/lib/systemd/system" "$dp/retroforge-devtools.targ
 echo "  [DEV] developer tools: retroforge-devtools.target, the pack merged while it runs"
 
 devpack_image() {
-  local src="$(dirname "$BASE")/devpack"
+  local src
+  src="$(dirname "$BASE")/devpack"
   local img="$IMGDIR/retroforge-devtools.raw"
   local level tree lost f
   level="$(sed -n 's/^SYSEXT_LEVEL=//p' "$stage/etc/os-release")"
