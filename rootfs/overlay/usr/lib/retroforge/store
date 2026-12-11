@@ -659,14 +659,15 @@ def linux_ready():
 
 def linux_tools(progress=None):
     """What a Linux build runs on, installed when missing: Valve's FEX tool through steamcli and the
-    x86 guest (steam-x86-guest fetch, which takes a newer image when its channel has one)."""
+    x86 guest (steam-x86-guest fetch --wait, which takes a newer image when its channel has one, and waits
+    for a download already running: a launch starts one in the background)."""
     if not fex_binary():
         def on_event(ev):
             if progress and ev.get("type") == "progress" and str(ev.get("app_id")) == FEX_TOOL_APP:
                 progress(int(float(ev.get("fraction") or 0) * 1000), 1000)
         install_tries(lambda: steamcli(["install", FEX_TOOL_APP, "--os", "linux"], on_event, library=True))
     try:
-        subprocess.run([X86_GUEST_HELPER, "fetch"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        subprocess.run([X86_GUEST_HELPER, "fetch", "--wait"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                        env=dict(os.environ, RETROFORGE_STEAM_X86_GUEST_DIR=X86_GUEST), check=False)
     except OSError as err:
         log(f"{X86_GUEST_HELPER} fetch: {err}")

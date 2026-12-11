@@ -475,7 +475,12 @@ mkimage "$SRV/v5.sqsh" five; mkpin 2026-05-01 v5.sqsh; reset_calls
 holdlock "$GUEST/.fetch.lock" ex
 helper fetch
 [ "$RC" = 0 ] && [ ! -s "$T/requests" ] && ok "a second fetch exits 0 at once" || bad "rc=$RC requests: $(cat "$T/requests")"
-unlock
+( sleep 1; kill "$LOCKPID" ) &
+START=$SECONDS
+helper fetch --wait
+[ "$RC" = 0 ] && [ $((SECONDS - START)) -ge 1 ] && [ ! -s "$T/requests" ] && grep -q "already downloading: waiting" <<<"$ERR" \
+  && ok "--wait (the store's install): waits for the running fetch to end, then exits 0" || bad "rc=$RC took $((SECONDS - START)) s err=$ERR"
+wait "$LOCKPID" 2>/dev/null
 
 CASE="download done while steam runs"
 holdlock "$GUEST/.users.lock" sh; reset_calls

@@ -2070,7 +2070,7 @@ ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "uninstall", "10"
    and ["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "linux", "file"] in sc,
    "the Windows build in: removed, then the Linux one installed", r.stderr + str(sc))
 ok(["--json", "--library", STEAM_ROOT_T, "install", "3127680", "--os", "linux", "file"] in sc
-   and ["steam-x86-guest", "fetch"] in calls() and compat_calls() == [],
+   and ["steam-x86-guest", "fetch", "--wait"] in calls() and compat_calls() == [],
    "with Valve's FEX tool and the x86 guest, and no Proton", str(sc) + str(calls()))
 ok(["--json", "--library", STEAM_ROOT_T, "install", "1070560", "--os", "linux", "file"] in sc
    and os.path.isfile(os.path.join(SCOUT_T, "steam-runtime", "run.sh")),
