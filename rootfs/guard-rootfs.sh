@@ -247,6 +247,7 @@ if [ "$pair_bad" = 0 ]; then echo "    ok  pairing is not enabled at boot (no [I
 # packages, so they were never in a package database to begin with.
 # ------------------------------------------------------------------------------------------
 lock_set="$(awk '!/^#/ && NF && $4 != "prebuilt" { print $1 "-" $2 }' "$LOCK" | LC_ALL=C sort)"
+# shellcheck disable=SC2010  # pacman's db folder names are package-version, no odd characters
 tree_set="$(cd "$DB" && ls -1 | grep -vx 'ALPM_DB_VERSION' | LC_ALL=C sort)"
 if [ "$lock_set" != "$tree_set" ]; then
   bad "rootfs/manifest.lock does not describe this tree:"
@@ -501,6 +502,7 @@ elif ! seed_list=$(tar -tf "$seed" 2>/dev/null); then
   bad "/usr/lib/retroforge/var-seed.tar.zst is not readable as a tar archive — is zstd in the build container?"
 else
   seed_bad=0
+  # shellcheck disable=SC2043  # one path today; the loop is the list's shape
   for f in ./lib/retroforge/slot; do
     if printf '%s\n' "$seed_list" | grep -qx -- "$f"; then
       seed_bad=1
@@ -974,6 +976,7 @@ if [ -n "$pycache" ]; then
   printf '      %s\n' $pycache >&2
 elif [ -n "$pyc_wrong" ]; then
   bad "bytecode in $pydir the bootstrap did not compile (not $pytag checked-hash):"
+  # shellcheck disable=SC2046  # one path per line, no spaces in /usr/lib/python paths
   printf '      %s\n' $(head -20 <<<"$pyc_wrong") >&2
 elif [ -z "$pydir" ]; then
   echo "    ok  no Python in the tree, no __pycache__ staged"

@@ -2783,7 +2783,7 @@ def size_display(store, gid):
 def launch(store, gid):
     """Saves down, the game, saves up. No upload after a failed download: this device's saves could
     then be older than the cloud's and still win."""
-    held = hold_game(store.name, gid)  # kept until this process ends: no update while the game runs
+    held = hold_game(store.name, gid)  # noqa: F841  kept until this process ends: no update while the game runs
     exe, args, workdir, game_dir = store.launch_info(gid)
     linux = store.platform(gid) == "linux"
     api = "" if linux else game_choice(store.name, gid, "api")

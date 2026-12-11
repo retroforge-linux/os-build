@@ -332,6 +332,7 @@ PREBUILT_DEPS=()
 for pin in "${PREBUILT_PINS[@]}"; do
   [ -e "$pin" ] || continue
   pin_deps="$(pin_field "$pin" deps)"
+  # shellcheck disable=SC2206  # deps is space-separated package names: split on purpose
   if [ -n "$pin_deps" ]; then PREBUILT_DEPS+=($pin_deps); fi   # word-split: deps is space-separated
 done
 

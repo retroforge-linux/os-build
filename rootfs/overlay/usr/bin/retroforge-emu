@@ -554,7 +554,7 @@ def single_top(names):
     """The one top-level folder every archive member is in; Fail otherwise."""
     tops = {n.split("/", 1)[0] for n in names}
     if len(tops) != 1 or "" in tops or "." in tops:
-        raise Fail(EXIT_VERIFY, f"the archive's entries are not all in one top-level folder")
+        raise Fail(EXIT_VERIFY, "the archive's entries are not all in one top-level folder")
     return tops.pop()
 
 

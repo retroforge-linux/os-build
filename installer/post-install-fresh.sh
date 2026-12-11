@@ -83,9 +83,9 @@ done
   || die "rauc wrote $n_targets slots; the installer config declares exactly one and this handler assumes it"
 [ -n "$ROOT_DEV" ] || die "rauc named a target slot but no device for it"
 # shellcheck disable=SC2086  # DEVTEST is a predicate, not a path
-[ $DEVTEST "$ROOT_DEV" ] || die "$ROOT_DEV is not a block device"
+test $DEVTEST "$ROOT_DEV" || die "$ROOT_DEV is not a block device"
 # shellcheck disable=SC2086
-[ $DEVTEST "$VAR_DEV" ] || die "$VAR_DEV is not a block device"
+test $DEVTEST "$VAR_DEV" || die "$VAR_DEV is not a block device"
 
 # Every tool, asserted together and before the first destructive call. btrfstune runs at step 1 and
 # mkfs.ext4 at step 2, and a handler that died between them would leave a slot whose fsid is

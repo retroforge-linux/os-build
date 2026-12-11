@@ -401,7 +401,7 @@ size_bytes() {  # 2G / 256M / 512K -> bytes
 verify_running_root() {
   local src mounted type slot
   # shellcheck disable=SC2086  # DEVTEST is a predicate, not a path
-  [ $DEVTEST "$SOURCE_ROOT" ] || die "$SOURCE_ROOT is not a block device"
+  test $DEVTEST "$SOURCE_ROOT" || die "$SOURCE_ROOT is not a block device"
   mounted="$(mounted_root_source)"
   [ -n "$mounted" ] || die "cannot tell what $RUNNING_MNT is mounted from"
   src="$(readlink -f "$SOURCE_ROOT")"
@@ -481,7 +481,8 @@ FACE_BUTTONS=${FACE_BUTTONS:-N E S W}
 
 # Seeded through RANDOM so the suite can assert two runs differ AND that a given seed reproduces.
 random_sequence() {
-  local pool=($FACE_BUTTONS) out="" i n
+  local pool out="" i n
+  read -r -a pool <<<"$FACE_BUTTONS"
   while [ ${#pool[@]} -gt 0 ]; do
     n=${#pool[@]}
     i=$(( RANDOM % n ))
@@ -639,7 +640,7 @@ carve() {
     local dev="$1" i
     for i in $(seq 1 50); do
       # shellcheck disable=SC2086  # DEVTEST is a predicate, not a path
-      [ $DEVTEST "$dev" ] && return 0
+      test $DEVTEST "$dev" && return 0
       if [ "$i" = 1 ] && command -v udevadm >/dev/null 2>&1; then
         udevadm settle >/dev/null 2>&1 || true
         continue                                   # re-test immediately after the settle

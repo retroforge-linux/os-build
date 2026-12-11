@@ -114,11 +114,11 @@ case "$target" in
   B) dev_root=$DEVDIR/retroforge-root-B; dev_var=$DEVDIR/retroforge-var-B; dev_efi=$DEVDIR/retroforge-efi-B ;;
 esac
 # shellcheck disable=SC2086  # DEVTEST is a predicate, not a path
-[ $DEVTEST "$dev_root" ] || die "no block device at $dev_root"
+test $DEVTEST "$dev_root" || die "no block device at $dev_root"
 # shellcheck disable=SC2086
-[ $DEVTEST "$dev_var" ]  || die "no block device at $dev_var"
+test $DEVTEST "$dev_var"  || die "no block device at $dev_var"
 # shellcheck disable=SC2086
-[ $DEVTEST "$dev_efi" ]  || die "no block device at $dev_efi"
+test $DEVTEST "$dev_efi"  || die "no block device at $dev_efi"
 log "target slot $target ($dev_root, $dev_efi)"
 
 # The one external tool this script asserts, and it is asserted HERE -- before step 0, ahead of

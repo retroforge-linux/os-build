@@ -116,6 +116,7 @@ log "moved from ${old_name:-another board} (${old_soc:-?}, GPU ${old_gpu:-?}) to
     "clearing the old board's $which caches"
 
 total_kib=0 failed=""
+# shellcheck disable=SC2088  # a literal ~ in what the player reads, not a path
 tilde() { case "$1" in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
 size() { awk -v k="$1" 'BEGIN { if (k >= 1024) printf "%.1f MiB", k / 1024; else printf "%d KiB", k }'; }
 kib_of() { du -sk -- "$@" 2>/dev/null | awk '{ s += $1 } END { print s + 0 }'; }

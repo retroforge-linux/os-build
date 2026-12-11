@@ -315,7 +315,6 @@ class PadInput:
         self._raw.clear()
 
     def _open(self, index):
-        pg = self.pygame
         # A pad that SDL has no mapping for enumerates as a joystick and produces no
         # CONTROLLERBUTTONDOWN at all — i.e. positions we cannot name. The installer ships
         # InputPlumber's virtual Xbox pad precisely so that this is never the case here, so an

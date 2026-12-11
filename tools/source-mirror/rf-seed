@@ -58,11 +58,11 @@ seed_git() {  # seed_git DIR URL FRAG
       tag=*|commit=*)
         tag="${frag#*=}"
         [ "$(git -C "$STAGE/$dir" rev-parse -q --verify "$tag^{commit}" 2>/dev/null)" = "$commit" ] || {
-          rm -rf "$STAGE/$dir" "$tmp"; log "$dir: the bundle's $tag is not $commit; makepkg clones $url"; return 0; } ;;
+          rm -rf "${STAGE:?}/${dir:?}" "$tmp"; log "$dir: the bundle's $tag is not $commit; makepkg clones $url"; return 0; } ;;
     esac
     rm -f "$tmp"; log "$dir: $commit from the mirror"
   else
-    rm -rf "$STAGE/$dir" "$tmp"; log "$dir: the bundle lacks $commit; makepkg clones $url"
+    rm -rf "${STAGE:?}/${dir:?}" "$tmp"; log "$dir: the bundle lacks $commit; makepkg clones $url"
   fi
 }
 
