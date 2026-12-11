@@ -2,7 +2,7 @@
 # shader-replay — compile every game's Vulkan pipelines into its Mesa cache again after the GPU or its
 # driver changed (an update that changed Mesa, a card moved to another board), before the game asks.
 #
-#   shader-replay steam APPID   /usr/bin/steam runs it before it starts a Steam game: replays the game's
+#   shader-replay steam APPID   retroforge-steam-direct runs it before it starts a Steam game: replays the game's
 #                               shader folder (any Steam library) when it is due, at most CAP seconds
 #   shader-replay folder PATH [sarek|dxvk]
 #                               the same for a shader folder by path (the store, before a GOG or Epic

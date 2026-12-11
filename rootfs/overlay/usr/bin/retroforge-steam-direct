@@ -3,8 +3,14 @@
 # There is no client on the device: steamcli installs games and answers their Steam calls and Steam Cloud,
 # and this helper makes each launch from the game's launch entry (built_plan): a Windows build through our
 # Proton (umu-protonfixes) in Steam Linux Runtime 4 arm64, a Linux build (x86) through Valve's FEX tool in
-# our x86 guest. /usr/bin/steam runs `check`, then execs `run`.
+# our x86 guest. OpenGamepadUI starts a game with `launch steam://rungameid/APPID` (steam_apps.gd): the
+# argument is how OGUI knows the game's Steam app id (its window focus, gamescope's STEAM_GAME).
 #
+#   retroforge-steam-direct launch steam://rungameid/APPID
+#                                        start APPID as OGUI does: no core files unless Settings > Game
+#                                        crash dumps is on (python/crash_dumps.py), the game's shaders
+#                                        replayed when the GPU or Mesa changed (shader-replay steam), then
+#                                        `run`; exit 1, nothing started, when it cannot start
 #   retroforge-steam-direct check APPID  exit 0 and print "built" when APPID can start now; else exit 1,
 #                                        saying why on stderr
 #   retroforge-steam-direct run APPID    start APPID: this process stays the launch; exit 1, nothing
@@ -28,10 +34,10 @@
 # is given to the game's X server through gamescope (GAMESCOPE_XWAYLAND_MODE_CONTROL) before the game
 # starts, and the old one comes back when it ends.
 #
-# Exit 0; 1 when (check, run) the game cannot start; 2 for a bad invocation.
+# Exit 0; 1 when (launch, check, run) the game cannot start; 2 for a bad invocation.
 #
-# TEST SEAMS (tests/test-steam-direct.sh, test-steam-tool.sh): RETROFORGE_STEAM_ROOT (also set by
-# /usr/bin/steam), RETROFORGE_PROC (/proc), RETROFORGE_STEAM_LIBRARY (the steam-library whose readers
+# TEST SEAMS (tests/test-steam-direct.sh, test-steam-tool.sh): RETROFORGE_STEAM_ROOT (exported by
+# launch for what the game's tools run), RETROFORGE_SHADER_REPLAY_CLI, RETROFORGE_PROC (/proc), RETROFORGE_STEAM_LIBRARY (the steam-library whose readers
 # this uses), XDG_CONFIG_HOME, XDG_CACHE_HOME, RETROFORGE_STEAM_XWAYLAND (a JSON file standing in for the
 # game's X server), RETROFORGE_STEAM_DETACH (what starts the restore-resolution watcher: systemd-run).
 import contextlib
@@ -44,6 +50,7 @@ import importlib.util
 import json
 import os
 import re
+import resource
 import shlex
 import shutil
 import signal
@@ -54,6 +61,7 @@ import urllib.request
 import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "retroforge", "python"))
+import crash_dumps  # noqa: E402
 import fastcores  # noqa: E402
 import graphics_api  # noqa: E402
 import steam_tool  # noqa: E402
@@ -1672,8 +1680,37 @@ def fetch_shaders(appid, lib, held):
         log(f"app {appid}: no shader pre-cache ({err})")
 
 
+SHADER_REPLAY = os.environ.get("RETROFORGE_SHADER_REPLAY_CLI", "/usr/lib/retroforge/shader-replay")
+GAME_URL = re.compile(r"steam://rungameid/(\d+)")
+
+
+def launch_game(appid):
+    """OGUI's launch of appid: planned (Refused: exit 1, nothing started), its core files off unless the
+    player turned crash dumps on (the soft limit only), its shaders replayed, then run_built."""
+    try:
+        launch = built_plan(appid)
+    except Refused as why:
+        log(f"could not start app {appid}: {why}")
+        return 1
+    os.environ["RETROFORGE_STEAM_ROOT"] = STEAM_ROOT
+    if not crash_dumps.wanted():
+        try:
+            resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
+        except (OSError, ValueError) as err:
+            log(f"app {appid}: core files stay as they were: {err}")
+    if os.access(SHADER_REPLAY, os.X_OK):
+        subprocess.run([SHADER_REPLAY, "steam", str(appid)], stdin=subprocess.DEVNULL, check=False)
+    return run_built(appid, launch)
+
+
 def main(argv):
     cmd = argv[0] if argv else ""
+    if cmd == "launch" and len(argv) == 2:
+        m = GAME_URL.fullmatch(argv[1])
+        if not m:
+            log(f"nothing to start: {argv[1]} is not steam://rungameid/<appid> (there is no Steam client)")
+            return 2
+        return launch_game(int(m.group(1)))
     if cmd in ("check", "run") and len(argv) == 2:
         if not argv[1].isdigit():
             log(f"not an app id: {argv[1]}")
@@ -1685,7 +1722,7 @@ def main(argv):
             log(f"app {appid} cannot start: {why}" if cmd == "check" else f"could not start app {appid}: {why}")
             return 1
         if cmd == "check":
-            print("built")  # what /usr/bin/steam requires before it execs `run`
+            print("built")
             return 0
         return run_built(appid, launch)
     if cmd == "restore-resolution" and len(argv) == 5 and argv[1].isdigit():
@@ -1765,7 +1802,7 @@ def main(argv):
                           "dxvk": {"choices": steam_tool.dxvk_choices(),
                                    "default": "sarek" if steam_tool.sarek_default() else "dxvk"}}))
         return 0
-    log("usage: retroforge-steam-direct check APPID|run APPID|game APPID [set KEY VALUE]"
+    log("usage: retroforge-steam-direct launch steam://rungameid/APPID|check APPID|run APPID|game APPID [set KEY VALUE]"
         "|build APPID|branch APPID|built APPID linux|windows"
         "|restore-resolution PID DISPLAY WxH WxH")
     return 2

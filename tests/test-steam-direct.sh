@@ -329,12 +329,13 @@ cat >"$SLR/_v2-entry-point" <<EOF
 echo "\$*" >>"$T/entry.calls"
 case "\$*" in *wineboot*) mkdir -p "\$STEAM_COMPAT_DATA_PATH/pfx"; : >"\$STEAM_COMPAT_DATA_PATH/pfx/user.reg"; exit 0 ;; esac
 printf '%s\n' "\$@" >"$T/built.args"; pwd >"$T/built.cwd"; env >"$T/built.env"; cat /proc/self/oom_score_adj >"$T/built.oom"
+ulimit -S -c >"$T/built.core"; echo game >>"$T/order"
 EOF
 chmod +x "$SLR/_v2-entry-point"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\nexec "$@"\n' "$T/units" >"$T/unit"; chmod +x "$T/unit"
 BENV=(RETROFORGE_STEAMCLI="$SC" RETROFORGE_STEAM_COMPAT_TOOLS="$T/compat-tools" RETROFORGE_STEAM_DETACH="$T/unit")
 built_env() { grep -m1 "^$1=" "$T/built.env" | cut -d= -f2-; }
-reset_built() { rm -f "$T/entry.calls" "$T/steamcli.calls" "$T/built.args" "$T/built.cwd" "$T/built.env" "$T/built.oom"; }
+reset_built() { rm -f "$T/entry.calls" "$T/steamcli.calls" "$T/built.args" "$T/built.cwd" "$T/built.env" "$T/built.oom" "$T/built.core" "$T/order"; }
 rm -f "$CONF"
 
 CASE="built: check"
@@ -406,6 +407,30 @@ direct "${BENV[@]}" "${FAST[@]}" -- run 5550
   && grep -q "app 5550: prefers fast cores 4,5,6,7 (uclamp.min 285)" <<<"$ERR" \
   && ok "fast cores on: the launch starts under uclampset -m 285 (just above the little cores), and says so" || bad "rc=$RC fast=$(cat "$T/fast.log" 2>&1) err=$ERR"
 direct "${BENV[@]}" -- game 5550 set cpus default
+
+CASE="built: launch (OGUI's command)"
+# The plugin's launch: `launch steam://rungameid/<appid>` (steam_apps.gd). Shaders replayed first, no core
+# files unless Settings > Game crash dumps is on; anything that is not a game is refused with exit 2.
+printf '#!/bin/sh\necho "shader $*" >>"%s/order"\n' "$T" >"$T/shader"; chmod +x "$T/shader"
+LENV=("${BENV[@]}" RETROFORGE_SHADER_REPLAY_CLI="$T/shader")
+reset_built; rm -f "$H/.config/retroforge/game-core-dumps.conf"
+OUT="$(ulimit -S -c 4096 2>/dev/null; "${DENV[@]}" "${LENV[@]}" python3 "$DIRECT" launch steam://rungameid/5550 2>"$T/err")"; RC=$?
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && ok "launch steam://rungameid/5550 starts the game" || bad "rc=$RC err=$(cat "$T/err")"
+[ "$(cat "$T/order" 2>/dev/null | tr '\n' ' ')" = "shader steam 5550 game " ] && ok "its shaders are replayed before it starts" || bad "order=$(cat "$T/order" 2>&1)"
+[ "$(cat "$T/built.core" 2>/dev/null)" = 0 ] && ok "no core files by default" || bad "core=$(cat "$T/built.core" 2>&1)"
+[ "$(built_env RETROFORGE_STEAM_ROOT)" = "$S" ] && ok "the game's tools are told Steam's folder" || bad "root=$(built_env RETROFORGE_STEAM_ROOT)"
+mkdir -p "$H/.config/retroforge"; echo "GAME_CORE_DUMPS=on" >"$H/.config/retroforge/game-core-dumps.conf"
+reset_built
+OUT="$(ulimit -S -c 4096 2>/dev/null; "${DENV[@]}" "${LENV[@]}" python3 "$DIRECT" launch steam://rungameid/5550 2>"$T/err")"; RC=$?
+if [ "$(ulimit -H -c)" = 0 ]; then ok "skipped: this host allows no core files"
+else c="$(cat "$T/built.core" 2>/dev/null)"; [ "$RC" = 0 ] && [ -n "$c" ] && [ "$c" != 0 ] && ok "crash dumps on: the game keeps the limit it was given" || bad "core=$c rc=$RC"; fi
+rm -f "$H/.config/retroforge/game-core-dumps.conf"
+for arg in steam://open/bigpicture steam://rungameid/ steam://rungameid/12x 5550; do
+  reset_built; direct "${LENV[@]}" -- launch "$arg"
+  [ "$RC" = 2 ] && [ ! -f "$T/order" ] && ok "launch $arg: refused (exit 2), nothing replayed or started" || bad "launch $arg: rc=$RC order=$(cat "$T/order" 2>&1)"
+done
+reset_built; direct "${LENV[@]}" -- launch steam://rungameid/424242
+[ "$RC" = 1 ] && [ ! -f "$T/order" ] && grep -q "could not start app 424242" <<<"$ERR" && ok "a game it cannot start: exit 1, nothing replayed or started" || bad "rc=$RC err=$ERR"
 
 CASE="built: resolution"
 # Game settings > Resolution: given to the game's X server (gamescope's), and the old size back after.

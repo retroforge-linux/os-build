@@ -1,7 +1,7 @@
 extends RefCounted
 
 ## The player's Steam games, without Valve's client: steamcli (Settings > Stores) lists, installs and
-## updates them, and /usr/bin/steam starts one (retroforge-steam-direct). No OGUI types, so
+## updates them, and retroforge-steam-direct starts one. No OGUI types, so
 ## tests/test-plugin.sh runs it in a stock headless Godot.
 ##
 ## Which games: `store steam games` (signed in to steamcli), else /usr/lib/retroforge/steam-library's
@@ -9,8 +9,10 @@ extends RefCounted
 ## plugin needs besides: how a game is launched, its install's state from its app manifest, its art
 ## (a cache an old client left, else Valve's CDN), and what a rescan depends on.
 
-## A game is started as the OGUI Steam plugin starts it; /usr/bin/steam starts nothing else.
-const LAUNCH_ARGS := ["-gamepadui", "-steamos3", "-steampal", "-steamdeck", "-silent"]
+## A game is started by retroforge-steam-direct (`launch steam://rungameid/<appid>`). OGUI takes the game's
+## Steam app id from that argument (LibraryLaunchItem.get_app_id): its window focus and gamescope's
+## STEAM_GAME go by it.
+const LAUNCHER := "/usr/bin/retroforge-steam-direct"
 ## StateFlags bits of an app manifest: fully installed (also while an update is pending), and the
 ## ones that say an install or update is still going (update required/running/paused/started,
 ## downloading, staging, committing).
@@ -149,9 +151,7 @@ static func appid_of(args: PackedStringArray) -> int:
 
 
 static func launch_args(appid: int) -> PackedStringArray:
-	var args := PackedStringArray(LAUNCH_ARGS)
-	args.append("steam://rungameid/%d" % appid)
-	return args
+	return PackedStringArray(["launch", "steam://rungameid/%d" % appid])
 
 
 ## The art a Steam client cached for an app for an OGUI layout (a home it ran in), or "". Where it keeps it:

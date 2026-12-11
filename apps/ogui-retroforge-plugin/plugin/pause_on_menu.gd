@@ -7,7 +7,7 @@ extends RefCounted
 ##
 ## A stopped process cannot act on SIGTERM, so "Exit game" would hang until it was continued:
 ## the app is continued synchronously (OS.execute) on app_stopped, which RunningApp.kill emits
-## before it sends the signal. A Steam game freezes the same way: /usr/bin/steam runs it through
+## before it sends the signal. A Steam game freezes the same way: retroforge-steam-direct runs it through
 ## retroforge-steam-direct, in OGUI's own tree.
 ## Chromium's windows are never frozen: the store sign-in (signin_window.gd) and Xbox Cloud Gaming's
 ## streams (library retroforge-xbox). A stream plays on a server, so freezing saves nothing here, and

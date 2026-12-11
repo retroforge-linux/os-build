@@ -4,7 +4,7 @@ extends RefCounted
 ## uclamp.min on each of its threads, so they run on the fast cores and spill onto the slow ones only
 ## when every fast one is busy. On: pinned with taskset, never on a slow core, even when the fast ones
 ## are all busy. FAST_CORES=pin|prefer in ~/.config/retroforge/fast-cores.conf, which python/fastcores.py
-## reads at each launch (retroforge-launch, retroforge-steam-direct and /usr/bin/steam, the store
+## reads at each launch (retroforge-launch, retroforge-steam-direct, the store
 ## tool); a running game keeps how it started.
 
 const GeneralBox := preload("general_box.gd")
