@@ -49,6 +49,7 @@ GPU_CACHES=(
   "$C/mesa_shader_cache_db/part1/mesa_cache.db"
   "$C/mesa_shader_cache/index"
   "$H/bios/armN64/cache/0123456789abcdef.bin"
+  "$H/bios/arqN64/cache/0123456789abcdef.bin"
   "$S/config/htmlcache/GrShaderCache/data_0"
   "$S/config/htmlcache/GraphiteDawnCache/data_0"
   "$S/config/htmlcache/ShaderCache/data_0"

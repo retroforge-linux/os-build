@@ -146,13 +146,13 @@
         "genesis_plus_gx": {
           "buildbot": "genesis_plus_gx_libretro.so.zip"
         },
-        "armn64": {
-          "github": "Armulation/armN64",
-          "tag": "v1.4.1",
+        "arq_n64": {
+          "github": "Arqulation/arqN64",
+          "tag": "v1.6",
           "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
-          "asset": "^armn64_libretro-[0-9][0-9.]*-aarch64\\.zip$",
-          "sha256": "9ea693f2644e813ede8d6d9f0baf39cd586754d0089889477bbe993d543d8775",
-          "size": 1962054
+          "asset": "^arq_n64_libretro-[0-9][0-9.]*-aarch64\\.zip$",
+          "sha256": "8e50afd06dc0b2c09359ed67f020d59e3676a90b9c844a5e5d6f1decbc13b165",
+          "size": 1244293
         }
       },
       "folders": [

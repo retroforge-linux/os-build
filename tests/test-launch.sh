@@ -482,7 +482,7 @@ python3 - "$RA_DEF" <<'PY' && ok "retroarch: sharun AppImage, -L the system's co
 import json, sys
 d = json.load(open(sys.argv[1]))
 want = {"gb": "arq_gba", "gbc": "arq_gba", "gba": "arq_gba", "snes": "snes9x", "md": "genesis_plus_gx", "segacd": "genesis_plus_gx",
-        "n64": "armn64"}
+        "n64": "arq_n64"}
 assert d["format"] == "appimage-sharun" and d["binary"] == "bin/retroarch", d["binary"]
 assert d["args"][-1] == "{rom}" and "--menu" in d["gui_args"]
 for s, c in want.items():
@@ -2816,7 +2816,7 @@ CASE="reset settings (--reset)"
 RH="$T/reset-home"; rm -rf "$RH"
 mk() { mkdir -p "$(dirname "$RH/$1")" && echo "${2:-x}" > "$RH/$1"; }
 for p in .config/retroarch/retroarch.cfg .config/retroarch/autoconfig/sdl2/retroforge-pad.cfg \
-         .config/retroarch/config/armN64/armN64.opt .config/retroarch/config/armPSX/armPSX.opt \
+         .config/retroarch/config/arqN64/arqN64.opt .config/retroarch/config/armPSX/armPSX.opt \
          .config/retroarch/config/armPSX/armPSX.cfg .config/retroarch/shaders/mine.slangp \
          .config/retroarch/autoconfig/sdl2/other-pad.cfg saves/n64/m.srm states/n64/m.state1 \
          .local/state/retroforge/restore/retroarch.json .local/state/retroforge/restore/ppsspp.json \
