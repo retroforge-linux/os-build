@@ -83,8 +83,7 @@
 # seed provides -- a file the emulator's download brings ("status": "not-installed", the plugin says
 # to download it again) or a BIOS the player copies in (the default status,
 # "missing-file": the plugin names every file of "any", one is enough: the Mega CD BIOS of any
-# region). A path may also name a folder, which then only has to exist (Eden's keys and NAND under
-# ~/bios/switch, which the player makes). Checked before a game starts, after the not-installed
+# region). A path may also name a folder, which then only has to exist. Checked before a game starts, after the not-installed
 # check; a missing one ends the launch with exit 3 and `<status> <emulator>[ <path>...]` in the
 # status file, without starting the emulator (a core it cannot load, or a BIOS it does not have, is
 # a black screen). Never for --gui.

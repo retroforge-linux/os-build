@@ -2,8 +2,9 @@
   "notes": [
     "Eden (Nintendo Switch): Eden's own aarch64 AppImage (clang PGO build), pinned to nightly a5ddb07dd1 from nightly.eden-emu.dev. A sharun bundle made with pkgforge-dev's anylinux tooling: bin/eden is sharun's entry, shared/bin/eden the program. Eden does not release on GitHub (its mirror answers HTTP 451), so the catalog names the file by url and pins it by sha256 and size.",
     "-f -g <file>: fullscreen, and the game boots at once with no game list (getopt_long, src/core/launch_params.cpp). Games: .xci .nsp .nca .nso .nro .nsz .xcz .nup in ~/roms/switch.",
-    "Keys and NAND: Eden reads prod.keys and title.keys only from ~/.local/share/eden/keys and keeps its NAND (firmware, updates, game saves) in ~/.local/share/eden/nand, neither with a setting; retroforge-home.conf links them to ~/bios/switch/keys and ~/bios/switch/nand. The player makes ~/bios/switch; until then the links point nowhere, which Eden only logs. Saves are in the NAND, so ~/saves/switch stays empty. Eden has no save states.",
-    "system_requires: the folders ~/bios/switch/keys and ~/bios/switch/nand. Without prod.keys Eden opens a modal 'Decryption keys are missing' dialog before the game and waits on it, which on the device looks like nothing happening; the launcher stops a Switch game first while either folder is missing and the plugin names it. Firmware is installed once from Eden's own window (Open: Tools > Install Firmware).",
+    "Updates and DLC: ~/roms/switch/update and ~/roms/switch/dlc, which the seeded qt-config.ini lists as external_content_dirs. FileSystemController reads that list when the system starts, so a -g boot sees them too, and ExternalContentProvider::ScanDirectory takes .nsp .nsz .xcz .xci there and in subfolders (src/core/file_sys/registered_cache.cpp). The plugin library scans ~/roms/switch one level deep, so neither folder makes a card. An update or DLC left loose in ~/roms/switch still works (ext_content_from_game_dirs) but shows up as a card.",
+    "Keys, NAND and saves: Eden reads prod.keys and title.keys only from ~/.local/share/eden/keys (no setting: KeysDir is not among the paths frontend_common/config.cpp reads); retroforge-home.conf makes ~/bios/switch/keys and links that folder to it. The NAND (firmware, installed updates and DLC) is ~/bios/switch/nand: the seed's nand_directory (EdenPath::NANDDir; nothing in Eden names the nand folder but the defaults in common/fs/path_util.cpp), made by retroforge-home.conf. Firmware installed by hand lands in its system/Contents/registered. Saves would live in the NAND too, but the seed sets save_directory (EdenPath::SaveDir, which every SaveDataFactory opens) to ~/saves/switch, so they sit with the other systems' saves. Eden has no save states.",
+    "system_requires: ~/bios/switch/keys/prod.keys. Without it Eden opens a modal 'Decryption keys are missing' dialog before the game and waits on it, which on the device looks like nothing happening; the launcher stops a Switch game first and the plugin names the file. Firmware is optional and installed once from Eden's own window (Open: Tools > Install Firmware): only Mario Kart 8 Deluxe is on Eden's firmware-required list (a 'Game Requires Firmware' OK/Cancel dialog before boot, frontend_common/firmware_manager.h), and the system applets (Mii Edit, Home Menu, Album) refuse to open without it.",
     "seed qt-config.ini: Eden's own file. The built-in pad ([Core] builtin_pad_manual, builtin_pad_identity guid:030000005e040000000b000001000000: the InputPlumber pad, SDL3's GUID with the name CRC cleared) drives player 1, so the player_0 keyboard bindings are Eden's defaults; ~/roms/switch is a game folder; CPU backend NCE. reset: qt-config.ini and the per-game files in ~/.config/eden/custom.",
     "gui_args: Eden's own window and game list (touch screen; Eden has no pad-driven UI).",
     "gamepad_profile guide-hotkeys.yaml: hold Guide for R2 toggle turbo speed and Start Exit Eden -- keyboard F3/F4, bound application-wide in the seeded qt-config.ini (Continue/Pause moved to F7). Eden's own Ctrl+Z/Ctrl+Q did nothing on the device (HW 2026-12-11). Eden has no save states, so no L1/R1.",
@@ -21,12 +22,7 @@
     "switch": [
       {
         "any": [
-          "bios/switch/keys"
-        ]
-      },
-      {
-        "any": [
-          "bios/switch/nand"
+          "bios/switch/keys/prod.keys"
         ]
       }
     ]

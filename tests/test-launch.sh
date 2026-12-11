@@ -297,6 +297,26 @@ layout_has roms/ports && ok "layout has ~/roms/ports (PortMaster and its ports)"
   && [ "$(ini MemoryCards Directory)" = /home/player/saves/psx ] && [ "$(ini Folders SaveStates)" = /home/player/states/psx ] \
   && ok "duckstation seed: BIOS, ROMs, memory cards and states in the shared layout" \
   || bad "duckstation seed folders do not match the layout"
+# Eden: Switch updates and DLC go in roms/switch/update and roms/switch/dlc, which the seed names as
+# external content folders. They sit below the folder the library scans, so they make no card.
+EDEN_SEED="$SEED_DIR/eden/qt-config.ini"
+eden_ext="$(sed -n 's/^Paths\\external_content_dirs\\[0-9]*\\path=//p' "$EDEN_SEED" | sort | tr '\n' ' ')"
+[ "$eden_ext" = "/home/player/roms/switch/dlc /home/player/roms/switch/update " ] \
+  && [ "$(sed -n 's/^Paths\\external_content_dirs\\size=//p' "$EDEN_SEED")" = 2 ] \
+  && layout_has roms/switch/update && layout_has roms/switch/dlc \
+  && ok "eden seed: updates and DLC from roms/switch/update and roms/switch/dlc, both in the layout" \
+  || bad "eden seed external_content_dirs ('$eden_ext') do not match roms/switch/update + dlc in the layout"
+# Eden's keys: ~/bios/switch/keys is made for the player and linked to the one folder Eden reads;
+# its NAND is ~/bios/switch/nand by setting (made, no link), its saves go to saves/switch.
+grep -q '^save_directory=/home/player/saves/switch$' "$EDEN_SEED" && grep -q '^save_directory\\default=false$' "$EDEN_SEED" \
+  && layout_has bios/switch/keys && grep -Eq '^L[[:space:]]+%h/\.local/share/eden/keys[[:space:]].*%h/bios/switch/keys$' "$LAYOUT" \
+  && grep -q '^nand_directory=/home/player/bios/switch/nand$' "$EDEN_SEED" && layout_has bios/switch/nand \
+  && ! grep -Eq '^L[[:space:]]+%h/\.local/share/eden/nand' "$LAYOUT" \
+  && ok "eden: keys in ~/bios/switch/keys (made, linked), NAND in ~/bios/switch/nand (made, by setting), saves in ~/saves/switch" \
+  || bad "eden layout is not keys=~/bios/switch/keys, NAND=~/bios/switch/nand, saves=~/saves/switch"
+[ "$(jget "$SEED_DIR/eden/emulator.json" system_requires)" = '{"switch": [{"any": ["bios/switch/keys/prod.keys"]}]}' ] \
+  && ok "eden: a Switch game needs prod.keys itself (the keys folder always exists now)" \
+  || bad "eden system_requires is not prod.keys: $(jget "$SEED_DIR/eden/emulator.json" system_requires)"
 
 # ARMSX2 (PCSX2's settings code): the keys its first runs on hardware needed (2026-10-05).
 axini() { awk -v sec="[$1]" -v key="$2" '$0 == sec {in_s=1; next} /^\[/ {in_s=0}
@@ -1165,7 +1185,7 @@ ln -s /nonexistent "$HOME/bios/cd_u.bin"
 rc=$(RETROFORGE_EMU_DATA_DIR="$REQ" RETROFORGE_LAUNCH_STATUS="$ST" code psx "$ROM")
 [ "$rc" = 3 ] && ok "a dangling link does not count as the file" || bad "a dangling link passed (rc=$rc)"
 rm -f "$HOME/bios/cd_u.bin" "$ST"; reset_logs
-# A folder the player makes (Eden's keys and NAND under ~/bios/switch) counts once it exists.
+# A required folder counts once it exists.
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["system_requires"] = {"psx": [{"any": ["bios/kdir"]}]}
 json.dump(d, open(sys.argv[2], "w"))' "$DS_DEF" "$REQ/duckstation/emulator.json"
 ln -s /nonexistent "$HOME/bios/kdir"
