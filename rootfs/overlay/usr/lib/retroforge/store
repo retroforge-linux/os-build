@@ -195,6 +195,7 @@ import fastcores  # noqa: E402
 import graphics_api  # noqa: E402
 import steam_tool  # noqa: E402  (needs_sarek, sarek_default, dxvk_choices: DXVK below)
 import shader_cache  # noqa: E402  (Steam's Fossilize recording, for shader-replay)
+import waits  # noqa: E402  (the clock and a game's update lock, shared with retroforge-steam-direct)
 import window_size  # noqa: E402
 import x11_root  # noqa: E402
 
@@ -1987,7 +1988,7 @@ UPDATE_START = os.environ.get("RETROFORGE_UPDATE_START",
                               f"systemd-run --user --quiet --collect --unit={UPDATE_UNIT} "
                               "-p Nice=10 -p IOSchedulingClass=idle --")
 UPDATE_STOP = os.environ.get("RETROFORGE_UPDATE_STOP", f"systemctl --user stop {UPDATE_UNIT}")
-UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "update.pid")
+UPDATE_PID = waits.UPDATE_PID
 # Settings > Stores: {"auto": false} leaves the scheduled run to checking (default: it installs them);
 # {"while_playing": true} lets it run while a game plays (default: it waits for the game's end; user,
 # 2026-12-10), outside the background slice the plugin freezes then (retroforge-session).
@@ -1996,25 +1997,9 @@ UPDATE_SETTINGS = os.path.join(CONFIG_HOME, "retroforge", "update-settings.json"
 GAME_PATTERN = os.environ.get("RETROFORGE_STEAM_GAME_PATTERN", "waitforexitandrun")
 
 
-# Steam's TLS needs the clock. A fresh card starts at systemd-timesyncd's saved clock, as old as the image
-# (Nov 28 on the Retroid Pocket Duo, 2026-12-08), until it has synced over the network: a sign-in at 82 s
-# after boot failed "invalid peer certificate: certificate not valid yet", and the clock synced at 85 s.
-# timesyncd writes <its runtime folder>/synchronized once it has; no such folder: nothing to wait for.
-TIMESYNC_DIR = os.environ.get("RETROFORGE_TIMESYNC_DIR", "/run/systemd/timesync")
-CLOCK_WAIT = float(os.environ.get("RETROFORGE_CLOCK_WAIT", "30"))
+# Steam's TLS needs the clock: waits.clock_set says why and how it is waited for.
+clock_set = waits.clock_set
 CLOCK_NOT_SET = "the clock is not set yet (it is set over the network): try again in a moment"
-
-
-def clock_set():
-    """True once the clock is synced, waiting CLOCK_WAIT s at most for it."""
-    if not os.path.isdir(TIMESYNC_DIR):
-        return True
-    deadline = time.monotonic() + CLOCK_WAIT
-    while not os.path.exists(os.path.join(TIMESYNC_DIR, "synchronized")):
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.5)
-    return True
 
 
 def steamcli_credentials():
@@ -2309,9 +2294,6 @@ def steam_game_playing():
     return False
 
 
-UPDATE_WAIT = 60  # s for a stopped update to let go of a game started during it
-
-
 def game_lock(store, gid):
     """A GOG or Epic game's lock (flock on <data>/locks/<store>-<gid>.lock), as steamcli's is for a Steam
     game: an update holds it while it changes the game's files, a launch while the game runs. An open
@@ -2328,22 +2310,9 @@ def game_lock(store, gid):
 
 
 def hold_game(store, gid):
-    """The game's lock for its launch: an update holding it (the background run's) is stopped first, as
-    retroforge-steam-direct does for a Steam game; the next run finishes it. After UPDATE_WAIT s the
-    game starts anyway."""
-    fd, deadline = game_lock(store, gid), time.monotonic() + UPDATE_WAIT
-    if fd is None:
-        try:
-            os.kill(int(open(UPDATE_PID).read().split()[0]), signal.SIGTERM)
-            log(f"{store} {gid} was being updated: the update is stopped (the next one finishes it)")
-        except (OSError, ValueError, IndexError):
-            log(f"{store} {gid} is being updated: waiting for it")
-    while fd is None and time.monotonic() < deadline:
-        time.sleep(0.5)
-        fd = game_lock(store, gid)
-    if fd is None:
-        log(f"{store} {gid} is still being updated after {UPDATE_WAIT} s: starting it anyway")
-    return fd
+    """The game's lock for its launch (game_lock's file; waits.hold: an update holding it is stopped first,
+    as retroforge-steam-direct does for a Steam game; after waits.UPDATE_WAIT s the game starts anyway)."""
+    return waits.hold(os.path.join(DATA, "locks", f"{store}-{gid}.lock"), f"{store} {gid}", log)
 
 
 def update_store_game(store, obj, gid, progress):

@@ -79,6 +79,7 @@ import threading
 import time
 
 import emuopts
+import waits  # a launcher's end, on a pidfd
 import x11_root
 
 RETROARCH_LOG = "retroarch-log"
@@ -442,6 +443,5 @@ def watch_display(pid, state_dir, say, warn, poll=0.5):
     """Wait for launcher `pid` to end, then give back the size its run left (its journal, if it is still
     there): run detached, outside the game's process tree, so a SIGKILLed launch (OGUI's double Exit)
     still gets the normal size back before anything else starts."""
-    while _alive(pid):
-        time.sleep(poll)
+    waits.wait_exit(pid, poll=poll)
     restore_display(state_dir, warn, owner=pid, say=say)

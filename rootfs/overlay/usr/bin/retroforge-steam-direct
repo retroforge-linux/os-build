@@ -65,6 +65,7 @@ import crash_dumps  # noqa: E402
 import fastcores  # noqa: E402
 import graphics_api  # noqa: E402
 import steam_tool  # noqa: E402
+import waits  # noqa: E402  (the clock, a game's update lock, a process's end: shared with the store helper)
 import shader_cache  # noqa: E402  (Steam's Fossilize recording, for shader-replay)
 
 HOME = os.path.expanduser("~")
@@ -1114,8 +1115,7 @@ def give_resolution(appid, size):
 
 def restore_resolution(pid, display, was, now):
     """Once pid ends, give display's X server was again, unless something has changed it from now since."""
-    while os.path.exists(os.path.join(PROC, str(pid))):
-        time.sleep(1)
+    waits.wait_exit(pid, PROC)
     state = xwayland(display)
     if state and (state[1], state[2]) == now:
         xwayland(display, was)
@@ -1200,23 +1200,10 @@ def prepare_prefix(appid, launch, env):
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False, preexec_fn=game_child)
 
 
-# Steam's TLS needs the clock, which a fresh card has only once timesyncd has synced (the store helper's
-# clock_set says how): a sync before then fails "certificate not valid yet", and the game would start
-# without its saves from Steam Cloud. TEST SEAMS: RETROFORGE_TIMESYNC_DIR, RETROFORGE_CLOCK_WAIT (s, 30).
-TIMESYNC_DIR = os.environ.get("RETROFORGE_TIMESYNC_DIR", "/run/systemd/timesync")
-CLOCK_WAIT = float(os.environ.get("RETROFORGE_CLOCK_WAIT", "30"))
-
-
-def clock_set():
-    """True once the clock is synced (or nothing syncs it), waiting CLOCK_WAIT s at most."""
-    if not os.path.isdir(TIMESYNC_DIR):
-        return True
-    deadline = time.monotonic() + CLOCK_WAIT
-    while not os.path.exists(os.path.join(TIMESYNC_DIR, "synchronized")):
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.5)
-    return True
+# Steam's TLS needs the clock, which a fresh card has only once timesyncd has synced (waits.clock_set): a
+# sync before then fails "certificate not valid yet", and the game would start without its saves from
+# Steam Cloud.
+clock_set = waits.clock_set
 
 
 CONFLICTED = set()  # appids whose last cloud_sync met a conflict
@@ -1346,43 +1333,16 @@ def settle(appid, lib, build):
     return done
 
 
-UPDATE_PID = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "update.pid")
+UPDATE_PID = waits.UPDATE_PID
 BACKGROUND = os.environ.get("RETROFORGE_BACKGROUND", "/usr/lib/retroforge/background")
 FEX_CLI = os.environ.get("RETROFORGE_STEAM_FEX_CLI", "/usr/bin/retroforge-steam-fex")
-UPDATE_WAIT = 60  # s for a stopped update to let go of the game
 
 
 def hold_game(appid, lib):
     """steamcli's lock on the game (steamapps/.steamcli-<appid>.lock, flock), held while it runs, so an
-    update leaves it alone. The background update (store update) holding it is stopped first: the
-    game comes before it, and the next update finishes it. None when it cannot be had (the game starts
-    anyway, said)."""
-    path = os.path.join(lib, "steamapps", f".steamcli-{appid}.lock")
-    try:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-    except OSError as err:
-        log(f"no update lock for app {appid}: {err}")
-        return None
-    deadline = None
-    while True:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return fd
-        except BlockingIOError:
-            pass
-        if deadline is None:
-            deadline = time.monotonic() + UPDATE_WAIT
-            try:
-                pid = int(open(UPDATE_PID).read().split()[0])
-                os.kill(pid, signal.SIGTERM)
-                log(f"app {appid} was being updated: the update is stopped (the next one finishes it)")
-            except (OSError, ValueError, IndexError):
-                log(f"app {appid} is being installed or updated: waiting for it")
-        if time.monotonic() > deadline:
-            log(f"app {appid} is still being updated after {UPDATE_WAIT} s: starting it anyway")
-            os.close(fd)
-            return None
-        time.sleep(0.5)
+    update leaves it alone (waits.hold: the background update holding it is stopped first; None when it
+    cannot be had, and the game starts anyway, said)."""
+    return waits.hold(os.path.join(lib, "steamapps", f".steamcli-{appid}.lock"), f"app {appid}", log, 0o644)
 
 
 def synced_unlocked(appid, lib, held, build="windows", step=None):
