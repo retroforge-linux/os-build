@@ -1,0 +1,19 @@
+{
+  "notes": [
+    "Steam Link (Steam Remote Play from a PC running Steam; .claude/plans/umu-steamcli.plan.md phase 6): Valve's Raspberry Pi build (trixie arm64), which retroforge-emu downloads from Valve and unpacks into ~/.local/share/retroforge/steamlink. An app, not an emulator: no system, no ROMs; Main menu > Steam Link opens it while it is installed (plugin.gd), as does Apps > Steam Link > Open. Valve's files are never changed: only the environment below and our libraries beside it.",
+    "binary bin/shell: what Valve's steamlink.sh execs, without its Raspberry Pi checks (dpkg architecture, board revision), its sudo udev steps (the image has Valve's Steam Input rules) and its dependency installer.",
+    "LD_LIBRARY_PATH: /usr/lib/retroforge/steamlink/lib first (packages/steamlink-libs: FFmpeg 7.1 with the V4L2 decoders' DRM_PRIME output, so the stream decodes on iris, and libjpeg.so.62 for Qt's JPEG plugin), then Steam Link's own lib/ (SDL3) and Qt 5.14.1, as steamlink.sh sets them.",
+    "QT_QPA_PLATFORM=xcb: gamescope's Xwayland; QTDIR, QT_PLUGIN_PATH and SDL_GAMECONTROLLERCONFIG_FILE as steamlink.sh sets them."
+  ],
+  "format": "scripts",
+  "root": ".local/share/retroforge/steamlink",
+  "binary": "bin/shell",
+  "gui_args": [],
+  "env": {
+    "LD_LIBRARY_PATH": "/usr/lib/retroforge/steamlink/lib:/home/player/.local/share/retroforge/steamlink/lib:/home/player/.local/share/retroforge/steamlink/Qt-5.14.1/lib",
+    "QTDIR": "/home/player/.local/share/retroforge/steamlink/Qt-5.14.1",
+    "QT_PLUGIN_PATH": "/home/player/.local/share/retroforge/steamlink/Qt-5.14.1/plugins",
+    "QT_QPA_PLATFORM": "xcb",
+    "SDL_GAMECONTROLLERCONFIG_FILE": "/home/player/.local/share/Valve Corporation/SteamLink/controller_map.txt"
+  }
+}

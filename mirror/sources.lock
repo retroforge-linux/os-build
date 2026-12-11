@@ -8,6 +8,7 @@
 4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961 file https://archive.mesa3d.org/mesa-26.3.1.tar.xz sources/mesa-26.3.1.tar.xz mesa
 92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec file https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.8.tar.xz sources/linux-7.3.8.tar.xz kernel/SOURCE.pin
 cc9c4dde65230d875470beef6afc41940c62690a593b0b1ec4c698e72ff3987f file https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v56.1/linux-arm64/tracebox prebuilt/tracebox packages/tracebox/pack.pin
+089bc60fb59d6aecc5d994ff530fd0dcb3ee39aa55867849a2bbc4e555f9c304 file https://ffmpeg.org/releases/ffmpeg-7.1.2.tar.xz sources/ffmpeg-7.1.2.tar.xz steamlink-libs
 bb91d0bb0b5e2a4da61910d752769d4580cacffb4b7338cee57c932351c67e7b file https://files.pythonhosted.org/packages/2e/f3/4f90a0b5e86635d741111084eaa4d4c65fcab2f461edb8c9efa502e4c630/pygame_ce-2.5.8-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl prebuilt/pygame_ce-2.5.8-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl packages/pygame-ce/prebuilt.pin
 ce54275b7793f97391583ede33c1d87590901d8da20cce604b1f07a029aefc67 file https://github.com/AltraMayor/f3/archive/v10.0.tar.gz sources/f3-10.0.tar.gz f3
 a68869e23f56ac4f2e28f1783002810ddbf10f95e1af9b48b2912fb169f46994 file https://github.com/Hummer12007/brightnessctl/archive/0.5.1.tar.gz sources/brightnessctl-0.5.1.tar.gz brightnessctl
@@ -19,6 +20,7 @@ aaee9b65b47a21756169eb1c49eb258ecdd1896fb8dd4996c2b50d11af049d21 file https://gi
 1f67be2795d7f2d46a29aa7818210bc7fff58fbfd8c7a12e255a42071fd9ad15 file https://github.com/ferzkopp/SDL2_gfx/archive/refs/tags/v1.1.0.tar.gz sources/sdl2_gfx-1.1.0.tar.gz tv-commander
 8f527179cd4ae58b402fa265fe817dc505e5b6b14574f309efe57113be562ac1 file https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.arm64.zip sources/Godot_v4.7.1-stable_linux.arm64.zip opengamepadui
 0b83f46a760eccad7e7eca71ac90b71f4acb439913b161b8969047989309e4b0 file https://github.com/jwty/tv-commander/archive/1ca465f7cd5e080d13a8906fdfc45eb543ea255c.tar.gz sources/tv-commander-1ca465f7cd5e080d13a8906fdfc45eb543ea255c.tar.gz tv-commander
+8f0012234b464ce50890c490f18194f913a7b1f4e6a03d6644179fa0f867d0cf file https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.2/libjpeg-turbo-3.1.2.tar.gz sources/libjpeg-turbo-3.1.2.tar.gz steamlink-libs
 938dff531d00ace2296557a6599abe6f34599e2f34f0a4a08a397e2ccac8b8f7 file https://github.com/libsdl-org/SDL_mixer/releases/download/release-2.8.2/SDL2_mixer-2.8.2.tar.gz sources/SDL2_mixer-2.8.2.tar.gz sdl2_mixer
 2173985932ab68d8ac593f9954357123bdbbbe9ba5f1b17a098d9cbcec22c5d5 file https://github.com/linux-msm/hexagonrpc/archive/refs/tags/v0.5.0.tar.gz sources/hexagonrpc-0.5.0.tar.gz hexagonrpcd
 e2797c85a2b617b2b35024566105f4d8e998ef576f0f96f7923abf3717d12e86 file https://github.com/linux-msm/qmic/archive/refs/tags/v1.0.tar.gz sources/qmic-1.0.tar.gz rmtfs
@@ -29,7 +31,7 @@ a3850c34e48f23b7bc360d70f1e91700de2f8c60af003eda93e14182f8cf6af1 file https://gi
 217afac54e4f8734f3d97b32cb8c8b46b677e87f25b77c945343dd06f359e189 file https://github.com/moonlight-stream/moonlight-qt/releases/download/v6.2.0/MoonlightSrc-6.2.0.tar.gz sources/MoonlightSrc-6.2.0.tar.gz moonlight-qt
 f5d5cc664b2859e67cb6437206daebee28b14b4a22be8fa3991e9a8c809b291d file https://github.com/owenthereal/upterm/archive/v0.41.1/upterm-0.41.1.tar.gz sources/upterm-0.41.1.tar.gz upterm
 ad1123de8e5af73e5534a5275ded6281fab485768fdd83c10c69eba6ef1c344d file https://github.com/radxa-pkg/qcom-va-driver/archive/0980a1decf26d34c9aa71cd0a4a0d25703a7a17f.tar.gz sources/qcom-va-driver-0980a1decf26d34c9aa71cd0a4a0d25703a7a17f.tar.gz qcom-va-driver
-92974dbe6b418332b5525bedde6b18ceb212d30e0e013a310f45e8a1e289dbab file https://github.com/retroforge-linux/steamcli/releases/download/v0.1.6/steamcli-0.1.6-aarch64-linux-musl.tar.gz sources/steamcli-0.1.6-aarch64-linux-musl.tar.gz steamcli
+979ffbbaa3ac1dde33c8bb7df8e5fc15bf66adc230f6fc6ea1affafd65d7749b file https://github.com/retroforge-linux/steamcli/releases/download/v0.1.8/steamcli-0.1.8-aarch64-linux-musl.tar.gz sources/steamcli-0.1.8-aarch64-linux-musl.tar.gz steamcli
 1abf1472ee6c4d19797916e8cc3c2e4b628e0d81178ffac60bdb0d457e32c690 file https://github.com/sammycage/lunasvg/archive/refs/tags/v3.5.0.tar.gz sources/lunasvg-3.5.0.tar.gz tv-commander
 efda3dfc781cc3582e218a7b7d9618be599eb3b484c167e17873255ddf9ae527 file https://gitlab.com/flamingradian/make-dynpart-mappings/-/archive/10.2.4/make-dynpart-mappings-10.2.4.tar.gz sources/make-dynpart-mappings-10.2.4.tar.gz msm-firmware-loader
 af66adb4f1bb6c1d4d7a7a5e96ccd9e8561dc897803aed58166492f0fd857e56 file https://gitlab.postmarketos.org/postmarketOS/msm-firmware-loader/-/archive/1.9.0/msm-firmware-loader-1.9.0.tar.gz sources/msm-firmware-loader-1.9.0.tar.gz msm-firmware-loader

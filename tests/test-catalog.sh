@@ -245,7 +245,9 @@ for emu, e in emus.items():
     ok(case, "has every field")
     extra = set(e) - REQUIRED - OPTIONAL - {DIRECT}
     if direct:
-        mixed = sorted({"github", "asset", "tag_pattern", "cores", "unpack", "extract", "folders"} & set(e))
+        # An unpacked archive may come from a direct url (Valve's Steam Link tar.gz); a tool that
+        # updates itself may not: a direct url is a pin, changed only by a catalog change.
+        mixed = sorted({"github", "asset", "tag_pattern", "cores", "self_update", "extract", "folders"} & set(e))
         if nightly or mixed:
             bad(case, f"a direct url is a tested pin only (sha256; no {mixed or 'github/asset/tag_pattern'})")
         else:

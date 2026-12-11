@@ -1,0 +1,20 @@
+From: sunshineinabox <aqemail@gmail.com>
+Subject: [PATCH] hwcontext_drm: open the render node when no device is named
+
+Steam Link creates its DRM device with a NULL path (Raspberry Pi's FFmpeg picks one);
+upstream open()s NULL and fails. Use /dev/dri/renderD128: never card0, which can take
+DRM master from gamescope.
+---
+diff --git a/libavutil/hwcontext_drm.c b/libavutil/hwcontext_drm.c
+index 0847db0..9b23fba 100644
+--- a/libavutil/hwcontext_drm.c
++++ b/libavutil/hwcontext_drm.c
+@@ -54,7 +54,7 @@ static int drm_device_create(AVHWDeviceContext *hwdev, const char *device,
+     AVDRMDeviceContext *hwctx = hwdev->hwctx;
+     drmVersionPtr version;
+ 
+-    hwctx->fd = open(device, O_RDWR);
++    hwctx->fd = open(device ? device : "/dev/dri/renderD128", O_RDWR);
+     if (hwctx->fd < 0)
+         return AVERROR(errno);
+ 

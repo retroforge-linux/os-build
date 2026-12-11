@@ -316,6 +316,10 @@ Current overlay:
 - `moonlight-qt/` — **local PKGBUILD**: Moonlight-qt `6.2.0` from the release's MoonlightSrc
   tarball (submodules included), Play Together's join side, against our ffmpeg and the snapshot's
   Qt6/SDL. Ported from Nova-Deck.
+- `steamlink-libs/` — **local PKGBUILD**: FFmpeg `7.1.2` (only the V4L2 M2M H.264/HEVC decoders, with
+  LibreELEC's DRM_PRIME output and our V4L2 fixes rebased) and libjpeg-turbo `3.1.2` (jpeg62 ABI), in
+  `/usr/lib/retroforge/steamlink/lib`, for Valve's Steam Link, which retroforge-emu downloads from
+  Valve. Private: only Steam Link's launch puts the folder on `LD_LIBRARY_PATH`.
 - `tv-commander/` — **local PKGBUILD**: jwty's tv-commander (two-pane file manager, SDL2) from main at
   `1ca465f` (no releases), with lunasvg `v3.5.0` in place of upstream's FetchContent of `master` and
   SDL2_gfx `1.1.0` (not in the snapshot) built static in the same PKGBUILD, as an overlay package

@@ -466,6 +466,51 @@ run install tool
 [ "$RC" = 0 ] && [ -f "$T/Tool.sh" ] && ok "a stale staging symlink is cleared, the install goes on" || bad "stale staging symlink: rc=$RC $ERR"
 refused "an archive of absolute paths only" 3.8 'z.filelist[:] = []; z.NameToInfo.clear(); add(z, "/abs/version", "3.8\n", 0o100644)'
 
+CASE="unpacked archive: tar"
+# Valve's Steam Link is a tar.gz: its Qt libraries are symlinks inside the folder, which stay; one
+# that is absolute or leads out of the folder is refused, as are hard links. (The stub serves the
+# tarball under the zip's name: the format comes from the bytes, not the name.)
+mktar() {  # mktar <tag> <version> [extra python lines run with t open]
+  python3 - "$W/srv/$1.zip" "$2" "${3:-}" <<'PY'
+import io, sys, tarfile
+path, ver, extra = sys.argv[1:4]
+def add(t, name, data=b"", mode=0o644, kind=tarfile.REGTYPE, link=""):
+    i = tarfile.TarInfo(name); i.type = kind; i.mode = mode; i.linkname = link
+    if isinstance(data, str): data = data.encode()
+    i.size = len(data) if kind == tarfile.REGTYPE else 0
+    t.addfile(i, io.BytesIO(data) if kind == tarfile.REGTYPE else None)
+with tarfile.open(path, "w:gz") as t:
+    add(t, "Tool", kind=tarfile.DIRTYPE, mode=0o700)
+    add(t, "Tool/version", ver + "\n", 0o600)
+    add(t, "Tool/bin/shell", "#!/bin/sh\necho tool\n", 0o700)
+    add(t, "Tool/lib/libQt.so.5.14.1", "qt", 0o700)
+    add(t, "Tool/lib/libQt.so.5", kind=tarfile.SYMTYPE, link="libQt.so.5.14.1")
+    add(t, "Tool/bin/qt", kind=tarfile.SYMTYPE, link="../lib/libQt.so.5")
+    exec(extra)
+PY
+}
+mktar 4.1 4.1; reset; zip_catalog 4.1 false
+run install tool
+[ "$RC" = 0 ] && [ -x "$T/bin/shell" ] && [ "$(readlink "$T/lib/libQt.so.5")" = libQt.so.5.14.1 ] && [ "$(cat "$T/bin/qt")" = qt ] \
+  && ok "a tar.gz unpacks, its symlinks inside the folder kept" || bad "rc=$RC $ERR; got: $(find "$T" 2>/dev/null | tr '\n' ' ')"
+[ "$(stat -c %a "$T/bin/shell")" = 755 ] && [ "$(stat -c %a "$T/version")" = 644 ] && [ "$(stat -c %a "$T")" = 755 ] \
+  && ok "modes: 0755 for what was executable, 0644 otherwise, folders 0755" || bad "modes: $(stat -c '%n %a' "$T" "$T/bin/shell" "$T/version")"
+mktar 4.2 4.2; zip_catalog 4.2 false
+run install tool
+[ "$RC" = 0 ] && [ "$(cat "$T/version")" = 4.2 ] && [ "$(readlink "$T/lib/libQt.so.5")" = libQt.so.5.14.1 ] \
+  && ok "an update unpacks over the folder, its symlinks replaced" || bad "rc=$RC version=$(cat "$T/version" 2>/dev/null) $ERR"
+trefused() {  # trefused <what> <tag> <extra python>
+  mktar "$2" "$2" "$3"; reset; zip_catalog "$2"
+  run install tool
+  if [ "$RC" = 4 ] && [ ! -e "$T" ]; then ok "$1: exit 4, nothing installed"; else bad "$1: rc=$RC $ERR"; fi
+}
+trefused "a tar symlink to an absolute path" 4.3 'add(t, "Tool/abs", kind=tarfile.SYMTYPE, link="/etc/passwd")'
+trefused "a tar symlink out of the folder" 4.4 'add(t, "Tool/bin/up", kind=tarfile.SYMTYPE, link="../../escape")'
+trefused "a tar hard link" 4.5 'add(t, "Tool/hard", kind=tarfile.LNKTYPE, link="Tool/version")'
+trefused "a tar device" 4.6 'add(t, "Tool/dev", kind=tarfile.CHRTYPE)'
+trefused "a tar '..' member" 4.7 'add(t, "Tool/../escape", "x")'
+trefused "a tar with a second top folder" 4.8 'add(t, "Other/file", "x")'
+
 CASE="unpacked archive: remove"
 reset; mkzip 2026.1 2026.1; zip_catalog 2026.1; run install tool
 mkdir -p "$W/home/roms/ports/agame"; touch "$W/home/roms/ports/Agame.sh"

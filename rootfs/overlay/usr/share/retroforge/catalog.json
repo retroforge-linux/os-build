@@ -298,6 +298,24 @@
         "name": "AGPL-3.0",
         "url": "https://github.com/chiaki-ng/chiaki-ng/blob/main/COPYING"
       }
+    },
+    "steamlink": {
+      "name": "Steam Link",
+      "author": "Valve Corporation",
+      "systems": [],
+      "url": "https://media.steampowered.com/steamlink/rpi/trixie/arm64/steamlink-rpi-trixie-arm64-1.4.5.327.tar.gz",
+      "tag": "1.4.5.327",
+      "sha256": "34cac22f301e8c466d59959f87bf2eb6a8d15ce8b53566361ec5216571c1e318",
+      "size": 29531261,
+      "unpack": {
+        "to": ".local/share/retroforge/steamlink",
+        "version": "version.txt"
+      },
+      "homepage": "https://store.steampowered.com/remoteplay/",
+      "licence": {
+        "name": "Steam Subscriber Agreement",
+        "url": "https://store.steampowered.com/subscriber_agreement/"
+      }
     }
   }
 }

@@ -716,18 +716,18 @@ grep -q 'changed.emit(store)' "$SRC/store_settings.gd" \
   && ok "a Steam sign-in or sign-out reloads the Steam library (store_settings.gd changed)" \
   || bad "store_settings.gd no longer says when a sign-in is done: the Sign in to Steam card would stay"
 # Main menu > Steam opened Valve's client's Big Picture; the client is gone, and so is the entry. The
-# generic main menu entry helper stays (a Steam Link entry will use it).
+# generic main menu entry helper stays: Main menu > Steam Link uses it.
 python3 - "$SRC/plugin.gd" <<'PY2' \
-  && ok "no Main menu > Steam: Play Together and Downloads follow Apps; the menu-entry helper stays" \
+  && ok "no Main menu > Steam: Steam Link, then Play Together and Downloads follow Apps" \
   || bad "plugin.gd still has Main menu > Steam (Valve's client), or Play Together/Downloads lost their place"
-import sys
+import re, sys
 p = open(sys.argv[1]).read()
-ok = (not any(x in p for x in ("_steam_button", "RetroForgeSteamButton", "_open_steam", "bigpicture", "client_installed",
-                               "install_running", "ui_args"))
+ok = (not any(re.search(r"\b%s\b" % x, p) for x in ("_steam_button", "RetroForgeSteamButton", "_open_steam", "bigpicture",
+                                                     "client_installed", "install_running", "ui_args"))
       and "func _add_menu_button(buttons: Node, node_name: String, text: String, after: Control, on_press: Callable) -> Control:" in p
-      and "buttons.move_child(_playtogether_button, _emulators_button.get_index() + 1)" in p
+      and "buttons.move_child(_playtogether_button, _steamlink_button.get_index() + 1)" in p
       and "var after: Control = _playtogether_button if _playtogether_button else _emulators_button" in p
-      and "func _show_app_buttons(_from: State) -> void:\n\t_count_downloads()" in p)
+      and "func _show_app_buttons(_from: State) -> void:" in p and "\t_count_downloads()" in p)
 sys.exit(0 if ok else 1)
 PY2
 # steamcli writes the app manifest before the install has fetched the runtime and Proton: the rescan
@@ -823,6 +823,19 @@ grep -q 'library_manager.library_launch_item_added.connect(_drop_steam_shortcut)
 grep -q 'steam-install-app\|_quiet_install' "$SRC/library_steam.gd" \
   && bad "library_steam.gd still tries a background install (it needed the kept client)" \
   || ok "library_steam.gd has no background install through the client"
+
+# Main menu > Steam Link (Valve's Steam Link, catalog "steamlink"): shown while its program is where
+# retroforge-emu unpacks it and emulator.json runs it from; it opens through retroforge-launch --gui.
+SL_TO="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emulators"]["steamlink"]["unpack"]["to"])' "$ROOT/rootfs/overlay/usr/share/retroforge/catalog.json" 2>/dev/null)"
+SL_DEF="$ROOT/rootfs/overlay/usr/share/retroforge/emulators/steamlink/emulator.json"
+SL_BIN="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["root"] + "/" + d["binary"])' "$SL_DEF" 2>/dev/null)"
+[ -n "$SL_TO" ] && [ "$SL_BIN" = "$SL_TO/bin/shell" ] \
+  && grep -q "^const STEAMLINK_PROGRAM := \"$SL_BIN\"$" "$SRC/plugin.gd" \
+  && grep -q '_add_menu_button(buttons, "RetroForgeSteamLinkButton", "Steam Link", _emulators_button,' "$SRC/plugin.gd" \
+  && grep -q 'item.args = PackedStringArray(\["--gui", STEAMLINK\])' "$SRC/plugin.gd" \
+  && grep -q '_steamlink_button.visible = steamlink_installed()' "$SRC/plugin.gd" \
+  && ok "Main menu > Steam Link: after Apps, shown while $SL_BIN is there, opens retroforge-launch --gui steamlink" \
+  || bad "Main menu > Steam Link: button, its program path ($SL_BIN vs the catalog's $SL_TO) or its launch differ"
 
 grep -q '^	item.command = SteamApps.LAUNCHER$' "$SRC/library_steam.gd" && grep -q '^	item.args = SteamApps.launch_args(game\["appid"\])$' "$SRC/library_steam.gd" \
   && grep -q '^const LAUNCHER := "/usr/bin/retroforge-steam-direct"$' "$SRC/steam_apps.gd" \

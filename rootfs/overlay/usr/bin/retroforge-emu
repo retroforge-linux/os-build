@@ -59,14 +59,16 @@
 # fails the install (the emulator itself is in place): a warning on stderr.
 #
 # UNPACKED ARCHIVES (catalog "unpack": {"to": "<folder under $HOME>", "version": "<file in it>"},
-# optional): the asset is a zip with ONE top-level folder, unpacked into `to` instead of becoming an
-# AppImage -- PortMaster, a folder of scripts that every port it installs finds through
-# /roms/ports/PortMaster (plan Phase 4b). Downloaded and verified exactly like an AppImage, then
+# optional): the asset is a zip or a tar archive (gzip, xz or bzip2) with ONE top-level folder, unpacked
+# into `to` instead of becoming an AppImage -- PortMaster, a folder of scripts that every port it installs
+# finds through /roms/ports/PortMaster (plan Phase 4b); Valve's Steam Link, a tar.gz of its program, Qt and
+# SDL3. Downloaded and verified exactly like an AppImage, then
 # unpacked into a hidden staging folder beside `to` and renamed into place; over an existing folder
 # it unpacks on top instead, as PortMaster's own updater does, so what the tool added (its runtimes,
 # its config) stays. Refused (exit 4, nothing written): a member outside the top folder ('..', an
-# absolute path), a symlink or special file, more than one top folder, or a version file that is not
-# the tag being installed. Executable bits are kept, setuid/setgid/sticky never. The installed version is the
+# absolute path), a special file or hard link, a symlink in a zip, a tar symlink that is absolute or
+# leads out of the top folder, more than one top folder, or a version file that is not the tag being
+# installed. A tar's symlinks inside its folder (Qt's libQt5Core.so.5 -> libQt5Core.so.5.14.1) are kept. Executable bits are kept, setuid/setgid/sticky never. The installed version is the
 # folder's own version file. A MARKER (.retroforge-emu, naming the emulator) is written into the folder,
 # and remove deletes the folder only when the marker is there: a catalog `to` pointing at a folder
 # retroforge-emu never unpacked can never delete it. A folder that was already there (a PortMaster the
@@ -452,7 +454,7 @@ def activate(d, tag):
 
 
 def unpack(emu, archive, dest, version, tag):
-    """Unpack the zip's single top folder into `dest` (see UNPACKED ARCHIVES above)."""
+    """Unpack the zip's or tar's single top folder into `dest` (see UNPACKED ARCHIVES above)."""
     parent, name = os.path.split(dest)
     stage = os.path.join(parent, f".{name}.retroforge-new")
     try:
@@ -461,19 +463,20 @@ def unpack(emu, archive, dest, version, tag):
             raise Fail(EXIT_LOCAL, f"{dest} is a symlink: refusing to unpack through it")
         over = os.path.lexists(dest)
         discard(stage)
-        with zipfile.ZipFile(archive) as z:
-            members = z.infolist()
-            tops = {m.filename.split("/", 1)[0] for m in members}
-            if len(tops) != 1 or "" in tops:
-                raise Fail(EXIT_VERIFY, f"the archive's entries are not all in one top-level folder")
-            top = tops.pop()
-            # Over an existing folder the files exist twice for a moment: the stage and the copy.
-            need = sum(m.file_size for m in members) * (2 if over else 1)
-            if shutil.disk_usage(parent).free < need + SPACE_MARGIN:
-                raise Fail(EXIT_LOCAL, f"not enough free space in {parent} to unpack")
-            os.mkdir(stage, 0o755)
-            for m in members:
-                unpack_member(z, m, top, stage)
+        if zipfile.is_zipfile(archive):
+            with zipfile.ZipFile(archive) as z:
+                members = z.infolist()
+                top = single_top([m.filename for m in members])
+                make_stage(stage, parent, sum(m.file_size for m in members), over)
+                for m in members:
+                    unpack_member(z, m, top, stage)
+        else:
+            with tarfile.open(archive, "r:*") as t:
+                members = t.getmembers()
+                top = single_top([m.name for m in members])
+                make_stage(stage, parent, sum(m.size for m in members if m.isreg()), over)
+                for m in members:
+                    unpack_tar_member(t, m, top, stage)
         with open(os.path.join(stage, version)) as f:
             found = f.read(256).strip()
         if found != tag:
@@ -482,6 +485,7 @@ def unpack(emu, archive, dest, version, tag):
         with open(os.path.join(stage, MARKER), "w") as f:
             f.write(f"{emu}\n")
         if over:
+            replace_links(stage, dest)
             shutil.copytree(stage, dest, symlinks=True, dirs_exist_ok=True,
                             ignore=lambda d, names: [n for n in names if os.path.join(d, n) == os.path.join(stage, version)])
             shutil.copy2(os.path.join(stage, version), os.path.join(dest, version))
@@ -489,7 +493,7 @@ def unpack(emu, archive, dest, version, tag):
             os.rename(stage, dest)
     except OSError as err:
         raise Fail(EXIT_LOCAL, f"cannot unpack into {dest}: {err}")
-    except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, ValueError,
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, tarfile.TarError, zlib.error, EOFError, ValueError,
             RuntimeError, NotImplementedError) as err:
         raise Fail(EXIT_VERIFY, f"cannot read the archive: {err}")
     finally:
@@ -532,6 +536,71 @@ def discard(path):
         shutil.rmtree(path)
     elif os.path.lexists(path):
         os.unlink(path)
+
+
+def replace_links(stage, dest):
+    """Before an unpack over `dest`: what the stage has as a symlink goes from `dest` first (copytree
+    cannot write a symlink over an existing one)."""
+    for d, dirs, files in os.walk(stage):
+        for name in dirs + files:
+            src = os.path.join(d, name)
+            if os.path.islink(src):
+                old = os.path.join(dest, os.path.relpath(src, stage))
+                if os.path.islink(old) or os.path.isfile(old):
+                    os.unlink(old)
+
+
+def single_top(names):
+    """The one top-level folder every archive member is in; Fail otherwise."""
+    tops = {n.split("/", 1)[0] for n in names}
+    if len(tops) != 1 or "" in tops or "." in tops:
+        raise Fail(EXIT_VERIFY, f"the archive's entries are not all in one top-level folder")
+    return tops.pop()
+
+
+def make_stage(stage, parent, size, over):
+    """The hidden staging folder, once there is room: over an existing folder the files exist twice
+    for a moment (the stage and the copy)."""
+    if shutil.disk_usage(parent).free < size * (2 if over else 1) + SPACE_MARGIN:
+        raise Fail(EXIT_LOCAL, f"not enough free space in {parent} to unpack")
+    os.mkdir(stage, 0o755)
+
+
+def member_target(name, top, stage):
+    """(path under `stage`, path relative to the top folder) of a member, or (None, "") for the top
+    folder itself; Fail for one outside it."""
+    if not name.startswith(top) or name[len(top):len(top) + 1] not in ("", "/"):
+        raise Fail(EXIT_VERIFY, f"archive member outside its folder: {name!r}")
+    rel = name[len(top):].strip("/")
+    if not rel:
+        return None, ""
+    if not safe_relative(rel):
+        raise Fail(EXIT_VERIFY, f"unsafe archive member: {name!r}")
+    return os.path.join(stage, rel), rel
+
+
+def unpack_tar_member(t, m, top, stage):
+    """Write one tar member under `stage`: a folder, a plain file, or a symlink to a path inside the top
+    folder; anything else is refused."""
+    target, rel = member_target(m.name, top, stage)
+    if target is None:
+        return
+    if m.isdir():
+        os.makedirs(target, 0o755, exist_ok=True)
+        return
+    os.makedirs(os.path.dirname(target), 0o755, exist_ok=True)
+    if m.issym():
+        dest = os.path.normpath(os.path.join(os.path.dirname(rel), m.linkname))
+        if os.path.isabs(m.linkname) or not safe_relative(dest):
+            raise Fail(EXIT_VERIFY, f"archive symlink leads out of its folder: {m.name!r} -> {m.linkname!r}")
+        os.symlink(m.linkname, target)
+        return
+    if not m.isreg():
+        raise Fail(EXIT_VERIFY, f"archive member is not a plain file: {m.name!r}")
+    src = t.extractfile(m)
+    with src, open(target, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    os.chmod(target, 0o755 if m.mode & 0o111 else 0o644)
 
 
 def unpack_member(z, m, top, stage):
