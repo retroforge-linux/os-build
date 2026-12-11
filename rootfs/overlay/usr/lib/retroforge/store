@@ -486,16 +486,21 @@ def runtime_dir(progress=None):
     if have and read_text(stamp).strip() == version:
         progress(1, 1)
         return ours
-    sums = get_text(f"{pin['base']}/SHA256SUMS")
-    want = next((line.split()[0] for line in sums.splitlines()
-                 if line.split() and line.split()[-1].lstrip("*") == pin["asset"]), None)
-    if not want:
-        raise Failed(f"{pin['base']}/SHA256SUMS lists no {pin['asset']}")
+    want = runtime_sum(pin["base"], pin["asset"])
     top = os.path.dirname(ours)
     os.makedirs(top, mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=top, prefix=".setup-") as tmp:
         tarball = os.path.join(tmp, pin["asset"])
-        fetch(f"{pin['base']}/{pin['asset']}", tarball, want, lambda d, t: progress(d * 9 // 10, t))
+        url = f"{pin['base']}/{pin['asset']}"
+        got = fetch(url, tarball, None, lambda d, t: progress(d * 9 // 10, t))
+        if got != want:
+            # The channel's folder half moved on: its tarball a newer build than its SHA256SUMS and
+            # VERSION.txt (Valve, 2026-12-11: 4.0.20261110 under 4.0.20261021's sums; Hades did not
+            # install). Checked against the sums in that build's own folder, beside the channel's.
+            built = runtime_build(tarball)
+            if not built or runtime_sum(f"{pin['base'].rsplit('/', 1)[0]}/{built}", pin["asset"]) != got:
+                raise Failed(f"sha256 mismatch for {url}: got {got}, want {want}")
+            log(f"{pin['asset']} is build {built}, not the channel's {version}: checked against {built}'s SHA256SUMS")
         with tarfile.open(tarball) as tar:
             tar.extractall(tmp, filter="tar")
         if not os.path.isfile(os.path.join(tmp, RUNTIME_NAME, "_v2-entry-point")):
@@ -511,6 +516,31 @@ def runtime_dir(progress=None):
     progress(1, 1)
     log(f"Steam Linux Runtime 4 arm64 {version} is set up in {ours}")
     return ours
+
+
+def runtime_sum(folder, asset):
+    """The sha256 that folder's SHA256SUMS lists for asset."""
+    sums = get_text(f"{folder}/SHA256SUMS")
+    want = next((line.split()[0] for line in sums.splitlines()
+                 if line.split() and line.split()[-1].lstrip("*") == asset), None)
+    if not want:
+        raise Failed(f"{folder}/SHA256SUMS lists no {asset}")
+    return want
+
+
+def runtime_build(tarball):
+    """The runtime build a Steam Linux Runtime tarball holds (its VERSIONS.txt "depot" line), or ""."""
+    try:
+        with tarfile.open(tarball) as tar:
+            f = tar.extractfile(f"{RUNTIME_NAME}/VERSIONS.txt")
+            text = f.read(65536).decode("utf-8", "replace") if f else ""
+    except (tarfile.TarError, KeyError, OSError):
+        return ""
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == "depot" and re.fullmatch(r"\d+(\.\d+)+", parts[1]):
+            return parts[1]
+    return ""
 
 
 def proton_dir(store=None, gid=None, progress=None, update=False):
