@@ -15,10 +15,6 @@ extends ScrollContainer
 ## else goes through /usr/bin/retroforge-emu (list / check / install / rollback / remove); the page
 ## never downloads or verifies anything itself.
 ##
-## Steam Client (retroforge-emu's "kind": "steam", installed by steam-install) shows its rows from
-## emu_state.gd: no Delete and no emulator settings. Its progress
-## comes from the file steam-install writes (the entry's "progress"), and Open starts Steam's own UI.
-##
 ## Proton ("kind": "proton") is no catalog row: the plugin adds it (proton_entry), and its page is only
 ## the Proton rows (proton_rows: the tool with its Download / Update),
 ## which Steam, GOG and Epic games share.
@@ -268,8 +264,6 @@ func _add_emulator(id: String, emu: Dictionary) -> void:
 		last = _add_action_row(id, name_text, emu, state.tested)
 	for row in state.extra:
 		last = _add_action_row(id, name_text, emu, row)
-	if emu.get("kind") == "steam":
-		return
 	if installed != null:
 		last = row_scene.instantiate()
 		last.text = "Delete"
@@ -355,7 +349,7 @@ func _install(id: String, name_text: String, args: Array, emu: Dictionary, row: 
 	var poll := Timer.new()
 	poll.wait_time = PROGRESS_POLL
 	add_child(poll)
-	# Steam, and an emulator with folders (RetroArch's shaders): the percentage is written to a file.
+	# An emulator with folders (RetroArch's shaders): the percentage is written to a file.
 	if emu.get("progress") != null:
 		poll.timeout.connect(_show_progress_file.bind(str(emu.get("progress")), id))
 	else:
@@ -367,9 +361,6 @@ func _install(id: String, name_text: String, args: Array, emu: Dictionary, row: 
 	_progress_rows.erase(id)
 	if code == 0 and before != null and EmuState.unchanged(emu, _list().get(id, {})):
 		_notify(name_text + " is up to date")
-	elif code == 0 and emu.get("kind") == "steam" and before == null:
-		# Its first start is Steam's own sign-in (a QR code for the Steam Mobile App).
-		_notify("Steam is ready. Open it from Main menu > Steam to sign in.")
 	elif code == 0:
 		_notify(name_text + " installed")
 	else:
@@ -538,12 +529,6 @@ func _open(id: String, name_text: String) -> void:
 	item.args = PackedStringArray(["--gui", id])
 	item.installed = true
 	item._provider_id = "retroforge-roms"  # its EXIT hook reports a missing emulator
-	if id == "steam-client":
-		# Steam's own UI, with the flags the Steam plugin starts it with (/usr/bin/steam).
-		item.name = "Steam"
-		item.command = "steam"
-		item.args = PackedStringArray(["-gamepadui", "-steamos3", "-steampal", "-steamdeck", "steam://open/bigpicture"])
-		item._provider_id = ""
 	launch_manager.launch(item)
 
 

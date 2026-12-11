@@ -186,24 +186,6 @@ BOOTSTRAP_PKGS=(base)
 #                       that check does not depend on rsync keeping it around.
 #   fuse-overlayfs      lays our x86 Mesa (/usr/lib/retroforge/x86-mesa) over that RootFS, read-only,
 #                       as the player (/usr/lib/retroforge/steam-x86-guest).
-#   Valve's arm64 Steam client, which Main menu > Emulators > Steam Client downloads into the home,
-#   run raw on the host by /usr/bin/steam, as Nova-Deck does, rather than inside Valve's Steam
-#   Runtime container (games' own pressure-vessel cannot start nested inside it):
-#   gtk2                steamui.so links libgtk-x11-2.0 and libgdk_pixbuf-2.0. Back in the root for
-#                       it (dropped 2026-10-03): ~96 MiB installed with its new deps before the trim
-#                       (gtk2 38, glycin 17, librsvg 10, adwaita-fonts 7), measured 2026-10-17.
-#   libibus             steamwebhelper (CEF) links libibus-1.0.so.5: without it the helper does not
-#                       load at all (tested 2026-10-17 under qemu; Nova-Deck saw the same). The library
-#                       alone, 3.7 MiB and no new deps; `ibus` itself would bring gtk3, gtk4 and
-#                       llvm-libs (142 MB download).
-#   lsof                the client maps each localhost connection to a process with `lsof` and
-#                       rejects its own UI's websocket when it cannot ("WebUITransport: Connection
-#                       rejected", then an "Unexpected Transport Error" dialog and no UI). HW
-#                       2026-10-17 on the ACE: with lsof on PATH it reaches the sign-in. 392 KiB,
-#                       glibc + libtirpc only (Nova-Deck ships it too).
-#                       Every library the client's arm64 ELFs link resolves against PKGS + gtk2 and
-#                       libibus (checked in the builder 2026-10-17); no ffmpeg, the client ships its
-#                       own libav*.
 #   tailscale           the Tailscale node agent + CLI, one static binary (Settings > Network > VPN,
 #                       the plugin's tailscale_settings.gd). Overlay (packages/tailscale): not in the
 #                       snapshot. tailscaled is NOT enabled: off until the player turns it on, then
@@ -225,9 +207,8 @@ BOOTSTRAP_PKGS=(base)
 #                       repo; upstream's static aarch64 release binary, no LSE atomics.
 #   fossilize           Valve's Fossilize: the Vulkan layer that records a game's pipelines and
 #                       fossilize_replay, which /usr/lib/retroforge/shader-replay compiles them with.
-#                       Steam's client brings its own; a card that only uses steamcli has none, and
-#                       its games were never recorded nor replayed. Overlay (packages/fossilize):
-#                       the layer under Steam's names, used only when Steam's is not installed.
+#                       There is no Steam client to bring its own. Overlay (packages/fossilize):
+#                       the layer under Steam's names.
 #   qcom-va-driver      VA-API over the iris V4L2 codec, for Sunshine (host encode) and Moonlight
 #                       (client decode): Play Together, .claude/plans/play-together.plan.md. Overlay
 #                       (packages/qcom-va-driver): in neither the snapshot nor Arch. Built WITHOUT the
@@ -252,7 +233,7 @@ BOOTSTRAP_PKGS=(base)
 #                       listed by OGUI as an app from its .desktop file, as Moonlight is. Overlay
 #                       (packages/tv-commander): in no repo, built from upstream main, with SDL2_gfx
 #                       (not in the snapshot) linked in statically. Its other libraries are here.
-PKGS=(wpa_supplicant wireless-regdb openssh vulkan-icd-loader vulkan-freedreno vulkan-mesa-layers vulkan-tools retroforge-gpu-priority mesa gamescope seatd mangohud bluez bluez-utils networkmanager alsa-ucm-conf pipewire wireplumber pipewire-pulse pipewire-alsa rtkit e2fsprogs xorg-xwayland noto-fonts noto-fonts-emoji python python-gobject scx-scheds rauc btrfs-progs rsync gptfdisk dosfstools exfatprogs mtools parted earlyoom zram-generator udisks2 f3 upower libinput-tools brightnessctl opengamepadui powerstation inputplumber which fuse3 ksmbd-tools avahi sdl2_ttf sdl2_image sdl2_mixer squashfuse mesa-utils unzip openal libtheora rmtfs msm-firmware-loader hexagonrpcd xxhash fuse-overlayfs gtk2 libibus lsof tailscale zlib-ng-compat upterm steamcli fossilize qcom-va-driver sunshine ffmpeg moonlight-qt tv-commander)
+PKGS=(wpa_supplicant wireless-regdb openssh vulkan-icd-loader vulkan-freedreno vulkan-mesa-layers vulkan-tools retroforge-gpu-priority mesa gamescope seatd mangohud bluez bluez-utils networkmanager alsa-ucm-conf pipewire wireplumber pipewire-pulse pipewire-alsa rtkit e2fsprogs xorg-xwayland noto-fonts noto-fonts-emoji python python-gobject scx-scheds rauc btrfs-progs rsync gptfdisk dosfstools exfatprogs mtools parted earlyoom zram-generator udisks2 f3 upower libinput-tools brightnessctl opengamepadui powerstation inputplumber which fuse3 ksmbd-tools avahi sdl2_ttf sdl2_image sdl2_mixer squashfuse mesa-utils unzip openal libtheora rmtfs msm-firmware-loader hexagonrpcd xxhash fuse-overlayfs tailscale zlib-ng-compat upterm steamcli fossilize qcom-va-driver sunshine ffmpeg moonlight-qt tv-commander)
 
 # Dev-only packages — installed ONLY under RETROFORGE_DEV=1, NEVER in a release base.
 # On-device bring-up tools: evtest reads raw /dev/input events; usbutils provides lsusb.
@@ -866,7 +847,7 @@ ctr run --rm --platform linux/arm64 -v "$PREBUILT_DIR":/prebuilt:ro \
 
   # Python bytecode, compiled by the image`s own interpreter. The packaged .pyc record source mtimes
   # the installed files no longer have, and the root is read-only at runtime, so without this every
-  # Python program compiled each module it imported on every run: ~0.4 s of steam-bootstrap`s
+  # Python program compiled each module it imported on every run: ~0.4 s of a helper`s
   # 0.55 s, ~1.9 s of the helpers before each Steam launch (Air X, 2026-10-24). checked-hash, so
   # mtimes do not matter; level 0 only, as nothing runs -O. Not fatal, like the steps above: a
   # module that does not compile is reported and left without bytecode.

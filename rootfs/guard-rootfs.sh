@@ -812,41 +812,33 @@ fi
 # on its own; the image would simply grow gigabytes and carry dead services. Named paths rather than a
 # glob over names, so a typo'd entry is visible in review.
 #
-# Steam itself is NOT shipped, and is not missing either. The OGUI Steam plugin launches games with
-# `steam ... steam://rungameid/<id>`, so the image carries /usr/bin/steam: a wrapper that runs Valve's
-# arm64 client from the player's home, raw on the host (gtk2, libibus and lsof are in the base for it).
-# The client is installed from Main menu > Emulators > Steam Client (/usr/lib/retroforge/steam-install,
-# through steam-bootstrap: ~3 GB after the client's own update, which the install runs too); until
-# then the wrapper downloads nothing and says where to install it. None of what is downloaded is
-# pinned to a version: steam.pin names the client channel (steamdeck_stable), and each download is
-# checked against what that channel publishes. Everything else Steam needs on arm64 is downloaded the same way, into the
-# player's home, by a helper whose channel pin is in usr/share/retroforge/steam/:
-#   - no steamcmd: the RetroForge plugin lists the player's Steam games from the client's own files
-#     (/usr/lib/retroforge/steam-library), so nothing needs the OGUI Steam plugin's second sign-in.
-#     steamcmd used to be a prebuilt (packages/steamcmd, at usr/lib/retroforge/steamcmd), then a
-#     download; that path stays listed.
-#   - the x86 guest Valve's FEX tool needs for x86 games and x86 Protons (ld.so, glibc, x86 Mesa;
-#     SteamOS ships it as usr/share/guestos/fex-mesa): steam-x86-guest follows FEX's ArchLinux RootFS
-#     channel (x86-guest.pin, ~1.4 GB; installed with Steam Client) and mounts it while Steam runs
-#     (the kernel's squashfs + overlayfs through root's steam-x86-guest-kernel, else squashfuse +
-#     fuse-overlayfs), with our own x86 Mesa laid over it. That Mesa, built by
-#     packages/mesa-x86 from packages/mesa's pin, is the image's one x86 payload:
+# No Steam client, shipped or downloaded (umu-steamcli-clientless, user 2026-12-10). The plugin launches a
+# game with `steam ... steam://rungameid/<id>`, so the image carries /usr/bin/steam, which only hands the
+# game to retroforge-steam-direct: Proton-CachyOS + Steam Linux Runtime 4 arm64 for a Windows build, FEX
+# in our x86 guest for an x86 Linux one, steamcli for sign-in, installs, updates, cloud and the game's
+# Steam calls. What those need is downloaded into the player's home on first use, each by a helper whose
+# channel pin is in usr/share/retroforge/steam/:
+#   - the x86 guest (ld.so, glibc, x86 Mesa; SteamOS ships it as usr/share/guestos/fex-mesa):
+#     steam-x86-guest follows FEX's ArchLinux RootFS channel (x86-guest.pin, ~1.4 GB; with the first
+#     x86 game) and mounts it while such a game runs (the kernel's squashfs + overlayfs through root's
+#     steam-x86-guest-kernel, else squashfuse + fuse-overlayfs), with our own x86 Mesa laid over it.
+#     That Mesa, built by packages/mesa-x86 from packages/mesa's pin, is the image's one x86 payload:
 #     /usr/lib/retroforge/x86-mesa (rootfs/lib-assemble-x86-mesa.sh). Libraries only, run by nothing
-#     on the host.
-#     usr/share/guestos stays listed.
-#   - Proton-CachyOS arm64, on the player's Download (Apps > Proton, retroforge-proton) and for store games,
-#     with DXVK-Sarek on where the GPU needs it (Adreno 610/613): steam-compat-tools keeps its
-#     newest ARMv8.1 rebuild in the Steam library's compatibilitytools.d (proton-cachyos-arm64.pin), or
-#     on ARMv8.0 CPUs its ARMv8.0 rebuild (proton-cachyos-armv8.pin), also part of Steam Client's install there. usr/share/steam/compatibilitytools.d stays listed.
-# The root carries only the wrapper, those helpers and their pins. FEX itself is
-# Steam's: the arm64 client adds it to a game as a dependency, as it does Proton ("adding FEX dependency
-# to %s %u" and STEAM_COMPAT_FEX_CONFIG in steamclient.so; not yet seen on hardware), so nothing x86
-# belongs here. See docs/steam-arm64.md.
+#     on the host. usr/share/guestos stays listed.
+#   - Proton-CachyOS arm64 (Apps > Proton, retroforge-proton, and with the first Windows game):
+#     steam-compat-tools keeps its newest ARMv8.1 rebuild in the Steam library's compatibilitytools.d
+#     (proton-cachyos-arm64.pin), or on ARMv8.0 CPUs its ARMv8.0 rebuild (proton-cachyos-armv8.pin).
+#     usr/share/steam/compatibilitytools.d stays listed.
+#   - FEX is Valve's FEX tool (app 3127680), installed by steamcli; nothing x86 belongs in the root.
+#   - no steamcmd: steamcli lists the player's games. steamcmd used to be a prebuilt
+#     (packages/steamcmd, at usr/lib/retroforge/steamcmd), then a download; that path stays listed.
+# The client's own programs (steam-bootstrap, steam-install, retroforge-steam-keep, ...) are listed below
+# too, so they cannot come back by accident.
 #
 # No box64 or box86 either, and no binfmt_misc registration for x86 binaries from anything. PortMaster's
 # box64 ports each bring their own box64 and call it by path, and its box86 ports are armhf, which
-# PortMaster already hides here. Valve's client starts x86 code through STEAM_COMPAT_EMULATOR (its FEX
-# tool), not binfmt. A system-wide FEX or box64 registered for x86 ELF would take those execs instead,
+# PortMaster already hides here. retroforge-steam-direct starts x86 code through Valve's FEX tool by
+# path, not binfmt. A system-wide FEX or box64 registered for x86 ELF would take those execs instead,
 # inside Steam's containers too, and with two registered the kernel tries the newest first (ROCKNIX
 # unregisters its own before starting arm64 Steam). So the named paths below cover both projects'
 # binaries and binfmt.d files, and every binfmt.d file is also checked for an x86 ELF magic, whatever
@@ -864,6 +856,9 @@ REMOVED=(
   usr/lib/binfmt.d/box32.conf etc/binfmt.d/box64.conf etc/binfmt.d/box86.conf
   usr/bin/podman usr/bin/retroforge-android usr/share/retroforge-android
   usr/lib/retroforge/steamcmd
+  usr/lib/retroforge/steam-bootstrap usr/lib/retroforge/steam-install usr/lib/retroforge/steam-install-app
+  usr/lib/retroforge/steam-shader-background usr/lib/retroforge/steam-bin usr/bin/retroforge-steam-keep
+  usr/bin/retroforge-steam-proton usr/share/retroforge/steam/steam.pin
 )
 removed_bad=0
 for n in "${REMOVED[@]}"; do

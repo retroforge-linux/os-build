@@ -6,7 +6,7 @@ extends ScrollContainer
 ## DOWNLOADING. What OGUI's InstallManager is installing (any library: Steam, GOG, Epic) with its
 ## progress and step (install_step: steamcli's preparing, checking, downloading, finishing, then setting
 ## up what runs the game), and what waits behind it (it installs one at a time). Pause when the library
-## can stop it (can_pause / pause_install: our store helper's runs, not an install Steam's client runs):
+## can stop it (can_pause / pause_install: our store helper's runs):
 ## the game goes to Paused (install_pause.gd) with how far it got and Resume, which queues its install
 ## or update again and goes on from what is on disk. X cancels the focused row (named in OGUI's bottom
 ## bar): the download (cancel_install), or a paused game off the list (its files stay for its Install).

@@ -523,14 +523,16 @@ sys.exit(0 if "if games == null:" in get and get.index("if games == null:") < ge
          and "return null" in games and "return []" in games else 1)
 PY2
 python3 - "$SRC/library_steam.gd" <<'PY2' \
-  && ok "a failed Steam listing keeps the Steam cards" \
-  || bad "library_steam.gd drops every Steam card when steam-library fails"
+  && ok "a failed Steam listing keeps the Steam cards; signed in and offline, the installed games without dropping a card" \
+  || bad "library_steam.gd drops every Steam card when its listing fails"
 import sys
 s = open(sys.argv[1]).read()
-get = s[s.index("func get_library_launch_items()"):s.index("func _games()")]
-games = s[s.index("func _games()"):s.index("func _drop_stale(")]
+get = s[s.index("func get_library_launch_items()"):s.index("static func sign_in_item(")]
+helper = s[s.index("func _run_helper("):s.index("func _drop_stale(")]
 sys.exit(0 if "if games == null:" in get and get.index("if games == null:") < get.index("_drop_stale(items)")
-         and "return null" in games else 1)
+         and get.index("if games == null and signed_in:") < get.index("games = await _run_helper(HELPER, [])\n\t\tpartial = true")
+         < get.index("if not partial:\n\t\t_drop_stale(items)")
+         and "return null" in helper else 1)
 PY2
 # The runners read a tool's pipes for as long as it runs (an install: minutes). On WorkerThreadPool
 # that held both of its low-priority threads (30% of 8), and every card's art load (shared_art.gd)
@@ -632,8 +634,8 @@ assert "+	launch_button.disabled = not _can_pause()" in patch and "+			_pausing_
 assert '+			verb = "paused"' in patch
 PYPAUSE
 # Pause game in menus froze the store sign-in's Chromium whenever the Guide menu opened over it (Air X,
-# 2026-12-10), and would freeze an Xbox Cloud stream's, which then drops: neither is frozen, before
-# either way of freezing (keep's for Steam, suspend for the rest).
+# 2026-12-10), and would freeze an Xbox Cloud stream's, which then drops: neither is frozen. A Steam
+# game freezes as any app does (retroforge-steam-direct runs it in OGUI's tree): no retroforge-steam-keep.
 python3 - "$SRC/pause_on_menu.gd" "$SRC/signin_window.gd" <<'PY2' \
   && ok "Pause game in menus never freezes the store sign-in or an Xbox Cloud stream (Chromium)" \
   || bad "Pause game in menus freezes the sign-in's or an Xbox Cloud stream's Chromium"
@@ -646,27 +648,86 @@ ok = ('const NAME := "RetroForge store sign-in"' in w
       and 'const SigninWindow := preload("signin_window.gd")' in s
       and 'NEVER_FROZEN_LIBRARIES := ["retroforge-xbox"]' in s
       and "item.name == SigninWindow.NAME" in never and "item._provider_id in NEVER_FROZEN_LIBRARIES" in never
-      and pause.index("if never_frozen(app.launch_item):") < pause.index("OS.create_process(KEEP")
-      and pause.index("if never_frozen(app.launch_item):") < pause.index("app.suspend(true)"))
+      and pause.index("if never_frozen(app.launch_item):") < pause.index("app.suspend(true)")
+      and "retroforge-steam-keep" not in s and "KEEP" not in s and "is_steam_app()" not in s)
 sys.exit(0 if ok else 1)
 PY2
-# Signed in to Steam there, Steam games list, install and uninstall through `store steam`, with no
-# client; signed out, through the client as before.
+# Steam games list, install and uninstall through `store steam` (steamcli), never Valve's client (removed
+# from the image, user 2026-12-10); signed out, steam-library's installed games, still launchable.
 python3 - "$SRC/library_steam.gd" <<'PY2' \
-  && ok "library_steam.gd: steamcli signed in, store steam games/install/uninstall; else steam-library and the client" \
-  || bad "library_steam.gd does not route Steam installs through steamcli when it is signed in"
+  && ok "library_steam.gd: steamcli signed in, store steam games/install/uninstall; signed out, steam-library's installed games, no client" \
+  || bad "library_steam.gd does not route Steam through steamcli, or still hands installs to Valve's client"
 import sys
 s = open(sys.argv[1]).read()
-games = s[s.index("func _games()"):s.index("func _run_helper(")]
+get = s[s.index("func get_library_launch_items()"):s.index("static func sign_in_item(")]
 inst = s[s.index("func install("):s.index("func uninstall(")]
 uninst = s[s.index("func uninstall("):s.index("func _through_steamcli(")]
-cli = s[s.index("func _through_steamcli("):s.index("func _through_steam(")]
-ok = (games.index('_run_helper(store_tool, ["steam", "games"])') < games.index("_run_helper(HELPER, [])")
-      and all(b.index("if steamcli_signed_in():") < b.index("_through_steamcli(") < b.index("_through_steam(item")
-              for b in (inst, uninst))
+cli = s[s.index("func _through_steamcli("):s.index("func can_cancel(")]
+ok = (get.index("if signed_in:") < get.index('_run_helper(store_tool, ["steam", "games"])') < get.index("else:")
+      < get.index("_run_helper(HELPER, [])")
+      and all(b.index("if steamcli_signed_in()") < b.index("_through_steamcli(") for b in (inst, uninst))
       and 'runner.start(["steam", verb, item.provider_app_id])' in cli
       and "install_progressed.emit(item, pct / 100.0)" in cli
-      and all("library_manager.load_library.call_deferred(library_id)" in b for b in (inst, uninst)))
+      and all("library_manager.load_library.call_deferred(library_id)" in b for b in (inst, uninst))
+      and not any(x in s for x in ("_through_steam(", "func _follow(", "_steam_in_use", "ui_args", "client_pid",
+                                    "client_running", "Big Picture", "the client's list")))
+sys.exit(0 if ok else 1)
+PY2
+# Signed out of steamcli, the Steam tab has one "Sign in to Steam" card (user, 2026-12-10): never
+# installed, tagged "cloud" (OGUI 0085: off Installed and All Games), first on the tab; pressing it (or
+# its Install) opens Settings > Stores, where the Steam sign-in is. Signing in reloads the library and
+# the card goes (_drop_stale). Its id is no app id, so nothing installs, updates or uninstalls it.
+python3 - "$SRC/library_steam.gd" "$SRC/plugin.gd" "$SRC/steam_settings.gd" <<'PY2' \
+  && ok "signed out: a 'Sign in to Steam' card on the Steam tab opens Settings > Stores, and goes once signed in" \
+  || bad "no 'Sign in to Steam' card, or it does not open Settings > Stores, or it installs, updates or stays after sign-in"
+import sys
+s, p, t = (open(f).read() for f in sys.argv[1:4])
+get = s[s.index("func get_library_launch_items()"):s.index("static func sign_in_item(")]
+item = s[s.index("static func sign_in_item("):s.index("func steamcli_signed_in(")]
+inst = s[s.index("func install("):s.index("func update(")]
+upd = s[s.index("func update("):s.index("func has_update(")]
+uninst = s[s.index("func uninstall("):s.index("func _through_steamcli(")]
+card = p[p.index("func _build_card("):p.index("func _remember_card(")]
+refresh = p[p.index("func _refresh_system("):p.index("func _watch_steam_tab(")]
+opened = t[t.index("func open() -> bool:"):t.index("func detach()")]
+ok = ('const SIGN_IN_ID := "retroforge-steam-sign-in"' in s and 'const SIGN_IN_NAME := "Sign in to Steam"' in s
+      and "signal sign_in_requested" in s
+      and get.index("if not signed_in:\n\t\titems.append(sign_in_item())") < get.index("if games == null:")
+      and get.index("items.append(sign_in_item())") < get.index("_drop_stale(items)")
+      and "item.provider_app_id = SIGN_IN_ID" in item and 'PackedStringArray(["retroforge", "steam", "cloud"])' in item
+      and "item.installed = false" in item and "steam_app" not in item
+      and inst.index("if item.provider_app_id == SIGN_IN_ID:") < inst.index("sign_in_requested.emit()")
+      < inst.index("install_completed.emit(item, false)") < inst.index("return") < inst.index("_through_steamcli(")
+      and "item.provider_app_id != SIGN_IN_ID" in upd and "item.provider_app_id != SIGN_IN_ID" in uninst
+      and card.index("steam_launch.provider_app_id == steam.SIGN_IN_ID") < card.index("_open_stores()")
+      < card.index("menu_state_machine.push_state(launcher_state)")
+      and "STEAM_TAB: [STEAM_LIBRARY_ID, steam.SIGN_IN_ID]" in refresh and "items.push_front(items.pop_at(i))" in refresh
+      and "steam.sign_in_requested.connect(_open_stores)" in p
+      and '_store_rows.changed.connect(func(store: String) -> void: library_manager.load_library("retroforge-" + store))' in p
+      and "if not (_stores_page and _stores_page.open()):" in p
+      and opened.index("focus.current_focus = _button") < opened.index("menu_state_machine.push_state(settings_state)")
+      < opened.index("settings_state_machine.replace_state(_state)")
+      and 'load("res://assets/state/states/settings.tres")' in t)
+sys.exit(0 if ok else 1)
+PY2
+# store_settings.gd says when the Steam sign-in (or sign-out) is done (`changed`), which reloads the
+# Steam library: the card goes (or comes back).
+grep -q 'changed.emit(store)' "$SRC/store_settings.gd" \
+  && ok "a Steam sign-in or sign-out reloads the Steam library (store_settings.gd changed)" \
+  || bad "store_settings.gd no longer says when a sign-in is done: the Sign in to Steam card would stay"
+# Main menu > Steam opened Valve's client's Big Picture; the client is gone, and so is the entry. The
+# generic main menu entry helper stays (a Steam Link entry will use it).
+python3 - "$SRC/plugin.gd" <<'PY2' \
+  && ok "no Main menu > Steam: Play Together and Downloads follow Apps; the menu-entry helper stays" \
+  || bad "plugin.gd still has Main menu > Steam (Valve's client), or Play Together/Downloads lost their place"
+import sys
+p = open(sys.argv[1]).read()
+ok = (not any(x in p for x in ("_steam_button", "RetroForgeSteamButton", "_open_steam", "bigpicture", "client_installed",
+                               "install_running", "ui_args"))
+      and "func _add_menu_button(buttons: Node, node_name: String, text: String, after: Control, on_press: Callable) -> Control:" in p
+      and "buttons.move_child(_playtogether_button, _emulators_button.get_index() + 1)" in p
+      and "var after: Control = _playtogether_button if _playtogether_button else _emulators_button" in p
+      and "func _show_app_buttons(_from: State) -> void:\n\t_count_downloads()" in p)
 sys.exit(0 if ok else 1)
 PY2
 # steamcli writes the app manifest before the install has fetched the runtime and Proton: the rescan
@@ -724,7 +785,7 @@ python3 - "$SRC/library_steam.gd" "$SRC/plugin.gd" <<'PY2' \
 import sys
 s = open(sys.argv[1]).read()
 p = open(sys.argv[2]).read()
-f = s[s.index("func refresh_owned("):s.index("func _games()")]
+f = s[s.index("func refresh_owned("):s.index("func _run_helper(")]
 w = p[p.index("func _watch_steam_tab("):p.index("func _hook_search()")]
 ok = ("if _owned_checking or not steamcli_signed_in() or not launch_manager.get_running().is_empty():" in f
       and "OWNED_RECHECK" not in f
@@ -735,12 +796,13 @@ ok = ("if _owned_checking or not steamcli_signed_in() or not launch_manager.get_
       and "_watch_steam_tab(_tabs[system][\"tab\"])" in p)
 sys.exit(0 if ok else 1)
 PY2
-# Steam's download ends with the client updated and closed: nothing said the next step is opening it,
-# where Steam's own sign-in (QR) comes up.
-grep -q 'elif code == 0 and emu.get("kind") == "steam" and before == null:' "$SRC/apps_page.gd" \
-  && grep -q 'Open it from Main menu > Steam to sign in' "$SRC/apps_page.gd" \
-  && ok "Steam's first download says to open it from Main menu > Steam to sign in" \
-  || bad "Steam's first download ends without saying where to sign in"
+# Apps > Steam Client (retroforge-emu's "kind": "steam") is gone with Valve's client: no rows, no Open
+# into Big Picture, no "Open it from Main menu > Steam". Proton ("kind": "proton") stays.
+! grep -q -i 'kind") == "steam"\|steam_rows\|steam-client\|bigpicture\|Main menu > Steam\|Steam Client' \
+    "$SRC/apps_page.gd" "$SRC/emu_state.gd" \
+  && grep -q 'if emu.get("kind") == "proton":' "$SRC/apps_page.gd" \
+  && ok "Apps has no Steam Client entry handling; Proton's stays" \
+  || bad "apps_page.gd or emu_state.gd still handle the removed Steam Client"
 # OGUI's desktop library lists the shortcut Steam writes for each game it installs, on the same card
 # as our entry: launched through it Steam came up in its desktop mode, and Home showed the game twice,
 # once without its cover (HW, Pocket FIT, 2026-10-21). The plugin drops those entries as they arrive,
@@ -758,32 +820,24 @@ grep -q 'library_manager.library_launch_item_added.connect(_drop_steam_shortcut)
   || bad "library_steam.gd is not added, or its id differs between library_steam.gd, plugin.gd and boxart_retroforge.gd"
 # Starting Steam games without the client (retroforge-steam-direct) is /usr/bin/steam's choice at each
 # launch, so a game's launch item stays `steam ... steam://rungameid/<appid>` (OGUI's Steam handling
-# keys on that argument). Nothing of Steam's runs in the background, so Apps > Steam Client has no
-# toggles of its own (keep running, start without Steam: removed 2026-12-08).
-# Steam's own install returns to OGUI once Steam has queued the download (/usr/bin/steam): the
-# install's card follows it while the client runs, instead of failing when that launch ends (Dispatch,
-# MANGMI Air X, 2026-11-25).
-grep -q 'if verb == "install" and SteamApps.client_running() and (not state.is_empty() or not launched and waited < MANIFEST_WAIT):' "$SRC/library_steam.gd" \
-  && ok "an install Steam has queued is followed after Steam's UI closes, while the client runs" \
-  || bad "library_steam.gd fails an install once Steam's UI closes, though the client has it downloading"
+# keys on that argument). Nothing of Steam's runs in the background.
 grep -q 'steam-install-app\|_quiet_install' "$SRC/library_steam.gd" \
   && bad "library_steam.gd still tries a background install (it needed the kept client)" \
-  || ok "an Install while steamcli is signed out goes to Steam's own Install page"
+  || ok "library_steam.gd has no background install through the client"
 
 grep -q '^	item.command = "steam"$' "$SRC/library_steam.gd" && grep -q '^	item.args = SteamApps.launch_args(game\["appid"\])$' "$SRC/library_steam.gd" \
   && ok "a Steam game launches through /usr/bin/steam, which decides whether the client starts" \
   || bad "library_steam.gd no longer launches games through steam, which starts them without the client"
 ! grep -q 'steam_keep.gd\|steam_direct.gd\|steam_rows' "$SRC/plugin.gd" "$SRC/apps_page.gd" \
   && [ ! -e "$SRC/steam_keep.gd" ] && [ ! -e "$SRC/steam_direct.gd" ] \
-  && ok "Apps > Steam Client has no keep-running or start-without-Steam toggles" \
+  && ok "no keep-running or start-without-Steam toggles" \
   || bad "the background-Steam toggles are still there (steam_keep.gd, steam_direct.gd or steam_rows)"
-# A Steam game's compatibility tool is Steam's own setting (its Properties > Compatibility): the row
-# takes its tools from retroforge-steam-direct and makes the choice through it (`set tool`), first of a
-# Steam game's rows and never on a store game's page, and says why nothing changed while Steam runs a
-# game (exit 3) instead of "could not save".
+# A Steam game's compatibility tool: the row takes its tools from retroforge-steam-direct and makes the
+# choice through it (`set tool`), first of a Steam game's rows and never on a store game's page (no exit 3
+# any more: nothing of Steam's runs to refuse it).
 python3 - "$SRC/game_settings_page.gd" <<'PY4' \
   && ok "Game settings has a Steam game's Compatibility tool row, filled from and saved through retroforge-steam-direct" \
-  || bad "game_settings_page.gd has no Compatibility tool row for Steam games, or it is not first, or a refusal reads as a failed save"
+  || bad "game_settings_page.gd has no Compatibility tool row for Steam games, or it is not first"
 import sys
 s = open(sys.argv[1]).read()
 assert s.index('_tool = _game_dropdown("Compatibility tool", TOOL_ABOUT, "tool")') < s.index('_tso = _game_dropdown("FEX TSO"')
@@ -794,7 +848,7 @@ fill = s[s.index("func _fill_tool("):s.index("func _fill_steam(")]
 assert 'data.get("tool", {})' in fill and '_fill_row(_tool, "tool", items, mine, str(tool.get("other", "")))' in fill
 assert "for row in [_build, _branch, _tool, _dxvk, _tso, " in s and "_focus_group.current_focus = _store_row if _store_row.visible else _build if _build.visible else _tool if _tool.visible else _tso" in s
 choice = s[s.index("func _on_game_choice("):s.index("## The game's emulator options")]
-assert 'args.append_array(["set", key, str(values[index])])' in choice and "if code == 3" in choice
+assert 'args.append_array(["set", key, str(values[index])])' in choice and "code == 3" not in choice
 PY4
 # A game with both builds has a Build row first: a GOG game's (from `store gog game`, the installed one
 # selected) and a Steam game's (`tool.builds`/`tool.build`: the tool that runs the build). Only the Build
@@ -828,7 +882,7 @@ assert 'elif key == "build" and base == _rows_command():\n\t\t\t_fill_game_rows(
 # a notification says when Steam has it (user, Air X, 2026-12-01: "make it more obvious").
 assert 'const BUILD_ITEMS := {"linux": "Linux, through FEX", "windows": "Windows, through Proton"}' in s
 grey, run, back = choice.index("row.disabled = true"), choice.index("cmd.execute()"), choice.index("row.disabled = false")
-assert grey < run < back and "changing.description = TOOL_CHANGING" in choice[grey:run] and '"%sSteam now runs %s"' in choice[back:]
+assert grey < run < back and "changing.description = TOOL_CHANGING" in choice[grey:run] and '"%snow runs %s"' in choice[back:]
 question = s[s.index("func _swap_question("):s.index("func _install_build(")]
 assert 'not key in ["build", "branch"]' in question and "(_steam_app > 0 and not _steam_installed)" in question and "from == to" in question
 install = s[s.index("func _install_build("):s.index("## The game's emulator options")]
@@ -1523,19 +1577,6 @@ func test_emu_state() -> void:
 	r = EmuState.rows("x", pm, {"latest": "2026.10", "error": null})
 	check("state: PortMaster installed updates itself: Open only, no Update, no Install tested",
 		[r.main.button, r.main.description, r.tested, r.extra], ["Open", "Installed. Updates itself: open it to check.", null, []])
-	# Steam Client (retroforge-emu's "kind": "steam"): Valve's client updates itself, so a check
-	# answer is ignored and there is never an Update, Check or Revert.
-	var steam := {"kind": "steam", "installed": null, "size": 2110 * 1048576}
-	r = EmuState.rows("steam-client", steam, {"latest": "v9", "error": null})
-	check("state: Steam Client not installed: Download, no tested or extra rows",
-		[r.main.text, r.main.button, r.main.args, r.tested, r.extra],
-		["Not installed", "Download", ["install", "steam-client"], null, []])
-	check("state: ... its description gives the download's size", r.main.description.contains("about 2110 MB"), true)
-	r = EmuState.rows("steam-client", steam.merged({"installed": "1791918634"}, true), {"latest": "v9", "error": null})
-	check("state: Steam Client installed: Open (Steam's UI) and a Repair row, nothing else",
-		[r.main.text, r.main.button, r.main.args, r.tested, r.extra.map(func(e): return [e.button, e.args])],
-		["Installed", "Open", [], null, [["Repair", ["install", "steam-client"]]]])
-
 	# RetroArch (catalog "cores"): its libretro cores are installed and updated with it, and each one
 	# can go back to the build kept beside it. A missing core (a failed install, a deleted file)
 	# makes every game of its system stop with "download it again": the page offers Repair.
@@ -1713,9 +1754,9 @@ func test_emu_options() -> void:
 	check("emulator choice: back to the emulator's setting", EmuOptions.emulator_choice("duckstation", aspect), "")
 
 
-## The Steam games, from the signed-in client's own files (library_steam.gd, steam_apps.gd): no
-## second sign-in, as the OGUI Steam plugin's steamcmd needs. Which games is steam-library's to say
-## (tests/test-steam-library.sh); here its JSON, an install's progress, launching, art and rescans.
+## The Steam games, without Valve's client (library_steam.gd, steam_apps.gd): `store steam games` or,
+## signed out, steam-library's installed ones (tests/test-steam-library.sh); here their JSON, an install's
+## state, launching, art and rescans.
 func acf(appid: String, name: String, flags: int, dir: String, extra := "") -> String:
 	var nested := '\t"UserConfig"\n\t{\n\t\t"StateFlags"\t\t"999"\n\t}\n'
 	var top := '\t"appid"\t\t"%s"\n\t"name"\t\t"%s"\n\t"StateFlags"\t\t"%d"\n\t"installdir"\t\t"%s"\n' % [appid, name, flags, dir]
@@ -1748,31 +1789,6 @@ func test_steam_apps() -> void:
 	check("steam install: done once fully installed with nothing still going",
 		[SteamApps.install_complete(4), SteamApps.install_complete(6), SteamApps.install_complete(1026), SteamApps.install_complete(4 | 0x100000), SteamApps.install_complete(0)],
 		[true, false, false, false, false])
-	var dl := {"flags": 1026, "done": 100, "total": 1000, "to_stage": 2000}
-	check("steam install: progress is the manifest's, or the client's writes of the bytes to stage when more (Steam writes the manifest only at the start and the end)",
-		[SteamApps.install_progress(dl, 0), SteamApps.install_progress(dl, 1000), SteamApps.install_progress(dl, -5),
-		 SteamApps.install_progress({"flags": 1026, "done": 0, "total": 1000, "to_stage": 0}, 500)],
-		[0.1, 0.5, 0.1, 0.5])
-	check("steam install: below 1 until the manifest says installed, 1 once it does, 0 without a manifest",
-		[SteamApps.install_progress(dl, 5000), SteamApps.install_progress({"flags": 4, "done": 0, "total": 0, "to_stage": 0}, 0), SteamApps.install_progress({}, 900)],
-		[0.99, 1.0, 0.0])
-	write("$T/pid/proc/4242/io", "rchar: 10\nwchar: 20\nsyscr: 1\nsyscw: 2\nread_bytes: 30\nwrite_bytes: 18979475456\ncancelled_write_bytes: 0\n")
-	check("steam client: the bytes a process has written (/proc/<pid>/io), -1 when unreadable or no process",
-		[SteamApps.written(4242, "$T/pid/proc"), SteamApps.written(4243, "$T/pid/proc"), SteamApps.written(0, "$T/pid/proc")],
-		[18979475456, -1, -1])
-	write("$T/pid/steam/.steam/steam.pid", "4242\n")
-	write("$T/pid/proc/4242/comm", "steam\n")
-	write("$T/pid/other/.steam/steam.pid", "4243\n")
-	write("$T/pid/proc/4243/comm", "bash\n")
-	write("$T/pid/gone/.steam/steam.pid", "4244\n")
-	write("$T/pid/junk/.steam/steam.pid", "x\n")
-	check("steam client: its PID while steam.pid names a live process called steam, else 0",
-		[SteamApps.client_pid("$T/pid/steam", "$T/pid/proc"), SteamApps.client_pid("$T/pid/other", "$T/pid/proc")], [4242, 0])
-	check("steam client: running while steam.pid names a live process called steam (an install it has queued is followed)",
-		[SteamApps.client_running("$T/pid/steam", "$T/pid/proc"), SteamApps.client_running("$T/pid/none", "$T/pid/proc"),
-		 SteamApps.client_running("$T/pid/other", "$T/pid/proc"), SteamApps.client_running("$T/pid/gone", "$T/pid/proc"),
-		 SteamApps.client_running("$T/pid/junk", "$T/pid/proc")],
-		[true, false, false, false, false])
 	check("steam: launched as the OGUI Steam plugin does, with the rungameid OGUI takes the app id from",
 		SteamApps.launch_args(1145360),
 		PackedStringArray(["-gamepadui", "-steamos3", "-steampal", "-steamdeck", "-silent", "steam://rungameid/1145360"]))
@@ -1780,25 +1796,6 @@ func test_steam_apps() -> void:
 		[SteamApps.appid_of(SteamApps.launch_args(1145360)), SteamApps.appid_of(PackedStringArray(["-silent", "steam://rungameid/413150"])),
 		 SteamApps.appid_of(PackedStringArray(["steam://open/bigpicture"])), SteamApps.appid_of(PackedStringArray(["steam://rungameid/x"])), SteamApps.appid_of(PackedStringArray())],
 		[1145360, 413150, 0, 0, 0])
-	check("steam: an install or uninstall opens Steam's own UI at the steam:// URI, not silent",
-		SteamApps.ui_args("steam://install/413150"),
-		PackedStringArray(["-gamepadui", "-steamos3", "-steampal", "-steamdeck", "steam://install/413150"]))
-	check("steam client: not installed without the client's arm64 binary", SteamApps.client_installed(root), false)
-	write(root + "/steamrtarm64/steam", "elf")
-	check("steam client: not installed while the x86 guest is missing", SteamApps.client_installed(root), false)
-	OS.set_environment("RETROFORGE_STEAM_X86_GUEST", "0")
-	check("steam client: installed without the x86 guest when it is off", SteamApps.client_installed(root), true)
-	OS.set_environment("RETROFORGE_STEAM_X86_GUEST", "")
-	write("$T/retroforge/fex-guest/current", "1")
-	check("steam client: installed with the x86 guest beside the client's folder", SteamApps.client_installed(root), true)
-	OS.set_environment("XDG_CACHE_HOME", "$T/cache")
-	check("steam client: no install running without steam-install's progress file", SteamApps.install_running(), false)
-	write("$T/cache/retroforge/steam-install-steam-client.progress", "63\n")
-	check("steam client: its install running while the progress file is there (Main menu > Steam hidden)",
-		SteamApps.install_running(), true)
-	OS.set_environment("XDG_CACHE_HOME", "$T/cache-old")
-	check("steam client: not for a progress file from before this boot (an install cut off)", SteamApps.install_running(), false)
-	OS.set_environment("XDG_CACHE_HOME", "")
 	var cache := root + "/appcache/librarycache"
 	write(cache + "/1145360/library_600x900.jpg", "p")
 	write(cache + "/1145360/0a1b2c/logo.png", "l")
@@ -1963,9 +1960,6 @@ func test_rom_watch() -> void:
 	check("rescan: a ROM copied between our scan and library_loaded is still picked up",
 		[watch.poll(false), watch.poll(false)], [false, true])
 GD
-  # steam-install's progress file from before this boot (install_running).
-  mkdir -p "$T/cache-old/retroforge"; echo 63 >"$T/cache-old/retroforge/steam-install-steam-client.progress"
-  touch -d '2000-01-01 00:00:00' "$T/cache-old/retroforge/steam-install-steam-client.progress"
   out="$(XDG_CONFIG_HOME="$T/config" "$GODOT" --headless --script "$T/names_test.gd" 2>&1)"; rc=$?
   printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
   n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"

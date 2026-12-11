@@ -9,7 +9,7 @@
 # the session's 0 while systemd ran pipewire, wireplumber and the session bus at 200, so it killed
 # those, the session restarted, and the game lived (2026-10-24). Two halves keep that from coming back:
 #   every command the plugin starts a game with is a launcher whose own suite asserts the game starts
-#     at 900: retroforge-launch (test-launch.sh), /usr/bin/steam (Steam's own wrapper, or
+#     at 900: retroforge-launch (test-launch.sh), /usr/bin/steam (which execs
 #     retroforge-steam-direct: test-steam-direct.sh), the store tool (test-store.sh) and Play Together's
 #     tool, which streams through Moonlight (test-playtogether.sh). A new launch command fails here
 #     until it is one of them or does the same;

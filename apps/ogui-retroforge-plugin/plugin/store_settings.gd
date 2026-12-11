@@ -12,7 +12,7 @@ extends RefCounted
 ## reloads (`changed`). The first sign-in downloads Chromium first (~190 MB, plan D1), its progress in
 ## the row, with Cancel under it; the Guide menu's Exit closes the window and cancels. Steam's is steamcli's
 ## (.claude/plans/umu-steamcli.plan.md): no window, its QR code under the row, scanned with the Steam app on
-## a phone; Steam games then install and sync their saves without Steam's client. Each store's tool is set up in the
+## a phone; Steam games then install, update and sync their saves through steamcli. Each store's tool is set up in the
 ## background when the page first shows (`store <s> setup`); a store whose tool is not set up yet sets
 ## it up first, its progress in the row.
 
@@ -205,7 +205,7 @@ func _refresh_row(store: String) -> void:
 		row.description = "Signed in as %s." % account if account != "" else "Signed in."
 		row.button_text = "Sign out"
 	elif store == "steam":
-		row.description = "Sign in with the Steam app on your phone: games then install and sync saves without Steam's client."
+		row.description = "Sign in with the Steam app on your phone: your Steam games then install, update and sync their saves here."
 		row.button_text = "Sign in"
 	elif store == "xbox":
 		row.description = "Sign in with your Microsoft account on Xbox's own page. Streaming needs Game Pass Essential, Premium or Ultimate."

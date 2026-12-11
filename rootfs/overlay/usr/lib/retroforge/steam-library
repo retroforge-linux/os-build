@@ -1,52 +1,39 @@
 #!/usr/bin/env python3
-# steam-library — the Steam games of the player's signed-in Steam client, for the RetroForge OGUI
-# plugin's library: every game the account owns, and whether it is installed, read from the client's
-# own files. No sign-in of its own (the OGUI Steam plugin needs a second one, through steamcmd), and
-# no network.
+# steam-library — the installed Steam games, for the store's Steam list (`store steam games`, which adds
+# the account's other games from steamcli) and the readers retroforge-steam-direct and
+# retroforge-steam-fex load from it (app manifests, library folders, Steam's binary app cache). No
+# network.
 #
 #     steam-library   -> JSON on stdout:
 #                        {"games": [{"appid": 1145360, "name": "Hades", "installed": true,
 #                                    "dir": "<library>/steamapps/common/Hades"}, ...],
-#                         "owned_known": true}
+#                         "owned_known": false}
 #
-# OWNED: the account's licenses, as the client caches them in appcache/packageinfo.vdf (binary VDF,
-# v27/v28): each package lists its app ids. Package 0 is left out: every account has it, and it
-# holds Valve's default free apps (Team Fortress 2, Dota 2, the Spacewar test app), not the player's.
-# A delisted or shut-down game the player owns stays, as in Steam's own library. Of those apps, the
-# ones the client's app cache types as a game, with its name from there:
-# no DLC, demo, tool (Proton, the Steam Linux Runtimes, FEX), application or soundtrack. Before the
-# client has signed in once the two files are not there: owned_known is false and only the installed
-# games are listed.
+# owned_known is always false: the account's games are steamcli's to list.
 #
 # INSTALLED: one app manifest per installed app, steamapps/appmanifest_<appid>.acf, in the client's
 # root and every folder steamapps/libraryfolders.vdf names, with the fully-installed bit (4) in its
 # StateFlags (set too while an update is pending). An installed app is listed when the app cache types
 # it as a game or demo, or, when the app cache does not know it, unless its name is one of Steam's tools.
 #
-# The app cache holds every app the client has looked at, tens of MB on a large account. The current
-# client writes it as 256 shards, appcache/appinfo/appinfo_00.vdf ... appinfo_ff.vdf, each with its own
-# index and string table; older ones wrote the single appcache/appinfo.vdf (binary VDF, v27/v28/v29).
-# Both there (a client updated since), the one written last is read. Only the owned and installed apps'
-# entries are parsed, the others skipped by their size. The owned list is cached in
-# ~/.cache/retroforge/steam-library.json until the app cache or packageinfo.vdf changes (the client
-# rewrites them as it runs, so a game bought on another device shows once Steam has run here).
+# THE APP CACHE, where a Steam client left one in the Steam folder (the store's own app info is
+# steamcli's): 256 shards, appcache/appinfo/appinfo_00.vdf ... appinfo_ff.vdf, each with its own index
+# and string table, or, from older clients, the single appcache/appinfo.vdf (binary VDF, v27/v28/v29).
+# Both there, the one written last is read. Only the wanted apps' entries are parsed, the others
+# skipped by their size.
 #
-# Exit 0 with the JSON, also when there is no Steam (an empty list); 2 for bad arguments. A cache
-# file that cannot be read is told on stderr, and only the installed games are listed.
+# Exit 0 with the JSON, also when there is no Steam (an empty list); 2 for bad arguments. An app cache
+# that cannot be read is told on stderr.
 #
-# TEST SEAMS (tests/test-steam-library.sh): RETROFORGE_STEAM_ROOT, XDG_DATA_HOME, XDG_CACHE_HOME.
+# TEST SEAMS (tests/test-steam-library.sh): RETROFORGE_STEAM_ROOT, XDG_DATA_HOME.
 import json
 import os
 import re
 import struct
 import sys
-import tempfile
 
 DATA = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "retroforge")
 STEAM_ROOT = os.environ.get("RETROFORGE_STEAM_ROOT") or os.path.join(DATA, "Steam")
-CACHE_FILE = os.path.join(CACHE, "steam-library.json")
-CACHE_VERSION = 1
 
 # appinfo.vdf: v27 keys inline and one sha1; v28 adds the binary data's sha1; v29 keys by index into a
 # string table at the offset after the universe. (Valve counts them 39-41: these are the magic's last
@@ -61,8 +48,6 @@ APPINFO_MAGIC = {0x07564427: 27, 0x07564428: 28, 0x07564429: 29}
 APPINFO_SHARD_MAGIC = 0x0756442A
 SHARD_HEADER = struct.Struct("<11I")
 SHARD_NAME = re.compile(r"appinfo_[0-9a-f]+\.vdf")
-# packageinfo.vdf: v28 adds a PICS token after the change number.
-PACKAGEINFO_MAGIC = {0x06565527: 27, 0x06565528: 28}
 FULLY_INSTALLED = 4
 # Names of Steam's tools, for an installed app the app cache does not know.
 TOOL_NAMES = ("Proton ", "Proton-", "Steam Linux Runtime", "Steamworks Common Redistributables")
@@ -127,30 +112,6 @@ class BinaryKV:
                 self.pos += 8
             else:
                 raise Unreadable(f"unknown value type {kind:#x} at byte {self.pos - 1}")
-
-
-def read_packages(path):
-    """{packageid: [appid, ...]} from packageinfo.vdf."""
-    with open(path, "rb") as f:
-        data = f.read()
-    try:
-        magic = struct.unpack_from("<I", data, 0)[0]
-        version = PACKAGEINFO_MAGIC.get(magic)
-        if version is None:
-            raise Unreadable(f"unknown packageinfo.vdf format {magic:#x}")
-        pos, packages = 8, {}
-        while True:
-            packageid = struct.unpack_from("<I", data, pos)[0]
-            if packageid == 0xFFFFFFFF:
-                return packages
-            kv = BinaryKV(data, pos + 4 + 20 + 4 + (8 if version >= 28 else 0))
-            root = kv.node()
-            info = root.get(str(packageid), root)
-            packages[packageid] = [int(v) for v in info.get("appids", {}).values()
-                                   if isinstance(v, int) or str(v).isdigit()]
-            pos = kv.pos
-    except (struct.error, IndexError, ValueError) as err:
-        raise Unreadable(f"packageinfo.vdf is cut short or damaged: {err}")
 
 
 def read_apps(path, wanted):
@@ -351,82 +312,29 @@ def installed_apps(root):
 
 
 # ------------------------------------------------------------------------------------------------
-# Owned games, cached
-
-
-def cache_key(paths):
-    key = []
-    for path in paths:
-        if os.path.isdir(path):  # the shard folder: its shards' number, total size and newest write
-            shards = shard_files(path)
-            key.append([path, len(shards), sum(st.st_size for _, st in shards),
-                        max((st.st_mtime_ns for _, st in shards), default=0)])
-            continue
-        st = os.stat(path)
-        key.append([path, st.st_size, st.st_mtime_ns])
-    return key
-
-
-def owned_games(root):
-    """[{"appid", "name"}] of the owned games, or None when the client's caches are not there."""
-    appinfo = appinfo_path(root)
-    packageinfo = os.path.join(root, "appcache", "packageinfo.vdf")
-    try:
-        key = cache_key([appinfo, packageinfo])
-    except OSError:
-        return None
-    try:
-        with open(CACHE_FILE, encoding="utf-8") as f:
-            cached = json.load(f)
-        if cached.get("version") == CACHE_VERSION and cached.get("key") == key:
-            return cached["owned"]
-    except (OSError, ValueError, KeyError, AttributeError):
-        pass
-    packages = read_packages(packageinfo)
-    wanted = {appid for pid, appids in packages.items() if pid != 0 for appid in appids}
-    apps = read_apps(appinfo, wanted)
-    owned = [{"appid": appid, "name": name} for appid, (kind, name) in sorted(apps.items())
-             if kind == "game" and name]
-    try:
-        os.makedirs(CACHE, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=CACHE, prefix=".steam-library-")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"version": CACHE_VERSION, "key": key, "owned": owned}, f)
-        os.replace(tmp, CACHE_FILE)
-    except OSError as err:
-        log(f"could not cache the owned games: {err}")
-    return owned
+# The list
 
 
 def library(root):
     installed = installed_apps(root)
-    try:
-        owned = owned_games(root)
-    except (OSError, Unreadable) as err:
-        log(f"{err}; listing the installed games only")
-        owned = None
     games = {}
-    for game in owned or []:
-        games[game["appid"]] = {"appid": game["appid"], "name": game["name"], "installed": False, "dir": ""}
-    # Types for the installed apps the owned list does not have (a tool, a demo, a game shared by
-    # family): from the app cache when it knows them.
+    # Their types (a tool, a demo, a game): from the app cache when it knows them.
     types = {}
-    unknown = set(installed) - set(games)
-    if unknown:
+    if installed:
         try:
-            types = read_apps(appinfo_path(root), unknown)
-        except (OSError, Unreadable):
+            types = read_apps(appinfo_path(root), set(installed))
+        except OSError:  # no app cache
+            types = {}
+        except Unreadable as err:
+            log(f"{err}; the installed apps' types from their names")
             types = {}
     for appid, app in installed.items():
-        if appid in games:
-            games[appid].update(installed=True, dir=app["dir"])
-            continue
         kind = types.get(appid, ("", ""))[0]
         if kind not in ("game", "demo") and (kind or app["name"].startswith(TOOL_NAMES) or app["name"] == "FEX"):
             continue
         games[appid] = {"appid": appid, "name": app["name"], "installed": True, "dir": app["dir"]}
     listed = sorted(games.values(), key=lambda g: (g["name"].casefold(), g["appid"]))
-    return {"games": listed, "owned_known": owned is not None}
+    return {"games": listed, "owned_known": False}
 
 
 def main(argv):

@@ -2,12 +2,14 @@ extends RefCounted
 ## Settings > Stores (store_settings.gd's rows): an entry after General in OGUI's Settings menu, and
 ## its page. Built as settings_menu.tscn builds General: the button replaces the settings state and, on
 ## focus, sets the TabContainer's tab and the section title; the page focuses its FocusGroup when the
-## state is entered, and Back pops it. The rows attach to `box`. (Settings > Steam was one too; its rows
-## are on Apps > Steam Client's page now.)
+## state is entered, and Back pops it. The rows attach to `box`. open() shows the page from elsewhere
+## (the Steam tab's "Sign in to Steam" card).
 
 var title := "Steam"
 
 var settings_state_machine := load("res://assets/state/state_machines/settings_state_machine.tres") as StateMachine
+var menu_state_machine := load("res://assets/state/state_machines/menu_state_machine.tres") as StateMachine
+var settings_state := load("res://assets/state/states/settings.tres") as State
 var card_button_scene := load("res://core/ui/components/card_button.tscn") as PackedScene
 var state_updater_scene := load("res://core/systems/state/state_updater.tscn") as PackedScene
 var focus_group_scene := load("res://core/systems/input/focus_group.tscn") as PackedScene
@@ -106,6 +108,22 @@ func attach(after := "") -> bool:
 	var buttons_focus := buttons.find_child("FocusGroup", false, false)
 	if buttons_focus:
 		buttons_focus.recalculate_focus()
+	return true
+
+
+## Settings opened on this page, as Main menu > Settings and then this entry would: Settings pushed on
+## the menu state machine, whose button list then focuses this entry (its focus sets the tab and the
+## title; the focus is deferred), and the page's state set, which focuses its rows after that. Back
+## leaves Settings for where it was opened. False before attach().
+func open() -> bool:
+	if not is_instance_valid(_button):
+		return false
+	var focus: Node = _button.get_parent().find_child("FocusGroup", false, false)
+	if focus and "current_focus" in focus:
+		focus.current_focus = _button
+	if menu_state_machine.current_state() != settings_state:
+		menu_state_machine.push_state(settings_state)
+	settings_state_machine.replace_state(_state)
 	return true
 
 

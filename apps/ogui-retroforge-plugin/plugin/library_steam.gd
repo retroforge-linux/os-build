@@ -1,33 +1,34 @@
 extends Library
 
-## The player's Steam games: every game the account owns, installed or not, from the Steam client
-## they signed into (/usr/lib/retroforge/steam-library reads its caches), without the second sign-in
-## the OGUI Steam plugin needs (steamcmd). An installed game launches as that plugin starts it,
-## `steam ... -silent steam://rungameid/<appid>`: OGUI takes the Steam app id from that argument
-## (LibraryLaunchItem.get_app_id), so gamescope focuses the game's window, and runs its Steam
-## handling (RunningApp.is_steam_app).
+## The player's Steam games, without Valve's client (.claude/plans/umu-steamcli.plan.md). Signed in to
+## Steam in Settings > Stores (steamcli), the list is `store steam games`: every game the account owns,
+## installed or not. Install, Update and Uninstall are `store steam install|uninstall <appid>`, into
+## Steam's folder, their progress on the card. An installed game launches as the OGUI Steam plugin
+## started one, `steam ... -silent steam://rungameid/<appid>` (/usr/bin/steam runs it through
+## retroforge-steam-direct): OGUI takes the Steam app id from that argument
+## (LibraryLaunchItem.get_app_id), so gamescope focuses the game's window, and runs its Steam handling
+## (RunningApp.is_steam_app).
 ##
-## Signed in to Steam in Settings > Stores (steamcli, .claude/plans/umu-steamcli.plan.md), the list is
-## `store steam games` (these games and the account's others, no client needed), and Install and
-## Uninstall are `store steam install|uninstall <appid>`, into Steam's own library, its progress on the
-## card. Otherwise, as follows, through the client.
-##
-## A game that is not installed gets OGUI's Install, and an installed one Uninstall. Both are handed to
-## Steam (steam://install/<appid>, steam://uninstall/<appid>), whose own screen opens in Big Picture,
-## started as Main menu > Apps > Steam Client starts it. The game's app manifest then says when the
-## download is done, and with the client's writes how it goes (install_progressed). Steam downloads
-## while its client runs: an install here ends as failed when the client is gone first, and Steam
-## carries on with it at its next start.
+## Signed out, the list is /usr/lib/retroforge/steam-library's (no arguments): the games installed in
+## Steam's folder, from their app manifests, so they stay playable; an Install opens Settings > Stores
+## and nothing uninstalls. The tab then also has one card, "Sign in to Steam" (SIGN_IN_ID): never installed, tagged "cloud" so
+## OGUI 0085 keeps it off Installed and All Games; pressing it opens Settings > Stores (plugin.gd
+## _build_card, or install() here through sign_in_requested). Signing in reloads this library, and the
+## card goes.
 
 const SteamApps := preload("steam_apps.gd")
 const Runner := preload("store_runner.gd")
 const InstallPause := preload("install_pause.gd")
 const RomNames := preload("rom_names.gd")
 const HELPER := "/usr/lib/retroforge/steam-library"
-## s an install in the background may take for Steam to write the game's app manifest.
-const MANIFEST_WAIT := 30.0
-## s between two looks at an install's app manifest.
-const POLL := 2.0
+## The "Sign in to Steam" card's provider_app_id: no Steam app id (those are numbers), so no install,
+## update, art or Downloads entry is ever looked up for it.
+const SIGN_IN_ID := "retroforge-steam-sign-in"
+const SIGN_IN_NAME := "Sign in to Steam"
+
+## An Install that needs Steam's sign-in (the "Sign in to Steam" card's, any while signed out): plugin.gd
+## opens Settings > Stores.
+signal sign_in_requested
 
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
 var notification_manager := load("res://core/global/notification_manager.tres")
@@ -37,7 +38,7 @@ var steamcli_login := ""
 var _runs := {}  # provider_app_id -> Runner, an install or uninstall through steamcli
 var _cancelled := {}  # provider_app_id -> true: Main menu > Downloads' Cancel, no failure shown
 ## provider_app_id -> installed state its card had when the install or uninstall began, while it runs
-## (steamcli or the client). A rescan meanwhile keeps that card: steamcli writes the app manifest, so
+## through steamcli. A rescan meanwhile keeps that card: steamcli writes the app manifest, so
 ## the steamapps watcher rescans, before the install has fetched what the game runs in (80-99%), and
 ## OGUI's install request and progress then pointed at a card that was gone: an error at every progress
 ## event, and OGUI crashed opening the game's settings (Retroid Pocket Duo, 2026-12-08). The rescan at
@@ -66,8 +67,21 @@ func steam_root() -> String:
 
 
 func get_library_launch_items() -> Array[LibraryLaunchItem]:
-	var games = await _games()
+	var signed_in := steamcli_signed_in()
+	var games: Variant = null
+	if signed_in:
+		games = await _run_helper(store_tool, ["steam", "games"])
+	else:
+		games = await _run_helper(HELPER, [])
+	# Signed in, with no network and no list kept: the installed games at least, and no card dropped.
+	var partial := false
+	if games == null and signed_in:
+		logger.warn("store steam games failed: the installed games only, the other cards kept")
+		games = await _run_helper(HELPER, [])
+		partial = true
 	var items: Array[LibraryLaunchItem] = []
+	if not signed_in:
+		items.append(sign_in_item())
 	if games == null:  # a failed listing is not an empty library (as library_store.gd, issue #32)
 		logger.warn("Steam library not listed: its games stay as they were")
 		return items
@@ -79,9 +93,22 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
 			game["installed"] = _busy[key]
 		items.append(_launch_item(game))
 		installed += 1 if game["installed"] else 0
-	_drop_stale(items)
-	logger.info("Found %d Steam game(s), %d installed" % [items.size(), installed])
+	if not partial:
+		_drop_stale(items)
+	logger.info("Found %d Steam game(s), %d installed%s" % [items.size() - (0 if signed_in else 1), installed,
+		"" if signed_in else ", signed out of Steam"])
 	return items
+
+
+## The "Sign in to Steam" card (SIGN_IN_ID), listed while steamcli is signed out.
+static func sign_in_item() -> LibraryLaunchItem:
+	var item := LibraryLaunchItem.new()
+	item.name = SIGN_IN_NAME
+	item.provider_app_id = SIGN_IN_ID
+	item.tags = PackedStringArray(["retroforge", "steam", "cloud"])
+	item.installed = false
+	item.metadata = {}
+	return item
 
 
 ## Whether steamcli is signed in (no network): its saved login is there.
@@ -121,18 +148,8 @@ func refresh_owned() -> void:
 		library_manager.load_library.call_deferred(library_id)
 
 
-## steam-library's games, or `store steam games` when steamcli is signed in (steam-library's after all
-## when that fails: no network and no list kept), run on a worker thread: on a large account it reads
-## tens of MB. null when it failed.
-func _games() -> Variant:
-	if steamcli_signed_in():
-		var listed = await _run_helper(store_tool, ["steam", "games"])
-		if listed != null:
-			return listed
-		logger.warn("store steam games failed: the client's list instead")
-	return await _run_helper(HELPER, [])
-
-
+## `<path> <args>`'s games (SteamApps.parse_library), run on a worker thread: on a large account
+## `store steam games` reads tens of MB. null when it failed.
 func _run_helper(path: String, args: Array) -> Variant:
 	var out := []
 	var task := WorkerThreadPool.add_task(func() -> void:
@@ -178,14 +195,20 @@ func _launch_item(game: Dictionary) -> LibraryLaunchItem:
 	return item
 
 
-## OGUI's Install (Library.install_to calls this).
+## OGUI's Install (Library.install_to calls this): through steamcli. The "Sign in to Steam" card's
+## Install opens Settings > Stores instead, and so does any Install while signed out.
 func install(item: LibraryLaunchItem) -> void:
+	if item.provider_app_id == SIGN_IN_ID:
+		sign_in_requested.emit()
+		install_completed.emit(item, false)
+		return
 	var done := false
 	_busy[item.provider_app_id] = item.installed
 	if steamcli_signed_in():
 		done = await _through_steamcli(item, "install")
 	else:
-		done = await _through_steam(item, "install")
+		logger.info("%s: not installed: signed out of Steam" % item.name)
+		sign_in_requested.emit()
 	_busy.erase(item.provider_app_id)
 	install_completed.emit(item, done)
 	library_manager.load_library.call_deferred(library_id)
@@ -196,7 +219,7 @@ func install(item: LibraryLaunchItem) -> void:
 func update(item: LibraryLaunchItem) -> void:
 	var done := false
 	_busy[item.provider_app_id] = item.installed
-	if steamcli_signed_in():
+	if steamcli_signed_in() and item.provider_app_id != SIGN_IN_ID:
 		done = await _through_steamcli(item, "install")
 	_busy.erase(item.provider_app_id)
 	_updates_stamp = -1
@@ -270,10 +293,10 @@ func install_step(item: LibraryLaunchItem) -> String:
 func uninstall(item: LibraryLaunchItem) -> void:
 	var done := false
 	_busy[item.provider_app_id] = item.installed
-	if steamcli_signed_in():
+	if steamcli_signed_in() and item.provider_app_id != SIGN_IN_ID:
 		done = await _through_steamcli(item, "uninstall")
 	else:
-		done = await _through_steam(item, "uninstall")
+		logger.info("%s: not uninstalled: signed out of Steam" % item.name)
 	_busy.erase(item.provider_app_id)
 	uninstall_completed.emit(item, done)
 	library_manager.load_library.call_deferred(library_id)
@@ -306,8 +329,7 @@ func _through_steamcli(item: LibraryLaunchItem, verb: String) -> bool:
 	return code == 0
 
 
-## Main menu > Downloads (downloads_page.gd): an install through steamcli can be stopped (one the
-## client runs is the client's).
+## Main menu > Downloads (downloads_page.gd): an install through steamcli can be stopped.
 func can_cancel(item: LibraryLaunchItem) -> bool:
 	return _runs.has(item.provider_app_id)
 
@@ -338,64 +360,3 @@ func pause_install(item: LibraryLaunchItem) -> void:
 	InstallPause.add(library_id, item.provider_app_id, item.name, update, percent)
 	logger.info("%s: paused at %d%%" % [item.name, percent])
 	cancel_install(item)
-
-
-## Hand an install or an uninstall to Steam's UI, and follow the game's app manifest until it is done: true, or false once the client
-## is gone first, or once no OGUI launch goes through Steam any more (the player left Steam's UI, or
-## it never came up) without the client having the install going (Steam's own install returns to OGUI
-## as soon as Steam has queued the download, /usr/bin/steam).
-func _through_steam(item: LibraryLaunchItem, verb: String) -> bool:
-	var appid := item.provider_app_id.to_int()
-	# The client's writes from here on are the download's progress (SteamApps.install_progress); a client
-	# that starts, or restarts, during the install counts from its own start.
-	var pid := SteamApps.client_pid()
-	var base := SteamApps.written(pid)
-	logger.info("%s: %s through Steam" % [item.name, verb])
-	var steam := LibraryLaunchItem.new()
-	steam.name = "Steam"
-	steam.command = "steam"
-	steam.args = SteamApps.ui_args("steam://%s/%d" % [verb, appid])
-	steam.installed = true
-	steam._provider_id = ""
-	launch_manager.launch(steam)
-	return await _follow(item, verb, appid, pid, base, true)
-
-
-func _follow(item: LibraryLaunchItem, verb: String, appid: int, pid: int, base: int, launched: bool) -> bool:
-	var root := SteamApps.steam_root()
-	var shown := 0.0
-	var waited := 0.0
-	while true:
-		await get_tree().create_timer(POLL).timeout
-		var state := SteamApps.app_state(root, appid)
-		if verb == "install" and not state.is_empty():
-			var now := SteamApps.client_pid()
-			if now != pid:
-				pid = now
-				base = 0
-			var wrote := SteamApps.written(pid)
-			var progress := SteamApps.install_progress(state, wrote - base if wrote >= 0 and base >= 0 else 0)
-			if progress > shown:
-				shown = progress
-				install_progressed.emit(item, shown)
-			if SteamApps.install_complete(state["flags"]):
-				return true
-		elif verb == "uninstall" and state.is_empty():
-			return true
-		if launched and _steam_in_use():
-			continue
-		waited += POLL
-		if verb == "install" and SteamApps.client_running() and (not state.is_empty() or not launched and waited < MANIFEST_WAIT):
-			continue
-		logger.info("%s: Steam closed before the %s was done" % [item.name, verb])
-		return false
-	return false
-
-
-## True while OGUI runs a launch through /usr/bin/steam: this one, Steam opened from Main menu >
-## Apps > Steam Client, or a Steam game.
-func _steam_in_use() -> bool:
-	for app in launch_manager.get_running():
-		if app.launch_item and app.launch_item.command == "steam":
-			return true
-	return false

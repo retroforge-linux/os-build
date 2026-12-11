@@ -1,11 +1,10 @@
 extends ScrollContainer
 
 ## Game settings > RetroForge: per-ROM options, in the screen the gear on OGUI's launch menu opens.
-## For Steam games: their compatibility tool, Steam's own setting (its Properties > Compatibility),
-## which retroforge-steam-direct changes in Steam (python/steam_tool.py: a few seconds while the client
-## runs, and not while Steam runs a game); their FEX TSO, launch option and resolution, which
-## retroforge-steam-direct keeps and uses when it starts the game without the client; and an x86
-## game's graphics driver, which /usr/bin/steam sets before every launch of it. For an installed GOG
+## For Steam games: their compatibility tool (retroforge-steam-direct `set tool`, python/steam_tool.py),
+## FEX TSO, launch option and resolution, which retroforge-steam-direct
+## keeps and uses when it starts the game; and an x86 game's graphics driver, which /usr/bin/steam sets
+## before every launch of it. For an installed GOG
 ## or Epic game: its FEX TSO, Proton, game fixes, (Epic) online and resolution, which `store <s>
 ## launch` reads (its GAME CHOICES); and a GOG game's build, Linux or Windows, whose change OGUI's
 ## Install then carries out (`store gog install`: the other build downloads, progress on the card).
@@ -75,12 +74,12 @@ var _item: LibraryLaunchItem  # the RetroForge launch item of the game being con
 const STEAM_LIBRARY_ID := "retroforge-steam"
 const STEAM_DIRECT := "/usr/bin/retroforge-steam-direct"
 const TSO_CHOICES := ["default", "on", "off"]
-const TOOL_ABOUT := "What Steam runs this game with, as its Properties > Compatibility in Steam: a Proton for its Windows build, Steam Linux Runtime for its Linux build (all of it through FEX). Build picks the build. Steam downloads a tool that is not installed when the game next starts."
+const TOOL_ABOUT := "What this game runs with: a Proton for its Windows build, Steam Linux Runtime for its Linux build (all of it through FEX). Build picks the build."
 const DXVK_ABOUT := "The DirectX 9-11 translation the game's Windows build runs with, in RetroForge's Proton. DXVK-Sarek: an older DXVK for GPUs like the Adreno 6xx. DXVK: upstream, newer. Default: this GPU's. Valve's Protons always use DXVK."
 const DXVK_LABELS := {"sarek": "DXVK-Sarek", "dxvk": "DXVK"}
-const BRANCH_ABOUT := "Which of the game's branches is installed, as Steam's Properties > Betas: public, or a beta the developer offers to everyone. Changing it downloads that branch in place of this one."
+const BRANCH_ABOUT := "Which of the game's branches is installed: public, or a beta the developer offers to everyone. Changing it downloads that branch in place of this one."
 const STEAM_BUILD_ABOUT := "Which of the game's builds is installed; at first the one Steam would install. Linux: its Linux build, through FEX. Windows: through Proton. Changing it downloads the other build in place of this one."
-const TOOL_CHANGING := "Changing it in Steam, a few seconds..."
+const TOOL_CHANGING := "Changing it..."
 const TSO_ABOUT := "How closely FEX keeps x86 memory ordering between a game's threads. Off is faster on this CPU; some games then crash or glitch. Default: Valve's tested setting for the game, else On."
 const DRIVER_CHOICES := ["default", "native", "x86"]
 const DRIVER_ABOUT := "An x86 game's OpenGL and Vulkan driver. x86 Mesa: our x86 driver, emulated with the game. Native: the device's own, which FEX hands the game's calls to (less CPU, faster loading; a 32-bit game's Vulkan stays on x86), but some games crash on it. Default: x86 Mesa."
@@ -238,7 +237,7 @@ func _build_page() -> void:
 	_proton = _game_dropdown("Proton", PROTON_ABOUT, "proton")
 	_fixes = _game_dropdown("Game fixes", FIXES_ABOUT, "protonfixes")
 	_online = _game_dropdown("Online", ONLINE_ABOUT, "online")
-	_launch = _game_dropdown("Launch option", "Which of the game's programs starts, as in Steam's launch dialog. Default: the one Steam last started.", "launch")
+	_launch = _game_dropdown("Launch option", "Which of the game's programs starts, when it has more than one. Default: the first the game lists.", "launch")
 	_resolution = _game_dropdown("Resolution", "The size the game draws at; the display scales it to the panel. Default: its Game resolution in Steam, else Settings > Display.", "resolution")
 	_driver = _game_dropdown("Graphics driver", DRIVER_ABOUT, "driver")
 	_api = _game_dropdown("Graphics API", API_ABOUT, "api")
@@ -508,16 +507,15 @@ func _fill_steam(data: Dictionary) -> void:
 	var hint := str(data.get("tso_hint", ""))
 	_tso.set_meta("about", TSO_ABOUT + ("" if hint == "" else " Valve runs this game with it %s on the Steam Frame." % ("On" if hint == "1" else "Off")))
 	_fill_row(_tso, "tso", [["default", "Default (On)"], ["on", "On"], ["off", "Off"]], str(settings.get("tso", "default")))
-	var launches := [["default", "Default (as Steam last started it)"]]
+	var launches := [["default", "Default (the game's first)"]]
 	for entry in entries:
 		launches.append([str(entry.get("key", "")), str(entry.get("description", ""))])
 	_fill_row(_launch, "launch", launches, str(settings.get("launch", "default")))
-	var steam_size := str(data.get("steam_resolution", ""))
 	var shown := _display.size_for(_display.stored_resolution())
 	var mine := str(settings.get("resolution", "default"))
-	_fill_row(_resolution, "resolution", _resolution_items("Default (Steam's, %s)" % steam_size.replace("x", " x ") if steam_size != ""
-		else "Default (Settings > Display, %d x %d)" % [shown.x, shown.y]), mine, mine.replace("x", " x "))
-	_resolution.set_meta("about", "The size the game draws at; the display scales it to the panel. Default: its Game resolution in Steam, else Settings > Display.")
+	_fill_row(_resolution, "resolution", _resolution_items("Default (Settings > Display, %d x %d)" % [shown.x, shown.y]),
+		mine, mine.replace("x", " x "))
+	_resolution.set_meta("about", "The size the game draws at; the display scales it to the panel. Default: Settings > Display > Game resolution.")
 	for row in [_tso, _launch, _resolution]:
 		row.description = str(row.get_meta("about"))
 	_fill_row(_driver, "driver", [["default", "Default (x86 Mesa)"], ["native", "Native"], ["x86", "x86 Mesa"]], str(settings.get("driver", "default")))
@@ -647,8 +645,8 @@ func _on_game_choice(key: String, index: int) -> void:
 			return  # another game's page by now
 	var args: Array[String] = base.slice(1)
 	args.append_array(["set", key, str(values[index])])
-	# Steam's own setting: a few seconds while its client takes it, so the
-	# rows are greyed out, the one changing says so, and a notification says when Steam has it.
+	# The tool: the rows are greyed out while retroforge-steam-direct saves it, the one changing says so,
+	# and a notification says when it is saved.
 	var steam_tool := key == "tool"
 	var changing: Control = _build if key == "build" else _tool
 	if steam_tool:
@@ -669,8 +667,8 @@ func _on_game_choice(key: String, index: int) -> void:
 		_picked[key] = index
 		if steam_tool:
 			var label := str((_labels.get(key, []) as Array)[index]) if index < (_labels.get(key, []) as Array).size() else str(values[index])
-			var what := "its %s build" % BUILD_LABELS.get(str(values[index]), str(values[index])) if key == "build" else "it with " + label
-			notification_manager.show(Notification.new("%sSteam now runs %s" % [_game_title + ": " if _game_title != "" else "", what]))
+			var what := "its %s build" % BUILD_LABELS.get(str(values[index]), str(values[index])) if key == "build" else "with " + label
+			notification_manager.show(Notification.new("%snow runs %s" % [_game_title + ": " if _game_title != "" else "", what]))
 		if key == "build" and (_store != "" or _steam_installed):
 			_install_build(str(values[index]))
 		elif key == "branch" and _steam_installed:
@@ -682,8 +680,8 @@ func _on_game_choice(key: String, index: int) -> void:
 		return
 	logger.warn("%s set %s %s exited %d: %s" % [" ".join(PackedStringArray(base)), key, values[index], code, cmd.stderr])
 	var text := "Could not save this game's " + key
-	if steam_tool:  # 3: retroforge-steam-direct changes no tool while Steam runs a game
-		text = "Close the Steam game that is running first" if code == 3 else "Steam did not take this game's " + ("build" if key == "build" else "compatibility tool")
+	if steam_tool:
+		text = "Could not set this game's " + ("build" if key == "build" else "compatibility tool")
 	notification_manager.show(Notification.new(text))
 	if base == _rows_command():
 		_fill_game_rows()

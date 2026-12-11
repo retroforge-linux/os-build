@@ -17,7 +17,7 @@ extends BoxArtProvider
 ## drawing. Our tabs do not await a card's art (plugin.gd _build_card), so their cards load in
 ## parallel; OGUI's own grids await each card, one frame or so apiece, but never freeze.
 ##
-## Steam games (library_steam.gd) get the art the Steam client cached for its own library
+## Steam games (library_steam.gd) get the art a Steam client left cached in the home
 ## (steam_apps.gd art_path), else the same file from Valve's CDN, kept in ~/.cache/retroforge/steam-art
 ## (fetch_art: an owned game the client never showed has none cached). Fetched and decoded on a
 ## worker thread, as above. A Steam card is a card image too (cards/steam/<appid>.jpg): Steam's

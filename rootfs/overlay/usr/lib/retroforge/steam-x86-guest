@@ -19,7 +19,7 @@
 # fex-guest/current points at the image to mount: the last one fetched and checked. A new one becomes
 # current only once it is complete and checked; until then the old one is used and mounted.
 #
-#   steam-x86-guest start <pid>  what /usr/bin/steam (<pid>) runs before the client: hold the guest for as
+#   steam-x86-guest start <pid>  what an x86 game's launcher (<pid>) runs before it: hold the guest for as
 #                                long as <pid> runs (below), mount it, and start `fetch` detached: for a
 #                                channel at every start (it checks the channel), for a fixed image while it
 #                                is not downloaded yet. It never waits for the network.
@@ -42,8 +42,8 @@
 # tree), with TERM, INT and HUP ignored; it waits for the steam's PID to exit (a pidfd), whatever ends
 # it, SIGKILL included, then lets go of the lock and releases. `release` and `fetch` try the lock
 # EXCLUSIVE without waiting: getting it means no steam runs. So the last steam to exit releases the
-# mount, and a second `steam steam://...` never releases what the first one is using. The client does
-# not inherit the lock, so its leftover children cannot keep the mount. Mounting, unmounting and removing
+# mount, and a second launch never releases what the first one is using. The game does not inherit the
+# lock, so its leftover children cannot keep the mount. Mounting, unmounting and removing
 # images happen under fex-guest/.mount.lock, so they never race; fex-guest/.mounted says which image is
 # mounted.
 #

@@ -3,9 +3,8 @@
 # ExecStartPre of fstrim.service (its SD-card trim can hold the card's I/O for seconds) and of
 # retroforge-insights.service; with TimeoutStartSec=infinity they start the moment the game ends.
 #
-# A game is anything OpenGamepadUI or Steam started: both run it under a process named `reaper`
-# (/usr/share/opengamepadui/reaper, Steam's steamrtarm64/reaper SteamLaunch); gamescope's own is
-# `gamescopereaper`. Looked at every POLL seconds, with the shell's own read: a cat per process cost 1.9 s of
+# A game is anything OpenGamepadUI started (a Steam, GOG or Epic game, an emulator, an app): it runs it
+# under a process named `reaper` (/usr/share/opengamepadui/reaper); gamescope's own is `gamescopereaper`. Looked at every POLL seconds, with the shell's own read: a cat per process cost 1.9 s of
 # CPU a look on the MANGMI Air X (316 processes), read 32 ms.
 #
 # TEST SEAMS (tests/test-wait-no-game.sh): RETROFORGE_PROC (/proc), RETROFORGE_WAIT_POLL (60).
