@@ -27,7 +27,9 @@
 #                                checked, resumed when an earlier download was cut short, renamed into place
 #                                and made current. Older images are removed once they are neither current
 #                                nor mounted. Offline, or a links file it cannot use: exit 1, nothing changes.
-#                                One fetch at a time: another one exits 0 at once. When a `steam` is running
+#                                One fetch at a time: another one exits 0 at once, or with --wait (the store's
+#                                install, which needs the guest in place) waits for the one running to end.
+#                                When a `steam` is running
 #                                and nothing is mounted, the new image is mounted as soon as it is in place.
 #   steam-x86-guest mount        mount an image on fex-guest/root unless a working mount is there. A dead one
 #                                (squashfuse killed) is released first. A fixed pin's image when it is
@@ -613,11 +615,17 @@ def download(url, part, algo, digest):
         raise Failed(f"{algo} mismatch for {url}: got {got}, want {digest}")
 
 
-def cmd_fetch():
+def cmd_fetch(wait=False):
     pin = pinned()
     busy = lock(FETCH_LOCK, fcntl.LOCK_EX | fcntl.LOCK_NB)
     if busy is None:
-        return 0  # another fetch is at it
+        if not wait:
+            return 0  # another fetch is at it
+        # Braid's install (Air X, 2026-12-11) ran this while a launch's background fetch held the lock: it
+        # returned at once and the install failed with the guest half downloaded.
+        log("the x86 guest is already downloading: waiting for it")
+        lock(FETCH_LOCK, fcntl.LOCK_EX).close()
+        return 0
     with busy:
         try:
             version, url, algo, digest = wanted(pin)
@@ -648,8 +656,9 @@ def cmd_fetch():
 def main():
     cmds = {"fetch": cmd_fetch, "mount": cmd_mount, "release": cmd_release}
     args = sys.argv[1:]
-    if not ((len(args) == 1 and args[0] in cmds) or (len(args) == 2 and args[0] == "start" and args[1].isdigit())):
-        print("usage: steam-x86-guest start <steam pid> | fetch | mount | release", file=sys.stderr)
+    if not ((len(args) == 1 and args[0] in cmds) or (len(args) == 2 and args[0] == "start" and args[1].isdigit())
+            or args == ["fetch", "--wait"]):
+        print("usage: steam-x86-guest start <steam pid> | fetch [--wait] | mount | release", file=sys.stderr)
         return 64
     # A steam's .users.lock inherited here would count as a running Steam.
     os.closerange(3, os.sysconf("SC_OPEN_MAX"))
@@ -657,6 +666,8 @@ def main():
         os.makedirs(GUEST, exist_ok=True)
         if args[0] == "start":
             return cmd_start(int(args[1]))
+        if args[0] == "fetch":
+            return cmd_fetch(wait=args[1:] == ["--wait"])
         return cmds[args[0]]()
     except (Failed, OSError) as err:
         log(str(err))
