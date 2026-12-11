@@ -119,7 +119,9 @@ with software multiview). That function still built `tu_draw_state` positionally
 the iova into the `payload_dwords` field 0017 adds first. It is designated now.
 - **0017** — the bandwidth algorithm predicts both modes in microseconds instead of comparing byte
   counts. Costs come from a table per GPU (A610, A613, A650, A722, A740, A750, A830) built from probe
-  reports on retail devices, in cycles at the kernel's max clock and leaning cheap. A GPU without a
+  reports on retail devices, in cycles at the kernel's max clock and leaning cheap. The A650 row is
+  the exception for bandwidth: it takes the slower boards' 33.5k B/us (Mini V2 31.9k, Pocket Max
+  33.5k) over the Flip 2's 52.5k, since too high a figure sends GMEM passes to sysmem. A GPU without a
   row borrows the closest-sized one of its generation, preferring a bigger one.
   `TU_AUTOTUNE_CALIB=off` keeps the byte-count model.
 - **0018** — `TU_AUTOTUNE_FLAGS=adapt` (or drirc `tu_autotune_flags`) times every render pass and
