@@ -50,6 +50,7 @@ var _updates := {}  # app id (String) -> true, read again when the file changes
 var _updates_stamp := -1
 var _checking := false  # a check_updates run is going
 var _owned_checking := false  # a refresh_owned listing is going
+var _prefetching := false  # a prefetch_art pass is going
 
 
 # Set in _ready, not _init: overriding _init skips Library._init, which is what registers the
@@ -94,6 +95,8 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
 		installed += 1 if game["installed"] else 0
 	if not partial:
 		_drop_stale(items)
+	if signed_in:
+		_prefetch_art(games)
 	logger.info("Found %d Steam game(s), %d installed%s" % [items.size() - (0 if signed_in else 1), installed,
 		"" if signed_in else ", signed out of Steam"])
 	return items
@@ -162,6 +165,24 @@ func _run_helper(path: String, args: Array) -> Variant:
 		logger.warn("%s failed (exit %s)" % [path, out[0] if out.size() > 0 else "?"])
 		return null
 	return SteamApps.parse_library(out[1])
+
+
+## The listed games' banners and logos fetched in the background (SteamApps.prefetch_art), one pass at
+## a time, on a worker thread.
+func _prefetch_art(games: Array) -> void:
+	if _prefetching:
+		return
+	_prefetching = true
+	var root := steam_root()
+	var cache := SteamApps.art_cache_dir()
+	var out := []
+	var task := WorkerThreadPool.add_task(func() -> void: out.append(SteamApps.prefetch_art(root, cache, games)))
+	while not WorkerThreadPool.is_task_completed(task):
+		await get_tree().process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	_prefetching = false
+	if out.size() > 0 and out[0] > 0:
+		logger.info("Steam art: %d banner(s) and logo(s) fetched ahead" % out[0])
 
 
 ## OGUI's load_library only ever adds: remove our cards whose game is gone (a refund, a license

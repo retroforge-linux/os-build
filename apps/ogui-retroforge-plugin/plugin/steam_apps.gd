@@ -222,7 +222,8 @@ static func fetch_art(cache_dir: String, appid: int, kind: int, url := "") -> St
 		if base == "":
 			base = ART_CDN
 		url = "%s/%d/%s" % [base, appid, ART[kind][0]]
-	var part := dest + ".part"
+	# Its own part file: the background pass (prefetch_art) and a card can fetch the same art at once.
+	var part := "%s.%d.part" % [dest, OS.get_thread_caller_id()]
 	var code := OS.execute("curl", ["-fsSL", "--max-time", "20", "-o", part, "--", url])
 	var what := "app %d's %s (%s)" % [appid, ART[kind][0].get_basename(), url]
 	if code == 0 and FileAccess.file_exists(part) and FileAccess.get_size(part) > 0:
@@ -246,6 +247,40 @@ static func fetch_art(cache_dir: String, appid: int, kind: int, url := "") -> St
 		_unreachable_said = true
 		printerr("RetroForge Steam art: %s not fetched (curl exit %d): asked again next time" % [what, code])
 	return ""
+
+
+## Every listed game's banner and logo (LAYOUT BANNER, LOGO) fetched ahead, one at a time: OGUI asks
+## for them only on the game page (and home's focused card), and without Valve's client, which kept
+## every owned game's art, each page opened on a placeholder while its art downloaded (Air X,
+## 2026-12-11; user: all in the background). Art already there or marked missing costs nothing; the
+## pass stops at the first fetch that neither kept nor marked anything (offline). Blocks: call it off
+## the main thread. How many it fetched.
+const PREFETCH_KINDS := [2, 3]
+
+
+static func prefetch_art(root: String, cache_dir: String, games: Array) -> int:
+	var fetched := 0
+	for game in games:
+		var appid := int(game.get("appid", 0))
+		if appid <= 0:
+			continue
+		var meta := {"art": game.get("art", {})}
+		for kind in PREFETCH_KINDS:
+			if art_path(root, appid, kind) != "":
+				continue
+			var url := art_url(meta, kind)
+			var paths := [fetched_path(cache_dir, appid, kind, url), fetched_path(cache_dir, appid, kind)]
+			if FileAccess.file_exists(paths[0]) or FileAccess.file_exists(paths[1]):
+				continue
+			if url != "" and fetch_art(cache_dir, appid, kind, url) != "":
+				fetched += 1
+				continue
+			if fetch_art(cache_dir, appid, kind) != "":
+				fetched += 1
+				continue
+			if not FileAccess.file_exists(paths[1] + ".missing"):
+				return fetched  # not reached: the cards ask again, and the next listing goes on
+	return fetched
 
 
 ## Whether the file starts as a JPEG, PNG or WebP image does.
