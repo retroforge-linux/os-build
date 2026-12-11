@@ -361,6 +361,12 @@ func _refresh() -> void:
 
 
 func _build(rows: Array) -> void:
+	# The rows go, the focused one too (Pause on the current row moves it under Paused): the group kept
+	# pointing at the freed button, and the gamepad could not get back into the page (Air X,
+	# 2026-12-11). It forgets it, and the focus, if it was in the list, goes to the first row.
+	var owner_now: Control = get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+	var had_focus: bool = owner_now != null and _rows.is_ancestor_of(owner_now)
+	_focus_group.current_focus = null
 	for child in _rows.get_children():
 		if child != _focus_group:
 			_rows.remove_child(child)
@@ -406,6 +412,8 @@ func _build(rows: Array) -> void:
 		else:
 			_rows.add_child(node)
 	_focus_group.recalculate_focus()
+	if had_focus:
+		_focus_group.grab_focus()
 
 
 ## The game's cover (its library entry's, by name), when the library has it.
