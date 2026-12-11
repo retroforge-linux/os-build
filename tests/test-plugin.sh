@@ -1859,6 +1859,24 @@ func test_steam_apps() -> void:
 		 FileAccess.file_exists(SteamApps.fetched_path(art, 4000, 0, "file://$T/own/4000/portal.jpg")),
 		 FileAccess.file_exists(SteamApps.fetched_path(art, 4000, 0, "file://$T/own/4000/portal.jpg") + ".missing")],
 		["", false, false])
+	# Every listed game's banner and logo fetched ahead (the background pass after a listing).
+	write("$T/own/5000/hero.jpg", webp + "hero5000")
+	write(cdn + "/5000/logo.png", webp + "logo5000")
+	write(cdn + "/5001/library_hero.jpg", webp + "hero5001")
+	write(cdn + "/1145360/library_hero.jpg", webp + "hero1145360")
+	var listed := [{"appid": 5000, "art": {"hero": "file://$T/own/5000/hero.jpg"}}, {"appid": 5001}, {"appid": 1145360}]
+	check("steam art prefetch: banners and logos fetched ahead: the game's own URL, else the CDN; the client's kept art and art the CDN lacks skipped",
+		[SteamApps.prefetch_art(root, art, listed),
+		 FileAccess.get_file_as_string(SteamApps.fetched_path(art, 5000, 2, "file://$T/own/5000/hero.jpg")),
+		 FileAccess.get_file_as_string(art + "/5000/logo.png"), FileAccess.get_file_as_string(art + "/5001/library_hero.jpg"),
+		 FileAccess.file_exists(art + "/5001/logo.png.missing"), FileAccess.file_exists(art + "/1145360/logo.png")],
+		[4, webp + "hero5000", webp + "logo5000", webp + "hero5001", true, false])
+	check("steam art prefetch: a second pass fetches nothing", SteamApps.prefetch_art(root, art, listed), 0)
+	OS.set_environment("RETROFORGE_STEAM_ART_CDN", "http://127.0.0.1:9")
+	check("steam art prefetch: unreachable: stops at the first game, nothing marked",
+		[SteamApps.prefetch_art(root, art, [{"appid": 6000}, {"appid": 6001}]), FileAccess.file_exists(art + "/6000/library_hero.jpg.missing"),
+		 DirAccess.dir_exists_absolute(art + "/6001")], [0, false, false])
+	OS.set_environment("RETROFORGE_STEAM_ART_CDN", "file://" + cdn)
 	check("steam art: JPEG, PNG and WebP are images, text is not",
 		[SteamApps.is_image(own_got if FileAccess.file_exists(own_got) else newest), SteamApps.is_image("$T/own/4000/portal.jpg")],
 		[true, false])
