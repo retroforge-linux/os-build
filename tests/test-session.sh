@@ -267,22 +267,6 @@ if [ -f "$P19" ]; then
 else
   bad "0019: $P19 is missing"
 fi
-# 0017: Steam's reaper is found by its arguments; get_string_from_utf8() stops at the first NUL of
-# /proc/<pid>/cmdline (Godot 4.7.1), so it never matched and Steam was stopped mid-launch (HW, Pocket
-# FIT, 2026-10-19; was a separate 0020, folded into 0017).
-P17="$PKG/patches/0017-running-app-steam-launch-alive-while-steam-reaper-runs.patch"
-if [ -f "$P17" ]; then
-  files17="$(grep -E '^\+\+\+ b/' "$P17" | sed 's#^+++ b/##' | sort -u)"
-  [ "$files17" = "core/systems/launcher/running_app.gd" ] && ok "0017: changes running_app.gd only" || bad "0017 touches: $files17"
-  grep -qE '^\+\s+data\[i\] = 10' "$P17" && grep -qE '^\+\s+var argv := data.get_string_from_utf8\(\).split\("\\n"\)' "$P17" \
-    && ! grep -qE '^\+.*get_string_from_utf8\(\).split\(char\(0\)\)' "$P17" \
-    && ok "0017: the reaper's arguments are split on NULs turned into newlines, not decoded up to the first NUL" \
-    || bad "0017: the cmdline is still decoded up to its first NUL"
-  grep -q "0015-running-game-card-name-without-library-item.patch 0017-running-app-steam-launch-alive-while-steam-reaper-runs.patch" "$PKG/source.pin" \
-    && ok "0017: listed in source.pin, after 0015" || bad "0017: not in source.pin's patches"
-else
-  bad "0017: $P17 is missing"
-fi
 # 0022: every orphan window warned about once a second (Steam kept running: HW, Pocket FIT, 2026-10-22).
 P22="$PKG/patches/0022-launch-manager-orphan-windows-warned-once.patch"
 if [ -f "$P22" ]; then
@@ -350,21 +334,6 @@ if [ -f "$P33" ]; then
 else
   bad "0033: $P33 is missing"
 fi
-# 0034: install scripts' Proton windows set a client launch running; Steam was stopped at its shader
-# prompt before the game started (HW, MANGMI Air X, 2026-10-24).
-P34="$PKG/patches/0034-running-app-a-steam-launch-counts-once-steam-starts-the-game.patch"
-if [ -f "$P34" ]; then
-  [ "$(grep -E '^\+\+\+ b/' "$P34" | sed 's#^+++ b/##' | sort -u)" = "core/systems/launcher/running_app.gd" ] \
-    && ok "0034: changes running_app.gd only" || bad "0034 touches more than running_app.gd"
-  grep -qE '^\+\s+steam_game_launched = _steam_launch_running\(true\)' "$P34" && grep -qE '^\+\s+if not steam_game_launched:' "$P34" \
-    && ok "0034: a Steam launch stays started until Steam's reaper for the game has run" || bad "0034: windows before the game still set it running"
-  grep -qE '^\+\s+if game_only and "Install=1" in argv' "$P34" \
-    && ok "0034: Steam's install-script reaper (Install=1) is not the game's" || bad "0034: an install-script reaper counts as the game"
-  grep -q "0033-launch-manager-recent-apps-names-only.patch 0034-running-app-a-steam-launch-counts-once-steam-starts-the-game.patch" "$PKG/source.pin" \
-    && ok "0034: listed in source.pin, after 0033" || bad "0034: not in source.pin's patches"
-else
-  bad "0034: $P34 is missing"
-fi
 # 0035: the library tabs kept a card on a replaced LibraryItem (no art, no Play): Hades, HW 2026-10-24.
 P35="$PKG/patches/0035-library-menu-a-card-is-rebuilt-when-its-library-item-is-replaced.patch"
 if [ -f "$P35" ]; then
@@ -372,8 +341,8 @@ if [ -f "$P35" ]; then
     && ok "0035: changes library_menu.gd only" || bad "0035 touches more than library_menu.gd"
   grep -qE '^\+\s+if is_instance_valid\(old\) and \(old as GameCard\).library_item == item:' "$P35" \
     && ok "0035: a library card is reused only while it shows the very item" || bad "0035: cards are still reused by name"
-  grep -q "0034-running-app-a-steam-launch-counts-once-steam-starts-the-game.patch 0035-library-menu-a-card-is-rebuilt-when-its-library-item-is-replaced.patch" "$PKG/source.pin" \
-    && ok "0035: listed in source.pin, after 0034" || bad "0035: not in source.pin's patches"
+  grep -q "0033-launch-manager-recent-apps-names-only.patch 0035-library-menu-a-card-is-rebuilt-when-its-library-item-is-replaced.patch" "$PKG/source.pin" \
+    && ok "0035: listed in source.pin, after 0033" || bad "0035: not in source.pin's patches"
 else
   bad "0035: $P35 is missing"
 fi

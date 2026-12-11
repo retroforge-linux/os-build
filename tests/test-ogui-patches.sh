@@ -49,9 +49,6 @@
 #     partitions mounted and no disk come or gone, it keeps its cards and reads only their free space
 #     again, df in the background: rebuilt at each show, they stalled the settings list as the focus
 #     passed Disks (Air X). Kept too long, a swapped or formatted SD card would show the old card's.
-#   - 0067 SteamWindowFocus: whether a window of Steam's that gamescope lists as focusable again takes
-#     the focus. Taking it from Remote Play's stream hid the stream behind Big Picture after each
-#     volume press (Air X); never taking it would leave a closed stream's screen to nothing.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -66,13 +63,12 @@ P0062="$PATCHES/0062-launch-manager-a-declared-profile-is-its-launchers-apps-a-m
 P0064="$PATCHES/0064-launch-manager-a-newly-focusable-window-is-told-by-our-own-record.patch"
 P0065="$PATCHES/0065-game-page-l1-and-r1-show-the-game-before-or-after.patch"
 P0066="$PATCHES/0066-disks-menu-shows-home-and-the-sd-card-only.patch"
-P0067="$PATCHES/0067-launch-manager-a-steam-window-listed-again-never-takes-the-focus-from-another-window.patch"
 
 PASS=0; FAIL=0; CASE=""
 ok()  { PASS=$((PASS+1)); printf '  ok   %s -- %s\n' "$CASE" "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL %s -- %s\n' "$CASE" "$1"; }
 
-for f in "$P0032" "$P0055" "$P0053" "$P0054" "$P0060" "$P0061" "$P0062" "$P0064" "$P0065" "$P0066" "$P0067"; do [ -f "$f" ] || { echo "missing input: $f" >&2; exit 1; }; done
+for f in "$P0032" "$P0055" "$P0053" "$P0054" "$P0060" "$P0061" "$P0062" "$P0064" "$P0065" "$P0066"; do [ -f "$f" ] || { echo "missing input: $f" >&2; exit 1; }; done
 T="$(mktemp -d)" && [ -d "$T" ] || { echo "mktemp -d failed" >&2; exit 1; }
 trap 'rm -rf "$T"' EXIT
 
@@ -1075,60 +1071,6 @@ func _init() -> void:
 	quit(1 if failed else 0)
 GD
   out="$(HOME="$T/home" XDG_CONFIG_HOME="$T/config" timeout 60 "$GODOT" --headless --path "$P66" --script res://shown_disks_test.gd 2>&1)"; rc=$?
-  printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
-  n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
-  PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
-  if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
-    bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR|error' | head -3)"
-  fi
-fi
-
-CASE="Steam window focus (0067)"
-if [ -z "$GODOT" ]; then
-  printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
-else
-  P67="$T/p67"; mkdir -p "$P67"
-  added_file "$P0067" core/systems/launcher/steam_window_focus.gd > "$P67/steam_window_focus.gd"
-  grep -q '^static func leaves_focus(' "$P67/steam_window_focus.gd" \
-    && ok "the patch adds core/systems/launcher/steam_window_focus.gd" || bad "steam_window_focus.gd not found in the patch"
-  # Asked where a newly focusable window would take the focus, after 0060's check, with the window
-  # ids alone (gamescope's list is window, app id, pid triples).
-  grep -q '^+.*if app.leaves_focus(window, baselayer_window, focusable):$' "$P0067" \
-    && grep -q '^+.*return SteamWindowFocus.leaves_focus(window, focused, self.window_ids, focusable, steam)$' "$P0067" \
-    && ok "the newly focusable window asks it, with gamescope's window ids" \
-    || bad "launch_manager.gd or running_app.gd does not ask it"
-  printf 'config_version=5\n[application]\nconfig/name="ogui-patches-test"\n' > "$P67/project.godot"
-  cat > "$P67/steam_window_test.gd" <<GD
-extends SceneTree
-# Window 10: Big Picture (Steam's). 20: the Remote Play stream (the app's, not Steam's). 30: another
-# window of Steam's. 40: a window of another app.
-
-const SteamWindowFocus := preload("res://steam_window_focus.gd")
-var failed := 0
-
-
-func check(what: String, got, want) -> void:
-	if got == want:
-		print("  ok   $CASE -- ", what)
-	else:
-		failed += 1
-		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
-
-
-func _init() -> void:
-	var app := PackedInt64Array([10, 20, 30])
-	var steam := PackedInt64Array([10, 30])
-	var all := PackedInt64Array([10, 20, 30, 40])
-	check("Big Picture listed again leaves the stream the focus", SteamWindowFocus.leaves_focus(10, 20, app, all, steam), true)
-	check("not once the stream is no longer focusable", SteamWindowFocus.leaves_focus(10, 20, app, PackedInt64Array([10, 30]), steam), false)
-	check("nor with nothing focused (the stream has closed)", SteamWindowFocus.leaves_focus(10, 0, app, all, steam), false)
-	check("a window of Steam's takes it from another of Steam's", SteamWindowFocus.leaves_focus(10, 30, app, all, steam), false)
-	check("a window that is not Steam's always may", SteamWindowFocus.leaves_focus(20, 10, app, all, steam), false)
-	check("the focus of another app's window is not this rule's", SteamWindowFocus.leaves_focus(10, 40, app, all, steam), false)
-	check("the focused window itself listed again", SteamWindowFocus.leaves_focus(10, 10, app, all, steam), false)
-	quit(1 if failed else 0)
-GD
-  out="$(HOME="$T/home" XDG_CONFIG_HOME="$T/config" timeout 60 "$GODOT" --headless --path "$P67" --script res://steam_window_test.gd 2>&1)"; rc=$?
   printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
   n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
   PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
