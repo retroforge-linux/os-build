@@ -28,11 +28,10 @@ static func _read(path: String) -> String:
 	return FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
 
 
-## The row's description; RetroArch's reset takes every core's options with it.
-static func description(id: String) -> String:
-	var what := ", every core's options included" if id == "retroarch" else ""
-	return ("Puts the emulator's own settings back to RetroForge's%s, for when a setting changed in the "
-			+ "emulator keeps it from starting. Saves, states and the choices on this page are kept.") % what
+## The row's description.
+static func description(_id: String) -> String:
+	return ("Puts the emulator's own settings back to RetroForge's, for when a setting changed in the "
+			+ "emulator keeps it from starting. Saves, states and the choices on this page are kept.")
 
 
 static func confirm_text(name_text: String) -> String:

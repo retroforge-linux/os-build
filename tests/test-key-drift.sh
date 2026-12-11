@@ -86,9 +86,13 @@ CASE="ref"
 ref() { python3 "$KD" ref "$SOURCES" "$1" "$2" 2>/dev/null; }
 [ "$(ref azahar "2126.1.2@2026-10-01_1790876552")" = "azahar-emu/azahar 2126.1.2" ] && ok "pkgforge <ver>@<date>_<id> -> upstream tag <ver>" || bad "azahar ref"
 [ "$(ref flycast "2.7@2026-10-01_1790875174")" = "flyinghead/flycast v2.7" ] && ok "flycast -> v<ver>" || bad "flycast ref"
-[ "$(ref retroarch "1.22.2-1@2026-11-01_1793557998")" = "libretro/RetroArch v1.22.2" ] && ok "pkgforge's -<rev> is dropped" || bad "retroarch -<rev> ref"
+[ "$(ref flycast "2.7-1@2026-10-01_1790875174")" = "flyinghead/flycast v2.7" ] && ok "pkgforge's -<rev> is dropped" || bad "flycast -<rev> ref"
 [ "$(ref ppsspp "v1.19.3")" = "hrydgard/ppsspp v1.19.3" ] && ok "an upstream's own release tag is its ref" || bad "ppsspp ref"
-[ "$(ref retroarch "1.22.2@2026-11-01_1793557998")" = "libretro/RetroArch v1.22.2" ] && ok "retroarch -> v<ver>" || bad "retroarch ref"
+for arq in "arqgba arqGBA v2.3" "arqsnes arqSNES v1.2" "arqn64 arqN64 v1.6" "arqgen arqGEN v1.0"; do
+  set -- $arq
+  [ "$(ref "$1" "$3")" = "Arqulation/$2 $3" ] && ok "$1 -> its own repo at the release tag (the core; the frontend is its arqulators submodule)" \
+    || bad "$1 ref"
+done
 [ "$(ref cemu "nightly-a53cf0ece")" = "cemu-project/Cemu a53cf0ece" ] && ok "a nightly-<commit> -> that commit" || bad "cemu ref"
 ref duckstation latest >/dev/null && bad "a tag the rule does not match passed" || ok "a tag the rule does not match is an error"
 

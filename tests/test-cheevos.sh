@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline test for /usr/bin/retroforge-cheevos -- the RetroAchievements sign-in behind Settings >
-# Library > RetroAchievements (plans retroarch Phase 3, standalone-cheevos).
+# Library > RetroAchievements (plan standalone-cheevos).
 #
 #   tests/test-cheevos.sh
 #
@@ -11,11 +11,9 @@
 #   - only the token RetroAchievements hands back is written, into RetroForge's own
 #     ~/.config/retroforge/retroachievements.json, which is 0600 before the token is in it;
 #   - a refused sign-in (wrong password) is told apart from a network failure, and changes nothing;
-#   - no emulator's file is written here (the launcher does that at each start), so nothing is
-#     refused while RetroArch runs, and a home where RetroArch never ran gets no retroarch.cfg (one
-#     holding only the sign-in would keep RetroArch's first-run seed out for good);
-#   - a home that signed in before that file existed (the sign-in in retroarch.cfg) stays signed in,
-#     and its first change moves the sign-in into the file, which wins from then on.
+#   - no emulator's file is written here (the launcher does that at each start), so nothing waits on
+#     a running emulator, and no emulator's settings file is made before its first-run seed (one
+#     holding only the sign-in would keep the seed out for good).
 #
 # HOW: the shipped tool with its seams (RETROFORGE_CURL, HOME) pointing into a sandbox; curl is a stub
 # that answers like retroachievements.org's login2. No network.
@@ -53,7 +51,8 @@ fi
 EOF
 chmod +x "$W/bin/curl"
 
-H="$W/home"; STORE="$H/.config/retroforge/retroachievements.json"; CFG="$H/.config/retroarch/retroarch.cfg"
+H="$W/home"; STORE="$H/.config/retroforge/retroachievements.json"
+only_ours() { [ "$(ls -A "$H/.config")" = retroforge ] && [ "$(ls -A "$H/.config/retroforge")" = retroachievements.json ]; }
 run() {  # run [stdin] -- <args...>: sets OUT, ERR, RC
   local input="$1"; shift; [ "$1" = -- ] && shift
   OUT="$(printf '%s' "$input" | HOME="$H" RETROFORGE_CURL="$W/bin/curl" python3 "$TOOL" "$@" 2>"$W/err")"
@@ -85,7 +84,7 @@ run "$PW" -- login player1
 [ "$(store hardcore)" = false ] && [ "$(store version)" = 1 ] && ok "hardcore off, version 1" || bad "$(cat "$STORE")"
 ! grep -rqF 'p4ss' "$H" && ok "the password is nowhere in the home" || bad "the password was written: $(grep -rlF p4ss "$H")"
 [ "$(mode)" = 600 ] && ok "the sign-in file is 0600 (it holds the token)" || bad "mode $(mode)"
-[ ! -e "$CFG" ] && ok "no retroarch.cfg made (it would keep RetroArch's seed out for good)" || bad "retroarch.cfg written"
+only_ours && ok "no emulator's settings file made (it would keep the emulator's seed out for good)" || bad "other files: $(find "$H/.config" -type f)"
 ! grep -qF 'p4ss' "$W/curl.argv" && ok "the password is not in curl's argv" || bad "password in argv: $(cat "$W/curl.argv")"
 grep -q -- '-K -' "$W/curl.argv" && grep -q 'https://retroachievements.org/dorequest.php' "$W/curl.stdin" \
   && ok "curl reads its URL and data from stdin" || bad "curl argv: $(cat "$W/curl.argv")"
@@ -126,35 +125,7 @@ run "" -- hardcore off
 [ "$RC" = 0 ] && [ "$(store hardcore)" = false ] && ok "hardcore off while signed out" || bad "exit $RC"
 reset
 run "" -- hardcore on
-[ "$RC" = 0 ] && [ "$(store hardcore)" = true ] && [ ! -e "$CFG" ] && ok "hardcore on a home that never signed in: the file made, nothing else" || bad "exit $RC"
-
-# =================================================================================================
-CASE="a sign-in from before (in retroarch.cfg)"
-old_cfg() { reset; mkdir -p "$(dirname "$CFG")"
-  printf 'video_driver = "vulkan"\ncheevos_enable = "true"\ncheevos_username = "OldPlayer"\ncheevos_token = "OldToken12345678"\ncheevos_hardcore_mode_enable = "true"\n' > "$CFG"
-  chmod 600 "$CFG"; cfg_before="$(cat "$CFG")"; }
-old_cfg
-run "" -- status
-status_is '{"signed_in": true, "user": "OldPlayer", "hardcore": true}' && ok "still signed in, hardcore kept" || bad "status: $OUT"
-[ ! -e "$STORE" ] && ok "status creates nothing" || bad "status wrote the sign-in file"
-run "" -- hardcore off
-[ "$RC" = 0 ] && [ "$(store user)" = OldPlayer ] && [ "$(store token)" = OldToken12345678 ] && [ "$(store hardcore)" = false ] \
-  && ok "the first change moves the sign-in into RetroForge's file" || bad "exit $RC, $(cat "$STORE" 2>/dev/null)"
-[ "$(cat "$CFG")" = "$cfg_before" ] && ok "retroarch.cfg is never written here" || bad "retroarch.cfg changed"
-old_cfg
-run "" -- logout
-[ "$RC" = 0 ] && [ -z "$(store user)" ] && [ "$(store hardcore)" = true ] && ok "a sign-out on such a home: the file says signed out" || bad "exit $RC"
-run "" -- status
-status_is '{"signed_in": false, "user": null, "hardcore": true}' && ok "...and wins over the old retroarch.cfg" || bad "status: $OUT"
-old_cfg
-run "$PW" -- login Player1
-[ "$(store user)" = Player1 ] && [ "$(store hardcore)" = true ] && ok "a new sign-in replaces the old one, Hardcore kept" || bad "$(cat "$STORE")"
-
-# =================================================================================================
-CASE="RetroArch running does not matter"
-reset; run "$PW" -- login Player1
-run "" -- hardcore on
-[ "$RC" = 0 ] && ok "no emulator file is written here, so nothing waits on RetroArch" || bad "exit $RC"
+[ "$RC" = 0 ] && [ "$(store hardcore)" = true ] && only_ours && ok "hardcore on a home that never signed in: the file made, nothing else" || bad "exit $RC"
 
 # =================================================================================================
 CASE="a sign-in file that is not one"

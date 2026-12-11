@@ -1,0 +1,94 @@
+{
+  "notes": [
+    "arqGEN (Mega Drive, Mega CD): Magnominus's standalone frontend (the Arqulation org's Arqulators app) around the arqGEN core, a C port of ares's Sega cores (Mega Drive, Mega CD, 32X, Master System, Game Gear, SG-1000), checked frame by frame against ares.",
+    "system_requires: a Mega CD game stops first without a Mega CD BIOS of any region (bios_CD_U.bin, bios_CD_E.bin or bios_CD_J.bin in ~/bios: the names the core looks for), missing-file.",
+    "reset (Apps > arqGEN > Reset settings): frontend.cfg (its seed), the core's options arq_gen.cfg and the per-game settings games/. Saves and states stay.",
+    "Exit: one SIGTERM (OpenGamepadUI's Exit) is SDL's quit event: the frontend leaves its loop through unloadGame, which writes the save (<rom>.srm) before it exits (Arqulators app/main.c SDL_QUIT, writeSaves). No SDL_NO_SIGNAL_HANDLERS.",
+    "Plain AppImage (Arqulators package/appimage: Debian 11, SDL2 2.32.10 static, only glibc needed), mounted; its real binary is run, never AppRun. Video on Vulkan (the frontend's default, the image's Turnip), sound through PulseAudio (pipewire-pulse); achievements load the image's libcurl at run time.",
+    "--fullscreen: a full-screen window, which gamescope fits to the panel; the frontend scales the picture itself (Sharp filter by default).",
+    "system_settings: save_folder / state_folder = ~/saves/<system>, ~/states/<system> before every game (the frontend has one save and one state folder, set only in frontend.cfg), and bios_folder = the flat ~/bios. Seeded too, so Open (no system) starts with them.",
+    "Seed frontend.cfg: fullscreen, Quit Twice, the keyboard Quit hotkey on F4 (hotkey_12 = SDL scancode 61; Quit has no keyboard key by default), the Games folder ~/roms. The frontend writes the file back with the player's own changes; the seed is never copied over an existing one.",
+    "gamepad_profile guide-hotkeys.yaml: hold Guide for L1 load state (F7), R1 save state (F5), R2 fast-forward (Tab, held), Start quit (F4, pressed twice), Select the frontend's menu (Esc): the frontend's own keyboard hotkeys. Its pad hotkeys are held with the pad's Home button (Hotkey Auto), which InputPlumber's Guide layer never passes on, so they never fire and a game's Select + Start stays the game's.",
+    "achievements: the player's one RetroAchievements sign-in and Hardcore toggle written into frontend.cfg before every start (cheevos_user, cheevos_token, hardcore; plan standalone-cheevos). Signed out writes an empty name and token, which the frontend reads as signed out; Hardcore blocks loading states."
+  ],
+  "format": "appimage",
+  "binary": "usr/bin/arq_gen",
+  "args": [
+    "--fullscreen",
+    "{rom}"
+  ],
+  "gui_args": [
+    "--fullscreen"
+  ],
+  "system_requires": {
+    "segacd": [
+      {
+        "any": [
+          "bios/bios_CD_U.bin",
+          "bios/bios_CD_E.bin",
+          "bios/bios_CD_J.bin"
+        ]
+      }
+    ]
+  },
+  "system_settings": [
+    {
+      "file": ".config/arq_gen/frontend.cfg",
+      "format": "ini",
+      "separator": " = ",
+      "set": [
+        {
+          "section": "",
+          "key": "save_folder",
+          "value": "\"/home/player/saves/{system}\""
+        },
+        {
+          "section": "",
+          "key": "state_folder",
+          "value": "\"/home/player/states/{system}\""
+        },
+        {
+          "section": "",
+          "key": "bios_folder",
+          "value": "\"/home/player/bios\""
+        }
+      ]
+    }
+  ],
+  "env": {},
+  "gamepad_profile": "guide-hotkeys.yaml",
+  "seed": [
+    {
+      "file": "frontend.cfg",
+      "to": ".config/arq_gen/frontend.cfg"
+    }
+  ],
+  "achievements": [
+    {
+      "file": ".config/arq_gen/frontend.cfg",
+      "format": "ini",
+      "separator": " = ",
+      "set": [
+        {
+          "section": "",
+          "key": "cheevos_user",
+          "value": "\"{user}\""
+        },
+        {
+          "section": "",
+          "key": "cheevos_token",
+          "value": "\"{token}\""
+        },
+        {
+          "section": "",
+          "key": "hardcore",
+          "value": "{hardcore}"
+        }
+      ]
+    }
+  ],
+  "reset": [
+    ".config/arq_gen/arq_gen.cfg",
+    ".config/arq_gen/games"
+  ]
+}

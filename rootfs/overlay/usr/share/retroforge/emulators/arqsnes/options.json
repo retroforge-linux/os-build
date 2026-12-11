@@ -1,0 +1,544 @@
+{
+  "files": {
+    "main": {
+      "path": ".config/arq_snes/frontend.cfg",
+      "format": "ini",
+      "separator": " = "
+    },
+    "core": {
+      "path": ".config/arq_snes/arq_snes.cfg",
+      "format": "ini",
+      "separator": " = "
+    }
+  },
+  "options": [
+    {
+      "id": "renderer",
+      "label": "SNES renderer",
+      "description": "Software draws every line on the CPU. OpenGL and Vulkan draw Fast mode's lines on the GPU, with the same picture and the CPU spared that work. Applies when a game next starts.",
+      "choices": [
+        {
+          "value": "software",
+          "label": "Software",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_renderer",
+              "value": "\"Software\""
+            }
+          ]
+        },
+        {
+          "value": "opengl",
+          "label": "OpenGL",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_renderer",
+              "value": "\"OpenGL\""
+            }
+          ]
+        },
+        {
+          "value": "vulkan",
+          "label": "Vulkan",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_renderer",
+              "value": "\"Vulkan\""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "resolution",
+      "label": "HD Mode 7",
+      "description": "Draws Mode 7's rotated, scaled layer (racing games, world maps) finer. Each step costs much more time. Fast and Balanced accuracy only.",
+      "choices": [
+        {
+          "value": "native",
+          "label": "Off",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_hd_mode7",
+              "value": "\"Off\""
+            }
+          ]
+        },
+        {
+          "value": "2x",
+          "label": "2x",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_hd_mode7",
+              "value": "\"2x\""
+            }
+          ]
+        },
+        {
+          "value": "3x",
+          "label": "3x",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_hd_mode7",
+              "value": "\"3x\""
+            }
+          ]
+        },
+        {
+          "value": "4x",
+          "label": "4x",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_hd_mode7",
+              "value": "\"4x\""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "description": "Console pixels keeps the SNES's 8:7 pixel shape; 4:3 as on a TV; Square pixels; Stretch fills the whole screen.",
+      "choices": [
+        {
+          "value": "auto",
+          "label": "Console pixels (8:7)",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_aspect",
+              "value": "\"8:7 PAR\""
+            },
+            {
+              "file": "main",
+              "section": "",
+              "key": "stretch",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "value": "4:3",
+          "label": "4:3",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_aspect",
+              "value": "\"4:3\""
+            },
+            {
+              "file": "main",
+              "section": "",
+              "key": "stretch",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "value": "square",
+          "label": "Square pixels",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_aspect",
+              "value": "\"1:1\""
+            },
+            {
+              "file": "main",
+              "section": "",
+              "key": "stretch",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "value": "stretch",
+          "label": "Stretch to screen",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_aspect",
+              "value": "\"8:7 PAR\""
+            },
+            {
+              "file": "main",
+              "section": "",
+              "key": "stretch",
+              "value": "true"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "widescreen_hack",
+      "label": "Widescreen",
+      "description": "Adds columns at each side to fill a wider screen. Right on Mode 7 planes, often wrong elsewhere unless the game is patched. Fast and Balanced accuracy only.",
+      "choices": [
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_widescreen",
+              "value": "\"Off\""
+            }
+          ]
+        },
+        {
+          "value": "16:9",
+          "label": "16:9",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_widescreen",
+              "value": "\"16:9\""
+            }
+          ]
+        },
+        {
+          "value": "16:10",
+          "label": "16:10",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_widescreen",
+              "value": "\"16:10\""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "accuracy",
+      "label": "Accuracy",
+      "description": "Fast is the quickest, with differences too small to see; Balanced gives the same results as Exact, faster; Exact runs clock for clock. HD Mode 7 and Widescreen need Fast or Balanced.",
+      "choices": [
+        {
+          "value": "fast",
+          "label": "Fast",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_mode",
+              "value": "\"Fast\""
+            }
+          ]
+        },
+        {
+          "value": "balanced",
+          "label": "Balanced",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_mode",
+              "value": "\"Balanced\""
+            }
+          ]
+        },
+        {
+          "value": "exact",
+          "label": "Exact",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_snes_mode",
+              "value": "\"Exact\""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "video_driver",
+      "label": "Display driver",
+      "description": "How the frontend shows the finished picture. Vulkan is the default; try OpenGL if the picture shows glitches. Takes effect from the next start.",
+      "choices": [
+        {
+          "value": "vulkan",
+          "label": "Vulkan",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "video_driver",
+              "value": "0"
+            }
+          ]
+        },
+        {
+          "value": "opengl",
+          "label": "OpenGL",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "video_driver",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "value": "sdl",
+          "label": "SDL renderer",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "video_driver",
+              "value": "1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "smoothing",
+      "label": "Screen filter",
+      "description": "Sharp keeps pixels square; Smooth blends them; Sharp Smooth keeps them square and blends only their edges. SGSR blends them and sharpens edges, for 3D games drawn smaller than the screen.",
+      "choices": [
+        {
+          "value": "sharp",
+          "label": "Sharp",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "filter",
+              "value": "0"
+            }
+          ]
+        },
+        {
+          "value": "smooth",
+          "label": "Smooth",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "filter",
+              "value": "1"
+            }
+          ]
+        },
+        {
+          "value": "sharp_smooth",
+          "label": "Sharp Smooth",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "filter",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "value": "sgsr",
+          "label": "SGSR",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "filter",
+              "value": "3"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "integer_scale",
+      "label": "Integer scaling",
+      "description": "Only enlarge the picture by whole steps, so every pixel has the same size. Leaves borders around it.",
+      "choices": [
+        {
+          "value": "on",
+          "label": "On",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "integer_scale",
+              "value": "true"
+            }
+          ]
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "integer_scale",
+              "value": "false"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "description": "Wait for the screen between frames: no tearing.",
+      "choices": [
+        {
+          "value": "on",
+          "label": "On",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "vsync",
+              "value": "true"
+            }
+          ]
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "vsync",
+              "value": "false"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "show_fps",
+      "label": "Show frame rate",
+      "description": "The emulator shows the frames per second on screen.",
+      "choices": [
+        {
+          "value": "on",
+          "label": "On",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "show_fps",
+              "value": "true"
+            }
+          ]
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "show_fps",
+              "value": "false"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "runahead",
+      "label": "Run-ahead",
+      "description": "Runs that many frames ahead in the background so a press shows up sooner. Each frame costs about one more frame of emulation: Off on a slow board.",
+      "choices": [
+        {
+          "value": "0",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "0"
+            }
+          ]
+        },
+        {
+          "value": "1",
+          "label": "1 frame",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "1"
+            }
+          ]
+        },
+        {
+          "value": "2",
+          "label": "2 frames",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "value": "3",
+          "label": "3 frames",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "3"
+            }
+          ]
+        },
+        {
+          "value": "4",
+          "label": "4 frames",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "4"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "Every row writes .config/arq_snes/frontend.cfg, the Arqulators frontend's settings file, read as 'key = value' lines and written back whole on exit with the values it read (app/settings.c: takeSetting, Arqulators d2ad27dd, the frontend the 2026-12 releases are built on). Keys and ranges: video_driver (settings.c:215; enum VideoDriver in app/frontend.h:80: 0 Vulkan, 1 SDL renderer, 2 OpenGL, 'used the next time the app starts'), filter (settings.c:217; enum Filter, frontend.h:65: 0 Sharp, 1 Smooth, 2 Sharp Smooth, 3 SGSR), integer_scale (209), stretch (211), vsync (213), show_fps (219), runahead 0-4 (225). An out-of-range number falls back to the default.",
+    "arqSNES v1.2 is on the current frontend (Arqulators 6bc93099, its arqulators submodule; the same keys at the same lines): its binary carries every one of these keys and the SGSR filter.",
+    "Core options: arq_snes.cfg holds the core's options as 'key = \"value\"' lines (the frontend's settings.c:487). Keys and values are arqSNES v1.2's option table (libretro/libretro.c): arq_snes_mode Fast/Balanced/Exact (1123), arq_snes_renderer Software/OpenGL/Vulkan (1161, built with ARQ_SNES_HW, in the aarch64 binary), arq_snes_hd_mode7 Off/2x-8x (1167; offered to 4x: 5x to 8x also need Enable HD Scales), arq_snes_widescreen Off/16:10/16:9/2:1/21:9 (1179; the wider two are not offered), arq_snes_aspect '8:7 PAR'/4:3/1:1 (1192). The core's menu hides HD Mode 7 and Widescreen in Exact mode (libretro.c:1353-1359).",
+    "A game whose own settings the player saved in arqSNES (games/<game>.cfg, the Game tab) takes its core options from that file while it runs (gameSettingsStart, settings.c): the core rows above do not reach it until the Game tab's Use Shared Settings Again deletes it.",
+    "aspect sets two keys: the core's arq_snes_aspect and the frontend's stretch."
+  ]
+}

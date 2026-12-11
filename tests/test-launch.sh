@@ -102,10 +102,7 @@ on_term() {
 }
 trap on_term TERM
 echo up >> "\$log"
-# window_size: picture sizes on stderr as RetroArch logs them; its window (_NET_WM_PID) up 0.3 s later.
-if [ -f "$T/geometry" ]; then cat "$T/geometry" >&2; ( sleep 0.3; echo \$\$ > "$T/win-pid" ) & fi
 while [ ! -e "$T/stop-emu" ]; do
-  if [ -f "$T/geometry-later" ]; then cat "$T/geometry-later" >&2; rm -f "$T/geometry-later"; fi
   sleep 0.05
 done
 exit 7
@@ -244,8 +241,10 @@ grep -qx 'psx=duckstation' "$LAUNCH_CONF" && ok "launch.conf maps psx to ducksta
   && ok "duckstation: an AppImage, its real binary (not AppRun)" || bad "duckstation emulator.json format/binary: $(jget "$DS_DEF" format) $(jget "$DS_DEF" binary)"
 [ "$(jget "$DS_DEF" args)" = '["-batch", "-fullscreen", "--", "{rom}"]' ] \
   && ok "duckstation args: -batch (back to OGUI on close), -- before the ROM" || bad "duckstation args: $(jget "$DS_DEF" args)"
-grep -qx 'n64=retroarch' "$LAUNCH_CONF" && ok "launch.conf maps n64 to retroarch (RMG retired, plan retroarch Phase 6)" \
-  || bad "launch.conf does not map n64=retroarch"
+for row in gb=arqgba gbc=arqgba gba=arqgba snes=arqsnes n64=arqn64 md=arqgen segacd=arqgen; do
+  grep -qx "$row" "$LAUNCH_CONF" && ok "launch.conf maps ${row%=*} to ${row#*=} (the Arqulation standalones)" \
+    || bad "launch.conf does not map $row"
+done
 [ ! -e "$SEED_DIR/rmg" ] && ok "rmg's definition is gone" || bad "emulators/rmg still ships"
 
 # DuckStation reads INI values as "key = value"; check the keys the hardware test needed.
@@ -446,59 +445,35 @@ CASE="controller mappings"
 # careless edit or a bad pin bump shows here, not on a handheld.
 has() { grep -qxF -- "$2" "$SEED_DIR/$1" && ok "$1: $3" || bad "$1 lacks '$2' ($3)"; }
 lacks() { grep -qE -- "$2" "$SEED_DIR/$1" && bad "$1: $3" || ok "$1: no $3"; }
-# RetroArch (gb, gbc, gba, snes, md, segacd, n64; plan retroarch): RetroAchievements, one core per system.
-# The AppImage ships no autoconfig, so the seed brings one for InputPlumber's virtual pad (matched by
-# its ids); RGUI needs no assets; the Online Updater and Load Core stay hidden and the buildbot URL
-# empty (players never install cores for other systems); saves sorted by core would miss ~/saves/<system>.
-for line in 'video_driver = "vulkan"' 'audio_driver = "pipewire"' 'input_joypad_driver = "sdl2"' \
-            'menu_driver = "rgui"' 'system_directory = "/home/player/bios"' \
-            'libretro_directory = "/home/player/emulators/retroarch/cores"' \
-            'sort_savefiles_enable = "false"' 'sort_savestates_enable = "false"' \
-            'menu_show_online_updater = "false"' 'menu_show_core_updater = "false"' \
-            'menu_show_load_core = "false"' 'core_updater_buildbot_cores_url = ""' \
-            'video_shader_dir = "/home/player/.config/retroarch/shaders"' \
-            'cheevos_enable = "true"' 'cheevos_hardcore_mode_enable = "false"' \
-            'input_menu_toggle_gamepad_combo = "4"' 'pause_nonactive = "false"'; do
-  has retroarch/retroarch.cfg "$line" "seeded"
+# The Arqulation standalones (gb, gbc, gba: arqGBA; snes: arqSNES; n64: arqN64; md, segacd: arqGEN):
+# one frontend (Arqulators' app), each with its own binary and settings folder. Full screen, the Quit hotkey on F4 for Guide+Start,
+# twice; the flat ~/bios; saves and states in ~/saves/<system>, ~/states/<system> before every game.
+for e in arqgba arqsnes arqn64 arqgen; do
+  has $e/frontend.cfg 'fullscreen = true' "seeded full screen"
+  has $e/frontend.cfg 'quit_twice = true' "quit asks for a second press"
+  has $e/frontend.cfg 'hotkey_12 = 61' "the keyboard Quit hotkey on F4 (Quit is action 12, F4 SDL scancode 61)"
+  has $e/frontend.cfg 'bios_folder = "/home/player/bios"' "the flat ~/bios, for Open too"
 done
-# N64 (Phase 6): armN64 runs on its own core-option defaults (user 2026-11-09): no options file is
-# seeded, and no Mupen64Plus-Next leftovers (its .opt, the GL driver switch) remain.
-[ ! -e "$SEED_DIR/retroarch/Mupen64Plus-Next.opt" ] && ! grep -q 'Mupen64Plus-Next.opt' "$SEED_DIR/retroarch/emulator.json" \
-  && ok "retroarch: no Mupen64Plus-Next options file seeded (armN64 keeps its defaults)" \
-  || bad "retroarch: a Mupen64Plus-Next leftover is still seeded"
-# armN64 1.4+ hands its GL pictures to RetroArch's Vulkan driver through shared memory, so N64 runs
-# on Vulkan like every system: the per-core override that put it on the GL driver (armN64.cfg,
-# video_driver glcore, for 1.3's per-frame readback) is no longer seeded (user 2026-11-28).
-[ ! -e "$SEED_DIR/retroarch/armN64.cfg" ] \
-  && python3 -c 'import json,sys; sys.exit(any("armN64" in s["to"] for s in json.load(open(sys.argv[1]))["seed"]))' "$SEED_DIR/retroarch/emulator.json" \
-  && ok "retroarch: no glcore override seeded for armN64 (1.4+ draws through the Vulkan driver)" \
-  || bad "retroarch: armN64.cfg (the glcore override) is still seeded"
-has retroarch/retroforge-pad.cfg 'input_vendor_id = "1118"' "pad matched by InputPlumber's vendor id (045e)"
-has retroarch/retroforge-pad.cfg 'input_product_id = "2816"' "pad matched by InputPlumber's product id (0b00)"
-has retroarch/retroforge-pad.cfg 'input_b_btn = "0"' "RetroPad B on south"
-has retroarch/retroforge-pad.cfg 'input_a_btn = "1"' "RetroPad A on east"
-RA_DEF="$SEED_DIR/retroarch/emulator.json"
-python3 - "$RA_DEF" <<'PY' && ok "retroarch: sharun AppImage, -L the system's core, which system_requires checks" || bad "retroarch emulator.json: cores, requirements or args"
-import json, sys
-d = json.load(open(sys.argv[1]))
-want = {"gb": "armgba", "gbc": "armgba", "gba": "armgba", "snes": "snes9x", "md": "genesis_plus_gx", "segacd": "genesis_plus_gx",
-        "n64": "armn64"}
-assert d["format"] == "appimage-sharun" and d["binary"] == "bin/retroarch", d["binary"]
-assert d["args"][-1] == "{rom}" and "--menu" in d["gui_args"]
-for s, c in want.items():
-    so = f"emulators/retroarch/cores/{c}_libretro.so"
-    assert d["system_args"][s] == ["-L", f"/home/player/{so}"], s
-    assert {"any": [so], "status": "not-installed"} in d["system_requires"][s], s
-assert set(d["system_args"]) == set(want)
-assert {"any": ["bios/bios_CD_U.bin", "bios/bios_CD_E.bin", "bios/bios_CD_J.bin"]} in d["system_requires"]["segacd"]
-assert "SDL_NO_SIGNAL_HANDLERS" not in d["env"]
+python3 - "$SEED_DIR" <<'PY' && ok "the arq definitions: their AppImage's own binary and folder, the system's save/state folders, the Mega CD BIOS" \
+  || bad "the arq definitions: binary, args, folders or requirements"
+import json, os, sys
+want = {"arqgba": ("arq_gba", "arq_gba"), "arqsnes": ("arq_snes", "arq_snes"), "arqn64": ("arq_n64", "arq_n64"),
+        "arqgen": ("arq_gen", "arq_gen")}
+for emu, (binary, folder) in want.items():
+    d = json.load(open(os.path.join(sys.argv[1], emu, "emulator.json")))
+    cfg = f".config/{folder}/frontend.cfg"
+    assert d["format"] == "appimage" and d["binary"] == f"usr/bin/{binary}", emu
+    assert d["args"] == ["--fullscreen", "{rom}"] and d["gui_args"] == ["--fullscreen"], emu
+    assert d["seed"] == [{"file": "frontend.cfg", "to": cfg}], emu
+    keys = {(a["key"], a["value"]) for s in d["system_settings"] if s["file"] == cfg for a in s["set"]}
+    assert keys == {("save_folder", '"/home/player/saves/{system}"'), ("state_folder", '"/home/player/states/{system}"'),
+                    ("bios_folder", '"/home/player/bios"')}, emu
+    assert all(a["file"] == cfg for a in d["achievements"]), emu
+    assert "SDL_NO_SIGNAL_HANDLERS" not in d["env"], emu
+    assert set(d.get("system_requires", {})) == ({"segacd"} if emu == "arqgen" else set()), emu
+d = json.load(open(os.path.join(sys.argv[1], "arqgen", "emulator.json")))
+assert d["system_requires"]["segacd"] == [{"any": ["bios/bios_CD_U.bin", "bios/bios_CD_E.bin", "bios/bios_CD_J.bin"]}]
 PY
-python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["system_settings"]
-keys={(a["key"], a["value"]) for s in d for a in s["set"] if s["file"] == ".config/retroarch/retroarch.cfg" and s["format"] == "ini"}
-sys.exit(not keys >= {("savefile_directory", "\"/home/player/saves/{system}\""), ("savestate_directory", "\"/home/player/states/{system}\""),
-                      ("sort_savefiles_enable", "\"false\""), ("sort_savestates_enable", "\"false\"")})' "$RA_DEF" \
-  && ok "retroarch: save and state folders follow the card's system, unsorted, before every game" \
-  || bad "retroarch: per-system save/state folders are not written by system_settings"
 # Dual-screen boards: DSperate's bottom-screen window and Azahar's separate windows go to the second
 # panel (gamescope 0041, by the title in their emulator.json secondary_window_title). DSperate's one
 # window per panel is the launcher's --dual-window (dual_screen_args), never seeded: seeded, DSperate
@@ -690,12 +665,13 @@ has flycast/kbd.cfg 'bind2 = 60:btn_fforward' "F3 toggles fast-forward: Guide+R2
 has flycast/kbd.cfg 'bind3 = 61:btn_escape' "F4 quits (dc_exit): Guide+Start"
 grep -qF '"to": ".config/flycast/mappings/SDL_Keyboard.cfg"' "$SEED_DIR/flycast/emulator.json" \
   && ok "flycast: kbd.cfg seeds SDL_Keyboard.cfg (the keyboard device's mapping file)" || bad "flycast: kbd.cfg is not seeded as mappings/SDL_Keyboard.cfg"
-has retroarch/retroarch.cfg 'input_load_state = "f1"' "F1 loads a state: Guide+L1"
-has retroarch/retroarch.cfg 'input_save_state = "f2"' "F2 saves a state: Guide+R1"
-has retroarch/retroarch.cfg 'input_hold_fast_forward = "f3"' "F3 fast-forwards (held): Guide+R2"
-has retroarch/retroarch.cfg 'input_exit_emulator = "f4"' "F4 quits (pressed twice): Guide+Start"
-has retroarch/retroarch.cfg 'quit_press_twice = "true"' "quit asks for a second press"
-has retroarch/retroarch.cfg 'input_menu_toggle = "f5"' "the menu off F1 (RetroArch's default)"
+# The arq frontends: F7 load, F5 save, Tab fast-forward (held) and Esc menu are their own defaults;
+# F4 is the seeded Quit (frontend.cfg hotkey_12, checked above).
+for e in arqgba arqsnes arqn64 arqgen; do
+  for row in 'KeyF7:Guide+L1' 'KeyF5:Guide+R1' 'KeyTab:Guide+R2' 'KeyF4:Guide+Start' 'KeyEsc:Guide+Select'; do
+    has $e/guide-hotkeys.yaml "          - keyboard: ${row%%:*}" "${row#*:} sends ${row%%:*}"
+  done
+done
 has rpcs3/CurrentSettings.ini 'game_window_savestate_1=F1' "Guide+L1 reboots from the newest savestate"
 has rpcs3/CurrentSettings.ini 'game_window_savestate=F2' "Guide+R1 creates a savestate"
 has rpcs3/CurrentSettings.ini 'game_window_frame_limit=F3' "Guide+R2 toggles the frame limit"
@@ -1046,7 +1022,7 @@ reset_logs; RETROFORGE_EMU_DATA_DIR="$INST" start_launcher; wait_for emu_up
   && ok "{system} in args becomes the card's system (one emulator, per-system folders on its command line)" \
   || bad "{system} not substituted: $(sed -n 's/^arg=//p' "$T/emu.log" | tr '\n' '|')"
 touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null; reset_logs
-# system_settings: the same for an emulator whose folders live only in its settings file (armGBA):
+# system_settings: the same for an emulator whose folders live only in its settings file (arqGBA):
 # written before every game with {system} in the path and the values, a missing file created, the
 # player's other lines kept, and never for --gui (no system).
 SS_CFG="$HOME/.config/fake/frontend.cfg"
@@ -1064,9 +1040,9 @@ rm -rf "$HOME/.config/fake"; reset_logs; RETROFORGE_EMU_DATA_DIR="$INST" start_l
   && ok "system_settings: {system} in the file name too, a section made, '=' by default" \
   || bad "system_settings with {system} in the path: $(cat "$HOME/.config/fake/psx.ini" 2>/dev/null | tr '\n' '|')"
 touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null; reset_logs
-printf '# armgba rewrites me\nscale = 3\nsave_folder = "/home/player/saves/md"\nstate_folder = "/home/player/states/gb"\nvolume = 80\n' > "$SS_CFG"
+printf '# arqgba rewrites me\nscale = 3\nsave_folder = "/home/player/saves/md"\nstate_folder = "/home/player/states/gb"\nvolume = 80\n' > "$SS_CFG"
 RETROFORGE_EMU_DATA_DIR="$INST" start_launcher; wait_for emu_up
-[ "$(cat "$SS_CFG")" = "$(printf '# armgba rewrites me\nscale = 3\nsave_folder = "/home/player/saves/psx"\nstate_folder = "/home/player/states/psx"\nvolume = 80')" ] \
+[ "$(cat "$SS_CFG")" = "$(printf '# arqgba rewrites me\nscale = 3\nsave_folder = "/home/player/saves/psx"\nstate_folder = "/home/player/states/psx"\nvolume = 80')" ] \
   && ok "system_settings: a value the player (or the last game) left is replaced in place, every other line kept" \
   || bad "system_settings over an existing file: $(cat "$SS_CFG" | tr '\n' '|')"
 touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null; reset_logs
@@ -1159,14 +1135,13 @@ done
 # =================================================================================================
 # =================================================================================================
 CASE="per-system requirements (emulator.json system_requires)"
-# RetroArch serves several systems, each with its own core, and the Mega CD core needs a BIOS the
-# player provides: a ROM launch whose requirement is missing never starts the emulator (black
+# An emulator may serve several systems, and a Mega CD game needs a BIOS the player provides: a ROM launch whose requirement is missing never starts the emulator (black
 # screen); it ends with exit 3 and a status the plugin turns into a message. "any": one of the
 # files is enough (the Mega CD BIOS of any region).
 REQ="$T/data-req"; mkdir -p "$REQ/duckstation"; cp "$DS_SEED" "$REQ/duckstation/"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["system_requires"] = {
   "psx": [{"any": ["bios/cd_u.bin", "bios/cd_e.bin"]},
-          {"any": ["emulators/duckstation/cores/x_libretro.so"], "status": "not-installed"}]}
+          {"any": ["emulators/duckstation/data/x.bin"], "status": "not-installed"}]}
 json.dump(d, open(sys.argv[2], "w"))' "$DS_DEF" "$REQ/duckstation/emulator.json"
 ST="$T/launch.status"; rm -f "$HOME/bios/cd_u.bin" "$HOME/bios/cd_e.bin"; reset_logs
 rc=$(RETROFORGE_EMU_DATA_DIR="$REQ" RETROFORGE_LAUNCH_STATUS="$ST" code psx "$ROM")
@@ -1179,13 +1154,13 @@ touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null; reset_logs
 mkdir -p "$HOME/bios"; : > "$HOME/bios/cd_e.bin"
 rc=$(RETROFORGE_EMU_DATA_DIR="$REQ" RETROFORGE_LAUNCH_STATUS="$ST" code psx "$ROM")
 [ "$rc" = 3 ] && [ "$(cat "$ST" 2>/dev/null)" = "not-installed duckstation" ] && [ ! -e "$T/emu.log" ] \
-  && ok "one choice is enough; the next requirement (a core) reports not-installed" \
+  && ok "one choice is enough; the next requirement (a data file) reports not-installed" \
   || bad "second requirement: rc=$rc status='$(cat "$ST" 2>/dev/null)'"
-mkdir -p "$HOME/emulators/duckstation/cores"; : > "$HOME/emulators/duckstation/cores/x_libretro.so"; reset_logs
+mkdir -p "$HOME/emulators/duckstation/data"; : > "$HOME/emulators/duckstation/data/x.bin"; reset_logs
 RETROFORGE_EMU_DATA_DIR="$REQ" start_launcher
 wait_for emu_up && ok "every requirement met: the game starts" || bad "the game did not start: $(cat "$T/launch.err")"
 touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null; reset_logs
-rm -rf "$HOME/emulators/duckstation/cores" "$HOME/bios/cd_e.bin"
+rm -rf "$HOME/emulators/duckstation/data" "$HOME/bios/cd_e.bin"
 ln -s /nonexistent "$HOME/bios/cd_u.bin"
 rc=$(RETROFORGE_EMU_DATA_DIR="$REQ" RETROFORGE_LAUNCH_STATUS="$ST" code psx "$ROM")
 [ "$rc" = 3 ] && ok "a dangling link does not count as the file" || bad "a dangling link passed (rc=$rc)"
@@ -1301,8 +1276,7 @@ int XCloseDisplay(void *d) { (void)d; return 0; }
 void *XSetErrorHandler(void *h) { (void)h; return NULL; }
 /* window_size: the main output's size (FAKE_SCREEN or FAKE_SCREEN_FILE, WxH, which the mode control
    writes) and, as gamescope 0045 lays a dual-screen board's X screen out, a secondary output
-   (FAKE_SECONDARY, WxH) to its right: the root spans both. One window owned by the PID in FAKE_WIN_PID
-   once that file exists, and the resizes logged. */
+   (FAKE_SECONDARY, WxH) to its right: the root spans both. */
 static void main_size(unsigned *ww, unsigned *hh) {
   *ww = 1280; *hh = 720;
   const char *s = getenv("FAKE_SCREEN"); if (s) sscanf(s, "%ux%u", ww, hh);
@@ -1328,25 +1302,17 @@ int XGetGeometry(void *d, unsigned long w, unsigned long *r, int *x, int *y, uns
   main_size(ww, hh); secondary_size(&sw, &sh); *ww += sw; if (sh > *hh) *hh = sh;
   return 1;
 }
-static unsigned long win_pid(void) {
-  const char *p = getenv("FAKE_WIN_PID"); FILE *f = p ? fopen(p, "r") : NULL; unsigned long pid = 0;
-  if (f) { if (fscanf(f, "%lu", &pid) != 1) pid = 0; fclose(f); } return pid;
-}
-int XQueryTree(void *d, unsigned long w, unsigned long *r, unsigned long *p, unsigned long **kids, unsigned *n) {
-  (void)d; (void)w; *r = 1; *p = 0; *n = 0; *kids = NULL;
-  if (win_pid()) { *kids = malloc(sizeof(unsigned long)); (*kids)[0] = 42; *n = 1; } return 1;
-}
 int XGetWindowProperty(void *d, unsigned long w, unsigned long prop, long off, long len, int del, unsigned long req,
                        unsigned long *type, int *fmt, unsigned long *items, unsigned long *after, unsigned char **data) {
   (void)d; (void)prop; (void)off; (void)len; (void)del; (void)req; *after = 0;
-  unsigned long pid = w == 42 ? win_pid() : 0;
+  unsigned long pid = 0;
   const char *gs = getenv("FAKE_GAMESCOPE");
   if (w == 1 && gs && *gs && !strcmp(names[prop - 1], "GAMESCOPE_XWAYLAND_SERVER_ID")) pid = 1;  /* the games server */
   if (!pid) { *type = 0; *fmt = 0; *items = 0; *data = NULL; return 0; }
   unsigned long *v = malloc(sizeof *v); *v = pid; *type = 6; *fmt = 32; *items = 1; *data = (unsigned char *)v; return 0;
 }
-int XResizeWindow(void *d, unsigned long w, unsigned ww, unsigned hh) {
-  (void)d; FILE *f = fopen(getenv("FAKE_X11_LOG"), "a"); if (f) { fprintf(f, "resize %lu %ux%u\n", w, ww, hh); fclose(f); } return 1;
+int XQueryTree(void *d, unsigned long w, unsigned long *r, unsigned long *p, unsigned long **kids, unsigned *n) {
+  (void)d; (void)w; *r = 1; *p = 0; *n = 0; *kids = NULL; return 1;
 }
 int XFree(void *p) { free(p); return 1; }
 C
@@ -1414,89 +1380,10 @@ sys.exit(not (r.search(sys.argv[2]) and not r.search(sys.argv[3])))' "$SEED_DIR/
 done
 
 # =================================================================================================
-CASE="the window sized to the picture (window_size)"
-# RetroArch sizes its window once; with window_size "retroarch-log" it runs with --verbose, its stderr
-# comes through the launcher, and every picture size it logs resizes its window (_NET_WM_PID on the
-# game's Xwayland) to the picture: a whole-number step up to 430 lines, the configured aspect or the
-# screen's shape with "Stretch to screen", never past the screen. WARN/ERROR lines reach the journal.
-WS_DATA="$T/data-ws"; mkdir -p "$WS_DATA/duckstation"; cp "$SEED_DIR/duckstation/"* "$WS_DATA/duckstation/"
-printf 'video_driver = "vulkan"\naspect_ratio_index = "22"\n' > "$T/ra.cfg"
-python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["window_size"] = "retroarch-log"
-d["args"] = ["--config", sys.argv[2]] + d["args"]; json.dump(d, open(sys.argv[1], "w"))' "$WS_DATA/duckstation/emulator.json" "$T/ra.cfg"
-if [ -f "$T/libfakex11.so" ]; then
-  ws_run() {  # ws_run [DISPLAY]: one game with $T/geometry on its stderr; $T/geometry-later 0.6 s in
-    rm -f "$T/x11.log" "$T/win-pid"; reset_logs
-    DISPLAY="${1-:9}" RETROFORGE_LIBX11="$T/libfakex11.so" RETROFORGE_LIBXRANDR="$T/libfakex11.so" FAKE_X11_LOG="$T/x11.log" FAKE_WIN_PID="$T/win-pid" \
-      RETROFORGE_EMU_DATA_DIR="$WS_DATA" start_launcher
-    wait_for emu_up || bad "the emulator never started: $(cat "$T/launch.err")"
-    wait_for '[ -f "$T/win-pid" ]'; sleep 0.4
-    [ -f "$T/later" ] && { cp "$T/later" "$T/geometry-later"; wait_for '[ ! -f "$T/geometry-later" ]'; sleep 0.4; }
-    touch "$T/stop-emu"; reap_launcher "$lpid"
-  }
-  resizes() { sed -n 's/^resize 42 //p' "$T/x11.log" 2>/dev/null | tr '\n' ' '; }
-  printf '%s\n' '[INFO] [Core] Geometry: 320x240, Aspect: 1.333, FPS: 60.00, Sample rate: 44100.00 Hz.' \
-    '[ERROR] [Fake] boom' '[INFO] [Environ] SET_GEOMETRY.' > "$T/geometry"
-  printf '%s\n' '[INFO] [Environ] SET_GEOMETRY: 160x144, Aspect: 1.111.' > "$T/later"
-  ws_run
-  [ "$(sed -n 's/^arg=//p' "$T/emu.log" | head -1)" = --verbose ] \
-    && ok "--verbose comes first on its command line" || bad "args: $(sed -n 's/^arg=//p' "$T/emu.log" | tr '\n' ' ')"
-  [ "$(resizes)" = "640x480 480x432 " ] \
-    && ok "the window waits for its window, then follows: 320x240 at 2x (640x480), a 160x144 picture at 3x (480x432)" \
-    || bad "resizes: '$(resizes)' log: $(tr '\n' '|' < "$T/launch.err")"
-  grep -qx '\[ERROR\] \[Fake\] boom' "$T/launch.err" && ! grep -q 'INFO\] \[Core\] Geometry' "$T/launch.err" \
-    && ok "ERROR lines reach the journal, INFO lines do not" || bad "stderr: $(tr '\n' '|' < "$T/launch.err")"
-  grep -q 'duckstation: window 480x432 for the 160x144 picture' "$T/launch.err" \
-    && ok "each resize is logged" || bad "no resize log: $(tr '\n' '|' < "$T/launch.err")"
-  printf '%s\n' '[INFO] [Environ] SET_GEOMETRY: 600x446, Aspect: 1.333.' > "$T/later"
-  ws_run
-  [ "$(resizes)" = "640x480 595x446 " ] && ok "a 446-line picture is not stepped up (595x446)" || bad "resizes: '$(resizes)'"
-  printf 'aspect_ratio_index = "24"\n' >> "$T/ra.cfg"; rm -f "$T/later"
-  ws_run
-  [ "$(resizes)" = "853x480 " ] && ok "Stretch to screen: the screen's shape (853x480 on 1280x720)" || bad "stretch: '$(resizes)'"
-  FAKE_SCREEN=1920x1080 FAKE_SECONDARY=1240x1080 ws_run
-  [ "$(resizes)" = "853x480 " ] && ok "dual-screen board: Stretch to screen takes the main panel's shape, not both panels'" \
-    || bad "dual-screen stretch: '$(resizes)'"
-  printf 'aspect_ratio_index = "22"\n' >> "$T/ra.cfg"
-  printf '%s\n' '[INFO] [Environ] SET_SYSTEM_AV_INFO: 1200x892, Aspect: 1.333, FPS: 60.00, Sample rate: 44100.00 Hz.' > "$T/later"
-  FAKE_SCREEN=800x600 ws_run
-  [ "$(resizes)" = "640x480 800x600 " ] && ok "never past the X screen (1189x892 down to 800x600)" || bad "cap: '$(resizes)'"
-  rm -f "$T/later"
-  ws_run ""
-  [ ! -e "$T/x11.log" ] && grep -q "no DISPLAY: the window keeps RetroArch's size" "$T/launch.err" \
-    && ok "no DISPLAY: a warning, and the game runs" || bad "no DISPLAY: $(tr '\n' '|' < "$T/launch.err")"
-  # The player's picture_window (options.json): off, for the emulator or for the game, RetroArch runs as it
-  # would alone. (The stand-in definition is DuckStation's, so are its options.)
-  WS_CONF="$HOME/.config/retroforge/emulators/duckstation.conf"; mkdir -p "${WS_CONF%/*}"
-  WS_SAVED="$T/ws-conf-saved"; rm -f "$WS_SAVED"; [ -f "$WS_CONF" ] && cp "$WS_CONF" "$WS_SAVED"
-  printf 'picture_window=off\n' > "$WS_CONF"
-  ws_run
-  [ "$(sed -n 's/^arg=//p' "$T/emu.log" | head -1)" != --verbose ] && [ ! -e "$T/x11.log" ] \
-    && ok "picture_window off: no --verbose, X untouched" || bad "off: '$(sed -n 's/^arg=//p' "$T/emu.log" | head -1)' $(cat "$T/x11.log" 2>/dev/null)"
-  printf 'picture_window=on\n' > "$WS_CONF"
-  ws_run
-  [ "$(resizes)" = "640x480 " ] && ok "picture_window on: the window follows the picture" || bad "on: '$(resizes)'"
-  rm -f "$WS_CONF"; [ -f "$WS_SAVED" ] && cp "$WS_SAVED" "$WS_CONF"
-  rm -f "$T/geometry" "$T/later" "$T/win-pid"
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d.pop("window_size"); json.dump(d, open(sys.argv[1], "w"))' \
-    "$WS_DATA/duckstation/emulator.json"
-  ws_run
-  [ "$(sed -n 's/^arg=//p' "$T/emu.log" | head -1)" != --verbose ] && [ ! -e "$T/x11.log" ] \
-    && ok "without window_size: no --verbose, X untouched" || bad "no window_size: $(sed -n 's/^arg=//p' "$T/emu.log" | head -1)"
-else
-  bad "no stand-in libX11 for window_size"
-fi
-for e in '"fullscreen" (not a kind)' '42 (not a string)' '["retroarch-log"] (a list)'; do
+CASE="window_size: a games display object only"
+for e in '"fullscreen" (a string)' '42 (not an object)' '["lines"] (a list)'; do
   bad_def "window_size ${e#* }" "d[\"window_size\"] = ${e%% *}"
 done
-python3 - "$ROOT/rootfs/overlay/usr/lib/retroforge/python" <<'PY' && ok "picture sizes: GB 3x, GBA 3x, MD 2x, N64 2x untouched, 4x capped" || bad "window_size.target"
-import sys
-sys.path.insert(0, sys.argv[1])
-import window_size as w
-want = {(160, 144, 0): (480, 432), (240, 160, 0): (720, 480), (320, 224, 1.333): (597, 448),
-        (600, 446, 1.333): (595, 446), (1200, 892, 1.333): (960, 720)}
-got = {k: w.target(*k, (1280, 720), False) for k in want}
-sys.exit(got != want)
-PY
 
 # =================================================================================================
 CASE="the games display sized to the picture (window_size object)"
@@ -2827,33 +2714,30 @@ CASE="reset settings (--reset)"
 # RetroForge's own choices. The next launch seeds again (a seed is copied when it is missing).
 RH="$T/reset-home"; rm -rf "$RH"
 mk() { mkdir -p "$(dirname "$RH/$1")" && echo "${2:-x}" > "$RH/$1"; }
-for p in .config/retroarch/retroarch.cfg .config/retroarch/autoconfig/sdl2/retroforge-pad.cfg \
-         .config/retroarch/config/armN64/armN64.opt .config/retroarch/config/armPSX/armPSX.opt \
-         .config/retroarch/config/armPSX/armPSX.cfg .config/retroarch/shaders/mine.slangp \
-         .config/retroarch/autoconfig/sdl2/other-pad.cfg saves/n64/m.srm states/n64/m.state1 \
-         .local/state/retroforge/restore/retroarch.json .local/state/retroforge/restore/ppsspp.json \
-         .config/retroforge/seed-board/retroarch .config/retroforge/emulators/retroarch.conf \
+for p in .config/arq_n64/frontend.cfg .config/arq_n64/arq_n64.cfg .config/arq_n64/games/Some_Game.cfg \
+         .config/arq_n64/recent.txt bios/arqN64/cache/0123.bin saves/n64/m.srm states/n64/m.state1 \
+         .local/state/retroforge/restore/arqn64.json .local/state/retroforge/restore/ppsspp.json \
+         .config/retroforge/seed-board/arqn64 .config/retroforge/emulators/arqn64.conf \
          .config/retroforge/retroachievements.json \
          .config/ppsspp/PSP/SYSTEM/ppsspp.ini .config/ppsspp/PSP/SYSTEM/controls.ini \
          .config/ppsspp/PSP/SAVEDATA/ULUS10000/DATA.BIN .config/ppsspp/PSP/SYSTEM/ppsspp_retroachievements.dat; do
   mk "$p"
 done
 reset_run() { HOME="$RH" RETROFORGE_STATE_DIR="$RH/.local/state/retroforge" "$LAUNCH" --reset "$1" 2>"$T/reset.err"; echo $?; }
-[ "$(reset_run retroarch)" = 0 ] && ok "retroarch: exit 0" || bad "retroarch: exit $(reset_run retroarch): $(cat "$T/reset.err")"
-gone=""; for p in .config/retroarch/retroarch.cfg .config/retroarch/autoconfig/sdl2/retroforge-pad.cfg \
-                  .config/retroarch/config .local/state/retroforge/restore/retroarch.json \
-                  .config/retroforge/seed-board/retroarch; do
+[ "$(reset_run arqn64)" = 0 ] && ok "arqn64: exit 0" || bad "arqn64: exit $(reset_run arqn64): $(cat "$T/reset.err")"
+gone=""; for p in .config/arq_n64/frontend.cfg .config/arq_n64/arq_n64.cfg .config/arq_n64/games \
+                  .local/state/retroforge/restore/arqn64.json .config/retroforge/seed-board/arqn64; do
   [ -e "$RH/$p" ] && gone="$gone $p"
 done
-[ -z "$gone" ] && ok "retroarch: its seeds, every core's options/overrides (config/), its journal and seed-board record removed" \
-  || bad "retroarch: still there:$gone"
-kept=""; for p in .config/retroarch/shaders/mine.slangp .config/retroarch/autoconfig/sdl2/other-pad.cfg saves/n64/m.srm \
-                  states/n64/m.state1 .config/retroforge/emulators/retroarch.conf .config/retroforge/retroachievements.json \
+[ -z "$gone" ] && ok "arqn64: its seed, the core's options, the per-game settings, its journal and seed-board record removed" \
+  || bad "arqn64: still there:$gone"
+kept=""; for p in .config/arq_n64/recent.txt bios/arqN64/cache/0123.bin saves/n64/m.srm \
+                  states/n64/m.state1 .config/retroforge/emulators/arqn64.conf .config/retroforge/retroachievements.json \
                   .local/state/retroforge/restore/ppsspp.json .config/ppsspp/PSP/SYSTEM/ppsspp.ini; do
   [ -f "$RH/$p" ] || kept="$kept $p"
 done
-[ -z "$kept" ] && ok "retroarch: saves, states, shaders, other pads, RetroForge's choices and sign-in, other emulators kept" \
-  || bad "retroarch: removed what it must keep:$kept"
+[ -z "$kept" ] && ok "arqn64: saves, states, the shader cache, recent games, RetroForge's choices and sign-in, other emulators kept" \
+  || bad "arqn64: removed what it must keep:$kept"
 [ "$(reset_run ppsspp)" = 0 ] && [ ! -e "$RH/.config/ppsspp/PSP/SYSTEM/ppsspp.ini" ] && [ ! -e "$RH/.config/ppsspp/PSP/SYSTEM/controls.ini" ] \
   && [ ! -e "$RH/.config/ppsspp/PSP/SYSTEM/ppsspp_retroachievements.dat" ] && [ -f "$RH/.config/ppsspp/PSP/SAVEDATA/ULUS10000/DATA.BIN" ] \
   && ok "ppsspp: its settings files go, PSP/SAVEDATA beside them stays" || bad "ppsspp: $(cd "$RH/.config/ppsspp" && find . -type f)"
@@ -2878,7 +2762,9 @@ for p in .config/rpcs3/config.yml .config/rpcs3/custom_configs/config_BLUS30443.
   || bad "rpcs3: $(cd "$RH/.config/rpcs3" && find . -type f | sort | tr '\n' ' ')"
 python3 - "$SEED_DIR" <<'PY' && ok "the shipped reset lists: each emulator's per-game settings, nothing broader" || bad "a shipped reset list changed"
 import json, os, sys
-want = {"retroarch": [".config/retroarch/config"], "armsx2": [".config/ARMSX2/gamesettings"],
+want = {"arqgba": [".config/arq_gba/arq_gba.cfg", ".config/arq_gba/games"], "arqsnes": [".config/arq_snes/arq_snes.cfg", ".config/arq_snes/games"],
+        "arqn64": [".config/arq_n64/arq_n64.cfg", ".config/arq_n64/games"],
+        "arqgen": [".config/arq_gen/arq_gen.cfg", ".config/arq_gen/games"], "armsx2": [".config/ARMSX2/gamesettings"],
         "azahar": [".config/azahar-emu/custom"], "cemu": [".config/Cemu/gameProfiles"], "eden": [".config/eden/custom"],
         "dolphin": [".local/share/dolphin-emu/GameSettings"], "dsperate": [".config/dsperate/games"],
         "duckstation": [".local/share/duckstation/gamesettings"], "ppsspp": [".config/ppsspp/PSP/SYSTEM/*_ppsspp.ini"],
@@ -2894,16 +2780,16 @@ want = {e: v for e, v in want.items() if os.path.isdir(os.path.join(sys.argv[1],
 assert got == want, (got, want)
 PY
 # A symlinked settings file: the link goes, never its target.
-mk elsewhere/real.cfg keep; mkdir -p "$RH/.config/retroarch"; ln -sfn "$RH/elsewhere/real.cfg" "$RH/.config/retroarch/retroarch.cfg"
-[ "$(reset_run retroarch)" = 0 ] && [ ! -L "$RH/.config/retroarch/retroarch.cfg" ] && [ "$(cat "$RH/elsewhere/real.cfg")" = keep ] \
-  && ok "a symlinked settings file: the link is removed, its target kept" || bad "symlink: $(ls -la "$RH/.config/retroarch" "$RH/elsewhere")"
+mk elsewhere/real.cfg keep; mkdir -p "$RH/.config/arq_n64"; ln -sfn "$RH/elsewhere/real.cfg" "$RH/.config/arq_n64/frontend.cfg"
+[ "$(reset_run arqn64)" = 0 ] && [ ! -L "$RH/.config/arq_n64/frontend.cfg" ] && [ "$(cat "$RH/elsewhere/real.cfg")" = keep ] \
+  && ok "a symlinked settings file: the link is removed, its target kept" || bad "symlink: $(ls -la "$RH/.config/arq_n64" "$RH/elsewhere")"
 # A folder where the definition names a file: left alone, exit 5, the rest still removed.
-mkdir -p "$RH/.config/retroarch/retroarch.cfg"; mk .config/retroarch/retroarch.cfg/inside; mk .config/retroarch/autoconfig/sdl2/retroforge-pad.cfg
-rc="$(reset_run retroarch)"
-[ "$rc" = 5 ] && [ -f "$RH/.config/retroarch/retroarch.cfg/inside" ] && [ ! -e "$RH/.config/retroarch/autoconfig/sdl2/retroforge-pad.cfg" ] \
-  && grep -q "could not remove .*retroarch.cfg" "$T/reset.err" \
+mkdir -p "$RH/.config/arq_n64/frontend.cfg"; mk .config/arq_n64/frontend.cfg/inside; mk .config/arq_n64/arq_n64.cfg
+rc="$(reset_run arqn64)"
+[ "$rc" = 5 ] && [ -f "$RH/.config/arq_n64/frontend.cfg/inside" ] && [ ! -e "$RH/.config/arq_n64/arq_n64.cfg" ] \
+  && grep -q "could not remove .*frontend.cfg" "$T/reset.err" \
   && ok "a folder where a settings file belongs: kept, exit 5, the other files still removed" || bad "folder in the way: exit $rc, $(cat "$T/reset.err")"
-[ "$(HOME="$RH" "$LAUNCH" --reset ../retroarch >/dev/null 2>&1; echo $?)" = 2 ] && ok "a bad emulator name: exit 2" || bad "--reset ../retroarch was accepted"
+[ "$(HOME="$RH" "$LAUNCH" --reset ../arqn64 >/dev/null 2>&1; echo $?)" = 2 ] && ok "a bad emulator name: exit 2" || bad "--reset ../arqn64 was accepted"
 [ "$(HOME="$RH" "$LAUNCH" --reset nosuchemu >/dev/null 2>&1; echo $?)" = 2 ] && ok "an emulator with no definition: exit 2" || bad "--reset nosuchemu was accepted"
 
 # =================================================================================================

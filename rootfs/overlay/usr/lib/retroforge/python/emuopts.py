@@ -27,7 +27,7 @@
 #
 # "default" names the choice the emulator level has when none is saved: such an option never leaves the
 # emulator's own setting alone. "systems" limits an option to games of those systems (an emulator that runs
-# several, RetroArch's N64 resolution): a run of another system leaves it out at both levels, Open keeps it. "window_size" is for the launcher (window_size below): false runs the
+# several, one of them alone): a run of another system leaves it out at both levels, Open keeps it. "window_size" is for the launcher (window_size below): false runs the
 # emulator without the picture-sized window or display its definition asks for, which breaks shaders.
 #
 # A file action names the setting by section and key: an INI/TOML [section] ("" = before the first

@@ -97,16 +97,6 @@
 # and checks the bytes against the catalog's own sha256 and size, as a tested GitHub install does
 # in step 4. `check` answers the pin without asking anything; a new build is a catalog change (OTA).
 #
-# CORES (catalog "cores", RetroArch): libretro cores installed with the AppImage, after it (progress
-# 0-80 for the AppImage, 80-99 for the cores), updated by every install, one core rolled back with
-# `rollback <emulator> --core=<core>`; `list` and `check` report them under "cores". Sources, layout
-# and checks: /usr/lib/retroforge/python/emu_cores.py.
-#
-# FOLDERS (catalog "folders", RetroArch's shader presets): pinned zips unpacked into the player's home
-# after the emulator and its cores, downloaded again only when their pin moves; `list` reports them
-# under "folders" and counts a due one in "size". Checks and layout: emu_folders.py. The download is no
-# longer one file, so `list` names a "progress" file the page reads instead: the N% printed last.
-#
 # Layout (what retroforge-launch runs): /home/player/emulators/<emulator>/{<tag>.AppImage, current}, plus
 # the AppImage's own icon for OGUI's loading screen (icon.png or icon.svg + icon.tag: emu_icon.py), or
 # for an unpacked archive the catalog's `to` (/home/player/emulators/<emulator>/ then only holds the
@@ -139,8 +129,6 @@ import zlib
 import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "retroforge", "python"))
-import emu_cores  # noqa: E402
-import emu_folders  # noqa: E402
 import emu_icon  # noqa: E402
 
 EXIT_OK, EXIT_USAGE, EXIT_NET, EXIT_VERIFY, EXIT_LOCAL, EXIT_RATE = 0, 2, 3, 4, 5, 6
@@ -391,30 +379,13 @@ def remember_newest(emu, e, tag):
     write_check_cache(cache)
 
 
-SCALE = [0, 99]  # where a download's 0-99% lands on stdout (an entry with cores: 0-80)
 SHOWN = [-1]      # the highest N% printed: stdout never goes back
-PROGRESS = [None]  # the file that holds it too (an entry with folders), or None
-
-
-def scale(lo, hi):
-    SCALE[:] = [lo, hi]
 
 
 def emit(pct):
     if pct > SHOWN[0]:
         print(f"{pct}%", flush=True)
         SHOWN[0] = pct
-        if PROGRESS[0] is not None:
-            try:
-                with open(PROGRESS[0], "w") as f:
-                    f.write(f"{pct}\n")
-            except OSError as err:
-                log(f"warning: cannot write {PROGRESS[0]}: {err}")
-                PROGRESS[0] = None
-
-
-def progress_path(emu):
-    return os.path.join(EMU_DIR, emu, ".progress")
 
 
 def download(url, part, size):
@@ -428,7 +399,7 @@ def download(url, part, size):
         rc = proc.poll()
         done = os.path.getsize(part) if os.path.exists(part) else 0
         pct = min(99, done * 100 // size) if size else 0
-        emit(SCALE[0] + (SCALE[1] - SCALE[0]) * pct // 99)
+        emit(pct)
         if rc is not None:
             break
         time.sleep(POLL)
@@ -606,8 +577,8 @@ def checked_entry(emu, e):
         raise Fail(EXIT_VERIFY, f"{emu}: a pinned catalog entry needs a sha256")
     if "url" in e:
         direct_url(e)
-        if "github" in e or "tag_pattern" in e or "cores" in e:
-            raise Fail(EXIT_VERIFY, f"{emu}: a direct url is pinned-only: no github, tag_pattern or cores")
+        if "github" in e or "tag_pattern" in e:
+            raise Fail(EXIT_VERIFY, f"{emu}: a direct url is pinned-only: no github or tag_pattern")
     if "extract" in e:
         pattern = e["extract"]
         try:
@@ -639,34 +610,8 @@ def cmd_install(emu, tested=False):
     e = checked_entry(emu, entry(load_catalog(), emu))
     if tested and tested_tag(e) is None:
         raise Fail(EXIT_USAGE, f"{emu} has no tested build: it follows {e['tag']}")
-    # A bad core or folder is refused before anything is downloaded.
-    if "cores" in e:
-        emu_cores.specs(CTX, emu, e)
-    folders = emu_folders.specs(FOLDERS_CTX, emu, e) if "folders" in e else []
-    # Where the emulator's download ends, then the cores'; due folders are most of the bytes.
-    built, cored = (35, 45) if emu_folders.due(FOLDERS_CTX, emu, folders) else (80, 99)
-    if "cores" in e or folders:
-        scale(0, built)
-    if folders:
-        PROGRESS[0] = progress_path(emu)
-        if os.path.lexists(PROGRESS[0]):  # a killed install's: the page would show its percentage
-            os.unlink(PROGRESS[0])
-    try:
-        install_build(emu, e, tested)
-        if "cores" in e or folders:
-            d = os.path.join(EMU_DIR, emu)
-            lock = lock_dir(d)
-            try:
-                if "cores" in e:
-                    emu_cores.install(CTX, emu, e, d, tested, built, cored)
-                emu_folders.install(FOLDERS_CTX, emu, folders, d, cored, 99)
-            finally:
-                os.close(lock)
-        PROGRESS[0] = None
-        emit(100)
-    finally:
-        if folders and os.path.lexists(progress_path(emu)):
-            os.unlink(progress_path(emu))
+    install_build(emu, e, tested)
+    emit(100)
     return EXIT_OK
 
 
@@ -778,25 +723,9 @@ def cmd_list():
             "homepage": e.get("homepage"),
             "licence": e.get("licence"),
         }
-        if "cores" in e:
-            out[emu]["cores"] = emu_cores.listing(CTX, e, os.path.join(EMU_DIR, emu))
-        if "folders" in e:
-            list_folders(emu, e, out[emu])
     out.update(steam_entries())
     print(json.dumps({"emulators": out}, sort_keys=True))
     return EXIT_OK
-
-
-def list_folders(emu, e, row):
-    """The "folders" of a `list` row; a due one counts in what there is to download."""
-    try:
-        row["folders"] = emu_folders.listing(FOLDERS_CTX, emu, emu_folders.specs(FOLDERS_CTX, emu, e))
-    except Fail as f:
-        log(f"warning: {f}")
-        return
-    row["progress"] = progress_path(emu)
-    if isinstance(row["size"], int):
-        row["size"] += sum(f["size"] for f in row["folders"].values() if f["due"])
 
 
 def previous_tag(emu):
@@ -839,11 +768,6 @@ def cmd_check(only, refresh):
             out[emu] = {"latest": None, "error": str(f)}
         except (KeyError, TypeError, re.error) as err:  # one bad entry must not hide the others
             out[emu] = {"latest": None, "error": f"bad catalog entry: {err!r}"}
-        if "cores" in e:
-            try:
-                out[emu]["cores"] = emu_cores.check(CTX, emu, e, cache, refresh, now)
-            except Fail as f:
-                out[emu]["cores"] = {"error": str(f)}
     write_check_cache(cache)
     print(json.dumps({"emulators": out}, sort_keys=True))
     return EXIT_OK
@@ -858,7 +782,7 @@ def cached(cache, key, e, refresh, now):
     return None
 
 
-def cmd_rollback(emu, core=None):
+def cmd_rollback(emu):
     e = entry(load_catalog(), emu)
     if unpack_spec(emu, e) is not None:
         raise Fail(EXIT_USAGE, f"{emu} is an unpacked folder: it keeps no previous version")
@@ -867,9 +791,6 @@ def cmd_rollback(emu, core=None):
         raise Fail(EXIT_USAGE, f"{emu} is not installed")
     lock = lock_dir(d)
     try:
-        if core is not None:
-            log(f"{emu}: core {core} back to {emu_cores.rollback(CTX, d, core, e)}")
-            return EXIT_OK
         prev = previous_tag(emu)
         if prev is None:
             raise Fail(EXIT_USAGE, f"{emu} has no previous build to go back to")
@@ -887,7 +808,6 @@ def cmd_remove(emu):
     if not EMU_ID.fullmatch(emu or ""):
         raise Fail(EXIT_USAGE, f"bad emulator name '{emu}'")
     remove_unpacked(emu)
-    remove_folders(emu)
     d = os.path.join(EMU_DIR, emu)
     try:
         shutil.rmtree(d)
@@ -896,17 +816,6 @@ def cmd_remove(emu):
     except OSError as err:
         raise Fail(EXIT_LOCAL, f"cannot remove {d}: {err}")
     return EXIT_OK
-
-
-def remove_folders(emu):
-    """Delete the catalog's folders of this emulator, where it put them (see FOLDERS)."""
-    try:
-        e = load_catalog().get(emu)
-        folders = emu_folders.specs(FOLDERS_CTX, emu, e) if isinstance(e, dict) and "folders" in e else []
-    except Fail as f:
-        log(f"warning: {f}")
-        return
-    emu_folders.remove(FOLDERS_CTX, emu, folders)
 
 
 def remove_unpacked(emu):
@@ -939,7 +848,7 @@ def remove_unpacked(emu):
 
 def main(argv):
     usage = ("usage: retroforge-emu list | check [<emulator>] [--refresh] | install <emulator> [--tested]"
-             " | rollback <emulator> [--core=<core>] | remove <emulator>")
+             " | rollback <emulator> | remove <emulator>")
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
     flags = {a for a in args if a.startswith("--")}
     names = [a for a in args if not a.startswith("--")]
@@ -954,22 +863,9 @@ def main(argv):
         return cmd_check(names[0] if names else None, "--refresh" in flags)
     if cmd == "install" and flags <= {"--tested"} and len(names) == 1:
         return cmd_install(names[0], "--tested" in flags)
-    cores = [f[len("--core="):] for f in flags if f.startswith("--core=")]
-    if cmd == "rollback" and len(cores) == 1 and len(flags) == 1 and len(names) == 1:
-        return cmd_rollback(names[0], cores[0])
     if cmd in ("rollback", "remove") and not flags and len(names) == 1:
         return cmd_rollback(names[0]) if cmd == "rollback" else cmd_remove(names[0])
     raise Fail(EXIT_USAGE, usage)
-
-
-CTX = emu_cores.Ctx(Fail=Fail, EXIT_USAGE=EXIT_USAGE, EXIT_NET=EXIT_NET, EXIT_VERIFY=EXIT_VERIFY,
-                    EXIT_LOCAL=EXIT_LOCAL, log=log, curl_base=curl_base, tested_build=tested_build,
-                    newest_build=newest_build, verify=verify, emit=emit, cached=cached,
-                    check_key=check_key, SAFE_TAG=SAFE_TAG, SPACE_MARGIN=SPACE_MARGIN)
-FOLDERS_CTX = emu_folders.Ctx(Fail=Fail, EXIT_VERIFY=EXIT_VERIFY, EXIT_LOCAL=EXIT_LOCAL, log=log,
-                              download=download, scale=scale, verify=verify, unpack_member=unpack_member,
-                              discard=discard, safe_relative=safe_relative, HOME=HOME, EMU_DIR=EMU_DIR,
-                              MARKER=MARKER, SPACE_MARGIN=SPACE_MARGIN)
 
 
 if __name__ == "__main__":

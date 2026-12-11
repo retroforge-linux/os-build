@@ -5,7 +5,7 @@ Subject: [PATCH] kmsgrab: capture the plane's source rectangle
 
 A compositor may scan a buffer out smaller than the output and let the
 display scale it up: gamescope with a game window sized to its picture
-(SNES in RetroArch, a 597x448 buffer shown at 1439x1080). Capture took
+(a SNES game, a 597x448 buffer shown at 1439x1080). Capture took
 the picture's size from the output, so the conversion copied an
 output-sized region out of the small buffer and the stream showed the
 game unscaled in its top-left corner.
@@ -29,7 +29,7 @@ diff --git a/src/platform/linux/kmsgrab.cpp b/src/platform/linux/kmsgrab.cpp
 +            // The picture is the plane's source rectangle, which is the whole output only when the
 +            // plane covers it at its own size. A compositor may scan a buffer out smaller than the
 +            // output and let the display scale it up (gamescope with a game sized to its picture:
-+            // SNES in RetroArch, 597x448 shown at 1439x1080). Convert from that rectangle; the
++            // a SNES game, 597x448 shown at 1439x1080). Convert from that rectangle; the
 +            // conversion scales it into the stream with its aspect ratio kept, as the panel shows
 +            // it. width and height stay the output's: input is mapped onto those.
 +            capture_width = width;

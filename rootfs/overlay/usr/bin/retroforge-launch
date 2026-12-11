@@ -490,7 +490,7 @@ def run(argv):
             paths = [r["any"][0] for r in missing]
             fail("missing-files", emulator, f"Open needs ~/{' and ~/'.join(paths)} (not found)", " ".join(paths))
         fail_requirement(emulator, "Open", missing[0] if missing else None)
-    # One emulator can serve several systems (ClownMDEmu: md, segacd; armGBA: gb, gbc, gba) with
+    # One emulator can serve several systems (arqGEN: md, segacd; arqGBA: gb, gbc, gba) with
     # per-system folders, on its command line or in its settings file.
     # A stub ROM boots what its first line names (after the not-installed check: that message wins).
     boot = stub_boot_target(emulator, rom, definition["stub"]) if rom is not None else None
@@ -524,12 +524,9 @@ def run(argv):
         # Before the mount: the restore in `finally` must cover every way out from here on.
         opt_args, opt_env = apply_options(emulator, options, confs, system)
         args = opt_args + args
-        # The window follows the picture's size (launch_def: window_size): RetroArch tells it on stderr.
-        # The player can turn it off (options.json picture_window): it breaks shaders.
+        # The games display follows the picture's size (launch_def: window_size). The player can turn
+        # it off (options.json picture_window): it breaks shaders.
         sized = definition["window_size"] if options is None or emuopts.window_size(options, *confs) else None
-        follows = sized == window_size.RETROARCH_LOG
-        if follows:
-            args = ["--verbose"] + args
         # A screen size of the game's own wins over the picture's (window_size: SCREEN).
         screen = window_size.chosen_screen(confs[1], warn) if rom is not None else None
         if screen:
@@ -566,14 +563,10 @@ def run(argv):
             # lock outlives even a SIGKILLed launcher for as long as the game runs.
             emu = subprocess.Popen(pin + [program] + args, env=env, start_new_session=True,
                                    pass_fds=() if psn_lock is None else (psn_lock.fileno(),),
-                                   preexec_fn=emulator_child(definition["core_dumps"]),
-                                   stderr=subprocess.PIPE if follows else None)
+                                   preexec_fn=emulator_child(definition["core_dumps"]))
         except (OSError, ValueError) as err:
             fail("mount-failed", emulator, f"could not start {binary}: {err}")
-        follower = window_size.follow(sized, emu, args, ENV.get("DISPLAY", ""), say, warn)
         rc = wait_emulator(emu, definition["exit_resend"], interrupted)
-        if follower:
-            follower.join(timeout=2)  # the pipe closed with the emulator: its last lines
         return 128 - rc if rc < 0 else rc
     finally:
         if display_back:

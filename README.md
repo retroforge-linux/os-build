@@ -18,7 +18,10 @@ gamescope, with RetroForge's own plugin and patches on top. From there:
 
   | Emulator | Systems |
   |---|---|
-  | RetroArch | Game Boy, Game Boy Color, Game Boy Advance, SNES, Mega Drive, Mega-CD, Nintendo 64 |
+  | arqGBA | Game Boy, Game Boy Color, Game Boy Advance |
+  | arqSNES | SNES |
+  | arqGEN | Mega Drive, Mega-CD |
+  | arqN64 | Nintendo 64 |
   | DuckStation | PlayStation |
   | ARMSX2 | PlayStation 2 |
   | RPCS3 | PlayStation 3 |
@@ -33,7 +36,7 @@ gamescope, with RetroForge's own plugin and patches on top. From there:
 
   The catalogue is [`rootfs/overlay/usr/share/retroforge/catalog.json`](rootfs/overlay/usr/share/retroforge/catalog.json).
 - **A ROM library** with box art, screenshots and logos scraped from ScreenScraper, and
-  **RetroAchievements** (with hardcore mode) for RetroArch and the standalone emulators that support it.
+  **RetroAchievements** (with hardcore mode) for the emulators that support it.
 - **PC games.** Valve's arm64 Steam client runs on the device, with Proton (arm64 builds of
   Proton-CachyOS) for Windows games and Steam's FEX tool for x86 Linux games. GOG and Epic libraries
   install and launch through the same Proton, with cloud saves, and Xbox Cloud Gaming streams in a

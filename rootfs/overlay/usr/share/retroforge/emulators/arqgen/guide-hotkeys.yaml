@@ -1,0 +1,96 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
+#
+# Guide-modifier hotkeys for arqGEN. The four Arqulation standalones (arqGBA, arqSNES, arqN64, arqGEN)
+# share one frontend (Arqulators' app) and so one layer; only this header's name differs.
+#
+# The layer gives the actions every RetroForge emulator shares: L1 load state, R1 save state
+# (current slot), R2 fast-forward while held, Start quit (pressed twice: the seeded frontend.cfg has
+# quit_twice), plus Select for the frontend's own menu. It emits the frontend's keyboard hotkeys: F7
+# load state, F5 save state, Tab fast-forward (held) and Esc menu are its defaults, F4 quit is the
+# seed's (hotkey_12 = 61). The frontend's pad hotkeys are held with Home, which this layer keeps, so
+# they never fire and a game's Select + Start stays the game's.
+version: 1
+kind: DeviceProfile
+name: RetroForge Guide hotkeys (arqGEN)
+description: Hold Guide for emulator hotkeys; plain pad otherwise
+target_devices:
+  - xbox-elite
+  - keyboard
+  - mouse
+
+mapping:
+  - name: Guide holds the hotkey layer (and goes to the shell's menu over DBus)
+    source_event:
+      gamepad:
+        button: Guide
+    target_events:
+      - layer:
+          name: guide
+          on_deactivation:
+            only_when_unused: true
+            emit_events:
+              - dbus: ui_guide
+
+layers:
+  - name: guide
+    mapping:
+      - name: Guide+L1 -> F7 (load state, current slot)
+        source_event:
+          gamepad:
+            button: LeftBumper
+        target_events:
+          - keyboard: KeyF7
+
+      - name: Guide+R1 -> F5 (save state, current slot)
+        source_event:
+          gamepad:
+            button: RightBumper
+        target_events:
+          - keyboard: KeyF5
+
+      - name: Guide+R2 (analog) -> Tab (fast-forward while held)
+        source_event:
+          gamepad:
+            trigger:
+              name: RightTrigger
+              deadzone: 0.2
+        target_events:
+          - keyboard: KeyTab
+
+      - name: Guide+R2 (button) -> Tab (fast-forward while held)
+        source_event:
+          gamepad:
+            button: RightTrigger
+        target_events:
+          - keyboard: KeyTab
+
+      - name: Guide+Start -> F4 (quit, pressed twice)
+        source_event:
+          gamepad:
+            button: Start
+        target_events:
+          - keyboard: KeyF4
+
+      - name: Guide+Select -> Esc (the frontend's menu)
+        source_event:
+          gamepad:
+            button: Select
+        target_events:
+          - keyboard: KeyEsc
+
+      # OpenGamepadUI's own Guide combos, which its intercept used to catch: every gamepad_profile
+      # carries them in the layer Guide holds (tests/test-launch.sh checks), so emulators keep A
+      # and X free for them. Using them counts as using the layer: no ui_guide tap on release.
+      - name: Guide+A -> ui_quick (OpenGamepadUI quick bar)
+        source_event:
+          gamepad:
+            button: South
+        target_events:
+          - dbus: ui_quick
+
+      - name: Guide+X -> ui_osk (OpenGamepadUI on-screen keyboard)
+        source_event:
+          gamepad:
+            button: North
+        target_events:
+          - dbus: ui_osk

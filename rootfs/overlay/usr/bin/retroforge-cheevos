@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# retroforge-cheevos — the player's RetroAchievements sign-in (plans retroarch Phase 3, standalone-cheevos).
+# retroforge-cheevos — the player's RetroAchievements sign-in (plan standalone-cheevos).
 #
 #     retroforge-cheevos login <user>     -> the password on stdin (one line); checked with
 #                                            retroachievements.org, the token saved; JSON status on stdout
@@ -13,10 +13,9 @@
 # RetroAchievements' login (the site busy or changed). stderr says why, in English.
 #
 # WHERE IT LIVES: ~/.config/retroforge/retroachievements.json, RetroForge's own file (0600), written
-# by this tool only; the achievements module (/usr/lib/retroforge/python) has its format, the old
-# place it is read from on a home that predates it (RetroArch's retroarch.cfg), and how
-# retroforge-launch writes it into RetroArch and every standalone emulator with RetroAchievements
-# (DuckStation, ARMSX2, PPSSPP, Dolphin, Flycast) at each of their launches. No emulator's file is
+# by this tool only; the achievements module (/usr/lib/retroforge/python) has its format and how
+# retroforge-launch writes it into every emulator with RetroAchievements (arqGBA, arqSNES, arqN64,
+# arqGEN, DuckStation, ARMSX2, PPSSPP, Dolphin, Flycast, DSperate) at each of their launches. No emulator's file is
 # touched here, so nothing waits on an emulator running: a change reaches it at its next launch.
 #
 # SECRETS. The password is read from stdin, never argv, and goes to curl on stdin too (-K -: a

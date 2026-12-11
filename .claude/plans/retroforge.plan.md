@@ -178,7 +178,7 @@ upstream reports to the Backlog; the SM8650 boot stayed a Phase 0/1 item (done 2
   DuckStation done here; the other five moved to Phase 4b.
   Packaging: probably AppImages (they bundle their own Qt / ffmpeg, which is why the root dropped
   both). Check per AppImage whether it uses the system's patched Mesa/Turnip or a bundled one --
-  that decides GPU support on these SoCs. (Earlier plan: native PKGBUILDs, RetroArch + cores.)
+  that decides GPU support on these SoCs. (Earlier plan: native PKGBUILDs.)
 - **Distribution (decided 2026-10-03, design in Phase 4): not in the image.** An OGUI plugin downloads an
   emulator's AppImage the first time a ROM needs it, and offers updates when RetroForge publishes a
   new one. This reverses the Phase 2 "no OGUI plugin" decision for this purpose. Until it exists,
@@ -758,7 +758,7 @@ plus the ROM library that launches them)
   (master too, gtk_s9x.cpp) runs S9xExit -- config save, sound/display/GTK teardown, exit(0) -- inside
   its SIGTERM/SIGINT/SIGQUIT handler while its threads run, so every OGUI Exit crashed it. Options
   surveyed: no other arm64 SNES AppImage but ares (bsnes: no arm64 build; Mesen2: a bare .NET binary
-  zip; RetroArch: no arm64 AppImage on GitHub); fixing Snes9x = upstream patch (g_unix_signal_add) or
+  zip); fixing Snes9x = upstream patch (g_unix_signal_add) or
   an LD_PRELOAD shim, both parked. ares v148 (pkgforge-dev/ares-emu-appimage, numbered pin, sharun,
   bin/ares, ISC) now serves snes + the new md (Mega Drive), segacd (Mega CD) and 32x tabs; plugin
   0.1.14. Launcher gained `system_args` (system -> args put before args): `--system "<ares name>"`
@@ -789,7 +789,7 @@ plus the ROM library that launches them)
   unbound), fixed SDL3 gamepad layout, Mega CD needs no BIOS (own boot ROM). HW ✅ ACE: Mega Drive
   (Kunio) fullscreen, pad, sound, smooth, .srm on Exit. Mega CD untested. 32X: no light standalone
   aarch64 emulator (PicoDrive: no Linux build, SIGTERM skips saves; BlastEm 1.0: interpreters on
-  ARM, needs 32X BIOS); Genesis Plus GX has no 32X and no usable standalone frontend. Plugin 0.1.15
+  ARM, needs 32X BIOS). Plugin 0.1.15
   (32x tab gone). The launcher's `system_args` stays (generic, tested) with no user.
   RPCS3 (HW 2026-10-07, Pocket FIT, Lollipop Chainsaw BLUS30917 folder dump): launcher fixes --
   its DwarFS runtime prints the mount point BEFORE mounting (launcher now waits for the mount);

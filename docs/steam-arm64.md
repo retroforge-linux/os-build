@@ -1345,7 +1345,7 @@ rest of /home does not, so `retroforge-board-caches.service` (`/usr/lib/retrofor
 once per boot, as player, before the session starts. It keeps the board's SoC class and GPU chip id
 (device-env) in `~/.cache/retroforge/cache-board`; a move between models with the same SoC and GPU
 clears nothing. Another GPU: Mesa's own caches (`~/.cache/mesa_shader_cache_db`, up to 4 GB, and
-`~/.cache/mesa_shader_cache`), armN64's GL program binaries (`~/bios/armN64/cache`) and Chromium's GPU
+`~/.cache/mesa_shader_cache`), arqN64's GL program binaries (`~/bios/arqN64/cache`) and Chromium's GPU
 caches (Steam's `config/htmlcache`, the Xbox profile). Another SoC: FEX's code caches (`fex-emu/DiskCache`
 under every game's shader cache, Steam's and the stores', and `~/.cache/fex-emu`) and RPCS3's LLVM objects.
 All of these are keyed by the GPU, driver or CPU, or checked by the driver on load, so none could be used

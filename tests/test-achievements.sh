@@ -8,16 +8,15 @@
 # keeps it its own way; a mistake is either a leaked token or a player silently signed out:
 #
 #   - every key, section and boolean word is the emulator's own (DuckStation true/false, PPSSPP and
-#     Dolphin True/False, Flycast yes/no): a wrong spelling is a setting the emulator ignores;
+#     Dolphin True/False, Flycast yes/no, the arq frontends' quoted name and token): a wrong spelling is a setting the emulator ignores;
 #   - Dolphin and PPSSPP default to hardcore ON: hardcore must be written, signed in or not, or
 #     Guide+L1 (load state) stops working there;
 #   - DuckStation only takes its token encrypted with the machine-id and the user name; ARMSX2 keeps it
 #     in secrets.ini (a stale one in PCSX2.ini would be moved over ours); PPSSPP in a file of its own,
 #     which must go when the player signs out;
 #   - a file holding a token is 0600, and no temporary file is left behind;
-#   - a sign-in edited by hand into something that is not a name and token is never copied into six
-#     other files; a home that signed in before RetroForge's own file existed (the sign-in in
-#     retroarch.cfg) keeps it, and that file wins once it exists;
+#   - a sign-in edited by hand into something that is not a name and token is never copied into the
+#     other files;
 #   - one file that cannot be written never stops the game, nor the other files.
 #
 # The launcher's own run (after the seed, game and --gui) is covered in test-launch.sh.
@@ -49,7 +48,7 @@ os.umask(UMASK)
 PASS = FAIL = 0
 CASE = ""
 USER, TOKEN = "Player1", "AbCdEf0123456789"
-EMUS = ("retroarch", "duckstation", "armsx2", "ppsspp", "dolphin", "flycast", "dsperate")
+EMUS = ("arqgba", "arqsnes", "arqn64", "arqgen", "duckstation", "armsx2", "ppsspp", "dolphin", "flycast", "dsperate")
 
 
 def check(what, got, want):
@@ -96,13 +95,6 @@ def raw_sign_in(home, text):
     write(os.path.join(home, STORE), text)
 
 
-def old_sign_in(home, user=USER, token=TOKEN, hardcore=False):
-    """The sign-in as plugin 0.1.110-0.1.114 kept it: in RetroArch's retroarch.cfg."""
-    write(os.path.join(home, ".config/retroarch/retroarch.cfg"),
-          f'cheevos_enable = "true"\ncheevos_username = "{user}"\ncheevos_token = "{token}"\n'
-          f'cheevos_hardcore_mode_enable = "{"true" if hardcore else "false"}"\nvideo_driver = "vulkan"\n')
-
-
 warnings = []
 warn = warnings.append
 
@@ -132,7 +124,9 @@ def ds_decrypt(value, user, machine_id_path):
 DS, AX, AXS = ".local/share/duckstation/settings.ini", ".config/ARMSX2/inis/PCSX2.ini", ".config/ARMSX2/inis/secrets.ini"
 PP, PPD = ".config/ppsspp/PSP/SYSTEM/ppsspp.ini", ".config/ppsspp/PSP/SYSTEM/ppsspp_retroachievements.dat"
 DL, FC = ".config/dolphin-emu/RetroAchievements.ini", ".config/flycast/emu.cfg"
-RA = ".config/retroarch/retroarch.cfg"
+AQ = {"arqgba": ".config/arq_gba/frontend.cfg", "arqsnes": ".config/arq_snes/frontend.cfg",
+      "arqn64": ".config/arq_n64/frontend.cfg", "arqgen": ".config/arq_gen/frontend.cfg"}  # the Arqulators frontends
+AQK = ("cheevos_user", "cheevos_token", "hardcore")
 DSP, DSPT = ".config/dsperate/dsperate.ini", ".config/dsperate/retroforge-cheevos.token"
 DSPT_ABS = "/home/player/" + DSPT  # token_file is absolute: DSperate reads it from the real home
 MID = os.path.join(T, "machine-id")
@@ -173,9 +167,8 @@ check("Dolphin: off, HardcoreEnabled written False (its default is True)",
       ["False", "False", "", ""])
 check("Flycast: yes/no words", [ini(H, FC, "achievements", k) for k in ("Enabled", "HardcoreMode", "UserName", "Token")],
       ["no", "no", "", ""])
-check("RetroArch: quoted, off, no name, no token, no password",
-      [ini(H, RA, "", k) for k in ("cheevos_enable", "cheevos_hardcore_mode_enable", "cheevos_username", "cheevos_token", "cheevos_password")],
-      ['"false"', '"false"', '""', '""', '""'])
+check("the arq frontends: empty quoted name and token (read as signed out), hardcore false",
+      {e: [ini(H, p, "", k) for k in AQK] for e, p in AQ.items()}, {e: ['""', '""', "false"] for e in AQ})
 check("DSperate: off, no name, no token file; its own and other front ends' sign-ins not used",
       [ini(H, DSP, "cheevos", k) for k in ("enabled", "username", "token_file", "use_system_login")]
       + [os.path.exists(os.path.join(H, DSPT))], ["false", "", DSPT_ABS, "false", False])
@@ -210,19 +203,18 @@ check("Dolphin: name and ApiToken", [ini(H, DL, "Achievements", k) for k in ("En
       ["True", "True", USER, TOKEN])
 check("Flycast: name and Token", [ini(H, FC, "achievements", k) for k in ("Enabled", "HardcoreMode", "UserName", "Token")],
       ["yes", "yes", USER, TOKEN])
-check("RetroArch: quoted name and token, password empty",
-      [ini(H, RA, "", k) for k in ("cheevos_enable", "cheevos_hardcore_mode_enable", "cheevos_username", "cheevos_token", "cheevos_password")],
-      ['"true"', '"true"', f'"{USER}"', f'"{TOKEN}"', '""'])
+check("the arq frontends: quoted name and token, hardcore true",
+      {e: [ini(H, p, "", k) for k in AQK] for e, p in AQ.items()}, {e: [f'"{USER}"', f'"{TOKEN}"', "true"] for e in AQ})
 check("DSperate: on, the name, token_file naming the token alone (no Hardcore: it has none)",
       [ini(H, DSP, "cheevos", k) for k in ("enabled", "username", "token_file", "use_system_login", "hardcore")]
       + [read(os.path.join(H, DSPT))], ["true", USER, DSPT_ABS, "false", None, TOKEN])
 check("DSperate: the token is not in dsperate.ini", TOKEN in read(os.path.join(H, DSP)), False)
 check("the sign-in file itself is 0600", mode(os.path.join(H, STORE)), 0o600)
 check("every file holding a token is 0600 (an existing 0644 one tightened)",
-      {p: mode(os.path.join(H, p)) for p in (DS, AXS, PPD, DL, FC, RA, DSPT)}, {p: 0o600 for p in (DS, AXS, PPD, DL, FC, RA, DSPT)})
+      {p: mode(os.path.join(H, p)) for p in (DS, AXS, PPD, DL, FC, *AQ.values(), DSPT)}, {p: 0o600 for p in (DS, AXS, PPD, DL, FC, *AQ.values(), DSPT)})
 check("no temporary file left", [p for p in glob.glob(os.path.join(H, "**/*.retroforge-*"), recursive=True)], [])
 check("no warnings", warnings, [])
-again = {p: read(os.path.join(H, p)) for p in (DS, AX, AXS, PP, PPD, DL, FC, RA, DSP, DSPT)}
+again = {p: read(os.path.join(H, p)) for p in (DS, AX, AXS, PP, PPD, DL, FC, *AQ.values(), DSP, DSPT)}
 for emu in EMUS:
     run(emu, H)
 check("a second launch changes nothing", {p: read(os.path.join(H, p)) for p in again}, again)
@@ -273,25 +265,6 @@ for what, text in [("not JSON", "not json\n"), ("another version", '{"version": 
     check(f"{what}: nothing written (unknown is not signed out), one warning",
           (ini(H, FC, "achievements", "UserName"), len(warnings)), ("Kept", 1))
     warnings.clear()
-
-# =================================================================================================
-CASE = "a sign-in from before (in retroarch.cfg)"
-H = fresh_home("old")
-old_sign_in(H, hardcore=True)
-for emu in EMUS:
-    run(emu, H)
-check("no sign-in file yet: retroarch.cfg's is handed to the others",
-      [ini(H, DL, "Achievements", k) for k in ("Username", "ApiToken", "HardcoreEnabled")], [USER, TOKEN, "True"])
-check("...and written back unchanged into retroarch.cfg", [ini(H, RA, "", k) for k in ("cheevos_username", "cheevos_token")],
-      [f'"{USER}"', f'"{TOKEN}"'])
-check("...without creating the sign-in file", os.path.exists(os.path.join(H, STORE)), False)
-sign_in(H, "", "", False)
-for emu in EMUS:
-    run(emu, H)
-check("once the file exists it wins: signed out everywhere, retroarch.cfg included",
-      [ini(H, DL, "Achievements", "ApiToken"), ini(H, RA, "", "cheevos_token"), ini(H, RA, "", "cheevos_username")],
-      ["", '""', '""'])
-check("no warnings", warnings, [])
 
 # =================================================================================================
 CASE = "failures are warnings"

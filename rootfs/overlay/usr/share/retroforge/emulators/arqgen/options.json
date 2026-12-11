@@ -1,0 +1,304 @@
+{
+  "files": {
+    "main": {
+      "path": ".config/arq_gen/frontend.cfg",
+      "format": "ini",
+      "separator": " = "
+    }
+  },
+  "options": [
+    {
+      "id": "renderer",
+      "label": "Graphics backend",
+      "description": "How arqGEN shows the picture. Vulkan is the default and usually fastest; try OpenGL if the picture shows glitches. Takes effect from the next start.",
+      "choices": [
+        {
+          "value": "vulkan",
+          "label": "Vulkan",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "video_driver",
+              "value": "0"
+            }
+          ]
+        },
+        {
+          "value": "opengl",
+          "label": "OpenGL",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "video_driver",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "value": "sdl",
+          "label": "SDL renderer",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "video_driver",
+              "value": "1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "description": "Keep the console's own picture shape, or stretch it to fill the screen.",
+      "choices": [
+        {
+          "value": "auto",
+          "label": "Console's own",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "stretch",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "value": "stretch",
+          "label": "Stretch to screen",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "stretch",
+              "value": "true"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "smoothing",
+      "label": "Screen filter",
+      "description": "Sharp keeps pixels square; Smooth blends them; Sharp Smooth keeps them square and blends only their edges. SGSR blends them and sharpens edges, for 3D games drawn smaller than the screen.",
+      "choices": [
+        {
+          "value": "sharp",
+          "label": "Sharp",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "filter",
+              "value": "0"
+            }
+          ]
+        },
+        {
+          "value": "smooth",
+          "label": "Smooth",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "filter",
+              "value": "1"
+            }
+          ]
+        },
+        {
+          "value": "sharp_smooth",
+          "label": "Sharp Smooth",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "filter",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "value": "sgsr",
+          "label": "SGSR",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "filter",
+              "value": "3"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "integer_scale",
+      "label": "Integer scaling",
+      "description": "Only enlarge the picture by whole steps, so every pixel has the same size. Leaves borders around it.",
+      "choices": [
+        {
+          "value": "on",
+          "label": "On",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "integer_scale",
+              "value": "true"
+            }
+          ]
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "integer_scale",
+              "value": "false"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "description": "Wait for the screen between frames: no tearing.",
+      "choices": [
+        {
+          "value": "on",
+          "label": "On",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "vsync",
+              "value": "true"
+            }
+          ]
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "vsync",
+              "value": "false"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "show_fps",
+      "label": "Show frame rate",
+      "description": "The emulator shows the frames per second on screen.",
+      "choices": [
+        {
+          "value": "on",
+          "label": "On",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "show_fps",
+              "value": "true"
+            }
+          ]
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "show_fps",
+              "value": "false"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "runahead",
+      "label": "Run-ahead",
+      "description": "Runs that many frames ahead in the background so a press shows up sooner. Each frame costs about one more frame of emulation: Off on a slow board.",
+      "choices": [
+        {
+          "value": "0",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "0"
+            }
+          ]
+        },
+        {
+          "value": "1",
+          "label": "1 frame",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "1"
+            }
+          ]
+        },
+        {
+          "value": "2",
+          "label": "2 frames",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "value": "3",
+          "label": "3 frames",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "3"
+            }
+          ]
+        },
+        {
+          "value": "4",
+          "label": "4 frames",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "4"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "Every row writes .config/arq_gen/frontend.cfg, the Arqulators frontend's settings file, read as 'key = value' lines and written back whole on exit with the values it read (app/settings.c: takeSetting, Arqulators d2ad27dd, the frontend the 2026-12 releases are built on). Keys and ranges: video_driver (settings.c:215; enum VideoDriver in app/frontend.h:80: 0 Vulkan, 1 SDL renderer, 2 OpenGL, 'used the next time the app starts'), filter (settings.c:217; enum Filter, frontend.h:65: 0 Sharp, 1 Smooth, 2 Sharp Smooth, 3 SGSR), integer_scale (209), stretch (211), vsync (213), show_fps (219), runahead 0-4 (225). An out-of-range number falls back to the default.",
+    "arqGEN's binary carries every one of these keys and the SGSR filter (strings of the pinned release's usr/bin binary)."
+  ]
+}

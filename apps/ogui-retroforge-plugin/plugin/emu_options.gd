@@ -27,8 +27,8 @@ static func options_for(emulator: String, data_dir: String = DATA_DIR) -> Array:
 	return parse(LaunchArgs.read_text(data_dir.path_join(emulator).path_join("options.json")))
 
 
-## The options a game of `system` has: an option with "systems" only for those (RetroArch's N64
-## resolution), as retroforge-launch applies them.
+## The options a game of `system` has: an option with "systems" only for those, as
+## retroforge-launch applies them.
 static func for_system(options: Array, system: String) -> Array:
 	return options.filter(func(o: Dictionary) -> bool: return system in o.get("systems", [system]))
 

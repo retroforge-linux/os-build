@@ -314,15 +314,6 @@ for emu in sorted(os.listdir(DATA)):
            for o in picture], [("picture_window", "on", ["on", "off"], True)])
     check(f"{emu}: on = sized to the picture, off = not",
           [eo.window_size(opts, {"picture_window": v}, {}) for v in ("on", "off")], [True, False])
-# RetroArch's window is its own: off, it must fill the screen rather than open at video_scale 1.
-ra = eo.load_options(DATA, "retroarch")
-got = []
-for value, want in (("off", '"true"'), ("on", '"false"')):
-    h = f"{T}/rahome"
-    write(f"{h}/.config/retroarch/retroarch.cfg", read(os.path.join(DATA, "retroarch", "retroarch.cfg")))
-    eo.apply(ra, h, f"{h}/state", "retroarch", {"picture_window": value}, {}, got.append)
-    check(f"retroarch: {value} writes video_fullscreen {want}",
-          (eo.ini_get(read(f"{h}/.config/retroarch/retroarch.cfg"), "", "video_fullscreen"), got), (want, []))
 
 # ================================================================================================
 CASE = "image options.json against its seeds"
@@ -544,7 +535,8 @@ check("a path without '{system}' is itself", eo.expand_path("a/b", ["md"]), ["a/
 
 # ================================================================================================
 CASE = "an option for some systems"
-# RetroArch's N64 resolution: armN64's file, N64 games only; Open (no system) keeps it.
+# An option one emulator's systems do not all have (an N64-only resolution, say): its system's
+# games only; Open (no system) keeps it.
 SO = load(SOME)
 write(SETTINGS, BASE)
 eo.apply(SO, HOME, STATE, "x", {"aspect": "4:3"}, {"aspect": "16:9"}, warn, systems=["n64", "snes"], system="snes")

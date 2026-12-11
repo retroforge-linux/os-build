@@ -8,23 +8,19 @@
 #
 #   {"version": 1, "user": "Player1", "token": "...", "hardcore": false}     signed out: "" and ""
 #
-# Not in an emulator's settings: RetroArch rewrites retroarch.cfg from memory when it exits (a change
-# made while it ran would be undone) and may write it back 0644; resetting its settings would sign
-# the player out of everything. The token belongs to the account, not to the program that asked for
-# it, so every rcheevos client takes it.
+# Not in an emulator's settings: an emulator may rewrite its settings from memory when it exits (a
+# change made while it ran would be undone) and write them back 0644; resetting its settings would
+# sign the player out of everything. The token belongs to the account, not to the program that asked
+# for it, so every rcheevos client takes it. While the file is missing the player is signed out
+# (reading the status or starting a game creates nothing); the first Sign in, Sign out or Hardcore
+# change creates it.
 #
-# BEFORE THAT FILE EXISTED (plan retroarch Phase 3, plugin 0.1.110-0.1.114), the sign-in lived in
-# RetroArch's retroarch.cfg (cheevos_username, cheevos_token, cheevos_hardcore_mode_enable). While
-# the file is missing, that is read instead (never written from here: reading the status or starting
-# a game creates nothing); the player's first Sign in, Sign out or Hardcore change creates the file,
-# which wins from then on.
-#
-# AT EVERY LAUNCH of an emulator whose emulator.json has an "achievements" list (game or Open; RetroArch
-# included), after the first-run seed (a file made first would keep the seed out for good),
+# AT EVERY LAUNCH of an emulator whose emulator.json has an "achievements" list (game or Open), after
+# the first-run seed (a file made first would keep the seed out for good),
 # retroforge-launch writes that sign-in into the emulator's own files. The emulator is not running then,
 # so its write-back at exit cannot undo it. RetroForge owns the sign-in: signed out here means signed
 # out there (empty name and token, achievements off), and what the player changes in an emulator's own
-# menu (RetroArch's included) is replaced at its next launch. Hardcore is written either way: Dolphin
+# menu is replaced at its next launch. Hardcore is written either way: Dolphin
 # and PPSSPP default to it ON, which would refuse the Guide+L1 load-state hotkey.
 #
 #   "achievements": [{"file": ".config/x/x.ini", "format": "ini", "separator": " = ",
@@ -58,7 +54,7 @@
 # token on its stdin.
 #
 # A file that cannot be written is a warning, never a blocked game. A sign-in that cannot be read (the
-# file unreadable or not ours, or the old retroarch.cfg unreadable) writes nothing: unknown is not
+# file unreadable or not ours) writes nothing: unknown is not
 # signed out; a DuckStation token that cannot be encrypted
 # (no machine-id, no openssl) writes that file signed out, never the previous player's name and token.
 #
@@ -78,7 +74,6 @@ OPENSSL = os.environ.get("RETROFORGE_OPENSSL", "openssl")
 STORE = os.path.join(".config", "retroforge", "retroachievements.json")  # under $HOME
 STORE_VERSION = 1
 STORE_MAX = 4096  # bytes: a name and a token
-RETROARCH_CFG = os.path.join(".config", "retroarch", "retroarch.cfg")  # the old place (header)
 USER = re.compile(r"[A-Za-z0-9_.-]{1,64}")   # retroforge-cheevos' checks, kept in step
 TOKEN = re.compile(r"[A-Za-z0-9]{8,128}")
 PLACEHOLDERS = ("{user}", "{token}", "{duckstation_token}", "{enabled}", "{hardcore}")
@@ -99,11 +94,6 @@ class SignIn:
     @property
     def signed_in(self):
         return bool(self.user and self.token)
-
-
-def _cfg_value(text, key):
-    raw = emuopts.ini_get(text, "", key)
-    return raw.strip().strip('"') if raw is not None else ""
 
 
 def _checked(user, token, hardcore, where, warn):
@@ -131,26 +121,15 @@ def _read_store(path, warn):
     return _checked(d.get("user") or "", d.get("token") or "", d["hardcore"], path, warn)
 
 
-def _read_retroarch(path, warn):
-    """The old place (header), read only; signed out when it is missing."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-    except FileNotFoundError:
-        return SignIn()
-    user, token = _cfg_value(text, "cheevos_username"), _cfg_value(text, "cheevos_token")
-    return _checked(user, token, _cfg_value(text, "cheevos_hardcore_mode_enable") == "true", path, warn)
-
-
 def read_sign_in(home, warn):
-    """The player's sign-in: RetroForge's file, else (never created yet) the old retroarch.cfg; signed
-    out when neither exists. None when it cannot be read: unknown is not signed out, so nothing is
+    """The player's sign-in: RetroForge's file; signed out when it does not exist (yet). None when it
+    cannot be read: unknown is not signed out, so nothing is
     written (a passing read error must not sign the player out of every emulator)."""
     try:
         try:
             return _read_store(os.path.join(home, STORE), warn)
         except FileNotFoundError:
-            return _read_retroarch(os.path.join(home, RETROARCH_CFG), warn)
+            return SignIn()
     except (OSError, UnicodeError) as err:
         warn(f"cannot read the RetroAchievements sign-in, the emulators' own left as they are: {err}")
         return None

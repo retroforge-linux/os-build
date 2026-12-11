@@ -12,9 +12,9 @@
 # override replaced, and the next launch would write them into the fresh files. And the seed-board
 # record (launch_def), so the fresh seed is judged on this board.
 #
-#   "reset": [".config/retroarch/config",   in emulator.json: more paths under $HOME, files or
-#             ".config/x/SYSTEM/*_x.ini"]   folders, removed whole (RetroArch: every core's options,
-#                                           overrides and remaps; the others: their per-game settings).
+#   "reset": [".config/x/games",            in emulator.json: more paths under $HOME, files or
+#             ".config/x/SYSTEM/*_x.ini"]   folders, removed whole (a core's options file, the
+#                                           per-game settings).
 #                                           At least three components, so no typo can name ~/.config
 #                                           or ~/.local/share. A "*" (fnmatch, case-sensitive) only in
 #                                           the last component, never alone: it matches FILES in that

@@ -14,14 +14,6 @@ extends RefCounted
 ## installed build is not the tested one, and offers it back. Whether upstream has a newer build is
 ## asked only when the player presses "Check for a newer version" (each ask costs two of the 60
 ## GitHub requests an hour this network gets); a failed or missing check offers no Update.
-##
-## An entry with libretro cores (RetroArch: list's and check's "cores", per core its installed /
-## previous build and its newest): a newer core is an Update of the entry (install updates RetroArch
-## and its cores together), a missing core is a Repair (install fetches what is missing), and each
-## core that kept its previous build has its own Revert row (rollback <id> --core=<core>).
-##
-## An entry with folders (RetroArch's shader presets: list's "folders", known offline) that is installed
-## without one, or with an older one, offers an Update for it.
 
 const Credits := preload("credits.gd")
 
@@ -75,50 +67,9 @@ static func rows(id: String, emu: Dictionary, check: Dictionary) -> Dictionary:
 		else:
 			main.description = "Installed."
 
-	var cores: Dictionary = emu.get("cores") if emu.get("cores") is Dictionary else {}
-	var core_checks: Dictionary = check.get("cores") if check.get("cores") is Dictionary else {}
-	var missing := []
-	var newer := []
-	var cores_current := true
-	for core in cores:
-		var have = cores[core].get("installed") if cores[core] is Dictionary else null
-		var answer = core_checks.get(core)
-		var newest = answer.get("latest") if answer is Dictionary and answer.get("error") == null else null
-		if have == null:
-			missing.append(core)
-		elif newest != null and newest != have:
-			newer.append(core)
-		if newest == null or newest != have:
-			cores_current = false
-	if installed != null and not missing.is_empty():
-		main.button = "Repair"
-		main.args = install
-		main.description = ("The %s core is missing: its games will not start. Repair downloads it." % missing[0]
-			if missing.size() == 1 else
-			"The %s cores are missing: their games will not start. Repair downloads them." % ", ".join(missing))
-	elif installed != null and not newer.is_empty():
-		if main.button == "Update":
-			main.description += " Newer cores too."
-		else:
-			main.button = "Update"
-			main.args = install
-			main.description = "Newer cores available: %s." % ", ".join(newer)
-	elif installed != null and main.button == "Open":
-		var folders: Dictionary = emu.get("folders") if emu.get("folders") is Dictionary else {}
-		var due := []
-		var due_mb := 0
-		for folder in folders:
-			if folders[folder] is Dictionary and folders[folder].get("due") == true:
-				due.append(folder)
-				due_mb += int(folders[folder].get("size", 0)) / 1048576
-		if not due.is_empty():
-			main.button = "Update"
-			main.args = install
-			main.description = "To download: %s, about %d MB." % [", ".join(due), due_mb]
-
 	var extra := []
 	if installed != null and follows and not self_update and main.button != "Update":
-		var checked: bool = latest != null and latest == installed and cores_current
+		var checked: bool = latest != null and latest == installed
 		extra.append({"text": "Check for a newer version", "button": "Check",
 			"description": ("Up to date: %s is the newest from upstream." % _v(installed)) if checked
 				else "Asks upstream whether a newer version is out.",
@@ -127,12 +78,6 @@ static func rows(id: String, emu: Dictionary, check: Dictionary) -> Dictionary:
 		extra.append({"text": "Revert to " + _v(emu["previous"]), "button": "Revert",
 			"description": "Goes back to the version installed before, kept on this device.",
 			"args": ["rollback", id]})
-	for core in cores:
-		var prev = cores[core].get("previous") if cores[core] is Dictionary else null
-		if installed != null and prev != null and cores[core].get("installed") != null:
-			extra.append({"text": "Revert the %s core to %s" % [core, _v(prev)], "button": "Revert",
-				"description": "Goes back to the core build installed before, kept on this device.",
-				"args": ["rollback", id, "--core=" + str(core)]})
 	var tested_row = null
 	if follows and tested != null and installed != tested and not (self_update and installed != null):
 		tested_row = {"text": "Install tested version (%s)" % _v(tested), "button": "Install",
@@ -141,9 +86,9 @@ static func rows(id: String, emu: Dictionary, check: Dictionary) -> Dictionary:
 	return {"main": main, "tested": tested_row, "extra": extra}
 
 
-## Whether an install changed nothing: the same build, cores and folders in `list` before and after.
+## Whether an install changed nothing: the same build in `list` before and after.
 static func unchanged(before: Dictionary, after: Dictionary) -> bool:
-	return ["installed", "cores", "folders"].all(func(key): return before.get(key) == after.get(key))
+	return before.get("installed") == after.get("installed")
 
 
 ## Steam Client (retroforge-emu's "kind": "steam"): Download until installed, then Open (Steam's own

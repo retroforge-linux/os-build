@@ -10,7 +10,7 @@
 # would not keep a drop-down open (HW 2026-11-26, cause not traced; a trigger is analog and
 # InputPlumber re-sends the click at each value change past its deadzone), while a bumper is digital,
 # one press and one release (user decision). A/B/X/Y, the D-pad, the triggers and the left stick
-# stay the pad, so pad-driven UIs (RetroArch's menu, the big-picture modes) keep working, minus
+# stay the pad, so pad-driven UIs (emulator menus, the big-picture modes) keep working, minus
 # L1/R1 (their tab switch) while Open runs.
 # retroforge-launch (python/gui_mouse.py) copies these rows into the emulator's own gamepad_profile
 # at the top of its `mapping:`, so Open keeps that emulator's Guide hotkeys; held Guide, its layer

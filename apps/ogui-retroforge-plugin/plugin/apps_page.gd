@@ -361,7 +361,7 @@ func _install(id: String, name_text: String, args: Array, emu: Dictionary, row: 
 	var poll := Timer.new()
 	poll.wait_time = PROGRESS_POLL
 	add_child(poll)
-	# Steam, and an emulator with folders (RetroArch's shaders): the percentage is written to a file.
+	# Steam: the percentage is written to a file.
 	if emu.get("progress") != null:
 		poll.timeout.connect(_show_progress_file.bind(str(emu.get("progress")), id))
 	else:
@@ -384,25 +384,19 @@ func _install(id: String, name_text: String, args: Array, emu: Dictionary, row: 
 	_reload()
 
 
-## Revert: back to the build kept from before the last switch (offline, instant).
-## Revert: `retroforge-emu <args>` (["rollback", id], or ["rollback", id, "--core=<core>"] for one
-## libretro core of RetroArch).
+## Revert: back to the build kept from before the last switch (offline, instant): `retroforge-emu
+## <args>` (["rollback", id]).
 func _rollback(id: String, name_text: String, args: Array, row: Control) -> void:
 	if _busy.has(id):
 		return
 	_busy[id] = true
 	row.disabled = true
-	var core := ""
-	if args.size() > 2 and str(args[2]).begins_with("--core="):
-		core = str(args[2]).trim_prefix("--core=")
 	var cmd := Command.create(EMU_TOOL, args)
 	var code := -1
 	if cmd.execute() == OK:
 		code = await cmd.finished as int
 	_busy.erase(id)
-	if code == 0 and core != "":
-		_notify("%s: the %s core is back to its previous build" % [name_text, core])
-	elif code == 0:
+	if code == 0:
 		_notify("%s is back to %s" % [name_text, Credits.version_text(str(_installed(id)))])
 	else:
 		logger.warn("retroforge-emu %s exited %d: %s" % [" ".join(args), code, cmd.stderr])

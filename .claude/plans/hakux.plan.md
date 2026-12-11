@@ -1,7 +1,7 @@
 # Xbox via hakuX (replaces xemu) — plan
 
 Status: AGREED 2026-11-07 (user: "lets add hakux as another app for this emulator", "ideally we
-would replace xemu", "no retroarch", "Revive on hakuX-lr"; xemu removed entirely). Phases 1-3 DONE
+would replace xemu", no libretro frontend, "Revive on hakuX-lr"; xemu removed entirely). Phases 1-3 DONE
 2026-11-07, not committed. Phase 4 (publish) DONE 2026-11-08; phase 5 is the HW gate.
 
 ## Why
@@ -15,7 +15,7 @@ Its linux-v0.1.0-v0.3.x releases also had a standalone `hakux`, removed in 0.4.0
 
 ## Decisions
 
-- **D1 — no RetroArch**: the standalone front end comes back on hakuX-lr master (branch
+- **D1 — no libretro frontend**: the standalone front end comes back on hakuX-lr master (branch
   `retroforge-standalone` in ~/Documents/GitHub/hakuX-lr): `native/app/linux_main.c` (v0.3.0's,
   on today's API), `native/dev/apu/out_sdl.c` (+ `apu_out_close`), `native/cmake/linux-app.cmake`,
   `HAKUX_BUILD_APP` on Linux; linux-build.sh builds it, linux-package.sh ships it as

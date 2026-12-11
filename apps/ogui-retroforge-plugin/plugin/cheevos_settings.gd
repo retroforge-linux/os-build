@@ -1,8 +1,7 @@
 extends RefCounted
 ## Settings > Library > "RetroAchievements": the player's one RetroAchievements account and hardcore
-## mode, for RetroArch (gb, gbc, gba, snes, md, segacd, n64; plan retroarch) and the standalone
-## emulators that have RetroAchievements (DuckStation, ARMSX2, PPSSPP, Dolphin, Flycast; plan
-## standalone-cheevos): the launcher writes it into each at its next start (the achievements module).
+## mode, for the emulators that have RetroAchievements (arqGBA, arqSNES, arqN64, arqGEN, DuckStation,
+## ARMSX2, PPSSPP, Dolphin, Flycast, DSperate; plan standalone-cheevos): the launcher writes it into each at its next start (the achievements module).
 ##
 ## Everything goes through /usr/bin/retroforge-cheevos. The password goes to the tool on stdin
 ## (scrape_runner.gd, the ScreenScraper sign-in's runner) and is cleared from the field after every

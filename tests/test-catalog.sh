@@ -80,7 +80,7 @@ for line in open(launch_conf):
 
 ROLLING = {"latest", "preview", "nightly", "continuous", "dev", "master", "main"}
 REQUIRED = {"name", "author", "systems", "github", "tag", "asset", "sha256", "size", "homepage", "licence"}
-OPTIONAL = {"data", "unpack", "self_update", "tag_pattern", "cores", "extract", "folders"}
+OPTIONAL = {"data", "unpack", "self_update", "tag_pattern", "extract"}
 DIRECT = "url"  # in place of "github" and "asset": a pinned file not released on GitHub (Eden)
 
 def check_direct(case, e):
@@ -138,96 +138,6 @@ def check_github(case, e, rx):
     else:
         bad(case, f"download URL {a.get('browser_download_url')!r} is not https")
 
-sys.path.insert(0, os.path.join(emu_conf_dir, "..", "..", "..", "lib", "retroforge", "python"))
-import emu_cores
-import emu_folders
-
-class CoreFail(Exception):
-    def __init__(self, code, msg):
-        super().__init__(msg)
-
-CORE_CTX = emu_cores.Ctx(Fail=CoreFail, EXIT_USAGE=2, EXIT_NET=3, EXIT_VERIFY=4, EXIT_LOCAL=5,
-                         SAFE_TAG=re.compile(r"[A-Za-z0-9._@-]+"))
-
-FOLDERS_CTX = emu_folders.Ctx(
-    Fail=CoreFail, EXIT_VERIFY=4, HOME="/home/player", EMU_DIR="/home/player/emulators",
-    safe_relative=lambda p: (isinstance(p, str) and p not in ("", ".") and not p.startswith("/")
-                             and os.path.normpath(p) == p and ".." not in p.split("/")))
-
-def check_folders(case, emu, e):
-    """Pinned folders (RetroArch's shader presets): what emu_folders.specs refuses, this refuses; the zip
-    is GitHub's archive of one full commit (a branch's would move under the pin); no two emulators share
-    a target; online, the bytes are still the pin's (GitHub builds archives on demand)."""
-    try:
-        folders = emu_folders.specs(FOLDERS_CTX, emu, e)
-    except CoreFail as err:
-        bad(case, f"folders refused by retroforge-emu: {err}")
-        return
-    for f in folders:
-        if re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/archive/[0-9a-f]{40}\.zip", f["url"]):
-            ok(case, f"folder {f['name']}: one commit's archive, into ~/{f['to']}")
-        else:
-            bad(case, f"folder {f['name']}: {f['url']} is not a GitHub archive of a full commit")
-        if f["to"] in folder_targets:
-            bad(case, f"folder target ~/{f['to']} is also {folder_targets[f['to']]}'s")
-        folder_targets[f["to"]] = emu
-        if not net:
-            continue
-        h, n = hashlib.sha256(), 0
-        try:
-            with urllib.request.urlopen(f["url"], timeout=60) as r:
-                for block in iter(lambda: r.read(1 << 20), b""):
-                    h.update(block)
-                    n += len(block)
-        except Exception as err:
-            bad(case, f"folder {f['name']}: {f['url']} not readable: {err}")
-            continue
-        if (h.hexdigest(), n) == (f["sha256"], f["size"]):
-            ok(case, f"folder {f['name']}: the archive is still the pinned bytes")
-        else:
-            bad(case, f"folder {f['name']}: the archive is now sha256 {h.hexdigest()}, {n} bytes")
-
-folder_targets = {}
-
-def check_cores(case, emu, e):
-    try:
-        cores = emu_cores.specs(CORE_CTX, emu, e)
-    except CoreFail as err:
-        bad(case, f"cores refused by retroforge-emu: {err}")
-        return
-    ok(case, f"cores {[c for c, _ in cores]} pass retroforge-emu's checks")
-    for core, src in cores:
-        if "buildbot" in src:
-            ok(case, f"core {core}: libretro buildbot nightly (no tested build)")
-            continue
-        a = src["asset"]
-        if a.startswith("^") and a.endswith("$") and "aarch64" in a and a.endswith(r"\.zip$"):
-            ok(case, f"core {core}: asset {a} is an anchored aarch64 zip")
-        else:
-            bad(case, f"core {core}: asset {a!r} must be ^...aarch64...\\.zip$")
-        if "tag_pattern" in src and not re.fullmatch(src["tag_pattern"], src["tag"]):
-            bad(case, f"core {core}: tag_pattern {src['tag_pattern']!r} does not match its pin {src['tag']!r}")
-        if net and "sha256" in src:
-            check_github(f"emulator {emu} core {core} (GitHub)", src, re.compile(a))
-    try:
-        with open(os.path.join(emu_conf_dir, emu, "emulator.json")) as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        return  # reported by the emulator.json check
-    loaded = set()
-    for args in (d.get("system_args") or {}).values():
-        for arg in args:
-            m = re.search(r"/cores/([a-z0-9_]+)_libretro\.so$", str(arg))
-            if m:
-                loaded.add(m.group(1))
-    names = {c for c, _ in cores}
-    if loaded - names:
-        bad(case, f"emulator.json loads cores the catalog does not install: {sorted(loaded - names)}")
-    if names - loaded:
-        bad(case, f"catalog cores no system loads (installed for nothing): {sorted(names - loaded)}")
-    if loaded == names:
-        ok(case, "every catalog core is loaded by a system, and only those")
-
 for emu, e in emus.items():
     case = f"emulator {emu}"
     if not re.fullmatch(r"[a-z0-9_-]+", emu):
@@ -245,7 +155,7 @@ for emu, e in emus.items():
     ok(case, "has every field")
     extra = set(e) - REQUIRED - OPTIONAL - {DIRECT}
     if direct:
-        mixed = sorted({"github", "asset", "tag_pattern", "cores", "unpack", "extract", "folders"} & set(e))
+        mixed = sorted({"github", "asset", "tag_pattern", "unpack", "extract"} & set(e))
         if nightly or mixed:
             bad(case, f"a direct url is a tested pin only (sha256; no {mixed or 'github/asset/tag_pattern'})")
         else:
@@ -265,15 +175,6 @@ for emu, e in emus.items():
             ok(case, f"data files: {[d['to'] for d in data]} (https, under the player's home)")
     else:
         bad(case, f"bad data entries {data!r}: each needs an https url and a relative path, nothing else")
-
-    # Libretro cores (RetroArch, plan retroarch): checked by the shipped emu_cores.specs (what
-    # retroforge-emu refuses, this refuses); a GitHub core's asset is an anchored aarch64 zip and its
-    # tag_pattern matches its pin; every core is loaded by a system in the image's emulator.json
-    # (system_args "-L .../cores/<core>_libretro.so") and every core loaded there is in the catalog.
-    if "cores" in e:
-        check_cores(case, emu, e)
-    if "folders" in e:
-        check_folders(case, emu, e)
 
     # An unpacked archive (PortMaster): a folder under the player's home and the version file in it,
     # both normalised relative paths; self_update only on one (retroforge-emu refuses it otherwise).
@@ -439,11 +340,6 @@ if net:
             ok(case, f"{emu}: newest is {a['latest']}")
         else:
             bad(case, f"{emu}: no newest build resolves: {a.get('error')}")
-        for core, c in (a.get("cores") or {}).items():
-            if isinstance(c, dict) and c.get("error") is None and c.get("latest"):
-                ok(case, f"{emu} core {core}: newest is {c['latest']}")
-            else:
-                bad(case, f"{emu} core {core}: no newest build resolves: {c}")
 
 # Every system the image launches has an emulator in the catalog, or the plugin cannot offer it.
 case = "coverage"

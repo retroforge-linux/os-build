@@ -21,7 +21,7 @@
 #                                                  an entry (one emulator, several systems it must
 #                                                  be told about); "{system}" allowed
 #    "system_requires": {"segacd": [{"any": ["bios/a.bin", "bios/b.bin"]}],   files under $HOME a
-#                        "snes": [{"any": ["emulators/x/cores/c.so"],        game of that system
+#                        "snes": [{"any": ["emulators/x/data/c.bin"],        game of that system
 #                                  "status": "not-installed"}]},              needs (below)
 #    "gui_requires": [{"any": ["bios/bios9.bin"]}],  files under $HOME Open (--gui) needs (below)
 #    "system_settings": [{"file": ".config/x/x.cfg",  settings written into the emulator's own file
@@ -38,9 +38,7 @@
 #                                                  second panel of a dual-screen board (below)
 #    "dual_screen_args": ["--dual-window"],        before the others on a dual-screen board whose X
 #                                                  server shows both panels (below)
-#    "window_size": "retroarch-log",               its window kept the size of the picture it shows,
-#                                                  how the launcher learns that size (below); or
-#    "window_size": {"lines": {"psx": 240},        for a fullscreen one, the games display sized to
+#    "window_size": {"lines": {"psx": 240},        for a fullscreen emulator, the games display sized to
 #                    "scale": {...}},              its picture for the run (below)
 #    "seed": [{"file": "x.ini", "to": ".config/x/x.ini"}],   first-run settings (below)
 #    "sync": [{"file": "x.txt", "to": "roms/x/x.txt"}],      RetroForge's own files, kept current (below)
@@ -73,7 +71,7 @@
 # existed is judged by those settings: one variant's exactly, or left alone (the player's own).
 #
 # Per-system settings (system_settings): one emulator serving several systems that has ONE save or
-# state folder, set only in its config file -- no flag, no -C (armGBA: gb, gbc, gba). Before every
+# state folder, set only in its config file -- no flag, no -C (arqGBA: gb, gbc, gba). Before every
 # game, each entry's settings are written into its file (emuopts' patchers: ini/toml/yaml/xml,
 # a missing file is created) with "{system}" in the file path and the values replaced by the card's
 # system, so saves land in ~/saves/<system> as the shared layout says. Never for --gui (Open has no
@@ -82,8 +80,8 @@
 # file that cannot be written is a warning, not a blocked game (as with sync).
 #
 # Per-system requirements (system_requires): files a game of that system cannot run without, that no
-# seed provides -- RetroArch's core for the system (installed with RetroArch: "status": "not-installed",
-# the plugin says to download it again) or a BIOS the player copies in (the default status,
+# seed provides -- a file the emulator's download brings ("status": "not-installed", the plugin says
+# to download it again) or a BIOS the player copies in (the default status,
 # "missing-file": the plugin names every file of "any", one is enough: the Mega CD BIOS of any
 # region). A path may also name a folder, which then only has to exist (Eden's keys and NAND under
 # ~/bios/switch, which the player makes). Checked before a game starts, after the not-installed
@@ -114,12 +112,10 @@
 #
 # The picture's size (window_size): gamescope fits any window to the panel, and the DPU plane scales a
 # pre-rotated copy of the WINDOW's size up for free, so an emulator should not scale the picture up itself
-# into a window as big as the game display. "retroarch-log": RetroArch runs with --verbose, its stderr
-# comes through the launcher, and every picture size it logs resizes its window. An object, for an
-# emulator that runs fullscreen: the games display (gamescope's X server for games) is sized to its
-# picture's height for the run, from the console's lines and the emulator's resolution setting, and
-# given its size back when it exits. The window_size module's header has both. Without the key the
-# window and the display are left as they are.
+# into a window as big as the game display. For an emulator that runs fullscreen, the games display
+# (gamescope's X server for games) is sized to its picture's height for the run, from the console's
+# lines and the emulator's resolution setting, and given its size back when it exits (the window_size
+# module's header). Without the key the display is left as it is.
 #
 # Kept current (sync): files that are RetroForge's, not the player's, placed into the download's world --
 # PortMaster's mod_RetroForge.txt and libgl_RetroForge.txt, which every port sources from PortMaster's
@@ -332,8 +328,8 @@ def load_definition(emulator):
         why = window_size.check_display(size)
         if why:
             raise bad(f"window_size: {why}")
-    elif size is not None and not (isinstance(size, str) and size in window_size.KINDS):
-        raise bad(f"window_size must be one of {sorted(window_size.KINDS)} or a games display object")
+    elif size is not None:
+        raise bad("window_size must be a games display object")
     return {"format": d["format"], "root": d.get("root"), "binary": d["binary"], "args": args, "gui_args": gui_args,
             "system_args": system_args, "system_requires": system_requires, "gui_requires": gui_requires, "system_settings": system_settings, "env": env, "seed": seed,
             "sync": sync, "install": install, "stub": stub, "core_dumps": core_dumps,

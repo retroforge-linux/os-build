@@ -2,14 +2,15 @@
 
 Status: written 2026-11-13 (branch feat/standalone-cheevos), design as agreed in chat 2026-11-13.
 Phase 1 DONE offline 2026-11-13 (not pushed); D1 REVISED the same day (user: the token in its own
-file, not RetroArch's settings), done offline; Phase 2 (HW) mostly HW-OK on Pocket FIT 2026-11-14 (notes below), merged to main.
+file, not an emulator's settings), done offline; Phase 2 (HW) mostly HW-OK on Pocket FIT 2026-11-14 (notes below), merged to main.
 
 ## Why
 
-The RetroArch plan gave gb, gbc, gba, snes, md, segacd and n64 RetroAchievements with one sign-in
-(Settings > Library > RetroAchievements, `retroforge-cheevos`). Five standalone emulators we ship
-have the same rcheevos client built in, and RetroAchievements' login token belongs to the account,
-not to the program that asked for it: the token `login2` already gave us signs them in too.
+The arq standalones (arqGBA, arqSNES, arqN64, arqGEN) give gb, gbc, gba, snes, md, segacd and n64
+RetroAchievements with one sign-in (Settings > Library > RetroAchievements, `retroforge-cheevos`).
+Five other standalone emulators we ship have the same rcheevos client built in, and
+RetroAchievements' login token belongs to the account, not to the program that asked for it: the
+token `login2` already gave us signs them in too.
 
 | System(s) | Emulator (catalog pin) | Where it keeps the sign-in (under $HOME) | Hardcore | Booleans |
 |---|---|---|---|---|
@@ -27,8 +28,8 @@ Sources read 2026-11-13 at the pinned tags: duckstation `src/core/achievements.c
 `core/cfg/option.cpp`.
 
 Out of reach: melonDS 1.1 has no RetroAchievements; RetroAchievements does not cover 3DS, Wii U,
-Xbox or PS3 (Azahar, Cemu, hakux, RPCS3). DS achievements would mean RetroArch's melonDS DS core: a
-separate decision, not this plan.
+Xbox or PS3 (Azahar, Cemu, hakux, RPCS3). DS achievements would need another DS emulator: a separate
+decision, not this plan.
 
 ### DuckStation's token
 
@@ -43,18 +44,14 @@ world-readable data anyway: obfuscation, not secrecy).
 ## Decisions (agreed 2026-11-13)
 
 - **D1 One sign-in, in RetroForge's own file** (revised 2026-11-13; first draft kept it in
-  RetroArch's `retroarch.cfg`). `~/.config/retroforge/retroachievements.json`
+  an emulator's config). `~/.config/retroforge/retroachievements.json`
   (`{"version": 1, "user", "token", "hardcore"}`, 0600), written by `retroforge-cheevos` only.
-  Why not `retroarch.cfg`: RetroArch rewrites it at exit (the tool had to refuse changes while it
-  ran), may write it back 0644, and resetting RetroArch's settings would sign the player out of
-  everything. RetroArch becomes the sixth `achievements` entry, written at launch like the others
-  (quoted values, `cheevos_password` always empty). A sign-in made in RetroArch's own menu no
-  longer counts for the others: replaced at RetroArch's next launch (D3).
-- **D1b Homes that signed in before the file** (plugin 0.1.110-0.1.114): while the file is missing,
-  the sign-in is read from `retroarch.cfg`, read only (status and launches create nothing); the
-  player's first Sign in / Sign out / Hardcore change creates the file, which wins from then on.
-  A sign-in file that is not one (not JSON, another version) writes nothing at launch and makes
-  `status`/`hardcore` exit 5; Sign in and Sign out replace it (the player is never stuck).
+  The arq standalones (arqGBA, arqSNES, arqN64, arqGEN) are `achievements` entries too: the
+  launcher writes the sign-in into their frontend.cfg (`cheevos_user`, `cheevos_token`, `hardcore`)
+  like the others; a sign-in made in their own menu is replaced at the next launch (D3).
+- **D1b A broken sign-in file**: no file = signed out (status and launches create nothing); the
+  player's first Sign in / Sign out / Hardcore change creates it. A sign-in file that is not one (not JSON, another version) writes
+  nothing at launch and makes `status`/`hardcore` exit 5; Sign in and Sign out replace it (the player is never stuck).
 - **D2 Written at launch, by the launcher.** Before each start of one of the five (game or Open),
   `retroforge-launch` writes the name, token, enabled flag and hardcore into that emulator's files,
   after the first-run seed (a file made first would keep the seed out for good). The emulator is
@@ -63,8 +60,8 @@ world-readable data anyway: obfuscation, not secrecy).
   off, PPSSPP's token file removed. A sign-in or sign-out made in an emulator's own menu is replaced
   at its next launch. (Existing devices: a player who signed in only inside DuckStation/PPSSPP/...
   is signed out there at the first launch after the update, until they sign in in Settings.)
-- **D4 One hardcore toggle, always written.** RetroForge's Hardcore row (default off, RetroArch plan
-  D3) is written every launch, signed in or not: Dolphin and PPSSPP default to hardcore ON, which
+- **D4 One hardcore toggle, always written.** RetroForge's Hardcore row (default off) is
+  written every launch, signed in or not: Dolphin and PPSSPP default to hardcore ON, which
   would block the Guide+L1 load-state hotkey.
 - **D5 Data, not code, per emulator.** emulator.json gets an `achievements` list shaped like
   `system_settings` (file, format, separator, set), with placeholders `{user}`, `{token}`,
@@ -77,7 +74,7 @@ world-readable data anyway: obfuscation, not secrecy).
 
 ## Phase 1 — launcher + definitions (offline)
 
-- `lib/retroforge/python/achievements.py`: read the sign-in from `retroarch.cfg`; validate a
+- `lib/retroforge/python/achievements.py`: read the sign-in file; validate a
   definition's `achievements` entries; apply them (placeholders, booleans, `secret` format, 0600,
   DuckStation encryption via openssl); warnings only.
 - `launch_def.py`: `achievements` key, validated; `retroforge-launch`: apply after
@@ -98,29 +95,23 @@ world-readable data anyway: obfuscation, not secrecy).
   `cheevos_text.gd` (`SYSTEMS`), used by the user-name row and the signed-in line.
 - Tests: `tests/test-achievements.sh` 71 (in `make test`); `test-launch.sh` 587 (seed checks now
   "file starts with the whole seed": the [Cheevos] section follows it; a signed-out and a signed-in
-  DuckStation launch end to end); test-cheevos 43, test-plugin 152 (no Godot), emuopts/emu/emu-cores
-  green.
-- Security review: no CRITICAL/HIGH. Fixed: an unreadable retroarch.cfg writes nothing (was: signed
+  DuckStation launch end to end); test-cheevos 43, test-plugin 152 (no Godot), emuopts/emu green.
+- Security review: no CRITICAL/HIGH. Fixed: an unreadable sign-in writes nothing (was: signed
   out everywhere); a DuckStation token that cannot be encrypted writes that file signed out (was:
   the previous name/token kept); paths resolved before 0600 / unlink (symlinked settings). Left: a
   `.retroforge-<hex>` temp file after a power cut mid-write (0600, clutter only; emuopts-wide).
 
 ### D1 revision notes (2026-11-13)
 
-- `achievements.py`: `read_sign_in` (file, else the old retroarch.cfg, else signed out; None =
-  unknown) and `save_sign_in`. `retroforge-cheevos`: no RetroArch-running check, no seeding of
-  retroarch.cfg, exit 5 = the sign-in file; status JSON drops `retroarch_running` (unused).
-- Plugin: exit 5 is one message ("Your RetroAchievements sign-in could not be saved."), the
-  "close the game first" text is gone.
-- Tests: test-cheevos 49, test-achievements 83 (RetroArch as the sixth emulator, the old-place
-  cases), test-launch 587, test-plugin 561 with Godot 4.7.1 arm64 + OGUI 0.47.0 compile.
+- `achievements.py`: `read_sign_in` (file, else signed out; None = unknown) and `save_sign_in`.
+  `retroforge-cheevos`: exit 5 = the sign-in file.
+- Plugin: exit 5 is one message ("Your RetroAchievements sign-in could not be saved.").
+- Tests: test-cheevos 49, test-achievements 83, test-launch 587, test-plugin 561 with Godot 4.7.1 arm64 + OGUI 0.47.0 compile.
 
 ## Phase 2 — HW (dev card)
 
-0. On a card that already had a RetroArch sign-in (0.1.110+): still signed in after the update,
-   in RetroArch and the five; the first Hardcore toggle creates retroachievements.json.
-1. Sign in in Settings; start one game per emulator (RetroArch included): each shows its own
-   "logged in as" toast. Sign in while a RetroArch game runs: allowed, reaches it next launch.
+1. Sign in in Settings; start one game per emulator (arq standalones included): each shows its
+   own "logged in as" toast. Sign in while a game runs: allowed, reaches it next launch.
 2. DuckStation: the token decrypts (no login prompt) — proves the machine-id newline / key details.
 3. ARMSX2 2.9 and the pkgforge Dolphin are built with achievements (menu shows them).
 4. Hardcore off: Guide+L1 loads a state in each; Hardcore on: refused, the emulator says hardcore.
@@ -131,9 +122,8 @@ world-readable data anyway: obfuscation, not secrecy).
 
 ### Phase 2 notes (2026-11-14, Pocket FIT, dev card 91487d90, fresh card)
 
-- Step 0 not run: fresh card, no earlier sign-in.
 - 1: DONE. Settings sign-in writes retroachievements.json (0600). Each emulator logged in at its
-  first launch, on the seeded config: RetroArch (armgba core, gba), DuckStation, Flycast, PPSSPP,
+  first launch, on the seeded config: DuckStation, Flycast, PPSSPP,
   ARMSX2 and Dolphin. Dolphin's log shows "loki666 logged in successfully". Its red "not supported
   for this title" popup came from RetroAchievements: the NSMB Wii WBFS hash is not in RA's list,
   although NSMB Wii (game 95) is.

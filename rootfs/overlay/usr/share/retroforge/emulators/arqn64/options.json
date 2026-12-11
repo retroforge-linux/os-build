@@ -1,0 +1,667 @@
+{
+  "files": {
+    "main": {
+      "path": ".config/arq_n64/frontend.cfg",
+      "format": "ini",
+      "separator": " = "
+    },
+    "core": {
+      "path": ".config/arq_n64/arq_n64.cfg",
+      "format": "ini",
+      "separator": " = "
+    }
+  },
+  "options": [
+    {
+      "id": "renderer",
+      "label": "N64 renderer",
+      "description": "How the N64's graphics are drawn. OpenGL and Vulkan are fast and can draw in HD; GPU is exact and can draw in HD; CPU is exact at native resolution and the slowest.",
+      "choices": [
+        {
+          "value": "opengl",
+          "label": "OpenGL (fast, HD)",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_renderer",
+              "value": "\"gl\""
+            }
+          ]
+        },
+        {
+          "value": "vulkan",
+          "label": "Vulkan (fast, HD)",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_renderer",
+              "value": "\"vulkan\""
+            }
+          ]
+        },
+        {
+          "value": "gpu",
+          "label": "GPU (exact, HD)",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_renderer",
+              "value": "\"gpu\""
+            }
+          ]
+        },
+        {
+          "value": "cpu",
+          "label": "CPU (exact, native)",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_renderer",
+              "value": "\"cpu\""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "resolution",
+      "label": "Internal resolution",
+      "description": "Draws the 3D picture at a higher resolution for a sharper image. Higher settings cost speed. Used by the OpenGL and GPU renderers only.",
+      "choices": [
+        {
+          "value": "native",
+          "label": "Native",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_resolution",
+              "value": "\"1\""
+            }
+          ]
+        },
+        {
+          "value": "2x",
+          "label": "2x",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_resolution",
+              "value": "\"2\""
+            }
+          ]
+        },
+        {
+          "value": "3x",
+          "label": "3x",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_resolution",
+              "value": "\"3\""
+            }
+          ]
+        },
+        {
+          "value": "4x",
+          "label": "4x",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_resolution",
+              "value": "\"4\""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "description": "Fill 4:3 fills a 4:3 frame; TV 4:3 keeps a TV's borders; Square pixels shows each pixel square; Stretch fills the whole screen.",
+      "choices": [
+        {
+          "value": "4:3",
+          "label": "Fill 4:3",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_aspect",
+              "value": "\"fill\""
+            },
+            {
+              "file": "main",
+              "section": "",
+              "key": "stretch",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "value": "tv",
+          "label": "TV 4:3",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_aspect",
+              "value": "\"tv\""
+            },
+            {
+              "file": "main",
+              "section": "",
+              "key": "stretch",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "value": "square",
+          "label": "Square pixels",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_aspect",
+              "value": "\"square\""
+            },
+            {
+              "file": "main",
+              "section": "",
+              "key": "stretch",
+              "value": "false"
+            }
+          ]
+        },
+        {
+          "value": "stretch",
+          "label": "Stretch to screen",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_aspect",
+              "value": "\"fill\""
+            },
+            {
+              "file": "main",
+              "section": "",
+              "key": "stretch",
+              "value": "true"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "widescreen_hack",
+      "label": "Widescreen",
+      "description": "Draws more of the scene at the sides. Things just off the 4:3 edges may be missing.",
+      "choices": [
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_widescreen",
+              "value": "\"disabled\""
+            }
+          ]
+        },
+        {
+          "value": "16:9",
+          "label": "16:9",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_widescreen",
+              "value": "\"16:9\""
+            }
+          ]
+        },
+        {
+          "value": "16:10",
+          "label": "16:10",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_widescreen",
+              "value": "\"16:10\""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "texture_filter",
+      "label": "Texture filtering",
+      "description": "Console filters textures as the N64 did; Smooth blends them; Sharp keeps their pixels. OpenGL renderer only.",
+      "choices": [
+        {
+          "value": "console",
+          "label": "Console",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_gl_filter",
+              "value": "\"console\""
+            }
+          ]
+        },
+        {
+          "value": "smooth",
+          "label": "Smooth",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_gl_filter",
+              "value": "\"smooth\""
+            }
+          ]
+        },
+        {
+          "value": "sharp",
+          "label": "Sharp",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_gl_filter",
+              "value": "\"sharp\""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "msaa",
+      "label": "Anti-aliasing",
+      "description": "Smooths the edges of 3D shapes. Costs speed. OpenGL renderer only.",
+      "choices": [
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_gl_msaa",
+              "value": "\"off\""
+            }
+          ]
+        },
+        {
+          "value": "2",
+          "label": "2x",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_gl_msaa",
+              "value": "\"2\""
+            }
+          ]
+        },
+        {
+          "value": "4",
+          "label": "4x",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_gl_msaa",
+              "value": "\"4\""
+            }
+          ]
+        },
+        {
+          "value": "8",
+          "label": "8x",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_gl_msaa",
+              "value": "\"8\""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "accuracy",
+      "label": "Accuracy",
+      "description": "How exactly the N64's processors are emulated. Fast suits most games; a game that shows glitches may need Balanced or Accurate, which cost speed.",
+      "choices": [
+        {
+          "value": "fastest",
+          "label": "Fastest",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_accuracy",
+              "value": "\"fle\""
+            }
+          ]
+        },
+        {
+          "value": "fast",
+          "label": "Fast",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_accuracy",
+              "value": "\"hle\""
+            }
+          ]
+        },
+        {
+          "value": "balanced",
+          "label": "Balanced",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_accuracy",
+              "value": "\"mle\""
+            }
+          ]
+        },
+        {
+          "value": "accurate",
+          "label": "Accurate",
+          "set": [
+            {
+              "file": "core",
+              "section": "",
+              "key": "arq_n64_accuracy",
+              "value": "\"lle\""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "video_driver",
+      "label": "Display driver",
+      "description": "How the frontend shows the finished picture. Vulkan is the default; try OpenGL if the picture shows glitches. Takes effect from the next start.",
+      "choices": [
+        {
+          "value": "vulkan",
+          "label": "Vulkan",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "video_driver",
+              "value": "0"
+            }
+          ]
+        },
+        {
+          "value": "opengl",
+          "label": "OpenGL",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "video_driver",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "value": "sdl",
+          "label": "SDL renderer",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "video_driver",
+              "value": "1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "smoothing",
+      "label": "Screen filter",
+      "description": "Sharp keeps pixels square; Smooth blends them; Sharp Smooth keeps them square and blends only their edges. SGSR blends them and sharpens edges, for 3D games drawn smaller than the screen.",
+      "choices": [
+        {
+          "value": "sharp",
+          "label": "Sharp",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "filter",
+              "value": "0"
+            }
+          ]
+        },
+        {
+          "value": "smooth",
+          "label": "Smooth",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "filter",
+              "value": "1"
+            }
+          ]
+        },
+        {
+          "value": "sharp_smooth",
+          "label": "Sharp Smooth",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "filter",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "value": "sgsr",
+          "label": "SGSR",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "filter",
+              "value": "3"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "integer_scale",
+      "label": "Integer scaling",
+      "description": "Only enlarge the picture by whole steps, so every pixel has the same size. Leaves borders around it.",
+      "choices": [
+        {
+          "value": "on",
+          "label": "On",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "integer_scale",
+              "value": "true"
+            }
+          ]
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "integer_scale",
+              "value": "false"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "description": "Wait for the screen between frames: no tearing.",
+      "choices": [
+        {
+          "value": "on",
+          "label": "On",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "vsync",
+              "value": "true"
+            }
+          ]
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "vsync",
+              "value": "false"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "show_fps",
+      "label": "Show frame rate",
+      "description": "The emulator shows the frames per second on screen.",
+      "choices": [
+        {
+          "value": "on",
+          "label": "On",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "show_fps",
+              "value": "true"
+            }
+          ]
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "show_fps",
+              "value": "false"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "runahead",
+      "label": "Run-ahead",
+      "description": "Runs that many frames ahead in the background so a press shows up sooner. Each frame costs about one more frame of emulation: Off on a slow board.",
+      "choices": [
+        {
+          "value": "0",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "0"
+            }
+          ]
+        },
+        {
+          "value": "1",
+          "label": "1 frame",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "1"
+            }
+          ]
+        },
+        {
+          "value": "2",
+          "label": "2 frames",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "value": "3",
+          "label": "3 frames",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "3"
+            }
+          ]
+        },
+        {
+          "value": "4",
+          "label": "4 frames",
+          "set": [
+            {
+              "file": "main",
+              "section": "",
+              "key": "runahead",
+              "value": "4"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "Every row writes .config/arq_n64/frontend.cfg, the Arqulators frontend's settings file, read as 'key = value' lines and written back whole on exit with the values it read (app/settings.c: takeSetting, Arqulators d2ad27dd, the frontend the 2026-12 releases are built on). Keys and ranges: video_driver (settings.c:215; enum VideoDriver in app/frontend.h:80: 0 Vulkan, 1 SDL renderer, 2 OpenGL, 'used the next time the app starts'), filter (settings.c:217; enum Filter, frontend.h:65: 0 Sharp, 1 Smooth, 2 Sharp Smooth, 3 SGSR), integer_scale (209), stretch (211), vsync (213), show_fps (219), runahead 0-4 (225). An out-of-range number falls back to the default.",
+    "arqN64's binary carries every one of these keys and the SGSR filter.",
+    "Core options: arq_n64.cfg holds the core's options as 'key = \"value\"' lines (the frontend's settings.c:487, Arqulators d2ad27dd, the arqulators submodule of arqN64 v1.6). Keys and values are arqN64 v1.6's option table (libretro/libretro.c): arq_n64_accuracy fle/hle/mle/lle (149), arq_n64_renderer gl/vulkan/gpu/cpu (167), arq_n64_resolution auto/1-8 (170; offered 1-4), arq_n64_widescreen disabled/16:9/16:10 (173; the 16:9-picture and 16:10-picture variants, for games' own wide modes, are not offered), arq_n64_aspect fill/tv/square (176), arq_n64_gl_filter console/smooth/sharp (196), arq_n64_gl_msaa off/2/4/8 (199). The core's menu shows resolution for the gl and gpu renderers and the gl_* options for gl only (showOptions, libretro.c:351-361).",
+    "Plain 16:9 and 16:10 widen the picture only with the built-in (library) graphics, not with an RSP graphics plugin (setGeometry, libretro.c:1745-1749).",
+    "A game whose own settings the player saved in arqN64 (games/<game>.cfg, the Game tab) takes its core options from that file while it runs (gameSettingsStart, settings.c): the core rows above do not reach it until the Game tab's Use Shared Settings Again deletes it.",
+    "aspect sets two keys: the core's arq_n64_aspect and the frontend's stretch."
+  ]
+}

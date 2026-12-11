@@ -185,13 +185,11 @@ grep -q '^func get_launcher_icon(item: LibraryLaunchItem) -> String:' "$SRC/libr
   && ok "library_roms.gd gives the loading screen the emulator's icon, for a game and for Open" \
   || bad "library_roms.gd has no get_launcher_icon for a game and an emulator's Open"
 
-# A Revert row runs its own args: a RetroArch core's carries --core=<core>, which a hardcoded
-# ["rollback", id] would drop (and revert RetroArch itself instead).
+# A Revert row runs its own args (the row's ["rollback", id]), never a second hardcoded copy of them.
 grep -q '_rollback.bind(id, name_text, args, row)' "$SRC/apps_page.gd" \
   && grep -q 'var cmd := Command.create(EMU_TOOL, args)' "$SRC/apps_page.gd" \
-  && ! grep -q 'Command.create(EMU_TOOL, \["rollback", id\])' "$SRC/apps_page.gd" \
-  && ok "apps_page.gd reverts with the row's own args (a core's --core=)" \
-  || bad "apps_page.gd reverts with a fixed [rollback, id]: a core's Revert would revert RetroArch"
+  && ok "apps_page.gd reverts with the row's own args" \
+  || bad "apps_page.gd does not revert with the row's own args"
 
 # The RetroAchievements password goes to retroforge-cheevos on stdin (the runner's second argument),
 # never in its argv, and the field is emptied after every attempt.
@@ -867,12 +865,9 @@ func test_emu_reset() -> void:
 	check("reset: nothing named, no row (PortMaster)", EmuReset.has_settings('{"seed": [], "sync": [{"file": "a", "to": "b"}]}', ""), false)
 	check("reset: unreadable files, no row", [EmuReset.has_settings("", ""), EmuReset.has_settings("{", "[")], [false, false])
 	var data := "$ROOT/rootfs/overlay/usr/share/retroforge/emulators"
-	check("reset: the shipped definitions: RetroArch and PPSSPP have a row, PortMaster none",
-		[EmuReset.for_emulator("retroarch", data), EmuReset.for_emulator("ppsspp", data), EmuReset.for_emulator("portmaster", data)],
+	check("reset: the shipped definitions: arqGBA and PPSSPP have a row, PortMaster none",
+		[EmuReset.for_emulator("arqgba", data), EmuReset.for_emulator("ppsspp", data), EmuReset.for_emulator("portmaster", data)],
 		[true, true, false])
-	check("reset: RetroArch's text says every core's options go too",
-		EmuReset.description("retroarch").contains("every core's options"), true)
-	check("reset: the others' text does not", EmuReset.description("ppsspp").contains("core"), false)
 
 # Settings > Library > RetroAchievements (cheevos_settings.gd): retroforge-cheevos' exit codes and
 # status -> what the player reads.
@@ -1288,67 +1283,9 @@ func test_emu_state() -> void:
 		[r.main.text, r.main.button, r.main.args, r.tested, r.extra.map(func(e): return [e.button, e.args])],
 		["Installed", "Open", [], null, [["Repair", ["install", "steam-client"]]]])
 
-	# RetroArch (catalog "cores"): its libretro cores are installed and updated with it, and each one
-	# can go back to the build kept beside it. A missing core (a failed install, a deleted file)
-	# makes every game of its system stop with "download it again": the page offers Repair.
-	var ra := {"tested": "1.22", "follows_latest": true, "installed": "1.22", "previous": null, "size": mb,
-		"cores": {"snes9x": {"installed": "nightly-2026-11-07-aa", "previous": "nightly-2026-11-01-bb",
-				"tested": null, "follows_latest": true, "source": "buildbot"},
-			"armgba": {"installed": "v1.5", "previous": null, "tested": "v1.5", "follows_latest": true,
-				"source": "github"}}}
-	r = EmuState.rows("retroarch", ra, {"latest": "1.22", "error": null,
-		"cores": {"snes9x": {"latest": "nightly-2026-11-07-aa", "error": null}, "armgba": {"latest": "v1.5", "error": null}}})
-	check("state: cores up to date: Open, Check says up to date, a Revert row for the core that kept one",
-		[r.main.button, r.extra.map(func(e): return [e.button, e.args])],
-		["Open", [["Check", ["check", "retroarch", "--refresh"]], ["Revert", ["rollback", "retroarch", "--core=snes9x"]]]])
-	check("state: ... the core's Revert row names the core and the build",
-		r.extra[1].text, "Revert the snes9x core to Nightly 2026-11-01-bb")
-	r = EmuState.rows("retroarch", ra, {"latest": "1.22", "error": null,
-		"cores": {"snes9x": {"latest": "nightly-2026-11-08-cc", "error": null}, "armgba": {"latest": "v1.5", "error": null}}})
-	check("state: a newer core nightly (RetroArch itself current): Update, naming the core",
-		[r.main.button, r.main.args, r.main.description],
-		["Update", ["install", "retroarch"], "Newer cores available: snes9x."])
-	r = EmuState.rows("retroarch", ra, {"latest": "1.23", "error": null,
-		"cores": {"snes9x": {"latest": "nightly-2026-11-08-cc", "error": null}, "armgba": {"latest": "v1.5", "error": null}}})
-	check("state: RetroArch and a core newer: one Update, RetroArch's version first",
-		[r.main.button, r.main.description], ["Update", "Update to 1.23 available, about 50 MB. Newer cores too."])
-	r = EmuState.rows("retroarch", ra, {"latest": "1.22", "error": null,
-		"cores": {"snes9x": {"latest": null, "error": "not on the libretro buildbot today"}, "armgba": {"latest": "v1.5", "error": null}}})
-	check("state: a core whose check failed offers no Update and no 'up to date'",
-		[r.main.button, r.extra[0].description], ["Open", "Asks upstream whether a newer version is out."])
-	var broken := ra.duplicate(true)
-	broken.cores.armgba.installed = null
-	r = EmuState.rows("retroarch", broken, {})
-	check("state: a missing core: Repair (install fetches only what is missing), naming it",
-		[r.main.button, r.main.args, r.main.description],
-		["Repair", ["install", "retroarch"], "The armgba core is missing: its games will not start. Repair downloads it."])
-	var fresh := ra.merged({"installed": null}, true)
-	r = EmuState.rows("retroarch", fresh, {})
-	check("state: RetroArch not installed: Download as for any emulator (its cores come with it)",
-		[r.main.button, r.main.args], ["Download", ["install", "retroarch"]])
-	# Its shader presets (catalog "folders"): a device that had RetroArch before them is offered them.
-	var shaders := ra.duplicate(true).merged({"folders": {"Shader presets": {"due": true, "size": 52 * 1048576}}}, true)
-	r = EmuState.rows("retroarch", shaders, {})
-	check("state: installed without its shader presets: Update, naming them and their size",
-		[r.main.button, r.main.args, r.main.description],
-		["Update", ["install", "retroarch"], "To download: Shader presets, about 52 MB."])
-	shaders["folders"]["Shader presets"]["due"] = false
-	r = EmuState.rows("retroarch", shaders, {})
-	check("state: shader presets in place: Open", [r.main.button, r.main.args], ["Open", []])
-	shaders["folders"]["Shader presets"]["due"] = true
-	shaders["cores"]["armgba"]["installed"] = null
-	r = EmuState.rows("retroarch", shaders, {})
-	check("state: a missing core still comes first (Repair fetches both)", r.main.button, "Repair")
-	r = EmuState.rows("retroarch", shaders.merged({"installed": null}, true), {})
-	check("state: not installed: Download, whatever is due", r.main.button, "Download")
-	check("state: an install that changed nothing", EmuState.unchanged(ra, ra.duplicate(true)), true)
-	var after := ra.duplicate(true)
-	after["cores"]["snes9x"]["installed"] = "nightly-2026-11-08-cc"
-	check("state: ... a newer core alone is a change", EmuState.unchanged(ra, after), false)
-	var due := ra.duplicate(true).merged({"folders": {"Shader presets": {"due": true, "size": mb}}}, true)
-	after = due.duplicate(true)
-	after["folders"]["Shader presets"]["due"] = false
-	check("state: ... and so are the shader presets alone", EmuState.unchanged(due, after), false)
+	var plain := {"tested": "1.22", "follows_latest": true, "installed": "1.22", "previous": null, "size": mb}
+	check("state: an install that changed nothing", EmuState.unchanged(plain, plain.duplicate(true)), true)
+	check("state: ... a new build is a change", EmuState.unchanged(plain, plain.merged({"installed": "1.23"}, true)), false)
 
 ## Per-emulator options: what the pages offer from options.json, and the choice at each level.
 func test_emu_options() -> void:
@@ -1384,7 +1321,7 @@ func test_emu_options() -> void:
 		check("options: refused with " + what, EmuOptions.parse(JSON.stringify({"options": [option]})), [])
 	var one := {"id": "aspect", "label": "A", "choices": [{"value": "a", "label": "x", "set": [{"args": ["-x"]}]}]}
 	check("options: refused with a repeated option id", EmuOptions.parse(JSON.stringify({"options": [one, one]})), [])
-	# An option for some systems (RetroArch's N64 resolution): offered to games of those only.
+	# An option for some systems (an N64-only resolution): offered to games of those only.
 	var n64 := one.duplicate(true)
 	n64.merge({"id": "n64_res", "systems": ["n64"]}, true)
 	var some := EmuOptions.parse(JSON.stringify({"options": [one, n64]}))

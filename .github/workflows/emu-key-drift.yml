@@ -5,9 +5,10 @@
 #
 # Per emulator: `retroforge-emu check` resolves the newest build exactly as a device would; the
 # build's tag maps to the upstream SOURCE ref (.github/emu-sources.json: pkgforge-dev repackages,
-# the source is the emulator's own repo); a depth-1 fetch of that commit; .github/emu-key-drift.py
-# looks for every key (rules and limits in its header). A key that is fine but cannot be found by
-# its text goes in emu-sources.json's "ignore", with why.
+# the source is the emulator's own repo); a depth-1 fetch of that commit and of its submodules
+# (each Arqulation emulator keeps the Arqulators frontend, whose settings keys it shares, in one);
+# .github/emu-key-drift.py looks for every key (rules and limits in its header). A key that is fine
+# but cannot be found by its text goes in emu-sources.json's "ignore", with why.
 #
 # Issue title = emulator + the missing keys, never the build: RPCS3 publishes a build per commit,
 # and the same drift must not file a new issue every week. Searched across open AND closed, as in
@@ -71,8 +72,10 @@ jobs:
             read -r repo ref <<<"$where"
             dir="$RUNNER_TEMP/src/$emu"
             if ! sha="$(gh api "repos/$repo/commits/$ref" --jq .sha)" \
-                || ! git init -q "$dir" || ! git -C "$dir" fetch -q --depth 1 "https://github.com/$repo" "$sha" \
-                || ! git -C "$dir" -c advice.detachedHead=false checkout -q FETCH_HEAD; then
+                || ! git init -q "$dir" || ! git -C "$dir" remote add origin "https://github.com/$repo" \
+                || ! git -C "$dir" fetch -q --depth 1 origin "$sha" \
+                || ! git -C "$dir" -c advice.detachedHead=false checkout -q FETCH_HEAD \
+                || ! git -C "$dir" submodule -q update --init --recursive --depth 1; then
               echo "::error::$emu: cannot fetch $repo $ref"
               failed=1; echo "::endgroup::"; continue
             fi

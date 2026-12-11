@@ -108,62 +108,80 @@
         "url": "https://github.com/flyinghead/flycast/blob/master/LICENSE"
       }
     },
-    "retroarch": {
-      "name": "RetroArch",
-      "author": "libretro; AppImage by pkgforge-dev",
+    "arqgba": {
+      "name": "arqGBA",
+      "author": "Magnominus (the Arqulation org)",
       "systems": [
         "gb",
         "gbc",
-        "gba",
-        "snes",
-        "md",
-        "segacd",
+        "gba"
+      ],
+      "github": "Arqulation/arqGBA",
+      "tag": "v2.3",
+      "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
+      "asset": "^arqGBA-[0-9][0-9.]*-aarch64\\.AppImage$",
+      "sha256": "970a2728f0c5e26b026752c6cd4b48745e4dd909bbdc612644c8a58304e2211a",
+      "size": 2841096,
+      "homepage": "https://github.com/Arqulation/arqGBA",
+      "licence": {
+        "name": "GPL-2.0-or-later",
+        "url": "https://github.com/Arqulation/arqGBA/blob/main/LICENSE"
+      }
+    },
+    "arqsnes": {
+      "name": "arqSNES",
+      "author": "Magnominus (the Arqulation org)",
+      "systems": [
+        "snes"
+      ],
+      "github": "Arqulation/arqSNES",
+      "tag": "v1.2",
+      "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
+      "asset": "^arqSNES-aarch64\\.AppImage$",
+      "sha256": "4c67e82b62b41f32af8d57a83c584796f7c7892ef93185d6ff41acaf6b3c19b7",
+      "size": 3222024,
+      "homepage": "https://github.com/Arqulation/arqSNES",
+      "licence": {
+        "name": "GPL-2.0-or-later",
+        "url": "https://github.com/Arqulation/arqSNES/blob/main/LICENSE"
+      }
+    },
+    "arqn64": {
+      "name": "arqN64",
+      "author": "Magnominus (the Arqulation org)",
+      "systems": [
         "n64"
       ],
-      "github": "pkgforge-dev/RetroArch-AppImage-Enhanced",
-      "tag": "1.22.2@2026-11-01_1793557998",
-      "tag_pattern": "^[0-9][0-9.]*(-[0-9]+)?@[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]+$",
-      "asset": "^RetroArch-[0-9][0-9.]*(-[0-9]+)?-anylinux-aarch64\\.AppImage$",
-      "sha256": "164ac9bddcefd6cf1863f84da2dde70ea8d4d007856c7b7dce2694da0fd7ae00",
-      "size": 35161500,
-      "homepage": "https://www.retroarch.com/",
+      "github": "Arqulation/arqN64",
+      "tag": "v1.6",
+      "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
+      "asset": "^arqN64-[0-9][0-9.]*-aarch64\\.AppImage$",
+      "sha256": "509ac2a9e908d69d08766da2b9a14d70255cd4c47b348e190d070fbbda4f7f92",
+      "size": 3344904,
+      "homepage": "https://github.com/Arqulation/arqN64",
       "licence": {
-        "name": "GPL-3.0",
-        "url": "https://github.com/libretro/RetroArch/blob/master/COPYING"
-      },
-      "cores": {
-        "armgba": {
-          "github": "Armulation/armGBA",
-          "tag": "v1.5",
-          "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
-          "asset": "^armGBA-[0-9][0-9.]*-aarch64\\.zip$",
-          "sha256": "aa89d4fdf0080a41ea7154c28d62eaf30eadce24d9bb976b8880fac6eda896ee",
-          "size": 684204
-        },
-        "snes9x": {
-          "buildbot": "snes9x_libretro.so.zip"
-        },
-        "genesis_plus_gx": {
-          "buildbot": "genesis_plus_gx_libretro.so.zip"
-        },
-        "armn64": {
-          "github": "Armulation/armN64",
-          "tag": "v1.4.1",
-          "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
-          "asset": "^armn64_libretro-[0-9][0-9.]*-aarch64\\.zip$",
-          "sha256": "9ea693f2644e813ede8d6d9f0baf39cd586754d0089889477bbe993d543d8775",
-          "size": 1962054
-        }
-      },
-      "folders": [
-        {
-          "name": "Shader presets",
-          "url": "https://github.com/libretro/slang-shaders/archive/02bf134555c4595bd6b69be89feaff923da83754.zip",
-          "sha256": "88f46b7ae8935f85176538241d2e0fcb9b682e9babfb100cfbb3c76635e3a89d",
-          "size": 55065491,
-          "to": ".config/retroarch/shaders/shaders_slang"
-        }
-      ]
+        "name": "GPL-2.0-or-later",
+        "url": "https://github.com/Arqulation/arqN64/blob/main/LICENSE"
+      }
+    },
+    "arqgen": {
+      "name": "arqGEN",
+      "author": "Magnominus (the Arqulation org)",
+      "systems": [
+        "md",
+        "segacd"
+      ],
+      "github": "Arqulation/arqGEN",
+      "tag": "v1.0",
+      "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
+      "asset": "^arqGEN-[0-9][0-9.]*-aarch64\\.AppImage$",
+      "sha256": "7dc9382558bf1ad39538cbb08d33f31f716e04771e023db9dc083b037ebad391",
+      "size": 3459592,
+      "homepage": "https://github.com/Arqulation/arqGEN",
+      "licence": {
+        "name": "GPL-2.0-or-later",
+        "url": "https://github.com/Arqulation/arqGEN/blob/main/LICENSE"
+      }
     },
     "dsperate": {
       "name": "DSperate",

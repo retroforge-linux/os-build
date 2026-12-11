@@ -21,8 +21,10 @@
 #   ~/.cache/mesa_shader_cache_db, ~/.cache/mesa_shader_cache   Mesa's cache for everything the
 #       session hosts (session.conf: Mesa-DB, 4G cap). Every entry is keyed by the GPU, so after a move
 #       all of it is the old GPU's, and Mesa-DB evicts only once the cap is full.
-#   ~/bios/armN64/cache   armN64's GL program binaries, named by GL_RENDERER + GL_VERSION + source:
+#   ~/bios/arqN64/cache   arqN64's GL program binaries, named by GL_RENDERER + GL_VERSION + source:
 #       the old GPU's are never read again and never pruned.
+#   ~/bios/arqSNES/cache   arqSNES's compiled GPU programs (GL program binaries, Vulkan pipelines; its
+#       libretro/gpu.c): the old GPU's, likewise.
 #   Chromium's GPU caches (GrShaderCache, GraphiteDawnCache, ShaderCache; GPUCache, DawnWebGPUCache,
 #       DawnGraphiteCache, DawnCache in each profile) in Steam's htmlcache, the Xbox Cloud Gaming
 #       profile and ~/.config/chromium: program binaries and pipeline caches for the old GPU.
@@ -142,7 +144,8 @@ steam_libraries() {  # the client's root, then each "path" of libraryfolders.vdf
 # --- GPU --------------------------------------------------------------------------------------------
 if [ -n "$gpu_changed" ]; then
     remove "$CACHE/mesa_shader_cache_db" "$CACHE/mesa_shader_cache"
-    remove "$HOME/bios/armN64/cache"
+    remove "$HOME/bios/arqN64/cache"
+    remove "$HOME/bios/arqSNES/cache"
     for profile in "$STEAM_ROOT/config/htmlcache" "$STORES/xbox/profile" "$CONFIG/chromium"; do
         [ -d "$profile" ] || continue
         remove "$profile/GrShaderCache" "$profile/GraphiteDawnCache" "$profile/ShaderCache"

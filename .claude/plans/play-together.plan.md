@@ -102,12 +102,11 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
 ### Phase 5 — guest as player 2 (RetroForge-specific)
 - Offline audit 2026-11-30: OGUI sets InputPlumber `manage_all_devices = true` (OGUI 0024), so IP most
   likely takes Sunshine's pad and gives the guest its own composite pad, named like the host's
-  ("Xbox One Elite 2 Controller", SDL index 1). RetroArch (sdl2, autoconfig by name, player 2 index 1)
-  should need nothing. Port 1 only in the seeds: Dolphin `[GCPad1]`, ARMSX2 `[Pad1]`, RPCS3 `Player 1
+  ("Xbox One Elite 2 Controller", SDL index 1). Port 1 only in the seeds: Dolphin `[GCPad1]`, ARMSX2 `[Pad1]`, RPCS3 `Player 1
   Input`, Cemu `controller0.xml`; Flycast assigns ports itself. Seeds for port 2 wait for the HW name.
 - HW: does InputPlumber take Sunshine's virtual pad (name, index)? Do OGUI menus react to it? A PC
   guest's Guide: does it open the host's menu?
-- Per emulator, port 2 with a hot-plugged pad: RetroArch cores, Dolphin, ARMSX2, Flycast, RMG, RPCS3,
+- Per emulator, port 2 with a hot-plugged pad: the arq standalones, Dolphin, ARMSX2, Flycast, RMG, RPCS3,
   Cemu, xemu; missing port-2 seeds added.
 - Rejoin keeps the slot; Disconnect unplugs the pad.
 - HW 2026-11-30, FIT host / Max guest (card 9e2ac2b4): InputPlumber does NOT take Sunshine's pad (the
@@ -119,11 +118,11 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
   InputPlumber's composite): user, 2026-11-30: "not really an issue".
 - Later the same day: InputPlumber DID try to claim the pad. With OGUI's manage_all_devices, upstream's
   65-generic_gamepad.yaml matches any joystick. It added the pad twice, the second grab failed (EBUSY),
-  and the pad was left hidden (event/js mode 000). RetroArch still read it through hidraw. Fixed in
+  and the pad was left hidden (event/js mode 000). The running game still read it through hidraw. Fixed in
   aa502785: `/etc/inputplumber/devices.d/10-retroforge-sunshine-ignore.yaml` ignores
   "Sunshine (libvirtualhid)*" by name (not 045e:0b13, which a real Bluetooth Xbox Series pad also has),
   sorted before 65-. HW: a fresh pad is `crw-rw---- root:input`, IP logs nothing, and the Max is
-  player 2 in RetroArch (SNES).
+  player 2 in a SNES game.
 - Dolphin, from source 2026-11-30 (not on HW): Sunshine's Xbox Series pad is Bluetooth 045e:0b13, which
   Dolphin 2609's SDL (3.4.12, submodule f87239e7) names "Xbox Series X Controller" (controller_list.h,
   the same table that gives our 0b00 its HW-verified "Xbox One Elite 2 Controller"); Dolphin numbers
@@ -231,8 +230,8 @@ Pocket FIT (gen2) and Pocket Max (SM8250) as host and guest, 2026-11-21..24).
   (`Reinitializing capture: bottom plane [53] is rotated unlike plane [59]`, 0001/0002), the FIT's pad
   is js3, Sunshine ~30% CPU. Both cards' hostname is "retroforge": the Max's mDNS service became
   "retroforge #2" while the FIT still hosted (the join side shows serverinfo's name, so harmless).
-- Gen2 host <-> SM8250 guest both ways: picture, sound both sides, player 2 in RetroArch + one
-  standalone, Disconnect, Remove, rejoin without PIN; a guest's quit ends only its own stream (0005).
+- Gen2 host <-> SM8250 guest both ways: picture, sound both sides, player 2 in an arq standalone + one
+  other standalone, Disconnect, Remove, rejoin without PIN; a guest's quit ends only its own stream (0005).
 - SM8250 hosting: h264_vaapi 1080p encode on our kernel 1270 (not Nova-Deck's 1106).
 - AR50 Lite join (Air X): VA-API decode 720p/1080p60.
 - Thor dual screen as host. Phone/PC guest (Guide). Two guests on one gen2 host.
@@ -246,7 +245,7 @@ Sunshine 0001 streams the CRTC's bottom plane, and gamescope's planes broke that
   0062 (a3c45a4a; 0061 before the rebase onto main e35c3cc7, whose 0061 is pixel shift): the held frame is dropped while nothing is focused, and a frame holding only a
   shown overlay is presented. HW: FIT panel back to OGUI at once, the Max shows OGUI live.
 - **In a game, the guest saw a small picture top left:** gamescope scans the game's own buffer
-  out (SNES in RetroArch: 597x448 XR24) and the DPU scales it to `1080x1439+0+240`; Sunshine took
+  out (a SNES game: 597x448 XR24) and the DPU scales it to `1080x1439+0+240`; Sunshine took
   the stream size from the CRTC, so the small frame landed unscaled in the 1920x1080 stream. User
   decisions 2026-11-30: no forced composite on the host, no composition in Sunshine; Moonlight cannot
   scale (fixed stream size per session, no region info); launchers sizing games to the panel is out

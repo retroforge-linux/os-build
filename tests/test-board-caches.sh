@@ -6,7 +6,7 @@
 #
 # Rules: the board is device-env's SoC class + GPU chip id, kept in ~/.cache/retroforge/cache-board.
 # No record: written, nothing cleared. Same SoC and GPU (another model or not): nothing cleared. Another
-# GPU: Mesa's caches, armN64's program binaries and Chromium's GPU caches go. Another SoC: FEX's code
+# GPU: Mesa's caches, arqN64's and arqSNES's program binaries and Chromium's GPU caches go. Another SoC: FEX's code
 # caches (every Steam library, the stores, ~/.cache/fex-emu) and RPCS3's LLVM objects go. Steam's own
 # per-game caches, emulator caches, the shell's Godot cache, saves and settings always stay.
 #
@@ -48,7 +48,8 @@ put() { local f; for f in "$@"; do mkdir -p "${f%/*}"; head -c 4096 /dev/zero >"
 GPU_CACHES=(
   "$C/mesa_shader_cache_db/part1/mesa_cache.db"
   "$C/mesa_shader_cache/index"
-  "$H/bios/armN64/cache/0123456789abcdef.bin"
+  "$H/bios/arqN64/cache/0123456789abcdef.bin"
+  "$H/bios/arqSNES/cache/0123456789abcdef.bin"
   "$S/config/htmlcache/GrShaderCache/data_0"
   "$S/config/htmlcache/GraphiteDawnCache/data_0"
   "$S/config/htmlcache/ShaderCache/data_0"
@@ -81,7 +82,8 @@ KEPT=(
   "$S/config/config.vdf"
   "$D/retroforge/stores/xbox/profile/Default/Cookies"
   "$H/.config/chromium/Local State"
-  "$H/bios/armN64/pifdata.bin"
+  "$H/bios/arqN64/pifdata.bin"
+  "$H/bios/arqSNES/sgb_boot.bin"
   "$H/bios/scph5501.bin"
   "$C/rpcs3/cache/BLUS30443/spu-§-v1-tane.dat"
   "$C/rpcs3/cache/BLUS30443/shaders_cache/v1.95/raw/fp.bin"
@@ -135,12 +137,12 @@ grep -q "moved from Retroid Pocket 5 to MANGMI Pocket Max: same SoC and GPU, cac
 # =================================================================================================
 CASE="a card moved to another SoC and GPU"
 populate; board "${RP5[@]}"; mkdir -p "${RECORD%/*}"; record "${RP5[@]}"; board "${FIT[@]}"; run
-[ "$RC" = 0 ] && gone "${GPU_CACHES[@]}" && ok "the GPU caches are gone (Mesa, armN64, Chromium in Steam, Xbox, ~/.config/chromium)" \
+[ "$RC" = 0 ] && gone "${GPU_CACHES[@]}" && ok "the GPU caches are gone (Mesa, arqN64, arqSNES, Chromium in Steam, Xbox, ~/.config/chromium)" \
   || bad "GPU caches left (rc $RC): $ERR"
 gone "${CPU_CACHES[@]}" && ok "the CPU caches are gone (FEX in both Steam libraries, the stores, ~/.cache/fex-emu; RPCS3 objects)" \
   || bad "CPU caches left: $ERR"
 there "${KEPT[@]}" && ok "Steam's own caches, emulator caches, the shell's, saves and settings stay" || bad "something kept was removed"
-[ -d "$S/steamapps/shadercache/3405340/fex-emu" ] && [ -d "$H/bios/armN64" ] && [ -d "$C/rpcs3/cache/BLUS30443" ] \
+[ -d "$S/steamapps/shadercache/3405340/fex-emu" ] && [ -d "$H/bios/arqN64" ] && [ -d "$H/bios/arqSNES" ] && [ -d "$C/rpcs3/cache/BLUS30443" ] \
   && ok "only the caches themselves go, not the folders around them" || bad "a parent folder went"
 [ "$(field SOC)" = SM8750 ] && [ "$(field GPU)" = 0x5143:0x44050001 ] && [ "$(field MODEL)" = "KONKR Pocket FIT Elite" ] \
   && ok "the record now names the new board" || bad "record: $(tr '\n' '|' <"$RECORD")"
