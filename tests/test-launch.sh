@@ -615,6 +615,37 @@ grep -qxF 'L %h/.local/share/hakux/hdd/Partition1 - - - - %h/saves/xbox' "$HOMEC
   || bad "hakux: retroforge-home.conf must make hdd/ and link only hdd/Partition1 -> ~/saves/xbox"
 # RPCS3: SDL handler defaults by position; the pad by its SDL name; PS button = Select + Start.
 has rpcs3/Default.yml '  Device: Xbox 360 Controller 1' "the pad by RPCS3's '<SDL name> <n>'"
+# A home seeded before the Xbox 360 pad (2026-12-12) names the Elite 2 pad: the next launch points each
+# such file at the 360 pad (launch_def.PAD_RENAMES), the player's own lines kept; a fresh seed is left be.
+mkdir -p "$T/padhome"
+RETROFORGE_EMU_DATA_DIR="$SEED_DIR" HOME="$T/padhome" python3 -I -B - "$ROOT/rootfs/overlay/usr/lib/retroforge/python" "$SEED_DIR" <<'PY' \
+  && ok "an old home's Dolphin, RPCS3, Cemu, RetroArch and Eden files follow the pad to the Xbox 360 pad" \
+  || bad "a seeded file naming the Elite 2 pad is not moved to the Xbox 360 pad, or the player's lines are lost"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import launch_def as ld
+seeds, home = sys.argv[2], os.environ["HOME"]
+moved = set()
+for emu in ("dolphin", "rpcs3", "cemu", "retroarch", "eden"):
+    seed = json.load(open(os.path.join(seeds, emu, "emulator.json")))["seed"]
+    for s in seed:
+        text = open(os.path.join(seeds, emu, s["file"])).read()
+        old = text
+        for was, now in ld.PAD_RENAMES:
+            old = old.replace(now, was)
+        dst = os.path.join(home, s["to"])
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "w") as f:
+            f.write(old + ("\n<!-- mine -->\n" if dst.endswith(".xml") else "\n# mine\n"))
+        if old != text:
+            moved.add(emu)
+    ld.seed_first_run(emu, seed)
+    for s in seed:
+        got = open(os.path.join(home, s["to"])).read()
+        want = open(os.path.join(seeds, emu, s["file"])).read()
+        assert got.startswith(want) and "mine" in got[len(want):], (emu, s["to"])
+assert moved == {"dolphin", "rpcs3", "cemu", "retroarch", "eden"}, moved
+PY
 has rpcs3/Default.yml '    PS Button: Back&Start' "PS button (home menu) on Select + Start, not Guide"
 # Play Together guests: RPCS3's SDL handler names Sunshine's pad "Xbox Series X Controller <n>"; a player
 # whose device is absent stays CELL_PAD_STATUS_DISCONNECTED and attaches when the pad arrives.

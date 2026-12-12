@@ -404,6 +404,41 @@ def dual_screen():
     return bool(device_field("RETROFORGE_SECONDARY_CONNECTOR"))
 
 
+# The virtual pad's identity as our seeds named it, and what it is now. InputPlumber's pad was an Xbox
+# One Elite 2 (045e:0b00) until 2026-12-12 and is an Xbox 360 pad (045e:028e) since: a home seeded
+# before kept the Elite's name, GUID or id, which no pad has any more, and the emulator's controls were
+# dead. Exact strings our seeds wrote, rewritten in a seeded file that exists; the player's other
+# changes stay.
+PAD_RENAMES = (
+    ("SDL/0/Xbox One Elite 2 Controller", "SDL/0/Xbox 360 Controller"),  # Dolphin
+    ("Device: Xbox One Elite 2 Controller 1", "Device: Xbox 360 Controller 1"),  # RPCS3
+    ("<uuid>0_030010f85e040000000b000001000000</uuid>", "<uuid>0_030081b85e0400008e02000001000000</uuid>"),  # Cemu
+    ("<display_name>Xbox One Elite 2 Controller</display_name>", "<display_name>Xbox 360 Controller</display_name>"),
+    ('input_product_id = "2816"', 'input_product_id = "654"'),  # RetroArch's autoconfig
+    ("builtin_pad_identity=guid:030000005e040000000b000001000000",
+     "builtin_pad_identity=guid:030000005e0400008e02000001000000"),  # Eden
+)
+
+
+def follow_pad(emulator, dst):
+    """A seeded file that names the old pad (PAD_RENAMES): the pad's current identity."""
+    if os.path.islink(dst) or not os.path.isfile(dst) or os.path.getsize(dst) > 4 << 20:
+        return
+    try:
+        with open(dst, encoding="utf-8") as f:
+            text = f.read()
+        new = text
+        for old, now in PAD_RENAMES:
+            new = new.replace(old, now)
+        if new == text:
+            return
+        emuopts.write_atomic(dst, new.encode())
+    except (OSError, UnicodeError) as err:
+        log(f"warning: {emulator}: could not point {dst} at the Xbox 360 pad: {err}")
+        return
+    log(f"{emulator}: {dst} named the old Elite 2 pad: now the Xbox 360 pad")
+
+
 def seed_first_run(emulator, seed):
     # Ask device-env only when a seed has a dual-screen variant.
     variants = [s for s in seed if "dual_screen_file" in s]
@@ -412,6 +447,7 @@ def seed_first_run(emulator, seed):
     for s in seed:
         dst = os.path.join(HOME, s["to"])
         if os.path.lexists(dst):
+            follow_pad(emulator, dst)
             continue
         dual = board == "dual" and "dual_screen_file" in s
         src = os.path.join(EMU_DATA_DIR, emulator, s["dual_screen_file"] if dual else s["file"])
