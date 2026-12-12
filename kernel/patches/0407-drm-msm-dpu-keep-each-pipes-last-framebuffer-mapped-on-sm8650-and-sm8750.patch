@@ -1,0 +1,238 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 12 Dec 2026 14:00:00 +0000
+Subject: [PATCH] drm/msm/dpu: keep each pipe's last framebuffer mapped on
+ SM8650 and SM8750
+
+On the SM8750 a session restart with a rotated plane on screen leaves the
+panel black. In the new session's first commit the rotated pipe fetches
+from the framebuffer it scanned out last, before its new address is
+applied, and that framebuffer was released when the old session went
+away. The read faults, the display's AXI path stays stuck and the DSI
+command that powers the panel on never completes.
+
+Keep the framebuffer each SSPP rect scanned out last pinned, through a
+disable and while the pipe is idle. It is released once a commit that
+puts another framebuffer on that rect has completed, or when DPU goes
+away. A stale read then lands in mapped memory.
+
+Only on SM8650 and SM8750. Each held framebuffer stays allocated until
+its rect is used again.
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c | 131 ++++++++++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h |  21 ++++
+ 2 files changed, 152 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -490,6 +490,125 @@ static void dpu_kms_disable_commit(struct msm_kms *kms)
+ 	pm_runtime_put_sync(&dpu_kms->pdev->dev);
+ }
+ 
++/*
++ * On SM8650 and SM8750 a pipe that comes back into use after a modeset can
++ * fetch from the address it had latched before, ahead of the new one. If that
++ * framebuffer is gone the read faults, the display's AXI path stays stuck and
++ * the panel stays black. So the framebuffer each SSPP rect scanned out last
++ * stays pinned until a commit that puts another one there has completed.
++ */
++static void dpu_kms_hold_fb(struct dpu_kms *dpu_kms, struct dpu_sw_pipe *pipe,
++			    struct drm_framebuffer *fb, unsigned int crtc_mask)
++{
++	struct dpu_held_fb **slot, *held;
++
++	slot = &dpu_kms->held_fbs[pipe->sspp->idx]
++				 [pipe->multirect_index == DPU_SSPP_RECT_1];
++	if (*slot && (*slot)->fb == fb)
++		return;
++
++	held = kzalloc(sizeof(*held), GFP_KERNEL);
++	if (!held)
++		return;
++
++	if (msm_framebuffer_prepare(fb, false)) {
++		kfree(held);
++		return;
++	}
++
++	drm_framebuffer_get(fb);
++	held->fb = fb;
++
++	if (*slot) {
++		(*slot)->crtc_mask = crtc_mask;
++		list_add_tail(&(*slot)->node, &dpu_kms->retiring_fbs);
++	}
++
++	*slot = held;
++}
++
++static void dpu_kms_put_held_fb(struct dpu_held_fb *held)
++{
++	msm_framebuffer_unpin(held->fb);
++	drm_framebuffer_put(held->fb);
++	kfree(held);
++}
++
++static void dpu_kms_prepare_commit(struct msm_kms *kms,
++				   struct drm_atomic_commit *state)
++{
++	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
++	struct drm_plane_state *plane_state;
++	struct drm_crtc_state *crtc_state;
++	struct drm_plane *plane;
++	int i, j;
++
++	if (!dpu_kms->hold_fbs)
++		return;
++
++	guard(mutex)(&dpu_kms->held_lock);
++
++	for_each_new_plane_in_state(state, plane, plane_state, i) {
++		struct dpu_plane_state *pstate = to_dpu_plane_state(plane_state);
++
++		if (!plane_state->visible || !plane_state->crtc ||
++		    pstate->needs_rotate)
++			continue;
++
++		crtc_state = drm_atomic_get_new_crtc_state(state,
++							   plane_state->crtc);
++		if (!crtc_state || !crtc_state->active)
++			continue;
++
++		for (j = 0; j < PIPES_PER_PLANE; j++) {
++			if (!drm_rect_width(&pstate->pipe_cfg[j].src_rect))
++				continue;
++
++			dpu_kms_hold_fb(dpu_kms, &pstate->pipe[j],
++					plane_state->fb,
++					drm_crtc_mask(plane_state->crtc));
++		}
++	}
++}
++
++static void dpu_kms_release_held_fbs(struct dpu_kms *dpu_kms,
++				     unsigned int crtc_mask)
++{
++	struct dpu_held_fb *held, *tmp;
++	LIST_HEAD(released);
++
++	scoped_guard(mutex, &dpu_kms->held_lock) {
++		list_for_each_entry_safe(held, tmp, &dpu_kms->retiring_fbs, node)
++			if (held->crtc_mask & crtc_mask)
++				list_move_tail(&held->node, &released);
++	}
++
++	list_for_each_entry_safe(held, tmp, &released, node)
++		dpu_kms_put_held_fb(held);
++}
++
++static void dpu_kms_release_all_held_fbs(struct dpu_kms *dpu_kms)
++{
++	struct dpu_held_fb *held, *tmp;
++	int i, j;
++
++	for (i = 0; i < SSPP_MAX; i++) {
++		for (j = 0; j < ARRAY_SIZE(dpu_kms->held_fbs[i]); j++) {
++			if (!dpu_kms->held_fbs[i][j])
++				continue;
++
++			list_add_tail(&dpu_kms->held_fbs[i][j]->node,
++				      &dpu_kms->retiring_fbs);
++			dpu_kms->held_fbs[i][j] = NULL;
++		}
++	}
++
++	list_for_each_entry_safe(held, tmp, &dpu_kms->retiring_fbs, node) {
++		list_del(&held->node);
++		dpu_kms_put_held_fb(held);
++	}
++}
++
+ static int dpu_kms_check_mode_changed(struct msm_kms *kms, struct drm_atomic_commit *state)
+ {
+ 	struct drm_crtc_state *new_crtc_state;
+@@ -527,6 +646,9 @@ static void dpu_kms_complete_commit(struct msm_kms *kms, unsigned crtc_mask)
+ 	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask)
+ 		dpu_crtc_complete_commit(crtc);
+ 
++	if (dpu_kms->hold_fbs)
++		dpu_kms_release_held_fbs(dpu_kms, crtc_mask);
++
+ 	DPU_ATRACE_END("kms_complete_commit");
+ }
+ 
+@@ -970,6 +1092,8 @@ static void dpu_kms_destroy(struct msm_kms *kms)
+ 
+ 	dpu_kms = to_dpu_kms(kms);
+ 
++	dpu_kms_release_all_held_fbs(dpu_kms);
++
+ 	_dpu_kms_hw_destroy(dpu_kms);
+ 
+ 	msm_kms_destroy(&dpu_kms->base);
+@@ -1131,6 +1255,7 @@ static const struct msm_kms_funcs kms_funcs = {
+ 	.irq             = dpu_core_irq,
+ 	.enable_commit   = dpu_kms_enable_commit,
+ 	.disable_commit  = dpu_kms_disable_commit,
++	.prepare_commit  = dpu_kms_prepare_commit,
+ 	.check_mode_changed = dpu_kms_check_mode_changed,
+ 	.flush_commit    = dpu_kms_flush_commit,
+ 	.wait_flush      = dpu_kms_wait_flush,
+@@ -1303,6 +1428,9 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
+ 		goto err_pm_put;
+ 	}
+ 
++	dpu_kms->hold_fbs = dpu_kms->catalog == &dpu_sm8650_cfg ||
++			    dpu_kms->catalog == &dpu_sm8750_cfg;
++
+ 	/* make sure things are off before attaching iommu, otherwise
+ 	 * the running scanout will fault once the iommu is attached.
+ 	 */
+@@ -1535,6 +1663,9 @@ static int dpu_dev_probe(struct platform_device *pdev)
+ 	if (!dpu_kms)
+ 		return -ENOMEM;
+ 
++	mutex_init(&dpu_kms->held_lock);
++	INIT_LIST_HEAD(&dpu_kms->retiring_fbs);
++
+ 	dpu_kms->pdev = pdev;
+ 
+ 	ret = devm_pm_opp_set_clkname(dev, "core");
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
+@@ -57,6 +57,18 @@
+ 
+ extern bool dpu_use_virtual_planes;
+ 
++/**
++ * struct dpu_held_fb - a framebuffer kept pinned for an SSPP rect
++ * @node: entry in &dpu_kms.retiring_fbs once another one has replaced it
++ * @fb: the framebuffer
++ * @crtc_mask: the CRTC whose next completed commit releases it
++ */
++struct dpu_held_fb {
++	struct list_head node;
++	struct drm_framebuffer *fb;
++	unsigned int crtc_mask;
++};
++
+ struct dpu_kms {
+ 	struct msm_kms base;
+ 	struct drm_device *dev;
+@@ -105,6 +117,15 @@ struct dpu_kms {
+ 	atomic_t bandwidth_ref;
+ 	struct icc_path *path[2];
+ 	u32 num_paths;
++
++	/*
++	 * SM8650 and SM8750: the framebuffer each SSPP rect scanned out last,
++	 * see dpu_kms_hold_fb().
++	 */
++	bool hold_fbs;
++	struct mutex held_lock;
++	struct dpu_held_fb *held_fbs[SSPP_MAX][2];
++	struct list_head retiring_fbs;
+ };
+ 
+ struct vsync_info {
