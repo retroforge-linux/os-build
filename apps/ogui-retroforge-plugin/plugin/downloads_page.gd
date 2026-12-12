@@ -44,6 +44,9 @@ const HINTS := {"now": "Cancel", "done": "Clear all"}
 var input_icon_script := load("res://core/ui/components/input_icon.gd") as GDScript
 
 signal activity_changed
+## The page lost its last selectable row while it had the focus (the download it showed ended):
+## apps_screen.gd hands the focus back to the list, where Back works again.
+signal nothing_to_select
 
 var install_manager := load("res://core/global/install_manager.tres") as InstallManager
 var library_manager := load("res://core/global/library_manager.tres") as LibraryManager
@@ -413,7 +416,10 @@ func _build(rows: Array) -> void:
 			_rows.add_child(node)
 	_focus_group.recalculate_focus()
 	if had_focus:
-		_focus_group.grab_focus()
+		if FocusGroup.find_focusable(_rows.get_children(), _rows) == null:
+			nothing_to_select.emit()
+		else:
+			_focus_group.grab_focus()
 
 
 ## The game's cover (its library entry's, by name), when the library has it.

@@ -633,6 +633,24 @@ assert '+		launch_button.text = tr("Resume") if _is_paused() else tr("Install")'
 assert "+	launch_button.disabled = not _can_pause()" in patch and "+			_pausing_library().pause_install(launch_item)" in patch
 assert '+			verb = "paused"' in patch
 PYPAUSE
+# A on a Downloads tab enters it only when it has a button (user, 2026-12-12: "if there is no button like
+# clear all or update then A should not work"): a text-only page left the focus on the list with the page
+# state pushed. A page that loses its last button with the focus in it hands the focus back to the list.
+python3 - "$SRC" <<'PYENTER' \
+  && ok "Downloads: A enters a tab only with a button in it; a page left with none gives the list the focus" \
+  || bad "A on a Downloads tab with nothing to select enters it, or a page that loses its last button keeps the focus"
+import sys
+src = sys.argv[1]
+screen = open(src + "/apps_screen.gd").read()
+page = open(src + "/downloads_page.gd").read()
+op = screen[screen.index("func _open_page("):]
+assert "entry.button_up.connect(_open_page)" in screen and "push.on_signal" not in screen
+assert "if FocusGroup.find_focusable(page.get_children(), page) == null:" in op and "_page_machine.replace_state(page.state)" in op
+assert 'if page.has_signal("nothing_to_select"):' in screen and "_page_machine.pop_state())" in screen
+build = page[page.index("func _build("):page.index("func _set_art(")]
+assert "signal nothing_to_select" in page
+assert "if FocusGroup.find_focusable(_rows.get_children(), _rows) == null:" in build and "nothing_to_select.emit()" in build
+PYENTER
 # Pause game in menus froze the store sign-in's Chromium whenever the Guide menu opened over it (Air X,
 # 2026-12-10), and would freeze an Xbox Cloud stream's, which then drops: neither is frozen. A Steam
 # game freezes as any app does (retroforge-steam-direct runs it in OGUI's tree): no retroforge-steam-keep.

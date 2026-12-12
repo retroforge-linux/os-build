@@ -59,6 +59,10 @@ func setup(screen_state: State, page_script: GDScript, screen_title := "Apps", n
 	page = page_script.new()
 	page.setup(page_state, null)
 	_content.add_child(page)
+	if page.has_signal("nothing_to_select"):
+		page.nothing_to_select.connect(func() -> void:
+			if _page_machine.current_state():
+				_page_machine.pop_state())
 
 	var watcher = state_watcher_scene.instantiate()
 	watcher.state = state
@@ -233,14 +237,18 @@ func _entry(id: String) -> Control:
 	entry.name = "Emulator_" + id
 	entry.text = _name(id)
 	entry.set_meta("emulator", id)
-	var push = state_updater_scene.instantiate()
-	push.state_machine = _page_machine
-	push.state = page.state
-	push.action = 3  # StateUpdater.ACTION.REPLACE, as Settings' buttons
-	push.on_signal = "button_up"
-	entry.add_child(push)
+	entry.button_up.connect(_open_page)
 	entry.focus_entered.connect(_show.bind(id))
 	return entry
+
+
+## A (or Right) on an entry: into its page, as Settings' buttons (a state replace), only when the page
+## has something to select. A page of text only ("Nothing is downloading.", Finished's history) was
+## entered with nothing to take the focus: it stayed on the list, which no longer moved the page.
+func _open_page() -> void:
+	if FocusGroup.find_focusable(page.get_children(), page) == null:
+		return
+	_page_machine.replace_state(page.state)
 
 
 func _show(id: String) -> void:
