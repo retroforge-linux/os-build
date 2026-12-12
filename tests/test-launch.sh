@@ -241,7 +241,7 @@ grep -qx 'psx=duckstation' "$LAUNCH_CONF" && ok "launch.conf maps psx to ducksta
   && ok "duckstation: an AppImage, its real binary (not AppRun)" || bad "duckstation emulator.json format/binary: $(jget "$DS_DEF" format) $(jget "$DS_DEF" binary)"
 [ "$(jget "$DS_DEF" args)" = '["-batch", "-fullscreen", "--", "{rom}"]' ] \
   && ok "duckstation args: -batch (back to OGUI on close), -- before the ROM" || bad "duckstation args: $(jget "$DS_DEF" args)"
-for row in gb=arqgba gbc=arqgba gba=arqgba snes=arqsnes n64=arqn64 md=arqgen segacd=arqgen; do
+for row in gb=arqgba gbc=arqgba gba=arqgba nes=arqnes snes=arqsnes n64=arqn64 md=arqgen segacd=arqgen; do
   grep -qx "$row" "$LAUNCH_CONF" && ok "launch.conf maps ${row%=*} to ${row#*=} (the Arqulation standalones)" \
     || bad "launch.conf does not map $row"
 done
@@ -465,10 +465,11 @@ CASE="controller mappings"
 # careless edit or a bad pin bump shows here, not on a handheld.
 has() { grep -qxF -- "$2" "$SEED_DIR/$1" && ok "$1: $3" || bad "$1 lacks '$2' ($3)"; }
 lacks() { grep -qE -- "$2" "$SEED_DIR/$1" && bad "$1: $3" || ok "$1: no $3"; }
-# The Arqulation standalones (gb, gbc, gba: arqGBA; snes: arqSNES; n64: arqN64; md, segacd: arqGEN):
+# The Arqulation standalones (gb, gbc, gba: arqGBA; nes: arqNES; snes: arqSNES; n64: arqN64; md, segacd:
+# arqGEN):
 # one frontend (Arqulators' app), each with its own binary and settings folder. Full screen, the Quit hotkey on F4 for Guide+Start,
 # twice; the flat ~/bios; saves and states in ~/saves/<system>, ~/states/<system> before every game.
-for e in arqgba arqsnes arqn64 arqgen; do
+for e in arqgba arqsnes arqn64 arqgen arqnes; do
   has $e/frontend.cfg 'fullscreen = true' "seeded full screen"
   has $e/frontend.cfg 'quit_twice = true' "quit asks for a second press"
   has $e/frontend.cfg 'hotkey_12 = 61' "the keyboard Quit hotkey on F4 (Quit is action 12, F4 SDL scancode 61)"
@@ -478,7 +479,7 @@ python3 - "$SEED_DIR" <<'PY' && ok "the arq definitions: their AppImage's own bi
   || bad "the arq definitions: binary, args, folders or requirements"
 import json, os, sys
 want = {"arqgba": ("arq_gba", "arq_gba"), "arqsnes": ("arq_snes", "arq_snes"), "arqn64": ("arq_n64", "arq_n64"),
-        "arqgen": ("arq_gen", "arq_gen")}
+        "arqgen": ("arq_gen", "arq_gen"), "arqnes": ("arq_nes", "arq_nes")}
 for emu, (binary, folder) in want.items():
     d = json.load(open(os.path.join(sys.argv[1], emu, "emulator.json")))
     cfg = f".config/{folder}/frontend.cfg"
@@ -687,7 +688,7 @@ grep -qF '"to": ".config/flycast/mappings/SDL_Keyboard.cfg"' "$SEED_DIR/flycast/
   && ok "flycast: kbd.cfg seeds SDL_Keyboard.cfg (the keyboard device's mapping file)" || bad "flycast: kbd.cfg is not seeded as mappings/SDL_Keyboard.cfg"
 # The arq frontends: F7 load, F5 save, Tab fast-forward (held) and Esc menu are their own defaults;
 # F4 is the seeded Quit (frontend.cfg hotkey_12, checked above).
-for e in arqgba arqsnes arqn64 arqgen; do
+for e in arqgba arqsnes arqn64 arqgen arqnes; do
   for row in 'KeyF7:Guide+L1' 'KeyF5:Guide+R1' 'KeyTab:Guide+R2' 'KeyF4:Guide+Start' 'KeyEsc:Guide+Select'; do
     has $e/guide-hotkeys.yaml "          - keyboard: ${row%%:*}" "${row#*:} sends ${row%%:*}"
   done
@@ -2813,7 +2814,8 @@ python3 - "$SEED_DIR" <<'PY' && ok "the shipped reset lists: each emulator's per
 import json, os, sys
 want = {"arqgba": [".config/arq_gba/arq_gba.cfg", ".config/arq_gba/games"], "arqsnes": [".config/arq_snes/arq_snes.cfg", ".config/arq_snes/games"],
         "arqn64": [".config/arq_n64/arq_n64.cfg", ".config/arq_n64/games"],
-        "arqgen": [".config/arq_gen/arq_gen.cfg", ".config/arq_gen/games"], "armsx2": [".config/ARMSX2/gamesettings"],
+        "arqgen": [".config/arq_gen/arq_gen.cfg", ".config/arq_gen/games"],
+        "arqnes": [".config/arq_nes/arq_nes.cfg", ".config/arq_nes/games"], "armsx2": [".config/ARMSX2/gamesettings"],
         "azahar": [".config/azahar-emu/custom"], "cemu": [".config/Cemu/gameProfiles"], "eden": [".config/eden/custom"],
         "dolphin": [".local/share/dolphin-emu/GameSettings"], "dsperate": [".config/dsperate/games"],
         "duckstation": [".local/share/duckstation/gamesettings"], "ppsspp": [".config/ppsspp/PSP/SYSTEM/*_ppsspp.ini"],

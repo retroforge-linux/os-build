@@ -88,7 +88,7 @@ ref() { python3 "$KD" ref "$SOURCES" "$1" "$2" 2>/dev/null; }
 [ "$(ref flycast "2.7@2026-10-01_1790875174")" = "flyinghead/flycast v2.7" ] && ok "flycast -> v<ver>" || bad "flycast ref"
 [ "$(ref flycast "2.7-1@2026-10-01_1790875174")" = "flyinghead/flycast v2.7" ] && ok "pkgforge's -<rev> is dropped" || bad "flycast -<rev> ref"
 [ "$(ref ppsspp "v1.19.3")" = "hrydgard/ppsspp v1.19.3" ] && ok "an upstream's own release tag is its ref" || bad "ppsspp ref"
-for arq in "arqgba arqGBA v2.3" "arqsnes arqSNES v1.2" "arqn64 arqN64 v1.6" "arqgen arqGEN v1.0"; do
+for arq in "arqgba arqGBA v2.3" "arqsnes arqSNES v1.2" "arqn64 arqN64 v1.6" "arqgen arqGEN v1.0" "arqnes arqNES v1.7.1"; do
   set -- $arq
   [ "$(ref "$1" "$3")" = "Arqulation/$2 $3" ] && ok "$1 -> its own repo at the release tag (the core; the frontend is its arqulators submodule)" \
     || bad "$1 ref"

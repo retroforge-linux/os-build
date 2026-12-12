@@ -15,7 +15,7 @@
 # WHERE IT LIVES: ~/.config/retroforge/retroachievements.json, RetroForge's own file (0600), written
 # by this tool only; the achievements module (/usr/lib/retroforge/python) has its format and how
 # retroforge-launch writes it into every emulator with RetroAchievements (arqGBA, arqSNES, arqN64,
-# arqGEN, DuckStation, ARMSX2, PPSSPP, Dolphin, Flycast, DSperate) at each of their launches. No emulator's file is
+# arqGEN, arqNES, DuckStation, ARMSX2, PPSSPP, Dolphin, Flycast, DSperate) at each of their launches. No emulator's file is
 # touched here, so nothing waits on an emulator running: a change reaches it at its next launch.
 #
 # SECRETS. The password is read from stdin, never argv, and goes to curl on stdin too (-K -: a

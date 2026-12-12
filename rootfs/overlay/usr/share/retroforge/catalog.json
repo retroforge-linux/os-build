@@ -202,6 +202,24 @@
         "url": "https://github.com/Arqulation/arqGEN/blob/main/LICENSE"
       }
     },
+    "arqnes": {
+      "name": "arqNES",
+      "author": "Magnominus (the Arqulation org)",
+      "systems": [
+        "nes"
+      ],
+      "github": "Arqulation/arqNES",
+      "tag": "v1.7.1",
+      "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
+      "asset": "^arqNES-[0-9][0-9.]*-aarch64\\.AppImage$",
+      "sha256": "116d14731ed12c4b596626814d39ce6190ec50cb92b1ea1e387e80aa214550a2",
+      "size": 2615816,
+      "homepage": "https://github.com/Arqulation/arqNES",
+      "licence": {
+        "name": "GPL-2.0-or-later",
+        "url": "https://github.com/Arqulation/arqNES/blob/main/LICENSE"
+      }
+    },
     "dsperate": {
       "name": "DSperate",
       "author": "beebono and the DSperate contributors",

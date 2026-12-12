@@ -3,6 +3,7 @@
   "arqgba": {"repo": "Arqulation/arqGBA", "tag": "(v[0-9][0-9.]*)", "ref": "{0}"},
   "arqgen": {"repo": "Arqulation/arqGEN", "tag": "(v[0-9][0-9.]*)", "ref": "{0}"},
   "arqn64": {"repo": "Arqulation/arqN64", "tag": "(v[0-9][0-9.]*)", "ref": "{0}"},
+  "arqnes": {"repo": "Arqulation/arqNES", "tag": "(v[0-9][0-9.]*)", "ref": "{0}"},
   "arqsnes": {"repo": "Arqulation/arqSNES", "tag": "(v[0-9][0-9.]*)", "ref": "{0}"},
   "azahar": {"repo": "azahar-emu/azahar", "tag": "([^@]+)@.*", "ref": "{0}"},
   "cemu": {"repo": "cemu-project/Cemu", "tag": "nightly-([0-9a-f]+)", "ref": "{0}"},

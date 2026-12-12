@@ -6,8 +6,8 @@ file, not an emulator's settings), done offline; Phase 2 (HW) mostly HW-OK on Po
 
 ## Why
 
-The arq standalones (arqGBA, arqSNES, arqN64, arqGEN) give gb, gbc, gba, snes, md, segacd and n64
-RetroAchievements with one sign-in (Settings > Library > RetroAchievements, `retroforge-cheevos`).
+The arq standalones (arqGBA, arqSNES, arqN64, arqGEN, arqNES) give gb, gbc, gba, nes, snes, md, segacd
+and n64 RetroAchievements with one sign-in (Settings > Library > RetroAchievements, `retroforge-cheevos`).
 Five other standalone emulators we ship have the same rcheevos client built in, and
 RetroAchievements' login token belongs to the account, not to the program that asked for it: the
 token `login2` already gave us signs them in too.
@@ -46,7 +46,7 @@ world-readable data anyway: obfuscation, not secrecy).
 - **D1 One sign-in, in RetroForge's own file** (revised 2026-11-13; first draft kept it in
   an emulator's config). `~/.config/retroforge/retroachievements.json`
   (`{"version": 1, "user", "token", "hardcore"}`, 0600), written by `retroforge-cheevos` only.
-  The arq standalones (arqGBA, arqSNES, arqN64, arqGEN) are `achievements` entries too: the
+  The arq standalones (arqGBA, arqSNES, arqN64, arqGEN, arqNES) are `achievements` entries too: the
   launcher writes the sign-in into their frontend.cfg (`cheevos_user`, `cheevos_token`, `hardcore`)
   like the others; a sign-in made in their own menu is replaced at the next launch (D3).
 - **D1b A broken sign-in file**: no file = signed out (status and launches create nothing); the

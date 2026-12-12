@@ -19,6 +19,7 @@ gamescope, with RetroForge's own plugin and patches on top. From there:
   | Emulator | Systems |
   |---|---|
   | arqGBA | Game Boy, Game Boy Color, Game Boy Advance |
+  | arqNES | NES |
   | arqSNES | SNES |
   | arqGEN | Mega Drive, Mega-CD |
   | arqN64 | Nintendo 64 |
