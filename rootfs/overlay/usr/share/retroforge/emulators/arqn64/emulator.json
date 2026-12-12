@@ -1,7 +1,7 @@
 {
   "notes": [
     "arqN64 (Nintendo 64): Magnominus's standalone frontend (the Arqulation org's Arqulators app) around the arqN64 core, the successor of armN64 (v1.6 is the first release under the arqN64 name: binary usr/bin/arq_n64, settings in ~/.config/arq_n64).",
-    "Core options keep their defaults (Fast/HLE accuracy, GL renderer, Native resolution). The core writes arqN64/cache (its GL program binaries, which board-caches drops when the card moves to another GPU) and arqN64/TransferPak<n> into ~/bios; Controller Pak saves go to ~/saves/n64/arqN64/ControllerPak.",
+    "Core options keep their defaults (Fast/HLE accuracy, the Fast (gl) renderer, Native resolution). The core writes arqN64/cache (its GL program binaries, which board-caches drops when the card moves to another GPU) and arqN64/TransferPak<n> into ~/bios; Controller Pak saves go to ~/saves/n64/arqN64/ControllerPak.",
     "reset (Apps > arqN64 > Reset settings): frontend.cfg (its seed), the core's options arq_n64.cfg and the per-game settings games/. Saves, states and the shader cache stay.",
     "Exit: one SIGTERM (OpenGamepadUI's Exit) is SDL's quit event: the frontend leaves its loop through unloadGame, which writes the save (<rom>.srm) before it exits (Arqulators app/main.c SDL_QUIT, writeSaves). No SDL_NO_SIGNAL_HANDLERS.",
     "Plain AppImage (Arqulators package/appimage: Debian 11, SDL2 2.32.10 static, only glibc needed), mounted; its real binary is run, never AppRun. Video on Vulkan (the frontend's default, the image's Turnip), sound through PulseAudio (pipewire-pulse); achievements load the image's libcurl at run time.",
