@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
 #
-# Guide-modifier hotkeys for arqGEN. The four Arqulation standalones (arqGBA, arqSNES, arqN64, arqGEN)
-# share one frontend (Arqulators' app) and so one layer; only this header's name differs.
+# Guide-modifier hotkeys for arqGEN. The five Arqulation standalones (arqGBA, arqSNES, arqN64, arqGEN,
+# arqNES) share one frontend (Arqulators' app) and so one layer; only this header's name differs.
 #
 # The layer gives the actions every RetroForge emulator shares: L1 load state, R1 save state
 # (current slot), R2 fast-forward while held, Start quit (pressed twice: the seeded frontend.cfg has

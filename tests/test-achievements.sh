@@ -48,7 +48,7 @@ os.umask(UMASK)
 PASS = FAIL = 0
 CASE = ""
 USER, TOKEN = "Player1", "AbCdEf0123456789"
-EMUS = ("arqgba", "arqsnes", "arqn64", "arqgen", "duckstation", "armsx2", "ppsspp", "dolphin", "flycast", "dsperate")
+EMUS = ("arqgba", "arqsnes", "arqn64", "arqgen", "arqnes", "duckstation", "armsx2", "ppsspp", "dolphin", "flycast", "dsperate")
 
 
 def check(what, got, want):
@@ -125,7 +125,8 @@ DS, AX, AXS = ".local/share/duckstation/settings.ini", ".config/ARMSX2/inis/PCSX
 PP, PPD = ".config/ppsspp/PSP/SYSTEM/ppsspp.ini", ".config/ppsspp/PSP/SYSTEM/ppsspp_retroachievements.dat"
 DL, FC = ".config/dolphin-emu/RetroAchievements.ini", ".config/flycast/emu.cfg"
 AQ = {"arqgba": ".config/arq_gba/frontend.cfg", "arqsnes": ".config/arq_snes/frontend.cfg",
-      "arqn64": ".config/arq_n64/frontend.cfg", "arqgen": ".config/arq_gen/frontend.cfg"}  # the Arqulators frontends
+      "arqn64": ".config/arq_n64/frontend.cfg", "arqgen": ".config/arq_gen/frontend.cfg",
+      "arqnes": ".config/arq_nes/frontend.cfg"}  # the Arqulators frontends
 AQK = ("cheevos_user", "cheevos_token", "hardcore")
 DSP, DSPT = ".config/dsperate/dsperate.ini", ".config/dsperate/retroforge-cheevos.token"
 DSPT_ABS = "/home/player/" + DSPT  # token_file is absolute: DSperate reads it from the real home

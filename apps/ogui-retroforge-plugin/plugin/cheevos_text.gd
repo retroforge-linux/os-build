@@ -6,7 +6,7 @@ extends RefCounted
 const NOT_SIGNED_IN := "Not signed in. A free account from retroachievements.org."
 ## Every system whose emulator takes the sign-in: the emulators the launcher hands it to (plan
 ## standalone-cheevos).
-const SYSTEMS := "Game Boy, SNES, Mega Drive, N64, PlayStation, PS2, PSP, GameCube, Wii and Dreamcast"
+const SYSTEMS := "Game Boy, NES, SNES, Mega Drive, N64, PlayStation, PS2, PSP, GameCube, Wii and Dreamcast"
 
 
 ## A failed login, logout or hardcore change, from the tool's exit code (its stderr is for the log:

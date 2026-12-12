@@ -22,6 +22,7 @@ const SYSTEMS := {
 	"gb": {"name": "Game Boy", "exts": ["gb", "zip", "7z"]},
 	"gbc": {"name": "Game Boy Color", "exts": ["gbc", "gb", "zip", "7z"]},
 	"gba": {"name": "Game Boy Advance", "exts": ["gba", "zip", "7z"]},
+	"nes": {"name": "NES", "exts": ["nes", "unf", "unif", "zip", "7z"]},
 	"snes": {"name": "Super Nintendo", "exts": ["sfc", "smc", "zip"]},
 	"n64": {"name": "Nintendo 64", "exts": ["z64", "n64", "v64", "zip", "7z"]},
 	"nds": {"name": "Nintendo DS", "exts": ["nds", "zip", "7z"]},
