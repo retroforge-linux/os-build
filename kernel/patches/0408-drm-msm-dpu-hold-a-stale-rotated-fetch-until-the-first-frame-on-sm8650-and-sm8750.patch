@@ -1,0 +1,208 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 12 Dec 2026 15:00:00 +0000
+Subject: [PATCH] drm/msm/dpu: hold a stale rotated fetch until the first frame
+ on SM8650 and SM8750
+
+A pipe starts fetching with the setup it last latched as soon as the CTL
+marks it active again, before the new setup is flushed. On the SM8750,
+when a session restart brings back a pipe that was rotating, that stale
+fetch holds the display's read path while the interface is not running
+yet: the pipe's and LUTDMA's bus clients stay busy and the panel's first
+DSI command never completes, so the panel stays black.
+
+When a modeset puts a plane on a pipe whose last setup rotated, halt that
+pipe's VBIF client until the CRTC's first frame has started on the new
+setup, the way Qualcomm's driver halts plane requests while it resets a
+CRTC. The OT limit update in between leaves a held client halted.
+
+Only on SM8650 and SM8750.
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c  | 65 ++++++++++++++++++++++--
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h  |  9 ++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c | 32 +++++++++++-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.h |  2 +
+ 4 files changed, 103 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -534,6 +534,53 @@ static void dpu_kms_put_held_fb(struct dpu_held_fb *held)
+ 	kfree(held);
+ }
+ 
++/*
++ * A pipe starts fetching with the setup it last latched as soon as the CTL
++ * marks it active again, before the new setup is flushed. When a modeset
++ * brings a pipe back whose last setup rotated, on SM8750 that stale rotated
++ * fetch holds the display's read path while the interface is not running
++ * yet, and the panel's DSI commands and LUTDMA time out. Keep the pipe's bus
++ * client halted until the CRTC's first frame has started on the new setup.
++ */
++static void dpu_kms_hold_stale_fetch(struct dpu_kms *dpu_kms,
++				     struct dpu_sw_pipe *pipe,
++				     const struct drm_plane_state *plane_state,
++				     const struct drm_crtc_state *crtc_state)
++{
++	unsigned int crtc = drm_crtc_index(crtc_state->crtc);
++	u32 xin = BIT(pipe->sspp->cap->xin_id);
++	enum dpu_sspp idx = pipe->sspp->idx;
++
++	if (drm_atomic_crtc_needs_modeset(crtc_state) &&
++	    test_bit(idx, dpu_kms->rot_sspps) &&
++	    !(dpu_kms->held_xins[crtc] & xin)) {
++		dpu_kms->held_xins[crtc] |= xin;
++		dpu_vbif_hold_xin(dpu_kms, pipe->sspp->cap->xin_id, true);
++	}
++
++	if (plane_state->rotation & (DRM_MODE_ROTATE_90 | DRM_MODE_ROTATE_270))
++		set_bit(idx, dpu_kms->rot_sspps);
++	else
++		clear_bit(idx, dpu_kms->rot_sspps);
++}
++
++static void dpu_kms_release_held_xins(struct dpu_kms *dpu_kms,
++				      unsigned int crtc_mask)
++{
++	struct drm_crtc *crtc;
++
++	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask) {
++		unsigned int i = drm_crtc_index(crtc);
++		unsigned long xins = dpu_kms->held_xins[i];
++		unsigned int xin;
++
++		dpu_kms->held_xins[i] = 0;
++
++		for_each_set_bit(xin, &xins, BITS_PER_TYPE(u32))
++			dpu_vbif_hold_xin(dpu_kms, xin, false);
++	}
++}
++
+ static void dpu_kms_prepare_commit(struct msm_kms *kms,
+ 				   struct drm_atomic_commit *state)
+ {
+@@ -543,7 +590,7 @@ static void dpu_kms_prepare_commit(struct msm_kms *kms,
+ 	struct drm_plane *plane;
+ 	int i, j;
+ 
+-	if (!dpu_kms->hold_fbs)
++	if (!dpu_kms->hold_fbs && !dpu_kms->hold_stale_fetch)
+ 		return;
+ 
+ 	guard(mutex)(&dpu_kms->held_lock);
+@@ -564,9 +611,14 @@ static void dpu_kms_prepare_commit(struct msm_kms *kms,
+ 			if (!drm_rect_width(&pstate->pipe_cfg[j].src_rect))
+ 				continue;
+ 
+-			dpu_kms_hold_fb(dpu_kms, &pstate->pipe[j],
+-					plane_state->fb,
+-					drm_crtc_mask(plane_state->crtc));
++			if (dpu_kms->hold_fbs)
++				dpu_kms_hold_fb(dpu_kms, &pstate->pipe[j],
++						plane_state->fb,
++						drm_crtc_mask(plane_state->crtc));
++
++			if (dpu_kms->hold_stale_fetch)
++				dpu_kms_hold_stale_fetch(dpu_kms, &pstate->pipe[j],
++							 plane_state, crtc_state);
+ 		}
+ 	}
+ }
+@@ -643,6 +695,10 @@ static void dpu_kms_complete_commit(struct msm_kms *kms, unsigned crtc_mask)
+ 
+ 	DPU_ATRACE_BEGIN("kms_complete_commit");
+ 
++	/* the first frame has started, with the new setup latched */
++	if (dpu_kms->hold_stale_fetch)
++		dpu_kms_release_held_xins(dpu_kms, crtc_mask);
++
+ 	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask)
+ 		dpu_crtc_complete_commit(crtc);
+ 
+@@ -1430,6 +1486,7 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
+ 
+ 	dpu_kms->hold_fbs = dpu_kms->catalog == &dpu_sm8650_cfg ||
+ 			    dpu_kms->catalog == &dpu_sm8750_cfg;
++	dpu_kms->hold_stale_fetch = dpu_kms->hold_fbs;
+ 
+ 	/* make sure things are off before attaching iommu, otherwise
+ 	 * the running scanout will fault once the iommu is attached.
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
+@@ -126,6 +126,15 @@ struct dpu_kms {
+ 	struct mutex held_lock;
+ 	struct dpu_held_fb *held_fbs[SSPP_MAX][2];
+ 	struct list_head retiring_fbs;
++
++	/*
++	 * SM8650 and SM8750: the SSPPs whose last setup rotates, and per CRTC
++	 * the bus clients kept halted until its first frame after a modeset,
++	 * see dpu_kms_hold_stale_fetch().
++	 */
++	bool hold_stale_fetch;
++	DECLARE_BITMAP(rot_sspps, SSPP_MAX);
++	u32 held_xins[MAX_CRTCS];
+ };
+ 
+ struct vsync_info {
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c
+@@ -51,6 +51,17 @@ static int _dpu_vbif_wait_for_xin_halt(struct dpu_hw_vbif *vbif, u32 xin_id)
+ 	return rc;
+ }
+ 
++static bool _dpu_vbif_xin_held(struct dpu_kms *dpu_kms, u32 xin_id)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(dpu_kms->held_xins); i++)
++		if (dpu_kms->held_xins[i] & BIT(xin_id))
++			return true;
++
++	return false;
++}
++
+ /**
+  * _dpu_vbif_apply_dynamic_ot_limit - determine OT based on usecase parameters
+  * @vbif:	Pointer to hardware vbif driver
+@@ -177,7 +188,26 @@ void dpu_vbif_set_ot_limit(struct dpu_kms *dpu_kms,
+ 	if (ret)
+ 		trace_dpu_vbif_wait_xin_halt_fail(params->xin_id);
+ 
+-	vbif->ops.set_halt_ctrl(vbif, params->xin_id, false);
++	if (!_dpu_vbif_xin_held(dpu_kms, params->xin_id))
++		vbif->ops.set_halt_ctrl(vbif, params->xin_id, false);
++}
++
++/**
++ * dpu_vbif_hold_xin - halt a bus client, or let it go again
++ * @dpu_kms:	DPU handler
++ * @xin_id:	Client interface identifier
++ * @hold:	true to halt the client
++ *
++ * While a client is held, dpu_vbif_set_ot_limit() leaves it halted.
++ */
++void dpu_vbif_hold_xin(struct dpu_kms *dpu_kms, u32 xin_id, bool hold)
++{
++	struct dpu_hw_vbif *vbif = dpu_kms->hw_vbif;
++
++	if (!vbif || !vbif->ops.set_halt_ctrl)
++		return;
++
++	vbif->ops.set_halt_ctrl(vbif, xin_id, hold);
+ }
+ 
+ /**
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.h
+@@ -46,6 +46,8 @@ void dpu_vbif_init_memtypes(struct dpu_kms *dpu_kms);
+ 
+ void dpu_vbif_axi_halt(struct dpu_kms *dpu_kms, bool halt);
+ 
++void dpu_vbif_hold_xin(struct dpu_kms *dpu_kms, u32 xin_id, bool hold);
++
+ void dpu_debugfs_vbif_init(struct dpu_kms *dpu_kms, struct dentry *debugfs_root);
+ 
+ #endif /* __DPU_VBIF_H__ */
