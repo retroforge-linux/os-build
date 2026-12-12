@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 12 Dec 2026 12:00:00 -0800
+Subject: [PATCH] fix(DisplayManager): a backlight that fails no longer stops
+ the others
+
+set_brightness() without a backlight sets every backlight in turn and
+gave up at the first one that failed. On a dual-screen handheld the
+second panel is switched off while nothing is shown on it, so a write to
+its backlight fails, and when the kernel lists that panel first the main
+one was never set: the brightness slider did nothing.
+
+Set every backlight and report success when at least one took the value.
+The kernel keeps the level of a backlight whose write failed, and the
+panel gets it when it is switched back on.
+---
+ core/global/display_manager.gd | 22 +++++++++++++++-------
+ 1 file changed, 15 insertions(+), 7 deletions(-)
+
+diff --git a/core/global/display_manager.gd b/core/global/display_manager.gd
+index 7f4579d..c13a8ef 100644
+--- a/core/global/display_manager.gd
++++ b/core/global/display_manager.gd
+@@ -108,7 +108,7 @@ class BacklightProvider:
+ 	## Sets the brightness for the given backlight to the given value as a 
+ 	## percentage (e.g. 1.0 is 100% brightness). If no backlight is specified,
+ 	## this should set the value on _all_ discovered backlights. Returns OK
+-	## if set successfully.
++	## if at least one backlight was set.
+ 	func set_brightness(_value: float, _type: VALUE = VALUE.ABSOLUTE, _backlight: String = "") -> int:
+ 		return ERR_METHOD_NOT_FOUND
+ 
+@@ -137,7 +137,9 @@ class SteamOsBacklight extends BacklightProvider:
+ 		else:
+ 			backlights.push_back(backlight)
+ 
+-		# Set the brightness for all backlights
++		# Set the brightness for all backlights. One that fails (a panel that
++		# is switched off) does not stop the others.
++		var ret := FAILED
+ 		for backlight_path in backlights:
+ 			# Calculate the value based on whether this is an absolute or relative change
+ 			var abs_value := value
+@@ -151,9 +153,11 @@ class SteamOsBacklight extends BacklightProvider:
+ 			var brightness_file := "/".join([backlight_path, "brightness"])
+ 			self.logger.debug("Setting brightness on " + brightness_file + " to " + str(real_value))
+ 			if self._steamos_priv_write(brightness_file, real_value) != OK:
+-				return FAILED
++				self.logger.debug("Unable to set brightness on " + brightness_file)
++				continue
++			ret = OK
+ 
+-		return OK
++		return ret
+ 
+ 	func get_brightness(backlight_path: String = "") -> float:
+ 		var cur_brightness := self.get_brightness_value(backlight_path)
+@@ -249,7 +253,9 @@ class BrightnessctlBacklight extends BacklightProvider:
+ 		else:
+ 			backlights.push_back(backlight)
+ 
+-		# Set the brightness for all backlights
++		# Set the brightness for all backlights. One that fails (a panel that
++		# is switched off) does not stop the others.
++		var ret := FAILED
+ 		for backlight_name in backlights:
+ 			var value_str := str(value) + "%"
+ 			if type == VALUE.RELATIVE:
+@@ -261,9 +267,11 @@ class BrightnessctlBacklight extends BacklightProvider:
+ 			self.logger.debug("Setting brightness on " + backlight_name + " to " + value_str)
+ 			var cmd := _exec(["--device", backlight_name, "set", value_str])
+ 			if cmd.code != OK:
+-				return FAILED
++				self.logger.debug("Unable to set brightness on " + backlight_name + ": " + cmd.stderr)
++				continue
++			ret = OK
+ 
+-		return OK
++		return ret
+ 
+ 	func get_brightness(backlight: String = "") -> float:
+ 		var info := self._get_info(backlight)
