@@ -108,6 +108,25 @@
         "url": "https://github.com/flyinghead/flycast/blob/master/LICENSE"
       }
     },
+    "ymir": {
+      "name": "Ymir",
+      "author": "StrikerX3 and the Ymir contributors",
+      "systems": [
+        "saturn"
+      ],
+      "github": "ymir-emu/Ymir",
+      "tag": "v0.4.1",
+      "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
+      "asset": "^ymir-linux-AArch64-NEON-v[0-9][0-9.]*\\.tar\\.xz$",
+      "extract": "^ymir-sdl3$",
+      "sha256": "30b7eab364b7d1569b84530eaadc26bfcdd790c1fa55366e8235935d0678f248",
+      "size": 7389084,
+      "homepage": "https://github.com/ymir-emu/Ymir",
+      "licence": {
+        "name": "GPL-3.0",
+        "url": "https://github.com/ymir-emu/Ymir/blob/main/LICENSE"
+      }
+    },
     "arqgba": {
       "name": "arqGBA",
       "author": "Magnominus (the Arqulation org)",

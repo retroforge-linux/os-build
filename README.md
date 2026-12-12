@@ -27,6 +27,7 @@ gamescope, with RetroForge's own plugin and patches on top. From there:
   | RPCS3 | PlayStation 3 |
   | PPSSPP | PSP |
   | Flycast | Dreamcast |
+  | Ymir | Saturn |
   | Dolphin | GameCube, Wii |
   | Cemu | Wii U |
   | DSperate | Nintendo DS |

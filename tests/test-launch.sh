@@ -699,6 +699,35 @@ has rpcs3/CurrentSettings.ini 'game_window_stop=F4' "Guide+Start stops the game;
 # hakux's keys are fixed (linux_main.c): F5 loads the quick state, Shift+F5 saves it, Ctrl+Q leaves.
 has hakux/guide-hotkeys.yaml '          - keyboard: KeyF5' "Guide+L1/R1 send F5 (load) and Shift+F5 (save)"
 has hakux/guide-hotkeys.yaml '          - keyboard: KeyQ' "Guide+Start sends Ctrl+Q (hakux leaves)"
+# Ymir (Saturn): F3 and F2 are its own quick load and save; F5 is TurboSpeedHold (its fast-forward
+# toggle); ExitApp takes only a key with a modifier (a plain F4 is dropped when Ymir reads the file).
+has ymir/Ymir.toml "    QuickLoadState = [ 'F3' ]" "Guide+L1 loads the quick state"
+has ymir/Ymir.toml "    QuickSaveState = [ 'F2' ]" "Guide+R1 saves the quick state"
+has ymir/Ymir.toml "TurboSpeedHold = [ 'F5' ]" "Guide+R2 toggles fast-forward"
+has ymir/Ymir.toml "ExitApp = [ 'Ctrl+Q' ]" "Guide+Start quits (a modifier, or Ymir drops the bind)"
+for row in 'KeyF3:Guide+L1' 'KeyF2:Guide+R1' 'KeyF5:Guide+R2' 'KeyLeftCtrl:Guide+Start' 'KeyQ:Guide+Start'; do
+  has ymir/guide-hotkeys.yaml "          - keyboard: ${row%%:*}" "${row#*:} sends ${row%%:*}"
+done
+# Its user profile (-u, never the folder beside the binary, which an update replaces), fullscreen,
+# the disc last; SIGTERM left to SDL (its quit event ends the main loop); the shared layout. Audio
+# through ALSA: its SDL3 has no PipeWire or PulseAudio backend, so the session's
+# SDL_AUDIO_DRIVER=pipewire,pulseaudio leaves it with none (pipewire-alsa carries it to PipeWire).
+# The update-check onboarding popup answered: Ymir asks until state/updates/.onboarded exists.
+grep -qx 'saturn=ymir' "$LAUNCH_CONF" && ok "launch.conf maps saturn to ymir" || bad "launch.conf does not map saturn=ymir"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))
+sys.exit(not (d["format"] == "binary" and d["binary"] == "current" and d["args"] == ["-u", "-f", "{rom}"]
+              and d["gui_args"] == ["-u", "-f"] and d["env"] == {"SDL_AUDIO_DRIVER": "alsa"}
+              and "system_requires" not in d
+              and d["seed"] == [{"file": "Ymir.toml", "to": ".local/share/StrikerX3/Ymir/Ymir.toml"},
+                                {"file": "update-onboarded", "to": ".local/share/StrikerX3/Ymir/state/updates/.onboarded"}]))' \
+  "$SEED_DIR/ymir/emulator.json" \
+  && ok "ymir: the extracted binary, its user profile (-u), fullscreen, the disc last, SIGTERM left to SDL, ALSA audio, no BIOS name list" \
+  || bad "ymir: definition lost -u/-f, its Ymir.toml and .onboarded seeds into ~/.local/share/StrikerX3/Ymir or SDL_AUDIO_DRIVER=alsa (alone), or gained a BIOS name list"
+has ymir/Ymir.toml "    IPLROMImages = '/home/player/bios'" "BIOS from the flat ~/bios (matched by hash)"
+has ymir/Ymir.toml "    BackupMemory = '/home/player/saves/saturn'" "backup RAM in ~/saves/saturn"
+has ymir/Ymir.toml "    SaveStates = '/home/player/states/saturn'" "save states in ~/states/saturn"
+has ymir/Ymir.toml "InternalBackupRAMPerGame = true" "one internal backup RAM per game"
+has ymir/Ymir.toml "ConfigVersion = 6" "the config version the keys are written for (a newer Ymir migrates)"
 # =================================================================================================
 CASE="first-run settings (SEED)"
 seeded="$HOME/.local/share/duckstation/settings.ini"

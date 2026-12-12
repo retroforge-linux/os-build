@@ -1,0 +1,89 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
+#
+# Guide-modifier hotkeys for Ymir. Same design as snes9x/guide-hotkeys.yaml (the testbed; its
+# header explains the Guide row, the deferred ui_guide tap, the explicit target_devices and why R2
+# appears twice); only the layer's keyboard outputs are bound elsewhere.
+#
+# Hold Guide: L1 loads the current state slot (F3), R1 saves it (F2), R2 toggles fast-forward (F5:
+# press again to stop), Start quits (Ctrl+Q: Ymir's exit, as SIGTERM). The seeded Ymir.toml [Hotkeys]
+# binds them: F2 and F3 are Ymir's own quick save and load keys, F5 is TurboSpeedHold (Ymir's
+# toggle, despite the name) and Ctrl+Q is ExitApp, which Ymir accepts only with a modifier.
+version: 1
+kind: DeviceProfile
+name: RetroForge Guide hotkeys (Ymir)
+description: Hold Guide for emulator hotkeys; plain pad otherwise
+target_devices:
+  - xbox-elite
+  - keyboard
+  - mouse
+
+mapping:
+  - name: Guide holds the hotkey layer (and goes to the shell's menu over DBus)
+    source_event:
+      gamepad:
+        button: Guide
+    target_events:
+      - layer:
+          name: guide
+          on_deactivation:
+            only_when_unused: true
+            emit_events:
+              - dbus: ui_guide
+
+layers:
+  - name: guide
+    mapping:
+      - name: Guide+L1 -> F3 (load state, current slot)
+        source_event:
+          gamepad:
+            button: LeftBumper
+        target_events:
+          - keyboard: KeyF3
+
+      - name: Guide+R1 -> F2 (save state, current slot)
+        source_event:
+          gamepad:
+            button: RightBumper
+        target_events:
+          - keyboard: KeyF2
+
+      - name: Guide+R2 (analog) -> F5 (fast-forward on/off)
+        source_event:
+          gamepad:
+            trigger:
+              name: RightTrigger
+              deadzone: 0.2
+        target_events:
+          - keyboard: KeyF5
+
+      - name: Guide+R2 (button) -> F5 (fast-forward on/off)
+        source_event:
+          gamepad:
+            button: RightTrigger
+        target_events:
+          - keyboard: KeyF5
+
+      - name: Guide+Start -> Ctrl+Q (quit)
+        source_event:
+          gamepad:
+            button: Start
+        target_events:
+          - keyboard: KeyLeftCtrl
+          - keyboard: KeyQ
+
+      # OpenGamepadUI's own Guide combos, which its intercept used to catch: every gamepad_profile
+      # carries them in the layer Guide holds (tests/test-launch.sh checks), so emulators keep A
+      # and X free for them. Using them counts as using the layer: no ui_guide tap on release.
+      - name: Guide+A -> ui_quick (OpenGamepadUI quick bar)
+        source_event:
+          gamepad:
+            button: South
+        target_events:
+          - dbus: ui_quick
+
+      - name: Guide+X -> ui_osk (OpenGamepadUI on-screen keyboard)
+        source_event:
+          gamepad:
+            button: North
+        target_events:
+          - dbus: ui_osk

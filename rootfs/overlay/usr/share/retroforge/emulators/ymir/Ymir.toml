@@ -1,0 +1,39 @@
+# RetroForge's first-run settings for Ymir (Sega Saturn), copied before its first start (never over
+# an existing file) to ~/.local/share/StrikerX3/Ymir/Ymir.toml, Ymir's user profile (the launcher's -u).
+# Only what differs from Ymir's defaults (v0.4.1, ConfigVersion 6) is here: Ymir reads the keys
+# present, keeps its defaults for the rest, and writes the whole file back. ConfigVersion names the
+# version these keys are written for, so a newer Ymir migrates from it.
+
+ConfigVersion = 6
+
+[General]
+# Also Ymir's default; kept here because RetroForge updates emulators itself (Main menu > Apps).
+CheckForUpdates = false
+
+    # The shared layout. Ymir hashes only the 512 KiB files of the IPL folder, recursively, and
+    # picks the IPL (BIOS) ROM by its hash, so ~/bios with every system's files in it is cheap and
+    # any file name works. BackupMemory: with InternalBackupRAMPerGame below, each game's internal
+    # backup RAM is ~/saves/saturn/games/bup-int-<game>.bin.
+    [General.PathOverrides]
+    IPLROMImages = '/home/player/bios'
+    BackupMemory = '/home/player/saves/saturn'
+    SaveStates = '/home/player/states/saturn'
+
+[System]
+# One internal backup RAM per game: the console's single 32 KiB one fills up across games.
+InternalBackupRAMPerGame = true
+
+[Video]
+FullScreen = true
+
+# Keyboard keys the Guide layer (guide-hotkeys.yaml) sends: Guide+L1 F3, R1 F2, R2 F5, Start Ctrl+Q.
+# F2 and F3 are Ymir's defaults for the quick save and load. TurboSpeedHold is, despite its name,
+# Ymir's fast-forward TOGGLE (TurboSpeed is the held one). ExitApp has no default key and takes only
+# a key with a modifier (Ymir drops a plain F4 when it reads the file); it ends Ymir as SIGTERM does.
+[Hotkeys]
+ExitApp = [ 'Ctrl+Q' ]
+TurboSpeedHold = [ 'F5' ]
+
+    [Hotkeys.SaveStates]
+    QuickLoadState = [ 'F3' ]
+    QuickSaveState = [ 'F2' ]

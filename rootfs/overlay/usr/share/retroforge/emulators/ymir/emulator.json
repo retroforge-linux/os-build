@@ -1,0 +1,39 @@
+{
+  "notes": [
+    "Ymir (Sega Saturn): ymir-emu/Ymir's stable linux AArch64 (NEON) build. The release is a tar.xz; retroforge-emu keeps its one ymir-sdl3 binary as <tag>.AppImage (catalog \"extract\"), so it runs in place as the binary format. SDL3 is linked in; it needs only the image's libvulkan, libstdc++ and glibc (2.38+). Rendering is software, threaded VDP1/VDP2 (Ymir's defaults): its GPU (compute shader) renderer is Direct3D 12 only in v0.4.1.",
+    "-u: Ymir's user profile, ~/.local/share/StrikerX3/Ymir (SDL_GetPrefPath(\"StrikerX3\", \"Ymir\")). Without it Ymir keeps its profile next to the binary, in ~/emulators/ymir, which every update replaces. -f: fullscreen whatever Ymir.toml says. The disc image is the last argument.",
+    "Ymir.toml (seed): the shared layout through [General.PathOverrides]: IPL (BIOS) ROMs from ~/bios, matched by hash (any file name; only 512 KiB files are read), save states in ~/states/saturn, and each game's own internal backup RAM in ~/saves/saturn/games (InternalBackupRAMPerGame). No system_requires: a name list would refuse BIOS files Ymir accepts; without one Ymir shows its own Welcome screen, which says where the BIOS goes.",
+    "env SDL_AUDIO_DRIVER=alsa: Ymir's SDL3 (vcpkg, features alsa x11 wayland) has no PipeWire or PulseAudio backend, so the session's SDL_AUDIO_DRIVER=pipewire,pulseaudio leaves it with no audio device at all (\"pipewire,pulseaudio not available\"). Its alsa-lib is linked in but reads /usr/share/alsa and loads /usr/lib/alsa-lib, so pipewire-alsa's default device carries it to PipeWire (stream \"PipeWire ALSA [v0.4.1.AppImage]\", seen on the Pocket FIT).",
+    "update-onboarded (seed, empty): state/updates/.onboarded, the file Ymir writes when its \"Automatic update checks\" popup is accepted (app.cpp: the popup opens on every start while it is missing; CheckForUpdates = false alone does not stop it). The answer is the seed's: no checks, no nightlies; updates come from retroforge-emu.",
+    "Exit: SDL's SIGTERM handler turns OpenGamepadUI's Exit into SDL_EVENT_QUIT, the end of Ymir's main loop (backup RAM written), as its ExitApp hotkey does. So no SDL_NO_SIGNAL_HANDLERS.",
+    "gamepad_profile guide-hotkeys.yaml: hold Guide for L1 load state, R1 save state (the current slot), R2 fast-forward on/off, Start quit, as keyboard F3, F2, F5 and Ctrl+Q, bound in the seed's [Hotkeys].",
+    "Pad: Ymir's own defaults on port 1 (Saturn A/B/C on the pad's X/A/B, X/Y/Z on LB/Y/RB, L/R on the triggers, D-pad and left stick), on InputPlumber's one virtual pad; nothing seeded.",
+    "gui_args (Open): Ymir's window with no disc; a disc is loaded from its File menu (the mouse, gui_mouse).",
+    "No achievements: Ymir has no RetroAchievements support. reset (Apps > Ymir > Reset settings): Ymir.toml only; Ymir has no per-game settings. Saves and states stay."
+  ],
+  "format": "binary",
+  "binary": "current",
+  "args": [
+    "-u",
+    "-f",
+    "{rom}"
+  ],
+  "gui_args": [
+    "-u",
+    "-f"
+  ],
+  "env": {
+    "SDL_AUDIO_DRIVER": "alsa"
+  },
+  "gamepad_profile": "guide-hotkeys.yaml",
+  "seed": [
+    {
+      "file": "Ymir.toml",
+      "to": ".local/share/StrikerX3/Ymir/Ymir.toml"
+    },
+    {
+      "file": "update-onboarded",
+      "to": ".local/share/StrikerX3/Ymir/state/updates/.onboarded"
+    }
+  ]
+}

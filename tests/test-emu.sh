@@ -481,14 +481,14 @@ run remove tool
 CASE="one file out of a tarball (extract)"
 # DSperate ships a tarball holding its binary: the download is verified as the tarball, then the one
 # member the catalog's "extract" regex matches becomes <tag>.AppImage (format "binary").
-mktar() {  # mktar <tag> [extra python lines run with t open]
-  python3 - "$W/srv/$1.AppImage" "$1" "${2:-}" <<'PY'
+mktar() {  # mktar <tag> [extra python lines run with t open]; MKTAR_MODE: w:gz (default), w:xz, ...
+  python3 - "$W/srv/$1.AppImage" "$1" "${2:-}" "${MKTAR_MODE:-w:gz}" <<'PY'
 import io, sys, tarfile
-path, tag, extra = sys.argv[1:4]
+path, tag, extra, mode = sys.argv[1:5]
 def add(t, name, data, mode=0o755):
     i = tarfile.TarInfo(name); i.size = len(data); i.mode = mode
     t.addfile(i, io.BytesIO(data))
-with tarfile.open(path, "w:gz") as t:
+with tarfile.open(path, mode) as t:
     add(t, f"tool-{tag}-linux/README.md", b"readme", 0o644)
     add(t, f"tool-{tag}-linux/tool", f"tool binary {tag}".encode(), 0o644)
     add(t, f"tool-{tag}-linux/tool-headless", b"headless")
@@ -510,6 +510,10 @@ mktar v7.2; extract_catalog v7.2; run install dummy
   && ok "an update keeps the previous build" || bad "rc=$RC $ERR"
 run rollback dummy
 [ "$RC" = 0 ] && [ "$(readlink "$D/dummy/current")" = v7.1.AppImage ] && ok "rollback goes back to the previous build" || bad "rc=$RC $ERR"
+# Ymir ships a tar.xz whose binary sits at the archive's top level, beside its README and licences.
+reset; MKTAR_MODE=w:xz mktar v7.9 'add(t, "ymir-sdl3", b"top-level binary")'; extract_catalog v7.9 '^ymir-sdl3$'; run install dummy
+[ "$RC" = 0 ] && [ "$(readlink "$D/dummy/current")" = v7.9.AppImage ] && [ "$(cat "$D/dummy/v7.9.AppImage")" = "top-level binary" ] \
+  && ok "an xz tarball's top-level member (Ymir) becomes v7.9.AppImage" || bad "xz top-level: rc=$RC $ERR"
 xrefused() {  # xrefused <what> <tag> <extra python> [regex]
   reset; mktar "$2" "$3"; extract_catalog "$2" "${4:-}"; run install dummy
   [ "$RC" = 4 ] && [ ! -e "$D/dummy/current" ] && [ -z "$(find "$D" -name '*.AppImage*')" ] \

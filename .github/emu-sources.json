@@ -13,5 +13,6 @@
     "SDL_HIDAPI_IGNORE_DEVICES": "an SDL hint, not a DuckStation key: every key of [SDLHints] is read as a list (sdl_input_source.cpp GetKeyValueList(HINTS_CONFIG_SECTION)) and handed to SDL_SetHint as is; SDL's source is not in DuckStation's tree"}},
   "flycast": {"repo": "flyinghead/flycast", "tag": "([^@-]+)(?:-[0-9]+)?@.*", "ref": "v{0}"},
   "ppsspp": {"repo": "hrydgard/ppsspp", "tag": "(v[0-9.]+)", "ref": "{0}"},
-  "rpcs3": {"repo": "RPCS3/rpcs3", "tag": "build-([0-9a-f]{40})", "ref": "{0}"}
+  "rpcs3": {"repo": "RPCS3/rpcs3", "tag": "build-([0-9a-f]{40})", "ref": "{0}"},
+  "ymir": {"repo": "ymir-emu/Ymir", "tag": "(v[0-9][0-9.]*)", "ref": "{0}"}
 }

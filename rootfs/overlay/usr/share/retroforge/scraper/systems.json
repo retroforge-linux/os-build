@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "_source": "ScreenScraper systemeid per RetroForge system: ROCKNIX/emulationstation-next es-app/src/scrapers/ScreenScraper.cpp (MIT, (c) 2014 Alec Lofquist and contributors), each checked against ScreenScraper's systemesListe.php on 2026-10-17 (n64 on 2026-10-20, switch on 2026-12-09). exts/dirs mirror SYSTEMS in apps/ogui-retroforge-plugin/plugin/library_roms.gd (tests/test-scrape.sh compares them). ports: never scraped.",
+  "_source": "ScreenScraper systemeid per RetroForge system: ROCKNIX/emulationstation-next es-app/src/scrapers/ScreenScraper.cpp (MIT, (c) 2014 Alec Lofquist and contributors), each checked against ScreenScraper's systemesListe.php on 2026-10-17 (n64 on 2026-10-20, switch on 2026-12-09, saturn on 2026-12-12). exts/dirs mirror SYSTEMS in apps/ogui-retroforge-plugin/plugin/library_roms.gd (tests/test-scrape.sh compares them). ports: never scraped.",
   "systems": {
     "gb": {"ss": [9], "exts": ["gb", "zip", "7z"]},
     "gbc": {"ss": [10], "exts": ["gbc", "gb", "zip", "7z"]},
@@ -19,6 +19,7 @@
     "ps3": {"ss": [59], "exts": ["iso", "psn"], "dirs": ["PS3_GAME/USRDIR/EBOOT.BIN", "USRDIR/EBOOT.BIN"]},
     "md": {"ss": [1], "exts": ["md", "gen", "bin", "zip"]},
     "segacd": {"ss": [20], "exts": ["chd", "cue"]},
+    "saturn": {"ss": [22], "exts": ["chd", "cue", "ccd", "mds", "iso"]},
     "dc": {"ss": [23], "exts": ["chd", "gdi", "cdi", "cue"]},
     "xbox": {"ss": [32], "exts": ["iso", "xiso", "chd"]}
   }
