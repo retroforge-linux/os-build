@@ -5,15 +5,14 @@
 # nothing upstream describes, so the capability map is ours
 # (capability_maps.d/sm6115-air_x_mcu.yaml, id sm6115_air_x_mcu). Only the shape of this file
 # follows upstream's ARM configs; 50-mangmi_pocket_max.yaml carries the fuller argument for the
-# conventions below (model match, file name, xbox-elite target, no keyboard target).
+# conventions below (model match, file name, xb360 target, no keyboard target).
 #
 # THE MATCH IS ON DEVICETREE `model`. The three variants differ only in panel and touchscreen, so
 # one config lists all three model strings rather than shipping three copies.
 #
 # ROCKNIX runs this pad as a ds5 + keyboard pair with an empty match list. Here it is an
-# xbox-elite like every other board we ship, so the M1/M2 back buttons (BTN_C/BTN_Z in the
-# driver, mapped to the paddles) survive the target, and nothing in the composite produces a
-# keyboard capability.
+# Xbox 360 pad like every other board we ship (50-mangmi_pocket_max.yaml), and nothing in the
+# composite produces a keyboard capability.
 version: 1
 kind: CompositeDevice
 name: MANGMI Air X
@@ -55,4 +54,4 @@ source_devices:
           handler: event*
 
 target_devices:
-    - xbox-elite
+    - xb360

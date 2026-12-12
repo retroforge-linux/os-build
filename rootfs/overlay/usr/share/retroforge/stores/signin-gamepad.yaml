@@ -20,7 +20,7 @@ kind: DeviceProfile
 name: RetroForge store sign-in
 description: D-pad and face buttons as the keys a web page moves and presses with
 target_devices:
-  - xbox-elite
+  - xb360
   - keyboard
   - mouse
 

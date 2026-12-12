@@ -4,7 +4,7 @@
 # kernel/patches/0760, which carries both boards as variants -- with digital L2/R2 and no M1/M2.
 # Nothing upstream describes it, so the capability map is ours (capability_maps.d/
 # sm6115-air_y_mcu.yaml, id sm6115_air_y_mcu). Conventions as in 50-mangmi_air_x.yaml and
-# 50-mangmi_pocket_max.yaml: model match, upstream's file-name style, xbox-elite target, no
+# 50-mangmi_pocket_max.yaml: model match, upstream's file-name style, xb360 target, no
 # keyboard target (ROCKNIX runs it as ds5 + keyboard).
 version: 1
 kind: CompositeDevice
@@ -35,4 +35,4 @@ source_devices:
           handler: event*
 
 target_devices:
-    - xbox-elite
+    - xb360

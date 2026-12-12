@@ -6,7 +6,7 @@
 # Rev Q runs the same MCU with different wiring and has its own file, 50-retroid_pocket_classic_6.yaml.
 #
 # Taken from ROCKNIX's SM4450 01-retroid-classic-controller.yaml, reshaped to our conventions
-# (50-mangmi_pocket_max.yaml has the argument): match on devicetree `model`, xbox-elite instead of
+# (50-mangmi_pocket_max.yaml has the argument): match on devicetree `model`, xb360 instead of
 # ds5 + keyboard. ROCKNIX also takes gpio-keys (volume) and a gpio-keys-paddles device; neither DTS
 # declares paddles, and the volume keys are left to the system as on every other board.
 version: 1
@@ -44,4 +44,4 @@ source_devices:
           handler: event*
 
 target_devices:
-    - xbox-elite
+    - xb360

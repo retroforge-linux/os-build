@@ -145,7 +145,7 @@ BOOTSTRAP_PKGS=(base)
 #   powerstation        org.shadowblip.PowerStation, the only backend OpenGamepadUI's performance menu
 #                       speaks (core count, GPU clock range). Overlay (packages/powerstation), patched
 #                       for non-SMT CPUs and devfreq SoC GPUs.
-#   inputplumber        the input daemon: each board's pad/MCU in, one virtual X-Box Elite pad out.
+#   inputplumber        the input daemon: each board's pad/MCU in, one virtual Xbox 360 pad out.
 #                       Overlay (packages/inputplumber) since 0.82.0 — a prebuilt.pin before that —
 #                       patched with upstream PR #757 (input layers: the Guide-modifier emulator
 #                       hotkeys). Board configs we carry beyond upstream's stay in

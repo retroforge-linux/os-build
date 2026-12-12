@@ -1263,7 +1263,7 @@ paths (VR streaming, pairing over the Frame's own hotspot, echo cancellation) sw
 - **Controllers.** Valve's `60-steam-input.rules` (steam-devices, verbatim, MIT): uaccess on the
   hidraw nodes of Steam, Sony, Nintendo, 8BitDo and other pads, so Steam Input reads them directly
   and forwards gyro, trackpads and paddles. The handheld's own controls reach Steam as InputPlumber's
-  virtual Xbox Elite 2 pad.
+  virtual Xbox 360 pad.
 - **Hardware decode.** The client decodes H.264/HEVC through its own stateful V4L2 decoder
   (`CV4L2Accel`): it probes `/dev/video-dec0..99` and `/dev/video0..99` for a mem2mem device, so
   iris (every SoC; SM6115 and SM4450 since 2026-11-23 through `kernel/patches/1280`, venus before)

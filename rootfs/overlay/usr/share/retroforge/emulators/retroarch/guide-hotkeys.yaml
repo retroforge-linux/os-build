@@ -16,7 +16,7 @@ kind: DeviceProfile
 name: RetroForge Guide hotkeys (RetroArch)
 description: Hold Guide for emulator hotkeys; plain pad otherwise
 target_devices:
-  - xbox-elite
+  - xb360
   - keyboard
   - mouse
 

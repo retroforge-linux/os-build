@@ -28,7 +28,7 @@ kind: DeviceProfile
 name: RetroForge emulator UI mouse
 description: Right stick moves the pointer, R1 left click, L1 right click, Guide+B Escape
 target_devices:
-  - xbox-elite
+  - xb360
   - keyboard
   - mouse
 

@@ -1,5 +1,5 @@
 # InputPlumber — the input daemon: reads each board's pad/MCU (devices.d + capability maps) and
-# presents one virtual X-Box Elite pad to OpenGamepadUI and every emulator. Built FROM SOURCE via
+# presents one virtual Xbox 360 pad to OpenGamepadUI and every emulator. Built FROM SOURCE via
 # the local PKGBUILD since 0.82.0 (a prebuilt.pin on the release tarball before that — see git
 # history for the pin and its device-adoption notes); from source because of the patches:
 #

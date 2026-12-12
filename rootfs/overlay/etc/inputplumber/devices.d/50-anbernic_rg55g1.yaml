@@ -6,7 +6,7 @@
 # claims the two keys beside the screen (F10 -> Guide, Back -> QuickAccess); the rest passes through.
 #
 # Taken from ROCKNIX's SM4450 02-anbernic-rg55g1.yaml, reshaped to our conventions
-# (50-mangmi_pocket_max.yaml has the argument): match on devicetree `model`, xbox-elite instead of
+# (50-mangmi_pocket_max.yaml has the argument): match on devicetree `model`, xb360 instead of
 # ds5 + keyboard, and the gpio-keys volume key left to the system as on every other board.
 version: 1
 kind: CompositeDevice
@@ -37,4 +37,4 @@ source_devices:
           handler: event*
 
 target_devices:
-    - xbox-elite
+    - xb360

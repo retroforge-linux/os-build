@@ -4,8 +4,10 @@
 # AYA SPACE, Home, LC and RC. armada-os/armada ayaneo_pocket_micro2_keys.yaml (#613, LC/RC from
 # #840) with ONE CHANGE: armada sends LC/RC to LeftTop/RightTop, which its Steam client shows as the
 # Deck's L4/R4. No Xbox target carries LeftTop/RightTop (only InputPlumber's unified gamepad does),
-# so on our xbox-elite target they would be dropped; they go to the Elite's second paddle pair
-# instead, as the pad's own BTN_Z/BTN_C already hold the first.
+# so on an Xbox target they would be dropped; they go to the second paddle pair instead, as the
+# pad's own BTN_Z/BTN_C already hold the first. Since 2026-12-12 the target is the Xbox 360 pad
+# (50-mangmi_pocket_max.yaml), which carries no paddles either: these reach only profiles (Guide
+# hotkeys and the like), not games.
 #
 # THE FILE NAME KEEPS OUR `<soc>-` CONVENTION and the `id` is namespaced: on a capability-map name
 # tie UPSTREAM wins (sm8550-ayaneo_evo_keys.yaml has the argument).

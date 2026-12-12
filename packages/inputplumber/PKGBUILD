@@ -83,5 +83,13 @@ package() {
   # build() produced (and the fresh file also stops `install: build` re-running cargo).
   # NO_RELOAD guards any udevadm/systemctl step a future Makefile may grow.
   make install PREFIX="$pkgdir/usr" TARGET_ARCH=. NO_RELOAD=true
+  # Every board presents an Xbox 360 pad (xb360), upstream's configs too: their Elite (xbox-elite) is
+  # the Xbox pad game input libraries do not all know (Megabonk's Rewired on Linux: dead D-pad,
+  # inverted stick). The argument is in rootfs/overlay/etc/inputplumber/devices.d/50-mangmi_pocket_max.yaml.
+  sed -i -E 's/^([[:space:]]*- )xbox-elite[[:space:]]*$/\1xb360/' "$pkgdir"/usr/share/inputplumber/devices/*.yaml
+  if grep -l -- '- xbox-elite' "$pkgdir"/usr/share/inputplumber/devices/*.yaml; then
+    echo "inputplumber: a shipped config above still targets xbox-elite" >&2
+    return 1
+  fi
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

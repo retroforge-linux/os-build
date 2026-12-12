@@ -66,8 +66,8 @@
 # What changes against the sm8550-ayaneo-controller{,-japanese}.yaml this replaces: the match is on
 # devicetree `compatible` rather than `model` (the attribute upstream keys on — two files matching
 # one board on different attributes is how they collide unnoticed); the MCU takes `aya9` in the
-# keyboard group; the pad takes `dinput_generic`; the targets become xbox-elite + keyboard + mouse,
-# the elite target being the one with somewhere to put the paddles `aya9` maps to Left/RightPaddle1;
+# keyboard group; the pad takes `dinput_generic`; the targets become xb360 + keyboard + mouse
+# (50-mangmi_pocket_max.yaml: the paddles `aya9` maps to Left/RightPaddle1 reach profiles, not games);
 # and `maximum_sources: 0` replaces `single_source: false`, which src/config/mod.rs marks DEPRECATED.
 #
 # WHAT TO WATCH FOR ON HARDWARE, i.e. the places this differs from what the board shipped with:
@@ -89,7 +89,7 @@
 #     happens on a Nintendo-printed board, the rotation belongs on THAT row alone — and it is still
 #     not to be written in advance, because the last such map was written in advance too and
 #     described a device that could not emit most of it.
-#   - The emitted pad becomes a Microsoft X-Box One Elite 2 rather than a Series S|X. The
+#   - The emitted pad becomes a Microsoft X-Box 360 pad rather than a Series S|X. The
 #     installer's consent screen does not care — it tells InputPlumber's pad from its sources by
 #     `/devices/virtual/`, not by an id allow-list (installer/uipad.py).
 version: 1
@@ -171,6 +171,6 @@ source_devices:
       handler: event*
 
 target_devices:
-  - xbox-elite
+  - xb360
   - keyboard
   - mouse

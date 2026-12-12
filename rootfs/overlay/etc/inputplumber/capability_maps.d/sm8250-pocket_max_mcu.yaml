@@ -30,7 +30,7 @@
 #                     without the other and both buttons open the same panel.
 #
 #                     The swap is not symmetric underneath, which is worth knowing before
-#                     debugging it: on the `xbox-elite` target this config emits, QuickAccess is
+#                     debugging it: on the Xbox target this config emits, QuickAccess is
 #                     not a button at all. src/input/target/xpad.rs::write_event intercepts it and
 #                     synthesises a timed Guide+South chord (Guide at 0 ms, South at 160 ms, Guide
 #                     released at 240 ms) -- the Steam QAM chord on an Xbox pad. Guide passes
@@ -45,7 +45,7 @@
 #                     (0742), and the default translation already makes those the triggers.
 #   HAPPY1 / HAPPY2   The M1/M2 back buttons. The default table covers BTN_TRIGGER_HAPPY5..10 only,
 #                     so these two are invisible to it. (The other half of making them work is the
-#                     `xbox-elite` target in the device config: src/input/target/xpad.rs gives
+#                     target in the device config: src/input/target/xpad.rs gives
 #                     paddle capabilities to the Elite model ONLY, and on the xbox-series this
 #                     config used to emit, these were mapped correctly and then dropped by the
 #                     target.)

@@ -26,9 +26,11 @@ const LABELS := ["Off", "Light", "Medium", "Strong"]
 const PULSE := {"light": [0.45, 0.035], "medium": [0.65, 0.045], "strong": [0.9, 0.055]}
 const ENTER_SCALE := 1.5
 const SHIFT_SCALE := 0.75
-## InputPlumber's xbox-elite target (045e:0b00), as Godot's SDL driver reports it: decimal strings.
+## InputPlumber's pad, as Godot's SDL driver reports it (decimal strings): the xb360 target
+## (045e:028e) since 2026-12-12, the xbox-elite one (045e:0b00) on an image from before. A Play
+## Together guest's pad (Sunshine's Series pad, 045e:0b13) is not ours to buzz.
 const PAD_VENDOR := "1118"
-const PAD_PRODUCT := "2816"
+const PAD_PRODUCTS := ["654", "2816"]
 
 var settings := load("res://core/global/settings_manager.tres") as SettingsManager
 var dropdown_scene := load("res://core/ui/components/dropdown.tscn") as PackedScene
@@ -112,5 +114,5 @@ func _on_key_down(key) -> void:
 		seconds *= SHIFT_SCALE
 	for id in Input.get_connected_joypads():
 		var info := Input.get_joy_info(id)
-		if str(info.get("vendor_id", "")) == PAD_VENDOR and str(info.get("product_id", "")) == PAD_PRODUCT:
+		if str(info.get("vendor_id", "")) == PAD_VENDOR and str(info.get("product_id", "")) in PAD_PRODUCTS:
 			Input.start_joy_vibration(id, strength, strength, seconds)

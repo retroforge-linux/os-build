@@ -189,7 +189,7 @@ func _profile_path(dbus_path: String) -> String:
 	var args := ["--system", "get-property", IP_BUS, dbus_path, IP_IFACE, "ProfilePath"]
 	if OS.execute("busctl", args, out, true) != 0 or out.is_empty():
 		return ""
-	# 's "/home/player/.../global_default_xbox-elite.json"'
+	# 's "/home/player/.../global_default_xb360.json"'
 	var line := (out[0] as String).strip_edges()
 	return line.trim_prefix("s ").trim_prefix("\"").trim_suffix("\"")
 
