@@ -1,0 +1,248 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 12 Dec 2026 08:00:00 +0000
+Subject: [PATCH] drm/msm/dpu: halt the VBIF AXI ports before MDSS powers off
+
+Qualcomm's display driver halts the VBIF AXI ports before MDSS powers
+off, so no fetch is left in flight when the power goes. DPU never did.
+
+Halt them on DPU 10 and newer, where the vendor driver always does, once
+no output is left on. Idle power collapse with a command-mode panel lit
+keeps DSI and MDSS up, so it is left alone. The halt is released on
+resume in case the register kept its value.
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c | 12 +++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h |  2 ++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.c | 38 +++++++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.h | 18 ++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c     | 13 +++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c    | 30 ++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.h    |  2 ++
+ 7 files changed, 115 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -1334,6 +1334,18 @@ out:
+ 	mutex_unlock(&dpu_enc->enc_lock);
+ }
+ 
++/**
++ * dpu_encoder_is_enabled - whether the encoder is on
++ * @drm_enc:	encoder pointer
++ *
++ * Read without enc_lock: runtime PM calls it, and enable and disable run with
++ * the DPU resumed.
++ */
++bool dpu_encoder_is_enabled(struct drm_encoder *drm_enc)
++{
++	return READ_ONCE(to_dpu_encoder_virt(drm_enc)->enabled);
++}
++
+ static void dpu_encoder_virt_atomic_enable(struct drm_encoder *drm_enc,
+ 					struct drm_atomic_commit *state)
+ {
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
+@@ -60,6 +60,8 @@ enum dpu_intf_mode dpu_encoder_get_intf_mode(struct drm_encoder *encoder);
+ 
+ void dpu_encoder_virt_runtime_resume(struct drm_encoder *encoder);
+ 
++bool dpu_encoder_is_enabled(struct drm_encoder *drm_enc);
++
+ uint32_t dpu_encoder_get_clones(struct drm_encoder *drm_enc);
+ 
+ struct drm_encoder *dpu_encoder_init(struct drm_device *dev,
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.c
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.c
+@@ -2,6 +2,8 @@
+ /* Copyright (c) 2015-2018, The Linux Foundation. All rights reserved.
+  */
+ 
++#include <linux/iopoll.h>
++
+ #include <drm/drm_managed.h>
+ 
+ #include "dpu_hwio.h"
+@@ -9,6 +11,7 @@
+ #include "dpu_hw_vbif.h"
+ 
+ #define VBIF_VERSION			0x0000
++#define VBIF_CLKON			0x0004
+ #define VBIF_CLK_FORCE_CTRL0		0x0008
+ #define VBIF_CLK_FORCE_CTRL1		0x000C
+ #define VBIF_QOS_REMAP_00		0x0020
+@@ -33,6 +36,8 @@
+ #define VBIF_XIN_CLR_ERR		0x019C
+ #define VBIF_XIN_HALT_CTRL0		0x0200
+ #define VBIF_XIN_HALT_CTRL1		0x0204
++#define VBIF_AXI_HALT_CTRL0		0x0208
++#define VBIF_AXI_HALT_CTRL1		0x020C
+ #define VBIF_XINL_QOS_RP_REMAP_000	0x0550
+ #define VBIF_XINL_QOS_LVL_REMAP_000(vbif)	(VBIF_XINL_QOS_RP_REMAP_000 + (vbif)->cap->qos_rp_remap_size)
+ 
+@@ -172,6 +177,37 @@ static bool dpu_hw_get_halt_ctrl(struct dpu_hw_vbif *vbif,
+ 	return (reg_val & BIT(xin_id)) ? true : false;
+ }
+ 
++static void dpu_hw_set_axi_halt(struct dpu_hw_vbif *vbif, bool halt)
++{
++	struct dpu_hw_blk_reg_map *c = &vbif->hw;
++
++	if (halt) {
++		vbif->clkon = DPU_REG_READ(c, VBIF_CLKON);
++		DPU_REG_WRITE(c, VBIF_CLKON, BIT(0));
++		DPU_REG_WRITE(c, VBIF_AXI_HALT_CTRL0, BIT(0));
++	} else {
++		DPU_REG_WRITE(c, VBIF_AXI_HALT_CTRL0, 0);
++		DPU_REG_WRITE(c, VBIF_CLKON, vbif->clkon);
++	}
++	wmb(); /* the request lands before the poll or the power-off */
++}
++
++static int dpu_hw_wait_axi_halt(struct dpu_hw_vbif *vbif)
++{
++	struct dpu_hw_blk_reg_map *c = &vbif->hw;
++	u32 val;
++	int ret;
++
++	ret = readl_poll_timeout(c->blk_addr + VBIF_AXI_HALT_CTRL1, val,
++				 val & BIT(0), 100, 4000);
++
++	/* ports 0 and 1 that were already idle need no halt */
++	if (ret && (DPU_REG_READ(c, VBIF_AXI_HALT_CTRL1) & (BIT(4) | BIT(5))))
++		ret = 0;
++
++	return ret;
++}
++
+ static void dpu_hw_set_qos_remap(struct dpu_hw_vbif *vbif,
+ 		u32 xin_id, u32 level, u32 remap_level)
+ {
+@@ -224,6 +260,8 @@ static void _setup_vbif_ops(struct dpu_hw_vbif_ops *ops,
+ 	ops->get_limit_conf = dpu_hw_get_limit_conf;
+ 	ops->set_halt_ctrl = dpu_hw_set_halt_ctrl;
+ 	ops->get_halt_ctrl = dpu_hw_get_halt_ctrl;
++	ops->set_axi_halt = dpu_hw_set_axi_halt;
++	ops->wait_axi_halt = dpu_hw_wait_axi_halt;
+ 	if (test_bit(DPU_VBIF_QOS_REMAP, &cap))
+ 		ops->set_qos_remap = dpu_hw_set_qos_remap;
+ 	if (test_bit(DPU_VBIF_NON_SHAREABLE, &cap))
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.h
+@@ -91,6 +91,20 @@ struct dpu_hw_vbif_ops {
+ 	 * @xin_id: client interface identifier
+ 	 */
+ 	void (*set_write_gather_en)(struct dpu_hw_vbif *vbif, u32 xin_id);
++
++	/**
++	 * @set_axi_halt: halt the AXI ports, or release them
++	 * @vbif: vbif context driver
++	 * @halt: true to halt, false to release
++	 */
++	void (*set_axi_halt)(struct dpu_hw_vbif *vbif, bool halt);
++
++	/**
++	 * @wait_axi_halt: wait for the AXI ports to halt
++	 * @vbif: vbif context driver
++	 * @return: 0 once halted, -ETIMEDOUT otherwise
++	 */
++	int (*wait_axi_halt)(struct dpu_hw_vbif *vbif);
+ };
+ 
+ struct dpu_hw_vbif {
+@@ -102,6 +116,10 @@ struct dpu_hw_vbif {
+ 
+ 	/* ops */
+ 	struct dpu_hw_vbif_ops ops;
++
++	/* AXI ports halted for power-off, and VBIF_CLKON from before the halt */
++	bool axi_halted;
++	u32 clkon;
+ };
+ 
+ struct dpu_hw_vbif *dpu_hw_vbif_init(struct drm_device *dev,
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -1582,6 +1582,18 @@ static int __maybe_unused dpu_runtime_suspend(struct device *dev)
+ 	struct platform_device *pdev = to_platform_device(dev);
+ 	struct msm_drm_private *priv = platform_get_drvdata(pdev);
+ 	struct dpu_kms *dpu_kms = to_dpu_kms(priv->kms);
++	struct drm_encoder *encoder;
++	bool active = false;
++
++	/*
++	 * MDSS powers off only once every output is off. Idle power collapse
++	 * with a command-mode panel still lit keeps DSI and MDSS up, so the
++	 * ports stay open then.
++	 */
++	drm_for_each_encoder(encoder, dpu_kms->dev)
++		active |= dpu_encoder_is_enabled(encoder);
++	if (!active)
++		dpu_vbif_axi_halt(dpu_kms, true);
+ 
+ 	dpu_hw_rotator_suspend(dpu_kms->rotator);
+ 	clk_bulk_disable_unprepare(dpu_kms->num_clocks, dpu_kms->clocks);
+@@ -1608,6 +1620,7 @@ static int __maybe_unused dpu_runtime_resume(struct device *dev)
+ 		DPU_ERROR("clock enable failed rc:%d\n", rc);
+ 		return rc;
+ 	}
++	dpu_vbif_axi_halt(dpu_kms, false);
+ 	dpu_hw_rotator_resume(dpu_kms->rotator);
+ 
+ 	dpu_vbif_init_memtypes(dpu_kms);
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c
+@@ -260,6 +260,36 @@ void dpu_vbif_init_memtypes(struct dpu_kms *dpu_kms)
+ 	}
+ }
+ 
++/**
++ * dpu_vbif_axi_halt - halt the AXI ports before power-off, or release them
++ * @dpu_kms:	DPU handler
++ * @halt:	true before power-off, false after power-on
++ *
++ * Like the vendor driver on SM8650 and newer, so that no transaction is left
++ * in flight when MDSS powers off.
++ */
++void dpu_vbif_axi_halt(struct dpu_kms *dpu_kms, bool halt)
++{
++	struct dpu_hw_vbif *vbif = dpu_kms->hw_vbif;
++
++	if (!vbif || !vbif->ops.set_axi_halt ||
++	    dpu_kms->catalog->mdss_ver->core_major_ver < 10)
++		return;
++
++	if (!halt) {
++		if (vbif->axi_halted)
++			vbif->ops.set_axi_halt(vbif, false);
++		vbif->axi_halted = false;
++		return;
++	}
++
++	vbif->ops.set_axi_halt(vbif, true);
++	vbif->axi_halted = true;
++
++	if (vbif->ops.wait_axi_halt(vbif))
++		DPU_ERROR("VBIF AXI ports did not halt\n");
++}
++
+ #ifdef CONFIG_DEBUG_FS
+ 
+ void dpu_debugfs_vbif_init(struct dpu_kms *dpu_kms, struct dentry *debugfs_root)
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.h
+@@ -44,6 +44,8 @@ void dpu_vbif_clear_errors(struct dpu_kms *dpu_kms);
+ 
+ void dpu_vbif_init_memtypes(struct dpu_kms *dpu_kms);
+ 
++void dpu_vbif_axi_halt(struct dpu_kms *dpu_kms, bool halt);
++
+ void dpu_debugfs_vbif_init(struct dpu_kms *dpu_kms, struct dentry *debugfs_root);
+ 
+ #endif /* __DPU_VBIF_H__ */
