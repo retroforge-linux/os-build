@@ -1,0 +1,260 @@
+{
+  "files": {
+    "main": {
+      "path": ".local/share/StrikerX3/Ymir/Ymir.toml",
+      "format": "toml",
+      "separator": " = "
+    }
+  },
+  "options": [
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "description": "The shape of the picture. 4:3 is the Saturn's own; 16:9 stretches it to fill a wide screen; Square pixels shows the game's frame as drawn, so its shape changes with the game's resolution.",
+      "choices": [
+        {
+          "value": "4:3",
+          "label": "4:3 (Saturn's own)",
+          "set": [
+            {
+              "file": "main",
+              "section": "Video",
+              "key": "ForceAspectRatio",
+              "value": "true"
+            },
+            {
+              "file": "main",
+              "section": "Video",
+              "key": "ForcedAspect",
+              "value": "'4:3'"
+            }
+          ]
+        },
+        {
+          "value": "16:9",
+          "label": "16:9 (stretched)",
+          "set": [
+            {
+              "file": "main",
+              "section": "Video",
+              "key": "ForceAspectRatio",
+              "value": "true"
+            },
+            {
+              "file": "main",
+              "section": "Video",
+              "key": "ForcedAspect",
+              "value": "'16:9'"
+            }
+          ]
+        },
+        {
+          "value": "par",
+          "label": "Square pixels",
+          "set": [
+            {
+              "file": "main",
+              "section": "Video",
+              "key": "ForceAspectRatio",
+              "value": "false"
+            },
+            {
+              "file": "main",
+              "section": "Video",
+              "key": "ForcedAspect",
+              "value": "'4:3'"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "integer_scale",
+      "label": "Integer scaling",
+      "description": "Enlarges the picture only by whole multiples, so every pixel keeps the same size, leaving borders around it.",
+      "choices": [
+        {
+          "value": "on",
+          "label": "On",
+          "set": [
+            {
+              "file": "main",
+              "section": "Video",
+              "key": "ForceIntegerScaling",
+              "value": "true"
+            }
+          ]
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "Video",
+              "key": "ForceIntegerScaling",
+              "value": "false"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "description": "Syncs frames with the screen to avoid tearing. Turning it off can help a slow game but may tear.",
+      "choices": [
+        {
+          "value": "on",
+          "label": "On",
+          "set": [
+            {
+              "file": "main",
+              "section": "Video",
+              "key": "SyncInFullscreenMode",
+              "value": "true"
+            }
+          ]
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "Video",
+              "key": "SyncInFullscreenMode",
+              "value": "false"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "show_fps",
+      "label": "Show FPS",
+      "description": "Shows the frames per second on screen while you play.",
+      "choices": [
+        {
+          "value": "on",
+          "label": "On",
+          "set": [
+            {
+              "file": "main",
+              "section": "GUI",
+              "key": "ShowFrameRateOSD",
+              "value": "true"
+            }
+          ]
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "GUI",
+              "key": "ShowFrameRateOSD",
+              "value": "false"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "threaded_sound",
+      "label": "Threaded sound",
+      "description": "Runs the Saturn's sound chip and sound CPU on a core of their own. Faster, a little less accurate: a few games break with it, so try it per game when one runs slow.",
+      "choices": [
+        {
+          "value": "on",
+          "label": "On",
+          "set": [
+            {
+              "file": "main",
+              "section": "Audio",
+              "key": "ThreadedSCSP",
+              "value": "true"
+            }
+          ]
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "set": [
+            {
+              "file": "main",
+              "section": "Audio",
+              "key": "ThreadedSCSP",
+              "value": "false"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cd_speed",
+      "label": "CD read speed",
+      "description": "How fast the emulated CD drive reads. 2x is a real Saturn's speed; faster shortens loading but may break some games.",
+      "choices": [
+        {
+          "value": "2x",
+          "label": "2x (a real Saturn)",
+          "set": [
+            {
+              "file": "main",
+              "section": "CDBlock",
+              "key": "ReadSpeed",
+              "value": "2"
+            }
+          ]
+        },
+        {
+          "value": "4x",
+          "label": "4x",
+          "set": [
+            {
+              "file": "main",
+              "section": "CDBlock",
+              "key": "ReadSpeed",
+              "value": "4"
+            }
+          ]
+        },
+        {
+          "value": "8x",
+          "label": "8x",
+          "set": [
+            {
+              "file": "main",
+              "section": "CDBlock",
+              "key": "ReadSpeed",
+              "value": "8"
+            }
+          ]
+        },
+        {
+          "value": "16x",
+          "label": "16x",
+          "set": [
+            {
+              "file": "main",
+              "section": "CDBlock",
+              "key": "ReadSpeed",
+              "value": "16"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "Verified against ymir-emu/Ymir tag v0.4.1 (d49c086). Every key is read from Ymir.toml by Settings::Load (apps/ymir-sdl3/src/app/settings.cpp:1191) when Ymir starts (app.cpp:438), and Ymir writes the whole file back (Settings::Save, :1724-2125) at exit (app.cpp:441-445) and shortly after a change in its UI (CheckDirty, app.cpp:3411), keeping these keys. Each launch is a fresh process, so a patch before launch is always seen; a game-level value comes back from the restore journal after Ymir's own write at exit.",
+    "Ymir writes 'Key = value' with single-quoted strings and true/false (toml++), hence separator ' = ' and the quotes in the string values here. Sub-tables are written indented ('    [Video.Enhancements]'); the patcher matches indented headers and keys.",
+    "aspect: [Video] ForceAspectRatio (:1614) and ForcedAspect (:1615), a Ratio written 'N:D' (ToTOML, :757). Ymir's default is forced 4:3 (:1118-1119). With ForceAspectRatio false the picture is the framebuffer's width by height, square pixels (app.cpp:937-939). Every choice writes both keys (one setting pair per option); Square pixels writes 4:3 back as the ratio Ymir would use if forced again.",
+    "integer_scale: [Video] ForceIntegerScaling (:1613), default false (:1117); app.cpp:3320. vsync: [Video] SyncInFullscreenMode (:1621), default true (:1124): Ymir runs fullscreen (-f), so SyncInWindowedMode never applies (app.cpp:583, 1388). show_fps: [GUI] ShowFrameRateOSD (:1280), default false; its on-screen counter (app.cpp:3105).",
+    "threaded_sound: [Audio] ThreadedSCSP (:1687), default false (:1150): SCSP and MC68EC000 on their own thread, 'improves performance at the cost of accuracy; a few select games may break' (ui/widgets/settings_widgets.cpp:416-421). The lever for ARMv8.0 boards.",
+    "cd_speed: [CDBlock] ReadSpeed (:1713), the drive's maximum read speed factor, default 2 (:1164), 2-200 in Ymir's UI (settings_widgets.cpp:448-449), 'higher speeds decrease load times but may reduce compatibility'; ignored with low-level CD block emulation (UseLLE, off by default). 2/4/8/16x offered; higher stays reachable in Ymir's own settings.",
+    "Left out of the common set: renderer and resolution (v0.4.1 on Linux has only the SDL renderer backend and the software VDP renderer at native resolution; the Vulkan backend of 0.4.2 presents only, the hardware VDP renderer is Direct3D 12), smoothing (the display filter is fixed in code, app.cpp:898/922), widescreen_hack (none), input_latency (no Vulkan presentation in v0.4.1), picture_window (no window_size in the definition). Deinterlace, transparent meshes and screen rotation exist ([Video.Enhancements], [Video] Rotation) but are not offered (user choice 2026-12-12)."
+  ]
+}

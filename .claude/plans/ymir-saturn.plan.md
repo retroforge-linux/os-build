@@ -39,7 +39,13 @@ TROUBLESHOOTING, gamecontrollerdb.txt and licenses/.
   seeded key survives Ymir's read-and-write-back.
 - **D7 — exit**: SDL's own SIGTERM handler turns OGUI's Exit into SDL_EVENT_QUIT, the main
   loop's clean end (checked on the x86_64 build: exits on SIGTERM). No SDL_NO_SIGNAL_HANDLERS.
-- **D8 — no options page** this round (user); no RetroAchievements (Ymir has none).
+- **D8 — options page** (changed 2026-12-12, user: "no nightly... add the emu options"; was: none
+  this round): `ymir/options.json` on Ymir.toml (toml, separator ' = '): aspect (4:3, 16:9, square
+  pixels), integer_scale, vsync (SyncInFullscreenMode), show_fps, threaded_sound (Audio.ThreadedSCSP)
+  and cd_speed (CDBlock.ReadSpeed 2/4/8/16x). No renderer/resolution: v0.4.1 on Linux has the SDL
+  renderer and the software VDP only; Vulkan arrives in 0.4.2 as a presentation backend (VDP stays
+  software, hardware VDP is D3D12), so a renderer option waits for a stable 0.4.2 (no nightly, user).
+  Deinterlace, transparent meshes, rotation left out. No RetroAchievements (Ymir has none).
 - **D9 — pad**: Ymir's defaults on port 1 (Saturn A/B/C = pad X/A/B, X/Y/Z = LB/Y/RB, L/R =
   triggers, D-pad and left stick) on InputPlumber's one virtual pad (@0); nothing seeded.
 
@@ -71,3 +77,7 @@ TROUBLESHOOTING, gamecontrollerdb.txt and licenses/.
 ## Open / HW results
 - 2026-12-12 Pocket FIT (dev card from the feat/ymir tree): launch gave "SDL audio 'pipewire,pulseaudio' not available". Ymir's SDL3 (vcpkg: alsa, x11, wayland, dbus, ibus) has no PipeWire/PulseAudio backend; the session exports SDL_AUDIO_DRIVER=pipewire,pulseaudio. Fix: definition env SDL_AUDIO_DRIVER=alsa (its static alsa-lib reads /usr/share/alsa, pipewire-alsa default). Throwaway headless run on the FIT showed the stream "PipeWire ALSA [v0.4.1.AppImage]". Fixed emulator.json hot-deployed to the FIT; game audio on the FIT confirmed by the user ("seems to work").
 - 2026-12-12 Pocket FIT: Ymir's "Automatic update checks" popup on first start; CheckForUpdates = false does not stop it (app.cpp: it opens while state/updates/.onboarded is missing). Fix: an empty update-onboarded seed to .local/share/StrikerX3/Ymir/state/updates/.onboarded. After the user accepted the popup the FIT's profile held exactly that (0-byte .onboarded, CheckForUpdates/IncludeNightlyBuilds false) and every seeded value survived Ymir's write-back. Seed hot-deployed; a fresh profile (Reset settings) not yet launched.
+- 2026-12-12 options page (host): every choice applied to the FIT's real Ymir.toml parses as TOML with
+  the intended values and restores (only difference: emuopts' final newline, Ymir writes none); the
+  x86_64 v0.4.1 binary read the patched file and wrote all 7 values back at exit, 16:9 too;
+  emu-key-drift check: 18/18 keys in the v0.4.1 tree. Not yet seen in the plugin on HW.
