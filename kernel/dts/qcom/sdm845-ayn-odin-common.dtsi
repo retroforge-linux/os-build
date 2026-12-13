@@ -629,6 +629,15 @@
 	status = "okay";
 };
 
+/* Stock's top GPU level, on 710 MHz's corner and bus vote */
+&gpu_opp_table {
+	opp-787000000 {
+		opp-hz = /bits/ 64 <787000000>;
+		opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L1>;
+		opp-peak-kBps = <7216000>;
+	};
+};
+
 &gpu_zap_shader {
 	firmware-name = "qcom/sdm845/a630_zap.mbn";
 };
