@@ -56,6 +56,7 @@ root (the `gamescope/` checkout inside makepkg's `$srcdir`) by
 0061-drmbackend-pixel-shift-for-oled-panels.patch
 0062-steamcompmgr-drop-the-held-frame-when-nothing-is-focused.patch
 0063-wlserver-release-a-cursor-surfaces-commit-at-once.patch
+0064-drmbackend-the-secondary-output-takes-a-crtc-of-its-own.patch
 ```
 
 `0008`-`0013` are **retired** (see below), and so are `0015` and `0022`-`0024`, which is why the
@@ -773,6 +774,25 @@ from that surface. Xwayland 24.1 attaches a new shm pixmap for every cursor chan
 a second (all 9 earlier ones still held), every one still mapped by Xwayland `:1` (11) or `:0` (6).
 Upstream master (2026-12-02) still queues them; no issue or PR. The commit is now released, and its
 presentation feedback and timing discarded, when the surface has the cursor role.
+
+`0064` — **the secondary output on a CRTC of its own** (ours, 2026-12-13). `0040` kept the CRTC
+already driving the secondary connector, so that the move would not leave a CRTC lit with no
+connector. On the AYN Thor that CRTC is the boot splash's: the splash draws on the first connected
+connector, DSI-1, which is the Thor's bottom panel (`RETROFORGE_SECONDARY_CONNECTOR`). On some boots
+the bottom panel then stayed black for the whole session: backlight on, touch working, the secondary
+output flipping at 60/s with no failed commit, and the emulator's bottom window drawn correctly (moved
+to the top panel by title rule, it showed). Toggling the panel off and on (`0046`), turning plane
+rotation and pixel shift off did not bring it back. Restarting gamescope on the same boot did: that
+run took CRTC 115 and plane 67 instead of the splash's CRTC 109 and plane 49, and the game showed
+(ReddestDream's Thor, 2026-12-13, one restart). Setup now unbinds the connector and turns that CRTC
+off, its planes detached, in one blocking commit without an event, refreshes the cached CRTC and plane
+state (the main output's first modeset skips an off CRTC by its cached ACTIVE; asked to turn it off
+again with an event, the kernel refuses), and takes the last free CRTC; the first commit modesets it
+as before. Not when the CRTC is shared with another connector; kept as before when the commit fails
+(not DRM master yet, say), reused when no other CRTC is free. The splash noticed a handover only by
+another framebuffer on its own CRTC, which no longer happens there: `apps/retroforge-splash` now also
+counts its framebuffer being on no plane, or it would wait out its 60 s and log that the successor
+never took the display.
 
 Drop the patch files here with those exact names (or rename and update `source.pin`'s
 `patches:` line). **Until a declared patch is present, `make overlay` / `make base` fail fast**

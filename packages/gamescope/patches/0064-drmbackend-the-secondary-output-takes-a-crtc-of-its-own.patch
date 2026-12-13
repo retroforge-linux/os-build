@@ -1,0 +1,114 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 13 Dec 2026 14:45:00 -0800
+Subject: [PATCH] DRMBackend: the secondary output takes a CRTC of its own
+
+The secondary output kept the CRTC already driving its connector, which
+is the boot splash's on a device whose splash draws on the second panel.
+On the AYN Thor that panel then stayed black on some boots while its
+flips completed, and the same frames showed after a gamescope restart
+put it on a CRTC of its own.
+
+Turn that CRTC off at startup, with the connector unbound and its planes
+detached in the same commit, and take another free CRTC, which the first
+commit modesets. The CRTC is kept as before when it cannot be turned
+off, and reused when no other is free.
+---
+ src/Backends/DRMBackend.cpp | 63 +++++++++++++++++++++++++++++++++----
+ 1 file changed, 57 insertions(+), 6 deletions(-)
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index 4486167..da6c3f5 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -1146,6 +1146,42 @@ static bool drm_secondary_create_debug_fb( struct drm_t *drm, uint32_t uColor, u
+ 	return bOk;
+ }
+ 
++// Unbinds the secondary connector and turns off pCRTC, the CRTC it is on, with every plane on it
++// detached: one commit, as a CRTC left with a mode and no connector is refused. Blocking and
++// without an event, at startup before the main output's first modeset, which reads the state
++// refreshed here (an off CRTC asked to turn off with an event is refused).
++static bool drm_secondary_release_crtc( struct drm_t *drm, gamescope::CDRMCRTC *pCRTC )
++{
++	drm_secondary_t &sec = g_DRMSecondary;
++	const uint32_t uCRTCId = pCRTC->GetObjectId();
++
++	drmModeAtomicReq *req = drmModeAtomicAlloc();
++	defer( drmModeAtomicFree( req ) );
++	drmModeAtomicAddProperty( req, sec.pConnector->GetObjectId(), sec.pConnector->GetProperties().CRTC_ID->GetPropertyId(), 0 );
++	drmModeAtomicAddProperty( req, uCRTCId, pCRTC->GetProperties().ACTIVE->GetPropertyId(), 0 );
++	drmModeAtomicAddProperty( req, uCRTCId, pCRTC->GetProperties().MODE_ID->GetPropertyId(), 0 );
++	for ( std::unique_ptr< gamescope::CDRMPlane > &pPlane : drm->planes )
++	{
++		if ( pPlane->GetModePlane()->crtc_id != uCRTCId )
++			continue;
++		drmModeAtomicAddProperty( req, pPlane->GetObjectId(), pPlane->GetProperties().FB_ID->GetPropertyId(), 0 );
++		drmModeAtomicAddProperty( req, pPlane->GetObjectId(), pPlane->GetProperties().CRTC_ID->GetPropertyId(), 0 );
++	}
++
++	int ret = drmModeAtomicCommit( drm->fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, nullptr );
++	if ( ret != 0 )
++	{
++		drm_log.errorf( "secondary output %s: cannot turn off CRTC %u: %s", sec.pConnector->GetName(), uCRTCId, strerror( -ret ) );
++		return false;
++	}
++
++	pCRTC->RefreshState();
++	for ( std::unique_ptr< gamescope::CDRMPlane > &pPlane : drm->planes )
++		pPlane->RefreshState();
++	drm_log.infof( "secondary output %s: was on CRTC %u, turned it off", sec.pConnector->GetName(), uCRTCId );
++	return true;
++}
++
+ // Claims the --secondary-output connector, a CRTC and primary plane for it, and its preferred
+ // mode. Runs before libliftoff learns the planes, so liftoff never gets this one. Any failure
+ // leaves the session on one output.
+@@ -1171,10 +1207,10 @@ static void setup_secondary_output( struct drm_t *drm )
+ 	if ( !sec.pConnector || sec.pConnector->GetModeConnector()->connection != DRM_MODE_CONNECTED )
+ 		return fail( "no such connected connector" );
+ 
+-	// Keep the CRTC already driving this connector (the boot console leaves every panel lit).
+-	// Moving the connector to another CRTC leaves that one active with no connector, which the
+-	// kernel rejects, and the main output's first modeset would turn it off under the connector.
+-	// Otherwise take the last CRTC no other connector uses, so the main output keeps the first.
++	// The CRTC already driving this connector is the boot splash's or the console's. Taken over as
++	// it was left, the AYN Thor's bottom panel (where its splash draws) stayed black on some boots
++	// while the same frames showed on a CRTC of its own, so that CRTC is turned off here and the
++	// first commit modesets another one from nothing. Not when another connector shares it.
+ 	const uint64_t ulCurrentCRTCId = sec.pConnector->GetProperties().CRTC_ID->GetCurrentValue();
+ 	auto crtcUsedByOther = [ & ]( const gamescope::CDRMCRTC *pCRTC )
+ 	{
+@@ -1185,16 +1221,31 @@ static void setup_secondary_output( struct drm_t *drm )
+ 		}
+ 		return false;
+ 	};
++	gamescope::CDRMCRTC *pReleasedCRTC = nullptr;
++	for ( std::unique_ptr< gamescope::CDRMCRTC > &pCRTC : drm->crtcs )
++	{
++		if ( pCRTC->GetObjectId() == ulCurrentCRTCId && !crtcUsedByOther( pCRTC.get() ) &&
++		     drm_secondary_release_crtc( drm, pCRTC.get() ) )
++			pReleasedCRTC = pCRTC.get();
++	}
++	// Not turned off (not DRM master yet, say): keep it. Moving the connector would leave it lit
++	// with no connector, which the kernel rejects, and the main output's first modeset would turn
++	// it off under the connector.
+ 	for ( std::unique_ptr< gamescope::CDRMCRTC > &pCRTC : drm->crtcs )
+ 	{
+-		if ( pCRTC->GetObjectId() == ulCurrentCRTCId && ( sec.pConnector->GetPossibleCRTCMask() & pCRTC->GetCRTCMask() ) )
++		if ( !pReleasedCRTC && pCRTC->GetObjectId() == ulCurrentCRTCId && ( sec.pConnector->GetPossibleCRTCMask() & pCRTC->GetCRTCMask() ) )
+ 			sec.pCRTC = pCRTC.get();
+ 	}
++	// Otherwise the last CRTC no other connector uses, so the main output keeps the first; the
++	// one just turned off only if there is no other.
+ 	for ( auto iter = drm->crtcs.rbegin(); iter != drm->crtcs.rend() && !sec.pCRTC; iter++ )
+ 	{
+-		if ( ( sec.pConnector->GetPossibleCRTCMask() & (*iter)->GetCRTCMask() ) && !crtcUsedByOther( iter->get() ) )
++		if ( ( sec.pConnector->GetPossibleCRTCMask() & (*iter)->GetCRTCMask() ) && !crtcUsedByOther( iter->get() ) &&
++		     iter->get() != pReleasedCRTC )
+ 			sec.pCRTC = iter->get();
+ 	}
++	if ( !sec.pCRTC && pReleasedCRTC && ( sec.pConnector->GetPossibleCRTCMask() & pReleasedCRTC->GetCRTCMask() ) )
++		sec.pCRTC = pReleasedCRTC;
+ 	if ( !sec.pCRTC )
+ 		return fail( "no free CRTC" );
+ 
