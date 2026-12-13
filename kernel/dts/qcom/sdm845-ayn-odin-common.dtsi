@@ -882,6 +882,7 @@
 	qcom,enabled-strings = <0 1>;
 	qcom,current-limit-microamp = <22500>;
 	qcom,external-pfet;
+	qcom,auto-string-detection;
 };
 
 &q6asmdai {
