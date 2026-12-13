@@ -20,7 +20,7 @@ retroforge patches applied on top of the local mangohud PKGBUILD source (MangoHu
 ```
 
 `0001`-`0006` are a peer-tree Qualcomm / SM85xx patch set (John Williams `0001`/`0004`/`0005`, Radical
-`0002`, Pablo Vesnine `0006`; `0003` is a `novadeck` rewrite), not MangoHud upstream.
+`0002`, Pablo Vesnine `0006`; `0003` is a Nova-Deck rewrite), not MangoHud upstream.
 Stock MangoHud only knows how to read desktop GPUs (amdgpu/i915/nvidia) and generic
 `BAT*` power supplies, so on an Adreno part the GPU/battery/RAM fields are blank or wrong. The set:
 
