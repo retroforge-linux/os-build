@@ -30,8 +30,9 @@
 set -euo pipefail
 
 # 32 GiB for retroforge plus 1 GiB kept for Android. This is the POLICY minimum -- below 32 an install
-# is not worth having. It is not `genpart.sh --min` (15361 MiB), which is the MECHANICAL one, the
-# point below which the eight partitions do not physically fit. Both exist; do not conflate them.
+# is not worth having. It is not `genpart.sh --min` (partition-table.txt's fixed rows plus 1 MiB:
+# 4993 MiB on 2026-12-14), which is the MECHANICAL one, the point below which the eight partitions
+# do not physically fit. Both exist; do not conflate them.
 RETROFORGE_MIN_GIB="${RETROFORGE_MIN_GIB:-32}"
 ANDROID_FLOOR_GIB="${ANDROID_FLOOR_GIB:-1}"
 UD_MIN_GIB=$(( RETROFORGE_MIN_GIB + ANDROID_FLOOR_GIB ))
