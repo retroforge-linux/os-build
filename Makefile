@@ -13,8 +13,8 @@
 # Conventions:
 #   * The build is UNIFIED — one image serves every supported SoC/board. There is no SOC
 #     argument: the kernel is built with the union of all config fragments, patches and
-#     device trees (kernel/), and the boot artifact bundles every board DTB (the ABL DTB
-#     picker selects at boot).
+#     device trees (kernel/), and each slot's boot partition carries every board DTB (OpenABL
+#     installs the one of its Device model setting).
 #   * Container stages run in the retroforge-build image with the repo bind-mounted at
 #     /src; host stages either need the network or drive docker themselves (base
 #     customization registers qemu binfmt, so it cannot run nested in the container).

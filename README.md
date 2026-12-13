@@ -12,9 +12,9 @@ console-like games machine: boot straight into a gamepad UI, pick a system, pick
 RetroForge boots into [OpenGamepadUI](https://github.com/ShadowBlip/OpenGamepadUI), running under
 gamescope, with RetroForge's own plugin and patches on top. From there:
 
-- **Emulators, installed on demand.** Settings lists every emulator in the catalogue; each one is an
-  upstream AppImage that is downloaded, checked against its sha256 and kept in your home, so the OS
-  image stays small and an emulator can be updated or rolled back on its own.
+- **Emulators, installed on demand.** Main menu > Apps lists every emulator in the catalogue; each
+  one is a pinned download (mostly AppImages) that is downloaded, checked against its sha256 and kept
+  in your home, so the OS image stays small and an emulator can be updated or rolled back on its own.
 
   | Emulator | Systems |
   |---|---|
@@ -32,6 +32,7 @@ gamescope, with RetroForge's own plugin and patches on top. From there:
   | Cemu | Wii U |
   | DSperate | Nintendo DS |
   | Azahar | Nintendo 3DS |
+  | Eden | Nintendo Switch |
   | hakuX | Xbox |
   | PortMaster | Ports |
 
@@ -127,7 +128,7 @@ and recover path are in [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
 The kernel, device trees and per-board data for most of these boards come from upstream work that was
 validated there (see *Acknowledgements*). RetroForge itself has been run on hardware across the
-SM8250, SM8550, SM8650, SM8750 and SM6115 generations; the boards each kernel bump is checked on are
+SM8250, SM8550, SM8650, SM8750, SM6115 and SM4450 generations; the boards each kernel bump is checked on are
 listed in [`kernel/README.md`](kernel/README.md). Not every row in the table has been booted on a
 RetroForge build.
 
@@ -145,7 +146,8 @@ RetroForge build.
 > Cortex-A73/A53 cores lack; the kernel emulates them ([`docs/steam-arm64.md`](docs/steam-arm64.md)).
 
 > **SM4450 (Anbernic RG 55G1, Retroid Pocket Classic) is a port in progress**, brought over from
-> ROCKNIX's SM4450 device in October 2026 and not yet booted on RetroForge.
+> ROCKNIX's SM4450 device in October 2026. The RG 55G1 runs RetroForge; the Retroid Pocket Classic
+> boards have not been booted on it yet.
 
 ## For developers
 
@@ -186,7 +188,7 @@ scripts by hand.**
 ```sh
 make help                       # every target and knob
 make sdcard                     # full image -> out/images/sdcard.img.gz
-make kernel                     # vmlinuz.efi + dtbs + modules
+make kernel                     # vmlinuz (Image.gz) + dtbs + modules
 make overlay                    # the from-source packages in packages/ -> a local pacman repo
 make bundle                     # a RAUC update bundle (PKIDIR= to sign for real)
 make test                       # offline suites: no build, no container, no root, no device
@@ -224,7 +226,7 @@ device.
 | `rootfs/overlay/` | The payload injected into every root with a single `cp -a`, one tree mirroring the device's own filesystem: the `retroforge-*` services and tools, device profiles, the emulator catalogue, the Steam and store glue |
 | `rootfs/conf/` | The declarative inputs: `pacman.conf`, `os-release`, `trim.list`, `seal.list` |
 | `image/` | **Turning a root into partitions.** The A/B layout and its `sgdisk` emitter, the initramfs, the splash and art, the card assembler, and the verifier that reads the result back |
-| `boot/` | UEFI boot: the board table and common cmdline every Boot Loader Specification entry is written from; OpenABL boots one entry per slot off the ESP, counts its tries and falls back to the other slot |
+| `boot/` | UEFI boot: the board table and common cmdline every Boot Loader Specification entry is written from; OpenABL boots one entry per slot off that slot's boot partition (`loader.conf` on the ESP names the default), counts its tries and falls back to the other slot |
 | `ota/` | **Getting an image onto a device already in the field.** Signed RAUC bundles, the signing CA and nightly cert, the update channels and the publisher to the R2 bucket |
 | `installer/` | The internal-storage installer, shipped in the root and started from Settings: target selection, the partition carve, the on-device UI and the read-only board probe |
 | `kernel/` | The unified kernel: source pin, config fragments, patches, all device trees, firmware embed list |
@@ -233,7 +235,7 @@ device.
 | `apps/` | Our own programs: the OpenGamepadUI plugin (`ogui-retroforge-plugin`), the boot splash drawer (`retroforge-splash`) and PortMaster's gamepad interposer (`retroforge-gptk-interpose`) |
 | `insights-server/` | The PHP + SQLite server and stats page behind the anonymous usage report. Not part of the image |
 | `mirror/`, `tools/` | The source-mirror lock, and developer tools: the mirror's scripts, the LSE emulation shim, perf helpers, the hardware-path checker |
-| `tests/` | Every offline suite. `make test` runs the host ones; the signing and disk suites need a container |
+| `tests/` | Every offline suite. `make test` runs the host ones (all but `test-emuopts.sh`); the signing and disk suites need a container |
 | `build/` | Where the build itself is pinned: the cross-compile `Dockerfile`, the builder digest and the repo snapshot |
 | `docs/` | Operational and design notes: the runbook, OTA, CI, remote access, internal install, the hardware map, calibration |
 
@@ -241,7 +243,7 @@ Most of those directories carry their own `README.md` documenting them file by f
 
 ### Adding a board
 
-Three pieces of data, all discovered automatically: a DTS under `kernel/dts/qcom/`, a device
+Three pieces of data: a DTS under `kernel/dts/qcom/`, a device
 profile under `rootfs/overlay/usr/lib/retroforge/devices/` plus its `model` case in `device-env`
 and its row in `boot/boards.map`, and, if the gamepad is not already covered, an InputPlumber
 config. An unmatched board falls through to `defaults.conf` and still boots.

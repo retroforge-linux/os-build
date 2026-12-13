@@ -27,8 +27,8 @@ The boot-to-compositor path: launcher `/usr/bin/retroforge-session` + its `/etc/
 `retroforge-session.service` (systemd logs `player` in through its own PAM stack — no display
 manager), and `default.target -> graphical.target`. The device boots straight into it, giving a REAL active `seat0` logind session (so stock polkit authorizes
 Wi-Fi/timezone). `seatd.service` stays enabled as an unused fallback; gamescope takes the seat
-through logind. The shell gamescope hosts is `RETROFORGE_SESSION_CMD` in `session.conf` (a `vkcube`
-liveness placeholder until OpenGamepadUI lands), plus `RETROFORGE_GAMESCOPE_SHELL_ARGS` for the
+through logind. The shell gamescope hosts is `RETROFORGE_SESSION_CMD` in `session.conf`
+(OpenGamepadUI), plus `RETROFORGE_GAMESCOPE_SHELL_ARGS` for the
 gamescope flags that shell needs.
 
 **HW-support — Qualcomm backings for handheld affordances**
@@ -53,8 +53,9 @@ stock polkit still prompts for.
 sharing logs from a shell: `dmesg | pastebinit`.
 
 **Audio — ALSA UCM2 machine profiles**
-`usr/share/alsa/ucm2/Qualcomm/sm8{250,550,650}/<CARD>/` profiles, card-name-matched via relative
-symlinks under `conf.d/sm8{250,550,650}/` (preserved by `cp -a`). They `Include` codec snippets that
+`usr/share/alsa/ucm2/Qualcomm/{sm4450,sm6115,sm7750,sm8250,sm8550,sm8650,sm8750}/<CARD>/` profiles,
+card-name-matched via relative symlinks under `conf.d/{ayaneo-ps2,eliza,sm8250,sm8450,sm8550,sm8750}/`
+(preserved by `cp -a`). They `Include` codec snippets that
 the base `alsa-ucm-conf` package must provide (SM8550 uses wcd938x, SM8650 wcd939x, SM8250 wcd938x
 plus wsa881x or AW88166 for speakers). One snippet is NOT in that package and ships here instead:
 `ucm2/codecs/wsa881x/init.conf`, without which the two wsa881x amps expose no stereo `Speakers
@@ -65,10 +66,10 @@ COPP is a bit-exact passthrough and UCM has no key for the sample format.
 
 DisplayPort audio on SM8250 is its own UCM verb, `ucm2/Qualcomm/sm8250/DisplayPort.conf`, never a
 device in HiFi: with no display attached the ADSP refuses the DP port, and one PCM that cannot open
-makes PipeWire reject the whole verb it sits in. The Retroid profile enables it; the Pocket Max
-profile has it commented out, because probing it undocked delays sound by ~16 s at every boot. The
-Pocket Max's `52-pocket-max-dp.conf` (S16LE, fixed periods, no mmap on `hw:PocketMax,3`) is dormant
-until that verb returns.
+makes PipeWire reject the whole verb it sits in. The Retroid, Pocket Max and Air Y Pro profiles
+enable it (probing it undocked used to delay sound by ~16 s at every boot on the Pocket Max, until
+kernel 0805 refused an unplugged DP open before it reaches the DSP). The Pocket Max's
+`52-pocket-max-dp.conf` (S16LE, fixed periods, no mmap on `hw:PocketMax,3`) applies to its sink.
 
 **System hygiene — identity, memory, and the `/var` shape**
 Files that are not a subsystem but are load-bearing for the immutable A/B model, because on
@@ -86,7 +87,7 @@ this image `/etc/passwd` and `/var` are *build products* rather than device stat
   gets `/var` from the build; an *updated* slot gets the previous version's `/var`, so a directory a
   new version needs has to be asserted at boot or it will not exist. New `/var` paths go here.
 - `usr/lib/systemd/system/earlyoom.service.d/retroforge.conf` — OOM policy: absolute thresholds
-  (RAM spans 8–16 GB across supported SKUs, so percentages mean different headroom per unit),
+  (RAM spans ~3.5–16 GB across supported SKUs, so percentages mean different headroom per unit),
   reports off (the default is one journal line per second, onto an SD card), and the session spine
   protected. Enabled by `60-retroforge-earlyoom.preset` + a `multi-user.target.wants` symlink.
 - `usr/lib/systemd/system/user@.service.d/10-retroforge-oom.conf` and the spine's
@@ -101,7 +102,7 @@ this image `/etc/passwd` and `/var` are *build products* rather than device stat
 
 **PortMaster's `/roms` — `roms -> /home/player/roms`**
 The only top-level symlink in the tree. PortMaster (downloaded into the player's home from
-Main menu > Emulators) and every port script it installs locate themselves through hardcoded
+Main menu > Apps) and every port script it installs locate themselves through hardcoded
 `/roms/ports/...` paths (PortMaster's generic default when the system is not one of its known
 handheld firmwares). The link points them at the player's `~/roms`, so PortMaster lives in
 `~/roms/ports/PortMaster` and its ports in `~/roms/ports` with no change to PortMaster's own files,

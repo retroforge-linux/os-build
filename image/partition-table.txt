@@ -39,7 +39,7 @@
 # The ESP carries no GPT attribute bits. Bit 63 ("no-auto") used to keep systemd's gpt-auto generator
 # off it, but gpt-auto only mounts an ef00 partition, so a 0700 one needs nothing; and on a basic
 # data partition Windows reads bit 63 as "do not assign a drive letter", which would hide it again.
-# The ESP's one and only mount definition is the /esp entry rootfs/assemble-rootfs.sh puts in
+# The ESP's one and only mount definition is the /esp entry rootfs/lib-assemble-storage.sh puts in
 # /etc/fstab.
 #
 # Root slots are 2G. They carry the OS (gamescope session, shell, emulators, firmware, modules).

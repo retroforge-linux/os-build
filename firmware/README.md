@@ -21,8 +21,8 @@ Two firmware sources:
 Which class a given blob falls in is **per-SoC, not fixed**. SM8550/SM8650/SM8750 boards each
 need
 their own vendor-signed `adsp`/`cdsp`; every SM8250 board is served by the generic open pair
-in `linux-firmware`. Two SM8250 blobs are missing from both sources and are documented as
-open gaps at the bottom of `QCOM_FW.pin`.
+in `linux-firmware`. One SM8250 blob (`slpi.mbn`) is missing from both sources and is documented
+as an open gap in the SM8250 block of `QCOM_FW.pin`.
 
 One trap worth knowing when adding rows: `linux-firmware` uses **symlinks** for several
 driver-facing names (e.g. `qcom/vpu/vpu30_p4.mbn` → `vpu30_p4_s7.mbn`), and cgit's
@@ -47,8 +47,7 @@ trees are then installed into the rootfs by `rootfs/assemble-rootfs.sh`, less wh
 serves itself: `packages/msm-firmware-loader` reads every board's own `qcom/` firmware (DSPs, GPU
 microcode and zap shaders, amp configs, WPSS) and `qca/` Bluetooth firmware from its Android
 partitions, so the card ships only the video firmware, Wi-Fi and the AudioReach topologies
-(`fw_from_device` there). Nothing is built into the kernel (`kernel/embed.list` is empty). The
-installer medium still takes both trees whole, as it has no loader yet.
+(`fw_from_device` there). Nothing is built into the kernel (`kernel/embed.list` is empty).
 
 A board's firmware requirement is expressed where it is actually consumed — the DTS
 `firmware-name` properties.

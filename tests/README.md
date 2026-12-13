@@ -10,7 +10,7 @@ needs root, a device, a bus or a built image.
 
 | Command | What runs | Where |
 |---|---|---|
-| `make test` | Every host suite | Host. Seconds to a couple of minutes, no build |
+| `make test` | Every host suite but `test-emuopts.sh`, which nothing invokes yet | Host. Seconds to a couple of minutes, no build |
 | `make test-disk` | `test-select-target.sh`, `test-carve.sh` | Container — they need `sgdisk`, `mtools`, `dosfstools` |
 | `make test-signing` | `test-verify-signing.sh` | Container — it signs real bundles, so it needs `rauc` |
 

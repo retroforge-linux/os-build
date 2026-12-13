@@ -54,10 +54,12 @@ journal line above is how a wrong name will show.
 
 | SoC | battery / charger | CPU / GPU zone | skin zone | fan | GPU devfreq |
 |---|---|---|---|---|---|
+| SM8750 | `qcom-battmgr-bat` / `qcom-battmgr-usb` | `cpu-1-0-0-thermal` / `gpuss0-thermal` | — | `pwmfan`, tach on the Pocket FIT Elite only | `3d00000.gpu` |
 | SM8550 | `qcom-battmgr-bat` / `qcom-battmgr-usb` | `cpu7-top-thermal` / `gpuss-0-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
 | SM8650 | `qcom-battmgr-bat` / `qcom-battmgr-usb` | `cpu7-top-thermal` / `gpuss0-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
 | SM8250 | `battery` / `pm8150b-charger` | `cpu7-top-thermal` / `gpu-top-thermal` | `skin-msm-thermal` | `pwmfan`, no tach | `3d00000.gpu` |
-| SM6115 | `battery` / `bq256xx-charger` | `cpu67-thermal` / `gpu-thermal` (+ `battery-thermal`) | — | `pwmfan`, no tach | `5900000.gpu` |
+| SM7750 | `qcom-battmgr-bat` / `qcom-battmgr-usb` | `cpu7-top-thermal` / `gpuss0-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
+| SM6115 | `battery` / `bq256xx-charger` | `cpu67-thermal` / `gpu-thermal` (+ `battery-thermal`) | — | `gpio_fan` (two-speed gpio-fan), no tach | `5900000.gpu` |
 | SM4450 | `qcom-battmgr-bat` / `qcom-battmgr-usb` | `cpu6-0-thermal` / `gpu-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
 
 - **Battery, charger.** SM8550/SM8650 report through pmic_glink's battmgr; its USB supply has
@@ -70,13 +72,14 @@ journal line above is how a wrong name will show.
 - **Zones.** CPU is the prime core's sensor (Cortex-X3 / X4 / A77 on cpu7), the one a game's main
   thread heats; the SM8550/SM8650 fan trips hang on the same zone. Top over middle/bottom is a
   choice, not a measurement. SM8650 names its GPU zones `gpuss0..7`, without SM8550's hyphen. No
-  board has a battery thermistor zone (the battery's own `temp` is in `battery/`); the SM8250
-  boards' `skin-msm-thermal` is a PM8150L ADC thermistor. hw-map's unpinned pattern would take
-  `cpu0-thermal` (a little core) on SM8250. SM6115 has a zone per core and per cluster; the A73
+  board but the SM6115 ones has a battery thermistor zone (the battery's own `temp` is in
+  `battery/`); the SM8250 boards' `skin-msm-thermal` is a PM8150L ADC thermistor. hw-map's
+  unpinned pattern would take `cpu0-thermal` (a little core) on SM8250. SM6115 has a zone per core and per cluster; the A73
   pair's `cpu67-thermal` runs hottest (measured on the Air X). SM4450's zones live in the board DTS,
   not sm4450.dtsi; `cpu6-0` is one of the two A78s, picked, not measured.
-- **Fan.** A pwm-fan everywhere, hwmon `pwmfan`. The SM8250 and SM6115 nodes have no tachometer
-  (`interrupts`), so `pwm1` without `fan1_input`; on SM6115 the PWM itself is a GPIO.
+- **Fan.** A pwm-fan everywhere but SM6115, hwmon `pwmfan`. The SM8250, Odin 3 and Odin 3 Portal
+  nodes have no tachometer (`interrupts`), so `pwm1` without `fan1_input`. SM6115 has a two-speed
+  gpio-fan, hwmon `gpio_fan`, with no tachometer.
 
 | board | backlight | LED groups |
 |---|---|---|
@@ -85,19 +88,23 @@ journal line above is how a wrong name will show.
 | AYN Odin 2 Portal, Portal Visionox | `ae96000.dsi.0` (icna35xx or vtdr6130-cog, both named after the DSI device) | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
 | AYN Thor | `ae96000.dsi.0` (top) | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
 | Retroid Pocket 6, Nova | `ae94000.dsi.0` | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
+| AYN Odin 3 (SM8750) | not pinned (icna35xx, left to detection) | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
 | AYN Odin 3 Portal (SM8750) | `ae94000.dsi.0` (vtdr6130-cog; the Odin 3's icna35xx one is left to detection) | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
 | AYANEO Pocket ACE, S 1K, S 2K, S Mini | `sy7758-backlight` | `power` |
 | AYANEO Pocket DMG, EVO | `ae94000.dsi.0` | `power` |
 | AYANEO Pocket DS | `ae94000.dsi.0` (top) | `power` |
 | AYANEO Pocket S2, KONKR Pocket FIT (SM8650) | `sy7758-backlight` | `power` |
+| KONKR Pocket FIT Elite (SM8750) | `aw99706-backlight` | `ring` = `konkr:rgb:joysticks` |
+| Retroid Pocket Duo (SM7750) | `ae94000.dsi.0` | — |
+| Retroid Pocket Duo Lite Plus (SM7750) | `backlight-top` (pwm) | — |
 | AYN Thor Lite | `ae94000.dsi.0` (primary) | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
-| Retroid Pocket 5, Flip2, Mini, Mini V2 | `ae94000.dsi.0` | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
+| Retroid Pocket 5, 5 Visionox, Flip2, Flip2 Visionox, Mini, Mini V2 | `ae94000.dsi.0` | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` |
 | MANGMI Pocket Max | `ae94000.dsi.0` | `ring-left`/`ring-right` = `*:indicator-0..7` / `8..15` |
 | MANGMI Air Y Pro (SM8250) | `backlight` (PM8150L WLED) | as the Pocket Max |
 | AYANEO Pocket MICRO 2 (SM8250) | `backlight` (PM8150L WLED) | — |
 | MANGMI Air X MQ65, MQ66, MQ66B (SM6115) | `backlight` (pwm) | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` (9 pixels each) |
 | MANGMI Air Y (SM6115) | `backlight` (pwm) | `ring` = `rgb:l*` (10 pixels) |
-| Retroid Pocket Classic, Rev Q, Classic 6 Rev Q (SM4450) | `ae94000.dsi.0` | — |
+| Retroid Pocket Classic, Rev Q, Classic 6, Classic 6 Rev Q (SM4450) | `ae94000.dsi.0` | — |
 | Anbernic RG 55G1 (SM4450) | `backlight` (pwm, inverted) | `power` = `*:indicator` (red/green/amber on/off gpio-leds); `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` (8 segments each) |
 
 `power` is the PM8550 LPG's multicolor `power-led`. A panel that drives its own brightness over
@@ -121,8 +128,6 @@ Where detection alone goes wrong, or is right only by sort order:
 
 Known gaps, from the source:
 
-- **Odin 2:** both SN3112 PWM chips under the stick lights are `status = "disabled"` in the DTS,
-  so its two ring groups resolve empty (and are logged) until they are enabled.
 - **AYANEO DMG, EVO, S2 (and the KONKR, which ROCKNIX treats as an S2):** the stick RGB rings
   belong to the serial MCU; RetroForge's `ayaneo-serial-mcu` driver exposes no LED device for them.
 - **AYANEO Pocket DS:** the bottom screen's SY7758 node has no `enable-gpios`, which RetroForge's
@@ -185,10 +190,10 @@ make kernel && make check-hw-paths          # the DTBs the build staged in out/d
 make check-hw-paths LINUX_SRC=~/linux       # or compile kernel/dts/qcom here, with RetroForge's DT patches
 ```
 
-Known gaps live in `tools/check-hw-paths.xfail` (the Odin 2's stick lights, whose SN3112 chips the
-DTS disables). A listed check that starts passing fails the run, so a fixed gap must come off the
-list. Notes in the output flag hardware that will not register even where no pin names it, such
-as the Pocket DS's SY7758 without its enable.
+Known gaps live in `tools/check-hw-paths.xfail` (currently empty). A listed check that starts
+passing fails the run, so a fixed gap must come off the list. Notes in the output flag hardware
+that will not register even where no pin names it, such as the Pocket DS's SY7758 without its
+enable.
 
 What this cannot see is anything only a device knows: whether a diode is fitted, which ring is the
 left one, which zone runs hottest, or whether a GPIO really is an enable.

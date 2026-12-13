@@ -53,7 +53,7 @@ die()  { printf '[%s] ERROR: %s\n' "$PROG" "$1" >&2; exit 1; }
 # invocation uses. DEVTEST is the one assertion the sandbox cannot keep: an unprivileged test has
 # no block devices to offer, so it relaxes -b to -e. Everything a wrong answer here would destroy
 # lives behind DEVDIR, so treat both as the pair they are. lib-bls.sh adds BLKID and DT_MODEL.
-ESP=${ESP:-/esp}              # the shared ESP (loader.conf, OpenABL's DTBs); mounted by fstab
+ESP=${ESP:-/esp}              # the shared ESP (loader.conf; the DTBs are on the boot partitions); mounted by fstab
 BOOTPARTS=${BOOTPARTS:-/run/retroforge/bootfs}   # <BOOTPARTS>/a and /b: the slots' boot partitions (fstab automounts)
 MNT=${MNT:-/run/retroforge/rauc-target}
 VAR=${VAR:-/var}
