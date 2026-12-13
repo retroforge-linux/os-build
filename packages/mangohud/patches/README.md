@@ -35,7 +35,8 @@ Stock MangoHud only knows how to read desktop GPUs (amdgpu/i915/nvidia) and gene
   (PMIC GLINK) — so matching the type is the only form that covers all three. `scope=Device` is
   skipped so a controller's own pack cannot be mistaken for the system battery.
 - `0004` — **Qualcomm battery power_now.** Prefer `current_now * voltage_now` for discharge
-  wattage, fall back to `power_now`.
+  wattage, fall back to `power_now`. The fallback divides `power_now` (µW) by `1000000`; the patch
+  as taken divided by `10000000` and reported a tenth of the real wattage, which we corrected.
 - `0005` — **RAM label.** Show `RAM` instead of `PMEM` for the process-memory HUD element.
 - `0006` — **SM8750 battery remaining-time.** Use `time_to_empty_avg` (seconds) when present.
 - `0007` — **ours: don't abort on an unreadable fdinfo.** `find_fd()` lists the game's
