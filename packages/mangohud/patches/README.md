@@ -19,7 +19,8 @@ retroforge patches applied on top of the local mangohud PKGBUILD source (MangoHu
 0008-mangoapp-throttle-overlay-to-one-render-per-game-frame.patch
 ```
 
-`0001`-`0006` are an upstream Qualcomm / SM85xx patch set, each taken at a pinned upstream revision.
+`0001`-`0006` are a peer-tree Qualcomm / SM85xx patch set (John Williams `0001`/`0004`/`0005`, Radical
+`0002`, Pablo Vesnine `0006`; `0003` is a `novadeck` rewrite), not MangoHud upstream.
 Stock MangoHud only knows how to read desktop GPUs (amdgpu/i915/nvidia) and generic
 `BAT*` power supplies, so on an Adreno part the GPU/battery/RAM fields are blank or wrong. The set:
 
@@ -32,7 +33,7 @@ Stock MangoHud only knows how to read desktop GPUs (amdgpu/i915/nvidia) and gene
 - `0003` — **Battery by type.** Pick the power supply whose `type` reads `Battery` instead of
   scanning for `BAT*`, which is x86 firmware naming that no board we ship uses. The name differs
   per SoC — `battery` on SM8250 (pm8150b fuel gauge), `qcom-battmgr-bat` on SM8550/8650/8750
-  (PMIC GLINK) — so matching the type is the only form that covers all three. `scope=Device` is
+  (PMIC GLINK) — so matching the type is the only form that covers every SoC. `scope=Device` is
   skipped so a controller's own pack cannot be mistaken for the system battery.
 - `0004` — **Qualcomm battery power_now.** Prefer `current_now * voltage_now` for discharge
   wattage, fall back to `power_now`. The fallback divides `power_now` (µW) by `1000000`; the patch
@@ -43,7 +44,7 @@ Stock MangoHud only knows how to read desktop GPUs (amdgpu/i915/nvidia) and gene
   `/proc/<pid>/fdinfo`; when the game holds a capability mangoapp lacks, the kernel denies it and
   the uncaught `ghc::filesystem` error aborted mangoapp every few seconds (blinking, frozen
   overlay; HW 2026-10-04). Caught now, as the `mangohud-next` code on upstream master already does,
-  so no upstream PR. Made on branch `retroforge-0.8.4` in `_ref/MangoHud` (v0.8.4 + 0001-0006).
+  so no upstream PR. Made on branch `qforge-0.8.4` in `_ref/MangoHud` (v0.8.4 + 0001-0006).
 - `0008` — **upstream 2c1dc5283c (2026-06-06, after 0.8.4): one overlay render per game frame.**
   0.8.4 sets `new_frame` but never clears it, so once the first game frame arrives mangoapp
   redraws on every pass of its main loop instead of once per frame. The fix waits on the existing

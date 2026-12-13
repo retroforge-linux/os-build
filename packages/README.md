@@ -15,15 +15,17 @@ name: inputplumber                 # staged as work/prebuilt/<name>.{tar,blob}; 
 version: 0.77.6
 url: https://.../inputplumber-aarch64.tar.gz
 sha256: 0e0f7600…                  # from the asset's .sha256.txt sidecar
-kind: tar                          # optional: tar (default) | file
-strip: 1                           # tar only: --strip-components to land files at /usr
+kind: tar                          # optional: tar (default) | zip | file
+strip: 1                           # tar/zip only: --strip-components to land files at /usr
 dest: /                            # optional: where to put it (default /)
+mode: 0755                         # file only, optional: install mode (default 0644)
 deps: libiio                       # optional: holo-repo runtime deps (space-separated)
 ```
 
-`kind: tar` extracts the archive into `dest` (any tar compression; autodetected). `kind: file`
-copies the artifact verbatim **to** `dest`, which is then the full destination *file* path — for
-artifacts that aren't archives at all.
+`kind: tar` extracts the archive into `dest` (any tar compression; autodetected). `kind: zip` does
+the same with bsdtar, for a zip GNU tar cannot read. `kind: file` copies the artifact verbatim
+**to** `dest`, which is then the full destination *file* path — for artifacts that aren't archives
+at all — with `mode` (default 0644).
 
 `rootfs/customize-base.sh` auto-discovers every `prebuilt.pin`, fetches + sha256-verifies
 it on the host, and extracts it into the release base — **adding a package is just a new
@@ -32,10 +34,9 @@ alongside the prebuilt (e.g. shared libraries the binary links), so a prebuilt's
 deps live with the pin instead of being hardcoded in the install list. The set of installed
 prebuilts **and their deps** is recorded in the base at `/usr/lib/retroforge/prebuilt.manifest`,
 which keys the base reuse-cache (bump a pin, or change its deps, → the base rebuilds).
-Currently there are NO pins: `inputplumber/`, the last one, moved to a from-source overlay
-package with its 0.82.0 bump (it now carries a patch — upstream PR #757, input layers — and a
-patched package must be built, not pinned). The mechanism stays for the next component that
-needs it.
+Currently there is one pin: `pygame-ce/` (2.5.8, `kind: zip`, an aarch64 wheel). `inputplumber/`,
+a pin until then, moved to a from-source overlay package with its 0.82.0 bump (it now carries a
+patch — upstream PR #757, input layers — and a patched package must be built, not pinned).
 
 A `pack.pin` has the same fields, `kind: file` only, and goes into the dev images' developer tools
 pack instead of the base (docs/developer-tools.md): `tracebox/`. It is not in the release lock.
@@ -117,7 +118,7 @@ which is exactly what both of those cores implement and nothing more.
 **What the stock baseline costs the newer boards: nothing for atomics, the intrinsics for real.**
 GCC's `-moutline-atomics` (its default, and written out in the mesa recipe) compiles every atomic as a call to a `__aarch64_*` helper that
 tests `__aarch64_have_lse_atomics` (set once at load from the CPU's HWCAP) and runs the LSE
-instruction on a core that has it — so SM8250/8550/8650 keep their LSE atomics, behind a predictable
+instruction on a core that has it — so every SoC but the SM6115 keeps its LSE atomics, behind a predictable
 branch instead of inline. `fp16` and `dotprod` codegen is lost fleet-wide. If a measurement ever
 shows mesa paying for that, the answer is a second, per-SoC mesa build selected at runtime — never a
 floor the Air X cannot execute.
@@ -135,8 +136,9 @@ A clean overlay reads `N LSE, 0 unguarded` for every package (gamescope 13/0, op
 scx-scheds 84/0; mesa before the fix 3281/3279). Run it on every ELF of a new or bumped package.
 
 **Why these flags live in each `PKGBUILD` and not a shared toolchain file.**
-`packages/inputhash.sh` hashes exactly three things per package — `source.pin`, its declared patches,
-and the local `PKGBUILD`. A shared flags file would be **invisible** to it: changing the flags would
+`packages/inputhash.sh` hashes exactly these per package — `source.pin`, its declared patches, the
+local `PKGBUILD` with the `*.install` scriptlets and `local_sources:` files beside it, and the
+builder pin's sha256. A shared flags file would be **invisible** to it: changing the flags would
 move the artifact bytes while leaving the inputhash unchanged, so `rootfs/manifest.lock` would keep
 asserting the same provenance for different bytes, and — worse — `build-overlay.sh` would consider
 every package up to date and never rebuild any of them, so the flag change would silently not happen
@@ -181,10 +183,12 @@ a one-line patch to one package costs one package's build.
 
 ```
 make overlay                                # rebuild whatever moved, index the repo
-packages/build-overlay.sh --only mesa       # force one package, skip re-examining the rest
+packages/build-overlay.sh --only mesa       # mesa only (if its inputs moved), skip the rest
 packages/build-overlay.sh --prune-retired   # also purge packages no source.pin names any more
 packages/inputhash.sh packages/mesa         # the digest that decides
 ```
+
+To force a rebuild of an up-to-date package, delete its `.stamps/<name>.hash` first.
 
 **Several packages build at once.** The builds are independent (each container installs its
 makedepends from the snapshot, never from another overlay package), so `build-overlay.sh` runs up to
@@ -216,7 +220,7 @@ packages/inputhash.sh packages/mesa         # what the tree says now
 ```
 
 `.stamps/<name>.files` is the other half, and the more load-bearing one: it maps a package directory
-to the several artifacts it emitted (`mesa` emits five), and both `genmanifest.sh` and `fetchlock.sh`
+to the several artifacts it emitted (`mesa` emits seven), and both `genmanifest.sh` and `fetchlock.sh`
 hard-fail without it.
 
 **There is no shared artifact store.** (CI's `warm` cache is a copy of this directory and its stamps,
@@ -230,8 +234,9 @@ is the cheap version.
 ### How these packages are pinned — `inputhash.sh`
 
 `packages/inputhash.sh <package-dir>` prints a digest of a package's **committed inputs**: its
-`source.pin`, the patches that pin declares, and `pkgbuild_local` if it has one. Three readers share
-that one formula, and they have to agree byte for byte:
+`source.pin`, the patches that pin declares, `pkgbuild_local` if it has one (with the `*.install`
+scriptlets and `local_sources:` files beside it), and the sha256 in `build/builder.pin`. Four
+readers share that one formula, and they have to agree byte for byte:
 
 | reader | what it does with it |
 |---|---|
@@ -246,11 +251,12 @@ only ever verified on the machine that last ran `make relock`. Consequences wort
 
 - Rebuilding a package changes nothing in the lock. Editing a patch or bumping a pin **does**, and
   `fetchlock` will say so by name and ask for `make relock`.
-- One split PKGBUILD legitimately gives several rows the same hash (`mesa` emits `mesa`,
-  `vulkan-freedreno`, `vulkan-mesa-device-select`). **All of them move together.** Hand-editing the
-  row whose name matches the package *directory* and stopping there is a real mistake that has
-  happened: it looks correct on every package but one, because only
-  `mesa` is split. `make verify-lock` catches it in a second and names the owning package;
+- One split PKGBUILD legitimately gives several rows the same hash (`mesa`'s rows `mesa`,
+  `mesa-perfetto`, `vulkan-freedreno`, `vulkan-mesa-device-select`, `vulkan-mesa-layers`). **All of
+  them move together.** Hand-editing the row whose name matches the package *directory* and
+  stopping there is a real mistake that has happened: it looks correct on every package but two,
+  because only `mesa` is split and only `libinput/` builds a package named otherwise
+  (`libinput-tools`). `make verify-lock` catches it in a second and names the stale rows;
   `fetchlock` also catches it, but not until a repo exists to check against.
 - `work/repo` therefore survives `make distclean`; `make clean-overlay` still forces a rebuild.
 
@@ -275,40 +281,39 @@ Everything else is identical: `build-overlay.sh` bumps `pkgrel`, injects the `pa
 first `cd` in `prepare()`, and `makepkg`s it under arm64 qemu. The PKGBUILD still downloads its own
 upstream source (e.g. a release tarball), so this stays "from-source", just with a recipe we own.
 
-Current overlay:
-- `gamescope/` — **local PKGBUILD** building gamescope `3.16.28` (newer-Turnip/ROCKNIX parity)
+Current overlay (every `source.pin` here names a local PKGBUILD):
+- `gamescope/` — **local PKGBUILD** building gamescope `3.17.0` (newer-Turnip/ROCKNIX parity)
   with our remaining patches under `packages/gamescope/patches/`. The composite-rotation patch for
   the portrait Pocket S2 panel is UPSTREAM as of 3.16.28 and no longer carried. (Was a fetched holo
   PKGBUILD at 3.16.17; moved local for the bump.)
-- `mesa/` — **local PKGBUILD** building mesa `26.2.0` from the upstream tarball. It tracks the
-  Arch/holo recipe (same `arch-meson` invocation + meson options) as closely as possible; the only
-  deviations are `gallium-drivers`/`vulkan-drivers` narrowed to **freedreno** (GL) + **freedreno**
-  Vulkan (Turnip), plus `gallium-rusticl=false` (no OpenCL → no Rust crate chain) and
-  `html-docs=disabled`, and `perfetto=true` + `tools=freedreno` for Settings > General > Developer
-  tools (split into `mesa-freedreno-tools` and `mesa-freedreno-extra-tools`, both in the dev
-  tools pack, docs/developer-tools.md). LLVM/clang stay on, as upstream. Replaces holo's
-  stale, all-driver `mesa`/`vulkan-freedreno`. Carries SM8750 / Adreno a830 enablement patches under
-  `packages/mesa/patches/`.
-- `ffmpeg/` — **local PKGBUILD**: the snapshot's own ffmpeg `2:8.1.2-7` recipe (read from its
+- `mesa/` — **local PKGBUILD** building mesa `1:26.3.1` from the upstream tarball. It tracks the
+  Arch/holo recipe (same `arch-meson` invocation + meson options) as closely as possible; the
+  deviations (most marked `retroforge:` in its `meson_options`) are
+  `gallium-drivers`/`vulkan-drivers` narrowed to **freedreno** (GL) + **freedreno** Vulkan
+  (Turnip), `gallium-rusticl=false` (no OpenCL → no Rust crate chain), `llvm=disabled` (nothing
+  in a freedreno build uses it; LLVM stays a makedepend only), `gallium-va=disabled`,
+  `gles1=enabled`, `html-docs=disabled`, `force_fallback_for=wayland-protocols`,
+  `android-libperfetto=disabled`, `vram-report-limit` in `vulkan-layers`, and `perfetto=true` +
+  `datasources=freedreno` + `tools=freedreno` for Settings > General > Developer tools (split
+  into `mesa-freedreno-tools` and `mesa-freedreno-extra-tools`, both in the dev tools pack,
+  docs/developer-tools.md). Replaces holo's stale, all-driver `mesa`/`vulkan-freedreno`. Carries
+  SM8750 / Adreno a830 enablement patches under `packages/mesa/patches/`.
+- `ffmpeg/` — **local PKGBUILD**: the snapshot's own ffmpeg `2:9.0.1-4` recipe (read from its
   `sources/packages/`), plus FFmpeg master's V4L2 M2M encoder fix (`b8f159858e`, `c0c7f3366a`):
-  8.1.2 copies the driver's padded height from a shorter frame, and `h264_v4l2m2m` segfaults on
-  iris at 1280x720 (padded to 736). In the release image since Play Together (moonlight-qt links it;
-  was `DEV_PKGS` only). Drop the local recipe once the snapshot's ffmpeg has both commits. Ours,
+  release ffmpeg copies the driver's padded height from a shorter frame, and `h264_v4l2m2m`
+  segfaults on iris at 1280x720 (padded to 736). In the release image since Play Together
+  (moonlight-qt links it; was `DEV_PKGS` only). Drop `0002`-`0003` once the snapshot's ffmpeg has
+  both commits, and the local recipe once `0004` is upstream too. Ours,
   `0004`: with the OUTPUT queue full at the end of a stream,
   `v4l2_receive_frame()` returned EAGAIN while still holding a packet, so ffmpeg asserted
   (`Assertion pkt failed at fftools/ffmpeg_dec.c`) before ever sending V4L2_DEC_CMD_STOP, on most
   short H.264 clips at 640x360 on the Air X (gen1 and gen2); it now queues that packet and starts
   over once. Air X, 2026-11-30: 20 of 20 runs whole at 640x360 and 640x368 (2-7 before), plain
   decodes frame-exact, a resolution change no worse (30 alternating runs: 21 whole against 18).
-- `rauc/` — **local PKGBUILD** building rauc `1.15.2` from the upstream release tarball. This is
-  holo's own `extra-aarch64/r/rauc/1.14-1` recipe with the version bumped and nothing else
-  redesigned — the *only* reason we build it is that 1.14 cannot install a dm-verity bundle on a
-  kernel `>= 6.19` (upstream fixed it first in `v1.15.1`) and we ship 7.1.x. No retroforge patches.
-  Unlike the entries above it outranks holo's build by `pkgver`, not just by repo order.
 - `qcom-va-driver/` — **local PKGBUILD**: Radxa's VA-API driver over the iris V4L2 codec (master
   `0980a1d`), for Play Together's Sunshine and Moonlight. No `msm_drv_video.so` alias: only a client
   that sets `LIBVA_DRIVER_NAME=qcom` loads it. 0001 sends `BITRATE_PEAK` only when iris lists it
-  (gen1 has none). Ported from Nova-Deck.
+  (gen1 has none); 0002 decodes streams larger than iris accepts in software. Ported from Nova-Deck.
 - `sunshine/` — **local PKGBUILD**: LizardByte's Sunshine (tag `v2026.914.233613`), Play Together's
   host. Builds its own trimmed static FFmpeg (VA-API, libx264, CBS) from the build-deps submodule the
   tag pins, a static miniupnpc, and fetches Boost 1.89.0 (URL_HASH-pinned) as upstream's CMake does.
@@ -321,3 +326,40 @@ Current overlay:
   SDL2_gfx `1.1.0` (not in the snapshot) built static in the same PKGBUILD, as an overlay package
   cannot build against another. Ships its own `.desktop` (`Categories=Game` so OGUI lists it) and a
   config prelude: start in `$HOME`, A opens, B goes up.
+- `brightnessctl/` — **local PKGBUILD**: brightnessctl `0.5.1`, OpenGamepadUI's backlight provider
+  (no brightness slider without it). Not in the holo snapshot.
+- `f3/` — **local PKGBUILD**: f3 `10.0`, `f3probe` only, the format dialog's SD-card validation test.
+  AUR-only.
+- `fftest/` — **local PKGBUILD**: linuxconsoletools' `fftest` `1.8.1` only. Dev images only
+  (`DEV_PKGS`), so it has no lock row.
+- `hexagonrpcd/` — **local PKGBUILD**: hexagonrpcd `0.5.0`, the FastRPC file server the DSPs'
+  sensors PDs read their registry and configs through, with seven patches (ours and kettlelinux's).
+- `inputplumber/` — **local PKGBUILD**: InputPlumber `0.82.0` (a `prebuilt.pin` before that), the
+  input daemon behind the one virtual pad, with upstream PR #757 (input layers, the Guide hotkey
+  layer) and four more patches on top.
+- `ksmbd-tools/` — **local PKGBUILD**: ksmbd-tools `3.5.7`, the userspace half of the in-kernel SMB3
+  server behind the network shares (chosen over Samba for size).
+- `libinput/` — **local PKGBUILD** emitting `libinput-tools` `1.31.3`: the snapshot's own recipe
+  reduced to the CLI, without the gtk4 debug GUI, for the power-key and suspend scripts.
+- `mangohud/` — **local PKGBUILD**: MangoHud `0.8.4` with the Qualcomm patch set and ours
+  (`packages/mangohud/patches/README.md`). Not in holo.
+- `msm-firmware-loader/` — **local PKGBUILD**: postmarketOS msm-firmware-loader `1.9.0` +
+  make-dynpart-mappings, each board's own firmware from its Android partitions, with five patches.
+- `opengamepadui/` — **local PKGBUILD**: OpenGamepadUI `0.47.0`, upstream's aarch64 release with
+  `opengamepad-ui.pck` re-exported from the tag plus our patches (a `prebuilt.pin` until 2026-10-02).
+- `powerstation/` — **local PKGBUILD**: PowerStation `0.8.4` (commit `b161e80`), the D-Bus service
+  behind OGUI's performance menu, with four patches of ours (cores without SMT, a devfreq GPU
+  backend).
+- `retroforge-gpu-priority/` — **local PKGBUILD**: our implicit Vulkan layer (`1.0`, its source is
+  patch `0001`) that runs a game's queues at low GPU priority under `RETROFORGE_GAME_LOWPRIO=1`.
+- `rmtfs/` — **local PKGBUILD**: rmtfs `1.3` + libqrtr + tqftpserv in one package, for the SM6115's
+  modem-hosted Wi-Fi firmware. Not in holo.
+- `scx-scheds/` — **local PKGBUILD**: `scx_lavd`, `scx_bpfland` and `scx_rusty` from Valve's SteamOS
+  scx tree (`1.1.4.linux.steamos.2`), not an upstream release. Holo has no scx-scheds.
+- `sdl2_mixer/` — **local PKGBUILD**: SDL2_mixer `2.8.2`, which PortMaster's GUI imports. Not in the
+  holo snapshot.
+- `tailscale/` — **local PKGBUILD**: Tailscale `1.104.6` (`tailscaled` + CLI), for Settings > Network
+  > VPN. Not in the holo snapshot.
+- `upterm/` — **local PKGBUILD**: upterm `0.41.1`, terminal sharing over SSH. AUR-only.
+- `pygame-ce/` — **`prebuilt.pin`**, not an overlay build: the pygame-ce `2.5.8` aarch64 wheel
+  (`kind: zip`) the installer UI draws with.

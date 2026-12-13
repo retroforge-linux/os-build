@@ -18,7 +18,7 @@ any stale `out/Image` or `out/Image.gz` — nothing reads them.
 | Path | Purpose |
 |---|---|
 | `*.config` | Kconfig fragment(s), all merged onto an arm64 base defconfig (union across SoCs) |
-| `kernel.config` | The **additive** fragment: everything retroforge turns on |
+| `kernel.config` | The **mostly additive** fragment: everything retroforge turns on, plus a few symbols pinned off (e.g. page sizes, `EFI_ZBOOT`) |
 | `trim-platforms.config` | **Subtractive**: non-Qualcomm platform gates turned off |
 | `trim-qcom-socs.config` | **Subtractive**: drivers for Qualcomm SoCs no board here has |
 | `trim-unused.config` | **Subtractive**: subsystems and other vendors' IP no handheld has (KVM, ACPI, SATA/SAS, raw flash, TV tuners) |
@@ -56,7 +56,7 @@ fragment, diff the old and new `.config` for drivers a shipped board binds.
 
 ## Key decision: 4K pages
 `CONFIG_ARM64_4K_PAGES=y` is set deliberately — **userland and emulator JITs assume 4K
-pages.** Standardized across all five SoCs.
+pages.** Standardized across every SoC we ship.
 
 ## Status (Phase 1)
 - ✅ Source pinned to the 7.3 series — `kernel/SOURCE.pin` is the authority for the exact
@@ -75,8 +75,8 @@ pages.** Standardized across all five SoCs.
 - ✅ Patches are numbered by **subsystem**, in bands, so apply order reads off the name;
   `kernel/patches/README.md` carries the band map, the convention lint, and the mapping
   from the old ad-hoc numbering.
-- ✅ Boots on real hardware across the three SM8xxx SoC generations (SM6115 added 2026-10-09; SM4450 added 2026-10-26, not yet booted); display, input, and Turnip
-  Vulkan validated (Phase 1 gate cleared) — see `docs/archive/bringup.md`.
+- ✅ Boots on real hardware across the three SM8xxx SoC generations of Phase 1 (SM8250, SM8550, SM8650; SM6115 added 2026-10-09, SM8750 2026-10-19, SM4450 2026-10-26, SM7750 2026-12-02); display, input, and Turnip
+  Vulkan validated (Phase 1 gate cleared).
 
 ### Per-board HW gate
 

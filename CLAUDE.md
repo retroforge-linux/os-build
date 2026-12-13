@@ -14,9 +14,10 @@ It is offline and takes about a second. It hashes the package sources as they ar
 tree, so it checks what you are about to commit.
 
 - A `retroforge` row in `rootfs/manifest.lock` carries `packages/inputhash.sh packages/<pkg>`, a
-  hash of that package's `source.pin` (comments included), the patches it lists and its local
-  PKGBUILD. Any change under `packages/<pkg>/` moves it, including a revert or a comment-only
-  edit.
+  hash of that package's `source.pin` (comments included), the patches it lists, its local
+  PKGBUILD with the `*.install` scriptlets and `local_sources:` files beside it, and the sha256 in
+  `build/builder.pin`. Any change to one of those files moves it, including a revert or a
+  comment-only edit.
 - Fix a failing row in the same commit: set every row of that pkgbase to the `inputhash.sh`
   output. A split package (mesa) owns several rows, and they all move together. Never write a
   built `.pkg.tar.zst`'s sha256 into a row.

@@ -1,7 +1,7 @@
 # LSE atomics on ARMv8.0 CPUs
 
 Valve's arm64 Steam client (and anything else built for ARMv8.1+ without outline atomics) issues
-LSE atomics unconditionally. The SM6115's Cortex-A73/A53 (every A53/A55-class SoC) has none, so
+LSE atomics unconditionally. The SM6115's Cortex-A73/A53 (every ARMv8.0, A53/A73-class SoC) has none, so
 such a binary dies with SIGILL on its first atomic. The fix is `kernel/patches/0025`
 (`CONFIG_ARM64_LSE_EMULATION`); these are the tools around it. See `docs/steam-arm64.md`.
 
@@ -48,5 +48,10 @@ trapping.
   300,000 cases, 0 mismatches (2026-11-21).
 
   ```sh
-  docker run --rm -v "$PWD":/repo:ro rf-kbuild:trixie sh /repo/tools/lse/stubtest.sh 300000
+  docker run --rm -v "$PWD":/repo:ro debian:trixie sh -c \
+    'apt-get update -qq && apt-get install -y -qq gcc binutils >/dev/null &&
+     sh /repo/tools/lse/stubtest.sh 300000'
   ```
+
+  Any arm64 Linux with gcc and binutils on an LSE CPU does; the 2026-11-21 run used a local image
+  (`rf-kbuild:trixie`) that nothing in this repo builds.

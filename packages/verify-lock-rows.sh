@@ -102,8 +102,10 @@ check_lock() {
     echo "  A row's hash is packages/inputhash.sh over its OWNING package's committed sources, and one" >&2
     echo "  PKGBUILD can own several rows — a split package's rows all carry the pkgbase's hash and" >&2
     echo "  must move together. Updating only the row whose name matches the package directory is the" >&2
-    echo "  mistake this check exists to catch (mesa emits five packages; the image installs three)." >&2
-    echo "  Adopt the source change deliberately:  $relock" >&2
+    echo "  mistake this check exists to catch (mesa emits seven packages; the image installs five)." >&2
+    echo "  Fix it in the same commit: set every row of that pkgbase to" >&2
+    echo "  \`bash packages/inputhash.sh packages/<pkg>\`. \`$relock\` re-resolves the whole base; use it" >&2
+    echo "  only to adopt a new base, never to fix a row." >&2
     fail=1
     return
   fi
