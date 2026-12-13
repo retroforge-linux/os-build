@@ -56,5 +56,24 @@ CASE="stored off profile"
 body "$NO_OFF" | grep -q 'session.dont-restore-off-profile *= *true' \
   && ok "every ALSA card skips a stored off profile" || bad "dont-restore-off-profile is not set"
 
+# Boards whose qdsp6 back end is fixed to S16_LE with a no-conversion COPP: the front end has to be
+# opened S16LE too, or the output is noise (Thor Lite) or silent (Odin, HW A/B 2026-12-13). The rule
+# matches the card by name, so the name must stay the `model` of a sound node in the board's DTS.
+CASE="S16LE pins"
+for f in "$WPD/51-ayn-thor-lite.conf" "$WPD/51-ayn-odin.conf" "$WPD/51-mangmi-air-x-y.conf"; do
+  [ -f "$f" ] || { bad "missing $f"; continue; }
+  b="$(body "$f")"
+  grep -q 'audio.format *= *"S16LE"' <<<"$b" \
+    && ok "$(basename "$f") pins S16LE" || bad "$(basename "$f") does not set audio.format = \"S16LE\""
+  names="$(grep -o 'alsa.card_name *= *"[^"]*"' <<<"$b" | sed 's/.*= *"//; s/"$//')"
+  [ -n "$names" ] || bad "$(basename "$f") matches no alsa.card_name"
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    grep -q "model = \"$name\";" "$ROOT"/kernel/dts/qcom/*.dts* \
+      && ok "$(basename "$f"): \"$name\" is a sound card model in kernel/dts" \
+      || bad "$(basename "$f"): card name '$name' is no DTS model, so the pin would never match"
+  done <<<"$names"
+done
+
 printf '\ntest-audio-config.sh: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
