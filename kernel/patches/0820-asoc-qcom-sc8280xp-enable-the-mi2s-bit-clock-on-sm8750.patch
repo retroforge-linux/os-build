@@ -17,19 +17,24 @@ Replaces our former 0820 (card-level "i2s_clk", PRIMARY only) and 0825
 (the same widened to every MI2S BE): upstream 7.3 carries the per-DAI
 MI2S clock control (088c4404b3d7, cc8495c1d45a) those patches stood in for.
 ---
- sound/soc/qcom/sc8280xp.c | 2 ++
- 1 file changed, 2 insertions(+)
+ sound/soc/qcom/sc8280xp.c | 6 +-----
+ 1 file changed, 1 insertion(+), 5 deletions(-)
 
 diff --git a/sound/soc/qcom/sc8280xp.c b/sound/soc/qcom/sc8280xp.c
-index 4d48e10..d5859fb 100644
+index 4f3e4cf73266..d7cf85fd42f2 100644
 --- a/sound/soc/qcom/sc8280xp.c
 +++ b/sound/soc/qcom/sc8280xp.c
-@@ -556,6 +556,8 @@ static const struct qcom_snd_soc_common sm8750_priv_data = {
+@@ -754,12 +754,8 @@ static const struct qcom_snd_soc_common sm8750_priv_data = {
  	.dapm_widgets = sc8280xp_dapm_widgets,
  	.num_dapm_widgets = ARRAY_SIZE(sc8280xp_dapm_widgets),
  	.wcd_jack = true,
+-	/* I2S connected to the speaker amplifiers */
+-	.mi2s_mclk_enable = true,
 +	/* I2S connected to BCLK-slaved speaker amps */
-+	.mi2s_bclk_enable = true,
+ 	.mi2s_bclk_enable = true,
+-	.codec_dai_fmt = SND_SOC_DAIFMT_BC_FC |
+-			 SND_SOC_DAIFMT_NB_NF |
+-			 SND_SOC_DAIFMT_I2S,
  };
  
  static const struct of_device_id snd_sc8280xp_dt_match[] = {

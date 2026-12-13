@@ -71,16 +71,14 @@ answers the "is this import even needed" question in both directions:
 
 Signed-off-by: Philippe Simons <simons.philippe@gmail.com>
 ---
- drivers/gpu/drm/msm/dsi/dsi_host.c | 67 ++++++++++++++++++++++++++++++++++++--
- 1 file changed, 64 insertions(+), 3 deletions(-)
+ drivers/gpu/drm/msm/dsi/dsi_host.c | 61 ++++++++++++++++++++++++++----
+ 1 file changed, 53 insertions(+), 8 deletions(-)
 
 diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
-index 982abaa..6bdeb71 100644
+index 481365f299f6..a97dbdd8ccd0 100644
 --- a/drivers/gpu/drm/msm/dsi/dsi_host.c
 +++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
-@@ -183,10 +183,20 @@ struct msm_dsi_host {
- 	u32 dma_cmd_ctrl_restore;
- 
+@@ -188,6 +188,16 @@ struct msm_dsi_host {
  	bool registered;
  	bool power_on;
  	bool enabled;
@@ -97,16 +95,14 @@ index 982abaa..6bdeb71 100644
  	int irq;
  };
  
- static inline u32 dsi_read(struct msm_dsi_host *msm_host, u32 reg)
- {
-@@ -1768,12 +1778,41 @@ static ssize_t dsi_host_transfer(struct mipi_dsi_host *host,
+@@ -1786,12 +1796,41 @@ static ssize_t dsi_host_transfer(struct mipi_dsi_host *host,
  	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
  	int ret;
-
+ 
 -	if (!msg || !msm_host->power_on)
 +	if (!msg)
- 		return -EINVAL;
-
++		return -EINVAL;
++
 +	/*
 +	 * dev_mutex, and not just the power_on test: that test is unlocked, and
 +	 * power_on is cleared by msm_dsi_host_power_off() from the modeset path,
@@ -132,63 +128,52 @@ index 982abaa..6bdeb71 100644
 +	mutex_lock(&msm_host->dev_mutex);
 +	if (!msm_host->power_on) {
 +		mutex_unlock(&msm_host->dev_mutex);
-+		return -EINVAL;
+ 		return -EINVAL;
 +	}
-+
+ 
  	mutex_lock(&msm_host->cmd_mutex);
  	ret = msm_dsi_manager_cmd_xfer(msm_host->id, msg);
  	mutex_unlock(&msm_host->cmd_mutex);
 +	mutex_unlock(&msm_host->dev_mutex);
-
+ 
  	return ret;
  }
-@@ -2168,12 +2207,26 @@ int msm_dsi_host_xfer_prepare(struct mipi_dsi_host *host,
- 	/*
- 	 * mdss interrupt is generated in mdp core clock domain
- 	 * mdp clock need to be enabled to receive dsi interrupt
- 	 */
+@@ -2190,13 +2229,17 @@ int msm_dsi_host_xfer_prepare(struct mipi_dsi_host *host,
  	pm_runtime_get_sync(&msm_host->pdev->dev);
--	cfg_hnd->ops->link_clk_set_rate(msm_host);
--	cfg_hnd->ops->link_clk_enable(msm_host);
-+
-+	/*
+ 
+ 	/*
+-	 * Skip link clock enable/set_rate when the display is already active.
+-	 * The link clocks are owned by host_power_on()/host_power_off() for
+-	 * the duration of the display session. Re-cycling them here while the
 +	 * Skip the link-clock cycle when the display is already active: the
 +	 * clocks are owned by host_power_on()/host_power_off() for the
 +	 * duration of the display session, and re-cycling them here while the
-+	 * MDP frame pipeline is running cuts the byte/pixel clock supply to
-+	 * the DSI serializer mid-frame, causing all-lane HS FIFO underflows.
+ 	 * MDP frame pipeline is running cuts the byte/pixel clock supply to
+ 	 * the DSI serializer mid-frame, causing all-lane HS FIFO underflows.
 +	 *
 +	 * LATCHED for xfer_restore(); see the comment on xfer_owns_link_clks.
-+	 */
+ 	 */
+-	if (!(msm_host->power_on && msm_host->enabled)) {
 +	msm_host->xfer_owns_link_clks =
 +		!(msm_host->power_on && msm_host->enabled);
 +	if (msm_host->xfer_owns_link_clks) {
-+		cfg_hnd->ops->link_clk_set_rate(msm_host);
-+		cfg_hnd->ops->link_clk_enable(msm_host);
-+	}
- 
- 	/* TODO: vote for bus bandwidth */
- 
- 	if (!(msg->flags & MIPI_DSI_MSG_USE_LPM))
- 		dsi_set_tx_power_mode(0, msm_host);
-@@ -2200,11 +2224,19 @@ void msm_dsi_host_xfer_restore(struct mipi_dsi_host *host,
- 	if (!(msg->flags & MIPI_DSI_MSG_USE_LPM))
- 		dsi_set_tx_power_mode(1, msm_host);
- 
+ 		cfg_hnd->ops->link_clk_set_rate(msm_host);
+ 		cfg_hnd->ops->link_clk_enable(msm_host);
+ 	}
+@@ -2231,11 +2274,13 @@ void msm_dsi_host_xfer_restore(struct mipi_dsi_host *host,
  	/* TODO: unvote for bus bandwidth */
  
--	cfg_hnd->ops->link_clk_disable(msm_host);
-+	/*
+ 	/*
+-	 * Only disable link clocks if the display was not already active when
+-	 * xfer_prepare() ran. Matches the conditional enable above.
 +	 * Only put the link clocks if THIS transfer took them, mirroring the
 +	 * latched decision in xfer_prepare().
-+	 */
+ 	 */
+-	if (!(msm_host->power_on && msm_host->enabled))
 +	if (msm_host->xfer_owns_link_clks) {
-+		cfg_hnd->ops->link_clk_disable(msm_host);
+ 		cfg_hnd->ops->link_clk_disable(msm_host);
 +		msm_host->xfer_owns_link_clks = false;
 +	}
-+
+ 
  	pm_runtime_put(&msm_host->pdev->dev);
  }
- 
- int msm_dsi_host_cmd_tx(struct mipi_dsi_host *host,
- 				const struct mipi_dsi_msg *msg)

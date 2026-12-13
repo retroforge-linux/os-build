@@ -41,8 +41,8 @@ jobs:
           # uses, so the watcher and the build can never disagree about what we ship.
           pinned="$(sed -n 's/^version:[[:space:]]*//p' kernel/SOURCE.pin | head -1)"
           [ -n "$pinned" ] || { echo "::error::kernel/SOURCE.pin has no version: field"; exit 1; }
-          # First two components: 7.2 and 7.2.4 are both in series 7.2.
-          series="$(printf '%s' "$pinned" | cut -d. -f1,2)"
+          # First two numbers: 7.2, 7.2.4 and an OHC pin's 7.4-rc3-ohc are in series 7.2 and 7.4.
+          series="$(printf '%s' "$pinned" | grep -oE '^[0-9]+\.[0-9]+')"
 
           json="$(curl -fsSL --retry 3 https://www.kernel.org/releases.json)"
           # Real release lines only. linux-next is a daily snapshot we would never pin, and an EOL

@@ -30,10 +30,11 @@ Stock MangoHud only knows how to read desktop GPUs (amdgpu/i915/nvidia) and gene
   `/sys/class/devfreq/5900000.gpu` (SM6115), then `/sys/class/devfreq/3d00000.gpu`
   (SM8250/SM8550/SM8650/SM8750), and use the first that exists instead of one hardcoded path.
 - `0003` — **Battery by type.** Pick the power supply whose `type` reads `Battery` instead of
-  scanning for `BAT*`, which is x86 firmware naming that no board we ship uses. The name differs
-  per SoC — `battery` on SM8250 (pm8150b fuel gauge), `qcom-battmgr-bat` on SM8550/8650/8750
-  (PMIC GLINK) — so matching the type is the only form that covers all three. `scope=Device` is
-  skipped so a controller's own pack cannot be mistaken for the system battery.
+  scanning for `BAT*`, which is x86 firmware naming that no board we ship uses. The name has
+  differed per SoC — `battery` on SM8250 (pm8150b fuel gauge), `qcom-battmgr-bat` on
+  SM8550/8650/8750 (PMIC GLINK) until the OHC 7.4 base renamed it `battery` — so matching the
+  type is the form that holds on every kernel. `scope=Device` is skipped so a controller's own
+  pack cannot be mistaken for the system battery.
 - `0004` — **Qualcomm battery power_now.** Prefer `current_now * voltage_now` for discharge
   wattage, fall back to `power_now`.
 - `0005` — **RAM label.** Show `RAM` instead of `PMEM` for the process-memory HUD element.

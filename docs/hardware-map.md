@@ -54,15 +54,15 @@ journal line above is how a wrong name will show.
 
 | SoC | battery / charger | CPU / GPU zone | skin zone | fan | GPU devfreq |
 |---|---|---|---|---|---|
-| SM8550 | `qcom-battmgr-bat` / `qcom-battmgr-usb` | `cpu7-top-thermal` / `gpuss-0-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
-| SM8650 | `qcom-battmgr-bat` / `qcom-battmgr-usb` | `cpu7-top-thermal` / `gpuss0-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
+| SM8550 | `battery` / `qcom-battmgr-usb` | `cpu7-top-thermal` / `gpuss-0-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
+| SM8650 | `battery` / `qcom-battmgr-usb` | `cpu7-top-thermal` / `gpuss0-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
 | SM8250 | `battery` / `pm8150b-charger` | `cpu7-top-thermal` / `gpu-top-thermal` | `skin-msm-thermal` | `pwmfan`, no tach | `3d00000.gpu` |
 | SM6115 | `battery` / `bq256xx-charger` | `cpu67-thermal` / `gpu-thermal` (+ `battery-thermal`) | — | `pwmfan`, no tach | `5900000.gpu` |
-| SM4450 | `qcom-battmgr-bat` / `qcom-battmgr-usb` | `cpu6-0-thermal` / `gpu-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
+| SM4450 | `battery` / `qcom-battmgr-usb` | `cpu6-0-thermal` / `gpu-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
 
 - **Battery, charger.** SM8550/SM8650 report through pmic_glink's battmgr; its USB supply has
-  `online` but no `status`. (ROCKNIX's scripts read `power_supply/battery` there only because a
-  ROCKNIX kernel patch renames the battmgr battery; RetroForge does not carry it.) SM8250 uses
+  `online` but no `status`. The battmgr battery is `battery`, not `qcom-battmgr-bat`: the OHC
+  7.4 base carries ROCKNIX's rename (OHC `bf6600ed2f7d`, `3052fb7c92e7`). SM8250 uses
   RetroForge's pm8150b fuel gauge (`battery`) and smb5 charger, which names itself `<pmic>-charger`
   at probe — not the `pmi8998_charger` in its template descriptor. SM6115 (the Air X and Air Y)
   has a cw221x gauge, `battery`, beside the bq256xx charger's companion `bq256xx-battery`, which

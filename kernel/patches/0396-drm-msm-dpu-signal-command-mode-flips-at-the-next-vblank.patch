@@ -22,10 +22,18 @@ arms it if the interrupt did not, and sends it right away without a
 vblank reference, as before.
 
 ---
-diff -ruN a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
---- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c	2026-10-23 22:57:32.455301456 +0200
-+++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c	2026-10-23 23:45:19.005283537 +0200
-@@ -768,13 +768,75 @@
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c      | 61 +++++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h      |  2 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c   | 15 +++++
+ .../gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h  |  2 +
+ .../drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c  |  3 +
+ 5 files changed, 83 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+index 1e5e0e60c4df..f49924986a9e 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -768,6 +768,53 @@ void dpu_crtc_frame_event_cb(struct drm_crtc *crtc, u32 event)
   * dpu_crtc_complete_commit - callback signalling completion of current commit
   * @crtc: Pointer to drm crtc object
   */
@@ -79,8 +87,10 @@ diff -ruN a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/
  void dpu_crtc_complete_commit(struct drm_crtc *crtc)
  {
  	trace_dpu_crtc_complete_commit(DRMID(crtc));
- 	dpu_core_perf_crtc_update(crtc, 0);
-+
+@@ -776,9 +823,23 @@ void dpu_crtc_complete_commit(struct drm_crtc *crtc)
+ 
+ void dpu_crtc_complete_flip(struct drm_crtc *crtc)
+ {
 +	if (_dpu_crtc_is_cmd_mode(crtc) && _dpu_crtc_arm_flip(crtc))
 +		return;
 +
@@ -101,25 +111,28 @@ diff -ruN a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/
  static int _dpu_crtc_check_and_setup_lm_bounds(struct drm_crtc *crtc,
  		struct drm_crtc_state *state)
  {
-diff -ruN a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
---- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h	2026-10-23 22:57:32.455731452 +0200
-+++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h	2026-10-23 23:45:21.242283455 +0200
-@@ -264,6 +264,8 @@
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
+index 1a07638528e4..68b8d48de0ea 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
+@@ -266,6 +266,8 @@ void dpu_crtc_complete_commit(struct drm_crtc *crtc);
  
- void dpu_crtc_complete_commit(struct drm_crtc *crtc);
+ void dpu_crtc_complete_flip(struct drm_crtc *crtc);
  
 +void dpu_crtc_arm_flip(struct drm_crtc *crtc);
 +
  struct drm_crtc *dpu_crtc_init(struct drm_device *dev, struct drm_plane *plane,
  			       struct drm_plane *cursor);
  
-diff -ruN a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
---- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c	2026-10-23 22:57:32.456195191 +0200
-+++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c	2026-10-23 23:45:27.557283224 +0200
-@@ -1484,6 +1484,21 @@
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index 9d2d97bc73cd..b20062d7a532 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -1498,6 +1498,21 @@ void dpu_encoder_vblank_callback(struct drm_encoder *drm_enc,
+ 	DPU_ATRACE_END("encoder_vblank_callback");
  }
  
- /**
++/**
 + * dpu_encoder_arm_flip - arm the crtc's pending page flip event for the next vblank
 + * @drm_enc:    Pointer to drm encoder structure
 + */
@@ -134,14 +147,27 @@ diff -ruN a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/di
 +	spin_unlock_irqrestore(&dpu_enc->enc_spinlock, lock_flags);
 +}
 +
-+/**
+ /**
   * dpu_encoder_underrun_callback - Notify virtual encoder of underrun IRQ reception
   * @drm_enc:    Pointer to drm encoder structure
-  * @phy_enc:	Pointer to physical encoder
-diff -ruN a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
---- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c	2026-10-23 22:57:32.467343859 +0200
-+++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c	2026-10-23 23:45:30.390283120 +0200
-@@ -134,6 +134,9 @@
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
+index 18ab9176594c..f17158aa8a6e 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
+@@ -332,6 +332,8 @@ void dpu_encoder_helper_phys_setup_cdm(struct dpu_encoder_phys *phys_enc,
+ void dpu_encoder_vblank_callback(struct drm_encoder *drm_enc,
+ 				 struct dpu_encoder_phys *phy_enc);
+ 
++void dpu_encoder_arm_flip(struct drm_encoder *drm_enc);
++
+ void dpu_encoder_underrun_callback(struct drm_encoder *drm_enc,
+ 				   struct dpu_encoder_phys *phy_enc);
+ 
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
+index cafbfaacd5bc..fd6423d159f5 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
+@@ -141,6 +141,9 @@ static void dpu_encoder_phys_cmd_ctl_start_irq(void *arg)
  
  	atomic_add_unless(&phys_enc->pending_ctlstart_cnt, -1, 0);
  
@@ -151,15 +177,3 @@ diff -ruN a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c b/drivers/gpu/d
  	/* Signal any waiting ctl start interrupt */
  	wake_up_all(&phys_enc->pending_kickoff_wq);
  	DPU_ATRACE_END("ctl_start_irq");
-diff -ruN a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
---- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h	2026-10-23 22:57:41.957948237 +0200
-+++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h	2026-10-23 23:45:23.855283360 +0200
-@@ -349,6 +349,8 @@
- void dpu_encoder_vblank_callback(struct drm_encoder *drm_enc,
- 				 struct dpu_encoder_phys *phy_enc);
- 
-+void dpu_encoder_arm_flip(struct drm_encoder *drm_enc);
-+
- void dpu_encoder_underrun_callback(struct drm_encoder *drm_enc,
- 				   struct dpu_encoder_phys *phy_enc);
- 

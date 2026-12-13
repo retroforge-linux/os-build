@@ -6,35 +6,27 @@ https://github.com/RetroidPocket/linux/commit/9bfe85be2179d03338d09b8900f3b19169
 The Duo gets its own description on our il97680a driver (0560), set up as its Android DT
 drives it, with the link at Android's rate. The Nova is unchanged.
 ---
- .../bindings/display/panel/ilitek,il97680a.yaml    | 121 ++++++++++
- MAINTAINERS                                        |   6 +
- drivers/gpu/drm/panel/panel-ilitek-il97680a.c      | 280 ++++++++++++++++++++-
- 3 files changed, 397 insertions(+), 10 deletions(-)
+ .../display/panel/ilitek,il97680a.yaml        |  36 +++
+ MAINTAINERS                                   |   6 +
+ drivers/gpu/drm/panel/panel-ilitek-il97680a.c | 276 +++++++++++++++++-
+ 3 files changed, 308 insertions(+), 10 deletions(-)
 
 diff --git a/Documentation/devicetree/bindings/display/panel/ilitek,il97680a.yaml b/Documentation/devicetree/bindings/display/panel/ilitek,il97680a.yaml
-new file mode 100644
-index 000000000..70a1bdcce
---- /dev/null
+index 2f3c7e73dc49..70a1bdccef75 100644
+--- a/Documentation/devicetree/bindings/display/panel/ilitek,il97680a.yaml
 +++ b/Documentation/devicetree/bindings/display/panel/ilitek,il97680a.yaml
-@@ -0,0 +1,121 @@
-+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
-+%YAML 1.2
-+---
-+$id: http://devicetree.org/schemas/display/panel/ilitek,il97680a.yaml#
-+$schema: http://devicetree.org/meta-schemas/core.yaml#
-+
-+title: Ilitek IL97680A based DSI panels
-+
-+maintainers:
-+  - Teguh Sobirin <teguh@sobir.in>
+@@ -8,6 +8,7 @@ title: Ilitek IL97680A based DSI panels
+ 
+ maintainers:
+   - Teguh Sobirin <teguh@sobir.in>
 +  - Jacob Pyke <jacob@pyk.ee>
-+
-+description:
-+  The Ilitek IL97680A is a DSI display driver IC driving the 1280x960
-+  command mode panels of the RetroidPocket handhelds.
-+
-+allOf:
-+  - $ref: panel-common.yaml#
+ 
+ description:
+   The Ilitek IL97680A is a DSI display driver IC driving the 1280x960
+@@ -15,6 +16,18 @@ description:
+ 
+ allOf:
+   - $ref: panel-common.yaml#
 +  - if:
 +      properties:
 +        compatible:
@@ -47,73 +39,13 @@ index 000000000..70a1bdcce
 +      properties:
 +        vdd18-supply: false
 +        vdd28-supply: false
-+
-+properties:
-+  compatible:
-+    enum:
-+      - retroidpocket,rpduo-panel-bottom
-+      - retroidpocket,rpnova-panel
-+
-+  reg:
-+    maxItems: 1
-+
-+  vdd-supply:
-+    description: Core voltage supply
-+
-+  vddio-supply:
-+    description: I/O voltage supply
-+
-+  vci-supply:
-+    description: Analog voltage supply
-+
-+  vdd18-supply:
-+    description: 1.8V supply of the panel module
-+
-+  vdd28-supply:
-+    description: 2.8V supply of the panel module
-+
-+  reset-gpios: true
-+  rotation: true
-+  port: true
-+
-+required:
-+  - compatible
-+  - reg
-+  - vdd-supply
-+  - vddio-supply
-+  - vci-supply
-+  - reset-gpios
-+  - port
-+
-+additionalProperties: false
-+
-+examples:
-+  - |
-+    #include <dt-bindings/gpio/gpio.h>
-+
-+    dsi {
-+        #address-cells = <1>;
-+        #size-cells = <0>;
-+
-+        panel@0 {
-+            compatible = "retroidpocket,rpnova-panel";
-+            reg = <0>;
-+
-+            vdd-supply = <&vreg_l11b_1p2>;
-+            vddio-supply = <&vreg_l12b_1p8>;
-+            vci-supply = <&vreg_l13b_3p0>;
-+            vdd18-supply = <&vdd_disp_1v8>;
-+            vdd28-supply = <&vdd_disp_2v8>;
-+
-+            reset-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
-+
-+            port {
-+                panel_in: endpoint {
-+                    remote-endpoint = <&dsi0_out>;
-+                };
-+            };
-+        };
-+    };
+ 
+ properties:
+   compatible:
+@@ -82,4 +95,27 @@ examples:
+             };
+         };
+     };
 +  - |
 +    #include <dt-bindings/gpio/gpio.h>
 +
@@ -137,12 +69,12 @@ index 000000000..70a1bdcce
 +            };
 +        };
 +    };
-+...
+ ...
 diff --git a/MAINTAINERS b/MAINTAINERS
-index 782389bd5..daed5ca12 100644
+index 0b6c23622248..d8bd03a08839 100644
 --- a/MAINTAINERS
 +++ b/MAINTAINERS
-@@ -8178,6 +8178,12 @@ S:	Maintained
+@@ -8370,6 +8370,12 @@ S:	Maintained
  T:	git https://gitlab.freedesktop.org/drm/misc/kernel.git
  F:	drivers/gpu/drm/hyperv
  
@@ -156,6 +88,7 @@ index 782389bd5..daed5ca12 100644
  M:	David Lechner <david@lechnology.com>
  S:	Maintained
 diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/panel/panel-ilitek-il97680a.c
+index a0c5faa9fbea..713f2406230d 100644
 --- a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c
 +++ b/drivers/gpu/drm/panel/panel-ilitek-il97680a.c
 @@ -33,6 +33,16 @@ struct panel_info {

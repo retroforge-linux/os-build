@@ -25,6 +25,11 @@ boot fine, and pinning gmxc alone has no effect.
 Leave gfx and gmxc out of the clamp: they have no bootloader-configured
 consumer to protect, and the GMU votes them through its own RSC.
 
+OHC 7.4 bump (2026-12-12): merged as 89625a08484d in v7.4-rc6, after the
+OHC base (v7.4-rc3 + OHC). OHC floors the same rails instead
+(f114b4849677); 0119 reverts that first. Drop both when the base has
+89625a08484d.
+
 Fixes: 93b6c8d10fad ("drm/msm/a8xx: Enable CLX feature on Adreno X2-85")
 Link: https://lore.kernel.org/r/179248663855.32151.9955864156939592299@gmail.com
 Acked-by: Akhil P Oommen <akhilpo@oss.qualcomm.com>

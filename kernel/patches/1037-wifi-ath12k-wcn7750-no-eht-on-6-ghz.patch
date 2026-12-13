@@ -1,0 +1,61 @@
+From: sunshineinabox <aqemail@gmail.com>
+Subject: [PATCH] wifi: ath12k: no EHT on 6 GHz for WCN7750
+
+An EHT link on 6 GHz stops transmitting on WCN7750. Associate as HE
+there until the cause is known.
+
+From armada 1183, which was squashed into our WCN7750 patch.
+
+OHC 7.4 bump (2026-12-12): OHC 52e88f78 (Teguh Sobirin) adds WCN7750
+hw1.0 and its copy engine configuration, which this patch used to carry
+(as 1037-wifi-ath12k-add-wcn7750-hw1-0). Left here is the 6 GHz flag.
+
+Signed-off-by: sunshineinabox <aqemail@gmail.com>
+---
+ drivers/net/wireless/ath/ath12k/hw.h       | 3 +++
+ drivers/net/wireless/ath/ath12k/mac.c      | 5 +++--
+ drivers/net/wireless/ath/ath12k/wifi7/hw.c | 1 +
+ 3 files changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/net/wireless/ath/ath12k/hw.h b/drivers/net/wireless/ath/ath12k/hw.h
+index 3458b5c7417c..4df0ce040a48 100644
+--- a/drivers/net/wireless/ath/ath12k/hw.h
++++ b/drivers/net/wireless/ath/ath12k/hw.h
+@@ -204,6 +204,9 @@ struct ath12k_hw_params {
+ 	/* fixed MSA region: no request_mem/fw_mem_ready, host_cap -> BDF directly */
+ 	bool fixed_fw_mem:1;
+ 
++	/* fw stalls TX on 6 GHz EHT links; drop once the cause is fixed */
++	bool no_eht_6ghz:1;
++
+ 	/* 0x8fc on PCIe parts, 0x504 on WPSS-hosted WCN parts */
+ 	u32 hal_shadow_base_addr;
+ 
+diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/ath12k/mac.c
+index d2bfc0368e3e..18bcc2dbce92 100644
+--- a/drivers/net/wireless/ath/ath12k/mac.c
++++ b/drivers/net/wireless/ath/ath12k/mac.c
+@@ -9357,8 +9357,9 @@ static int ath12k_mac_copy_sband_iftype_data(struct ath12k *ar,
+ 			data[idx].he_6ghz_capa.capa =
+ 				ath12k_mac_setup_he_6ghz_cap(cap, band_cap);
+ 		}
+-		ath12k_mac_copy_eht_cap(ar, band_cap, &he_cap->he_cap_elem, i,
+-					&data[idx].eht_cap);
++		if (band != NL80211_BAND_6GHZ || !ar->ab->hw_params->no_eht_6ghz)
++			ath12k_mac_copy_eht_cap(ar, band_cap, &he_cap->he_cap_elem, i,
++						&data[idx].eht_cap);
+ 		idx++;
+ 	}
+ 
+diff --git a/drivers/net/wireless/ath/ath12k/wifi7/hw.c b/drivers/net/wireless/ath/ath12k/wifi7/hw.c
+index a01b65cee1bf..aed63838c13c 100644
+--- a/drivers/net/wireless/ath/ath12k/wifi7/hw.c
++++ b/drivers/net/wireless/ath/ath12k/wifi7/hw.c
+@@ -1063,6 +1063,7 @@ static const struct ath12k_hw_params ath12k_wifi7_hw_params[] = {
+ 		.hal_shadow_base_addr = HAL_SHADOW_BASE_ADDR_WCN7750,
+ 
+ 		.supports_coldboot_cal = true,
++		.no_eht_6ghz = true,
+ 
+ 		.num_tcl_banks = 7,
+ 		.max_tx_ring = 3,

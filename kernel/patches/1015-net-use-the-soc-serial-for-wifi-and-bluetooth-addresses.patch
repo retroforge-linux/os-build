@@ -33,11 +33,24 @@ Bluetooth setup when the serial is missing (ROCKNIX SM8550 returns the
 error and the controller never registers), and drops the unused
 static_bdaddr/static_macaddr tables.
 
+OHC 7.4 bump (2026-12-12): OHC carries ROCKNIX's serial-number MAC code
+in each driver (9c06f368, 2bf3c633, 51527f5d, 61d2b942). This reverts
+those and adds ours, which gives the same addresses through
+qcom_socinfo_serial_mac().
+---
+ drivers/bluetooth/btqca.c             | 143 ++++++++++----------------
+ drivers/net/wireless/ath/ath10k/mac.c |  92 +----------------
+ drivers/net/wireless/ath/ath11k/mac.c | 114 ++++----------------
+ drivers/net/wireless/ath/ath12k/mac.c | 105 +++----------------
+ drivers/soc/qcom/socinfo.c            |  50 +++++++--
+ include/linux/soc/qcom/socinfo.h      |  11 ++
+ 6 files changed, 143 insertions(+), 372 deletions(-)
+
 diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
-index 002307000..5a329d11b 100644
+index 2857e8ed67b1..a8129ceaf9e5 100644
 --- a/drivers/bluetooth/btqca.c
 +++ b/drivers/bluetooth/btqca.c
-@@ -7,6 +7,8 @@
+@@ -7,79 +7,14 @@
  #include <linux/module.h>
  #include <linux/firmware.h>
  #include <linux/vmalloc.h>
@@ -46,7 +59,89 @@ index 002307000..5a329d11b 100644
  
  #include <net/bluetooth/bluetooth.h>
  #include <net/bluetooth/hci_core.h>
-@@ -713,6 +715,51 @@ static int qca_check_bdaddr(struct hci_dev *hdev, const struct qca_fw_config *co
+ 
+ #include "btqca.h"
+ 
+-extern const char *qcom_serial_number;
+-
+-/**
+- * generate_bdaddr_from_serial - Generates a BD_ADDR using the serial number
+- * @bdaddr: Pointer to bdaddr_t structure to populate
+- *
+- * This function sets the first 3 bytes to 00:03:7F and the last 3 bytes
+- * are derived from the last 6 characters of qcom_serial_number in reversed order.
+- *
+- * Returns 0 on success, negative error code on failure.
+- */
+-static int generate_bdaddr_from_serial(struct hci_dev *hdev, bdaddr_t *bdaddr)
+-{
+-	size_t serial_len;
+-	const char *serial = qcom_serial_number;
+-	char last6[7] = {0}; // 6 characters + null terminator
+-	int i;
+-	int ret;
+-
+-	if (!serial) {
+-		bt_dev_err(hdev, "qcom_serial_number is NULL");
+-		return -EINVAL;
+-	}
+-
+-	serial_len = strlen(serial);
+-	if (serial_len < 6) {
+-		bt_dev_err(hdev, "qcom_serial_number is too short: %zu characters", serial_len);
+-		return -EINVAL;
+-	}
+-
+-	// Extract the last 6 characters
+-	memcpy(last6, serial + serial_len - 6, 6);
+-
+-	// Initialize the first 3 bytes
+-	bdaddr->b[5] = 0x00;
+-	bdaddr->b[4] = 0x03;
+-	bdaddr->b[3] = 0x7F;
+-
+-	// Convert the last 6 characters into 3 bytes in reversed order
+-	for (i = 0; i < 3; i++) {
+-		char byte_str[3] = {0};
+-		u8 byte_val;
+-
+-		byte_str[0] = last6[i * 2];
+-		byte_str[1] = last6[i * 2 + 1];
+-
+-		if (!isxdigit(byte_str[0]) || !isxdigit(byte_str[1])) {
+-			bt_dev_err(hdev, "Invalid hex characters in serial number: %c%c",
+-					   byte_str[0], byte_str[1]);
+-			return -EINVAL;
+-		}
+-
+-		ret = kstrtou8(byte_str, 16, &byte_val);
+-		if (ret < 0) {
+-			bt_dev_err(hdev, "Failed to convert hex string to u8: %c%c",
+-					   byte_str[0], byte_str[1]);
+-			return ret;
+-		}
+-
+-		bdaddr->b[i] = byte_val; // Assign to bytes 0,1,2 (reversed order)
+-	}
+-
+-	bt_dev_info(hdev, "Generated BD_ADDR: %pMR", bdaddr);
+-
+-	return 0;
+-}
+-
+ int qca_read_soc_version(struct hci_dev *hdev, struct qca_btsoc_version *ver,
+ 			 enum qca_btsoc_type soc_type)
+ {
+@@ -748,7 +683,7 @@ int qca_set_bdaddr_rome(struct hci_dev *hdev, const bdaddr_t *bdaddr)
+ }
+ EXPORT_SYMBOL_GPL(qca_set_bdaddr_rome);
+ 
+-static int __maybe_unused qca_check_bdaddr(struct hci_dev *hdev, const struct qca_fw_config *config)
++static int qca_check_bdaddr(struct hci_dev *hdev, const struct qca_fw_config *config)
+ {
+ 	struct hci_rp_read_bd_addr *bda;
+ 	struct sk_buff *skb;
+@@ -780,6 +715,51 @@ static int __maybe_unused qca_check_bdaddr(struct hci_dev *hdev, const struct qc
  	return 0;
  }
  
@@ -98,24 +193,52 @@ index 002307000..5a329d11b 100644
  static void qca_get_nvm_name_by_board(char *fwname, size_t max_size,
  		const char *stem, enum qca_btsoc_type soc_type,
  		struct qca_btsoc_version ver, u8 rom_ver, u16 bid)
-@@ -993,9 +1040,12 @@ int qca_uart_setup(struct hci_dev *hdev, uint8_t baudrate,
+@@ -824,7 +804,6 @@ int qca_uart_setup(struct hci_dev *hdev, uint8_t baudrate,
+ 	u8 rom_ver = 0;
+ 	u32 soc_ver;
+ 	u16 boardid = 0;
+-	bdaddr_t generated_bdaddr;
+ 
+ 	bt_dev_dbg(hdev, "QCA setup on UART");
+ 
+@@ -1084,31 +1063,13 @@ int qca_uart_setup(struct hci_dev *hdev, uint8_t baudrate,
  		break;
  	}
  
--	err = qca_check_bdaddr(hdev, &config);
--	if (err)
--		return err;
+-	/* Generate BD_ADDR from qcom_serial_number */
+-	err = generate_bdaddr_from_serial(hdev, &generated_bdaddr);
 +	err = qca_set_bdaddr_from_soc_serial(hdev);
-+	if (err) {
+ 	if (err) {
+-		bt_dev_err(hdev, "Failed to generate BD_ADDR from serial number");
+-		return err;
+-	}
+-
+-	/* Set the generated BD_ADDR */
+-	err = qca_set_bdaddr(hdev, &generated_bdaddr);
+-	if (err) {
+-		bt_dev_err(hdev, "Failed to set the generated BD_ADDR from serial number");
+-		return err;
 +		err = qca_check_bdaddr(hdev, &config);
 +		if (err)
 +			return err;
-+	}
+ 	}
  
+-	/* Update hdev->public_addr and hdev->bdaddr */
+-	bacpy(&hdev->public_addr, &generated_bdaddr);
+-	bacpy(&hdev->bdaddr, &generated_bdaddr);
+-	bt_dev_info(hdev, "BD_ADDR set to %pMR", &hdev->public_addr);
+-
+-
+-	/* Disable reading BD_ADDR from NVM */
+-	//err = qca_check_bdaddr(hdev, &config);
+-	//if (err)
+-	//	return err;
+-
  	bt_dev_info(hdev, "QCA setup on UART is completed");
  
+ 	return 0;
 diff --git a/drivers/net/wireless/ath/ath10k/mac.c b/drivers/net/wireless/ath/ath10k/mac.c
-index 8e604697d..487361ee6 100644
+index 6f2c0708244a..3017fe574a6a 100644
 --- a/drivers/net/wireless/ath/ath10k/mac.c
 +++ b/drivers/net/wireless/ath/ath10k/mac.c
 @@ -16,6 +16,7 @@
@@ -126,24 +249,116 @@ index 8e604697d..487361ee6 100644
  
  #include "hif.h"
  #include "core.h"
-@@ -9997,8 +9998,13 @@ int ath10k_mac_register(struct ath10k *ar)
+@@ -29,86 +30,6 @@
+ #include "wow.h"
+ #include "leds.h"
+ 
+-extern const char *qcom_serial_number;
+-
+-/* Define a small struct for storing a 6-byte MAC address array */
+-struct macaddr_t {
+-	u8 b[ETH_ALEN];
+-};
+-
+-/**
+- * generate_macaddr_from_serial - Generates a MAC_ADDR using the serial number
+- * @macaddr: Pointer to macaddr_t structure to populate
+- *
+- * This function sets the first 3 bytes to 00:03:7F and the last 3 bytes
+- * are derived from the last 6 characters of qcom_serial_number.
+- *
+- * Returns 0 on success, negative error code on failure.
+- */
+-static int generate_macaddr_from_serial(struct ath10k *ar, struct macaddr_t *macaddr)
+-{
+-	size_t serial_len;
+-	const char *serial = qcom_serial_number;
+-	char last6[7] = {0}; // 6 characters + null terminator
+-	int i;
+-	int ret;
+-
+-	if (!serial) {
+-		ath10k_err(ar, "qcom_serial_number is NULL\n");
+-		return -EINVAL;
+-	}
+-
+-	serial_len = strlen(serial);
+-	if (serial_len < 6) {
+-		ath10k_err(ar, "qcom_serial_number is too short: %zu characters\n", serial_len);
+-		return -EINVAL;
+-	}
+-
+-	// Extract the last 6 characters
+-	memcpy(last6, serial + serial_len - 6, 6);
+-
+-	// Initialize the first 3 bytes
+-	macaddr->b[5] = 0x00;
+-	macaddr->b[4] = 0x03;
+-	macaddr->b[3] = 0x7F;
+-
+-	// Convert the last 6 characters into 3 bytes
+-	for (i = 0; i < 3; i++) {
+-		char byte_str[3] = {0};
+-		u8 byte_val;
+-
+-		byte_str[0] = last6[i * 2];
+-		byte_str[1] = last6[i * 2 + 1];
+-
+-		if (!isxdigit(byte_str[0]) || !isxdigit(byte_str[1])) {
+-			ath10k_err(ar, "Invalid hex characters in serial number: %c%c\n",
+-				   byte_str[0], byte_str[1]);
+-			return -EINVAL;
+-		}
+-
+-		ret = kstrtou8(byte_str, 16, &byte_val);
+-		if (ret < 0) {
+-			ath10k_err(ar, "Failed to convert hex string to u8: %c%c\n",
+-				   byte_str[0], byte_str[1]);
+-			return ret;
+-		}
+-
+-		macaddr->b[2 - i] = byte_val; // Assign to bytes 2,1,0
+-	}
+-
+-	ath10k_info(ar, "Generated MAC_ADDR: %pM\n", macaddr->b);
+-
+-	return 0;
+-}
+-
+-static void ath10k_reverse_mac(u8 *dst, const u8 *src)
+-{
+-	int i;
+-
+-	for (i = 0; i < ETH_ALEN; i++)
+-		dst[i] = src[ETH_ALEN - 1 - i];
+-}
+-
+ /*********/
+ /* Rates */
+ /*********/
+@@ -10115,16 +10036,13 @@ int ath10k_mac_register(struct ath10k *ar)
+ 	struct ieee80211_supported_band *band;
+ 	void *channels;
  	int ret;
+-	struct macaddr_t generated_macaddr;
  
  	if (!is_valid_ether_addr(ar->mac_addr)) {
--		ath10k_warn(ar, "invalid MAC address; choosing random\n");
--		eth_random_addr(ar->mac_addr);
+-		ret = generate_macaddr_from_serial(ar, &generated_macaddr);
+-		if (ret == 0) {
+-			/* If successful, use the newly generated MAC address. */
+-			ath10k_reverse_mac(ar->mac_addr, generated_macaddr.b);
+-			ath10k_info(ar, "MAC_ADDR set to %pM from serial\n", ar->mac_addr);
 +		if (!qcom_socinfo_serial_mac(ar->mac_addr)) {
 +			ath10k_info(ar, "MAC address %pM from the SoC serial\n",
 +				    ar->mac_addr);
-+		} else {
+ 		} else {
+-			ath10k_warn(ar, "invalid MAC address and serial generation failed; choosing random\n");
 +			ath10k_warn(ar, "invalid MAC address; choosing random\n");
-+			eth_random_addr(ar->mac_addr);
-+		}
+ 			eth_random_addr(ar->mac_addr);
+ 		}
  	}
- 	SET_IEEE80211_PERM_ADDR(ar->hw, ar->mac_addr);
- 
 diff --git a/drivers/net/wireless/ath/ath11k/mac.c b/drivers/net/wireless/ath/ath11k/mac.c
-index c1fa42edd..59f7f0b3e 100644
+index c83ce845a593..d335ac4affeb 100644
 --- a/drivers/net/wireless/ath/ath11k/mac.c
 +++ b/drivers/net/wireless/ath/ath11k/mac.c
 @@ -9,6 +9,7 @@
@@ -154,16 +369,104 @@ index c1fa42edd..59f7f0b3e 100644
  #include <net/if_inet6.h>
  #include <net/ipv6.h>
  
-@@ -10709,6 +10710,8 @@ int ath11k_mac_register(struct ath11k_base *ab)
+@@ -165,86 +166,6 @@ static const struct ieee80211_channel ath11k_6ghz_channels[] = {
+ 	CHAN6G(2, 5935, 0),
+ };
+ 
+-extern const char *qcom_serial_number;
+-
+-/* Define a small struct for storing a 6-byte MAC address array */
+-struct macaddr_t {
+-	u8 b[ETH_ALEN];
+-};
+-
+-/**
+- * generate_macaddr_from_serial - Generates a MAC_ADDR using the serial number
+- * @macaddr: Pointer to macaddr_t structure to populate
+- *
+- * This function sets the first 3 bytes to 00:03:7F and the last 3 bytes
+- * are derived from the last 6 characters of qcom_serial_number.
+- *
+- * Returns 0 on success, negative error code on failure.
+- */
+-static int generate_macaddr_from_serial(struct ath11k *ar, struct macaddr_t *macaddr)
+-{
+-	size_t serial_len;
+-	const char *serial = qcom_serial_number;
+-	char last6[7] = {0}; // 6 characters + null terminator
+-	int i;
+-	int ret;
+-
+-	if (!serial) {
+-		ath11k_err(ar->ab, "qcom_serial_number is NULL");
+-		return -EINVAL;
+-	}
+-
+-	serial_len = strlen(serial);
+-	if (serial_len < 6) {
+-		ath11k_err(ar->ab, "qcom_serial_number is too short: %zu characters", serial_len);
+-		return -EINVAL;
+-	}
+-
+-	// Extract the last 6 characters
+-	memcpy(last6, serial + serial_len - 6, 6);
+-
+-	// Initialize the first 3 bytes
+-	macaddr->b[5] = 0x00;
+-	macaddr->b[4] = 0x03;
+-	macaddr->b[3] = 0x7F;
+-
+-	// Convert the last 6 characters into 3 bytes
+-	for (i = 0; i < 3; i++) {
+-		char byte_str[3] = {0};
+-		u8 byte_val;
+-
+-		byte_str[0] = last6[i * 2];
+-		byte_str[1] = last6[i * 2 + 1];
+-
+-		if (!isxdigit(byte_str[0]) || !isxdigit(byte_str[1])) {
+-			ath11k_err(ar->ab, "Invalid hex characters in serial number: %c%c",
+-					   byte_str[0], byte_str[1]);
+-			return -EINVAL;
+-		}
+-
+-		ret = kstrtou8(byte_str, 16, &byte_val);
+-		if (ret < 0) {
+-			ath11k_err(ar->ab, "Failed to convert hex string to u8: %c%c",
+-					   byte_str[0], byte_str[1]);
+-			return ret;
+-		}
+-
+-		macaddr->b[2 - i] = byte_val; // Assign to bytes 2,1,0
+-	}
+-
+-	ath11k_info(ar->ab, "Generated MAC_ADDR: %pMR", macaddr);
+-
+-	return 0;
+-}
+-
+-static void ath11k_reverse_mac(u8 *dst, const u8 *src)
+-{
+-	int i;
+-
+-	for (i = 0; i < ETH_ALEN; i++)
+-		dst[i] = src[ETH_ALEN - 1 - i];
+-}
+-
+ static struct ieee80211_rate ath11k_legacy_rates[] = {
+ 	{ .bitrate = 10,
+ 	  .hw_value = ATH11K_HW_RATE_CCK_LP_1M },
+@@ -10790,7 +10711,8 @@ int ath11k_mac_register(struct ath11k_base *ab)
  	int i;
  	int ret;
  	u8 mac_addr[ETH_ALEN] = {};
+-	struct macaddr_t generated_macaddr;
 +	u8 serial_mac[ETH_ALEN];
 +	bool have_serial_mac;
  
  	if (test_bit(ATH11K_FLAG_REGISTERED, &ab->dev_flags))
  		return 0;
-@@ -10722,11 +10725,21 @@ int ath11k_mac_register(struct ath11k_base *ab)
+@@ -10804,24 +10726,28 @@ int ath11k_mac_register(struct ath11k_base *ab)
  		return ret;
  
  	device_get_mac_address(ab->dev, mac_addr);
@@ -172,7 +475,17 @@ index c1fa42edd..59f7f0b3e 100644
  	for (i = 0; i < ab->num_radios; i++) {
  		pdev = &ab->pdevs[i];
  		ar = pdev->ar;
--		if (ab->pdevs_macaddr_valid) {
+-		ret = generate_macaddr_from_serial(ar, &generated_macaddr);
+-		if (ret) {
+-			if (ab->pdevs_macaddr_valid) {
+-				ether_addr_copy(ar->mac_addr, pdev->mac_addr);
+-			} else {
+-				if (is_zero_ether_addr(mac_addr))
+-					ether_addr_copy(ar->mac_addr, ab->mac_addr);
+-				else
+-					ether_addr_copy(ar->mac_addr, mac_addr);
+-				ar->mac_addr[4] += i;
+-			}
 +		/*
 +		 * The firmware's address is random on every boot on these
 +		 * boards, so a SoC serial address takes precedence.
@@ -183,14 +496,23 @@ index c1fa42edd..59f7f0b3e 100644
 +			ath11k_info(ab, "MAC address %pM from the SoC serial\n",
 +				    ar->mac_addr);
 +		} else if (ab->pdevs_macaddr_valid) {
- 			ether_addr_copy(ar->mac_addr, pdev->mac_addr);
++			ether_addr_copy(ar->mac_addr, pdev->mac_addr);
  		} else {
- 			if (is_zero_ether_addr(mac_addr))
+-			ath11k_reverse_mac(ar->mac_addr, generated_macaddr.b);
+-			ath11k_info(ab, "MAC_ADDR set to %pMR", generated_macaddr.b);
++			if (is_zero_ether_addr(mac_addr))
++				ether_addr_copy(ar->mac_addr, ab->mac_addr);
++			else
++				ether_addr_copy(ar->mac_addr, mac_addr);
++			ar->mac_addr[4] += i;
+ 		}
+ 
+ 		idr_init(&ar->txmgmt_idr);
 diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/ath12k/mac.c
-index a997e888f..dd6c83d6e 100644
+index 4be9b1d6cebe..5873d35038d7 100644
 --- a/drivers/net/wireless/ath/ath12k/mac.c
 +++ b/drivers/net/wireless/ath/ath12k/mac.c
-@@ -24,6 +24,8 @@
+@@ -25,6 +25,8 @@
  #include "dp.h"
  #include "dp_cmn.h"
  
@@ -199,11 +521,113 @@ index a997e888f..dd6c83d6e 100644
  #define CHAN2G(_channel, _freq, _flags) { \
  	.band                   = NL80211_BAND_2GHZ, \
  	.hw_value               = (_channel), \
-@@ -14824,7 +14826,15 @@ static int ath12k_mac_hw_register(struct ath12k_hw *ah)
+@@ -177,86 +179,6 @@ static const struct ieee80211_channel ath12k_6ghz_channels[] = {
+ 	{ .bitrate = (bps), .hw_value = (code), .hw_value_short = (code_short),\
+ 	  .flags = IEEE80211_RATE_SHORT_PREAMBLE }
+ 
+-extern const char *qcom_serial_number;
+-
+-/* Define a small struct for storing a 6-byte MAC address array */
+-struct macaddr_t {
+-	u8 b[ETH_ALEN];
+-};
+-
+-/**
+- * generate_macaddr_from_serial - Generates a MAC_ADDR using the serial number
+- * @macaddr: Pointer to macaddr_t structure to populate
+- *
+- * This function sets the first 3 bytes to 00:03:7F and the last 3 bytes
+- * are derived from the last 6 characters of qcom_serial_number.
+- *
+- * Returns 0 on success, negative error code on failure.
+- */
+-static int generate_macaddr_from_serial(struct ath12k *ar, struct macaddr_t *macaddr)
+-{
+-	size_t serial_len;
+-	const char *serial = qcom_serial_number;
+-	char last6[7] = {0}; // 6 characters + null terminator
+-	int i;
+-	int ret;
+-
+-	if (!serial) {
+-		ath12k_err(ar->ab, "qcom_serial_number is NULL");
+-		return -EINVAL;
+-	}
+-
+-	serial_len = strlen(serial);
+-	if (serial_len < 6) {
+-		ath12k_err(ar->ab, "qcom_serial_number is too short: %zu characters", serial_len);
+-		return -EINVAL;
+-	}
+-
+-	// Extract the last 6 characters
+-	memcpy(last6, serial + serial_len - 6, 6);
+-
+-	// Initialize the first 3 bytes
+-	macaddr->b[5] = 0x00;
+-	macaddr->b[4] = 0x03;
+-	macaddr->b[3] = 0x7F;
+-
+-	// Convert the last 6 characters into 3 bytes
+-	for (i = 0; i < 3; i++) {
+-		char byte_str[3] = {0};
+-		u8 byte_val;
+-
+-		byte_str[0] = last6[i * 2];
+-		byte_str[1] = last6[i * 2 + 1];
+-
+-		if (!isxdigit(byte_str[0]) || !isxdigit(byte_str[1])) {
+-			ath12k_err(ar->ab, "Invalid hex characters in serial number: %c%c",
+-					   byte_str[0], byte_str[1]);
+-			return -EINVAL;
+-		}
+-
+-		ret = kstrtou8(byte_str, 16, &byte_val);
+-		if (ret < 0) {
+-			ath12k_err(ar->ab, "Failed to convert hex string to u8: %c%c",
+-					   byte_str[0], byte_str[1]);
+-			return ret;
+-		}
+-
+-		macaddr->b[2 - i] = byte_val; // Assign to bytes 2,1,0
+-	}
+-
+-	ath12k_info(ar->ab, "Generated MAC_ADDR: %pMR", macaddr);
+-
+-	return 0;
+-}
+-
+-static void ath12k_reverse_mac(u8 *dst, const u8 *src)
+-{
+-	int i;
+-
+-	for (i = 0; i < ETH_ALEN; i++)
+-		dst[i] = src[ETH_ALEN - 1 - i];
+-}
+-
+ static struct ieee80211_rate ath12k_legacy_rates[] = {
+ 	{ .bitrate = 10,
+ 	  .hw_value = ATH12K_HW_RATE_CCK_LP_1M },
+@@ -14978,7 +14900,6 @@ static int ath12k_mac_hw_register(struct ath12k_hw *ah)
+ 	struct ath12k_base *ab = ar->ab;
+ 	struct ath12k_pdev *pdev;
+ 	struct ath12k_pdev_cap *cap;
+-	struct macaddr_t generated_macaddr;
+ 	static const u32 cipher_suites[] = {
+ 		WLAN_CIPHER_SUITE_TKIP,
+ 		WLAN_CIPHER_SUITE_CCMP,
+@@ -15002,17 +14923,19 @@ static int ath12k_mac_hw_register(struct ath12k_hw *ah)
  		u32 ht_cap_info = 0;
  
  		pdev = ar->pdev;
--		if (ar->ab->pdevs_macaddr_valid) {
+-		ret = generate_macaddr_from_serial(ar, &generated_macaddr);
+-		if (ret) {
+-			if (ar->ab->pdevs_macaddr_valid) {
+-				ether_addr_copy(ar->mac_addr, pdev->mac_addr);
+-			} else {
+-				ether_addr_copy(ar->mac_addr, ar->ab->mac_addr);
+-				ar->mac_addr[4] += ar->pdev_idx;
+-			}
 +		/*
 +		 * The firmware's address is random on every boot on these
 +		 * boards, so a SoC serial address takes precedence.
@@ -213,11 +637,17 @@ index a997e888f..dd6c83d6e 100644
 +			ath12k_info(ar->ab, "MAC address %pM from the SoC serial\n",
 +				    ar->mac_addr);
 +		} else if (ar->ab->pdevs_macaddr_valid) {
- 			ether_addr_copy(ar->mac_addr, pdev->mac_addr);
++			ether_addr_copy(ar->mac_addr, pdev->mac_addr);
  		} else {
- 			ether_addr_copy(ar->mac_addr, ar->ab->mac_addr);
+-			ath12k_reverse_mac(ar->mac_addr, generated_macaddr.b);
+-			ath12k_info(ab, "MAC_ADDR set to %pMR", generated_macaddr.b);
++			ether_addr_copy(ar->mac_addr, ar->ab->mac_addr);
++			ar->mac_addr[4] += ar->pdev_idx;
+ 		}
+ 
+ 		ret = ath12k_mac_setup_register(ar, &ht_cap_info, hw->wiphy->bands);
 diff --git a/drivers/soc/qcom/socinfo.c b/drivers/soc/qcom/socinfo.c
-index 1836e226a..3ace43647 100644
+index b34ddc46e757..219399625f76 100644
 --- a/drivers/soc/qcom/socinfo.c
 +++ b/drivers/soc/qcom/socinfo.c
 @@ -6,6 +6,7 @@
@@ -228,10 +658,13 @@ index 1836e226a..3ace43647 100644
  #include <linux/module.h>
  #include <linux/platform_device.h>
  #include <linux/random.h>
-@@ -237,6 +238,44 @@ struct smem_image_version {
+@@ -237,9 +238,43 @@ struct smem_image_version {
  };
  #endif /* CONFIG_DEBUG_FS */
  
+-/* Global variable to hold the serial number */
+-const char *qcom_serial_number;
+-EXPORT_SYMBOL(qcom_serial_number);
 +/* The SoC serial, as the decimal string in /sys/devices/soc0/serial_number. */
 +static const char *qcom_socinfo_serial;
 +
@@ -269,11 +702,20 @@ index 1836e226a..3ace43647 100644
 +	return 0;
 +}
 +EXPORT_SYMBOL_GPL(qcom_socinfo_serial_mac);
-+
+ 
  struct qcom_socinfo {
  	struct soc_device *soc_dev;
- 	struct soc_device_attribute attr;
-@@ -934,6 +973,8 @@ static int qcom_socinfo_probe(struct platform_device *pdev)
+@@ -936,9 +971,6 @@ static int qcom_socinfo_probe(struct platform_device *pdev)
+ 							le32_to_cpu(info->serial_num));
+ 		if (!qs->attr.serial_number)
+ 			return -ENOMEM;
+-
+-		/* Assign the serial number to the global variable */
+-		qcom_serial_number = qs->attr.serial_number;
+ 	}
+ 
+ 	qs->soc_dev = soc_device_register(&qs->attr);
+@@ -947,6 +979,8 @@ static int qcom_socinfo_probe(struct platform_device *pdev)
  
  	socinfo_debugfs_init(qs, info, item_size);
  
@@ -282,7 +724,7 @@ index 1836e226a..3ace43647 100644
  	/* Feed the soc specific unique data into entropy pool */
  	add_device_randomness(info, item_size);
  
-@@ -946,6 +987,7 @@ static void qcom_socinfo_remove(struct platform_device *pdev)
+@@ -959,12 +993,10 @@ static void qcom_socinfo_remove(struct platform_device *pdev)
  {
  	struct qcom_socinfo *qs = platform_get_drvdata(pdev);
  
@@ -290,8 +732,14 @@ index 1836e226a..3ace43647 100644
  	soc_device_unregister(qs->soc_dev);
  
  	socinfo_debugfs_exit(qs);
+-
+-	/* Clear the global serial number */
+-	qcom_serial_number = NULL;
+ }
+ 
+ static struct platform_driver qcom_socinfo_driver = {
 diff --git a/include/linux/soc/qcom/socinfo.h b/include/linux/soc/qcom/socinfo.h
-index ba823a001..c1ad5f5a9 100644
+index ba823a0013c5..c1ad5f5a9663 100644
 --- a/include/linux/soc/qcom/socinfo.h
 +++ b/include/linux/soc/qcom/socinfo.h
 @@ -3,6 +3,8 @@

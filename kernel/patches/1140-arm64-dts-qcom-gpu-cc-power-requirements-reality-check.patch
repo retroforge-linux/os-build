@@ -36,21 +36,22 @@ sm8250 is carried ahead of need: no SM8250 board is built from this tree yet,
 so that hunk is inert until one is added. It touches only sm8250.dtsi and so
 cannot affect the SoCs we do build.
 
+OHC 7.4 bump (2026-12-12): the SM8550 and SM8650 GPU clock controllers
+have their power domains in v7.4-rc3. Left here is SM8250's.
+
 Fixes: 04a3605b184e ("arm64: dts: qcom: add sm8250 GPU nodes")
 Fixes: 9f7579423d2d ("arm64: dts: qcom: sm8550: Add graphics clock controller")
 Fixes: d2350377997f ("arm64: dts: qcom: add initial SM8650 dtsi")
 Signed-off-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
 ---
  arch/arm64/boot/dts/qcom/sm8250.dtsi | 5 +++++
- arch/arm64/boot/dts/qcom/sm8550.dtsi | 5 +++++
- arch/arm64/boot/dts/qcom/sm8650.dtsi | 4 ++++
- 3 files changed, 14 insertions(+)
+ 1 file changed, 5 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sm8250.dtsi b/arch/arm64/boot/dts/qcom/sm8250.dtsi
-index b0197602c677d49f7833f31d71f72436499bfe84..2e600ee18b58fef6e479f9cab5c2af0324d453cb 100644
+index 728e60c517fb..cbfe523b2f28 100644
 --- a/arch/arm64/boot/dts/qcom/sm8250.dtsi
 +++ b/arch/arm64/boot/dts/qcom/sm8250.dtsi
-@@ -3044,6 +3044,11 @@ gpucc: clock-controller@3d90000 {
+@@ -3161,6 +3161,11 @@ gpucc: clock-controller@3d90000 {
  			clock-names = "bi_tcxo",
  				      "gcc_gpu_gpll0_clk_src",
  				      "gcc_gpu_gpll0_div_clk_src";
@@ -62,39 +63,3 @@ index b0197602c677d49f7833f31d71f72436499bfe84..2e600ee18b58fef6e479f9cab5c2af03
  			#clock-cells = <1>;
  			#reset-cells = <1>;
  			#power-domain-cells = <1>;
-
-diff --git a/arch/arm64/boot/dts/qcom/sm8550.dtsi b/arch/arm64/boot/dts/qcom/sm8550.dtsi
-index 45713d46f3c52487d2638b7ab194c111f58679ce..28eade49526dc9bb0a7b211f96dd350873489029 100644
---- a/arch/arm64/boot/dts/qcom/sm8550.dtsi
-+++ b/arch/arm64/boot/dts/qcom/sm8550.dtsi
-@@ -2572,6 +2572,11 @@ gpucc: clock-controller@3d90000 {
- 			clocks = <&bi_tcxo_div2>,
- 				 <&gcc GCC_GPU_GPLL0_CLK_SRC>,
- 				 <&gcc GCC_GPU_GPLL0_DIV_CLK_SRC>;
-+
-+			power-domains = <&rpmhpd RPMHPD_CX>,
-+					<&rpmhpd RPMHPD_MX>,
-+					<&rpmhpd RPMHPD_MXC>;
-+
- 			#clock-cells = <1>;
- 			#reset-cells = <1>;
- 			#power-domain-cells = <1>;
-
-diff --git a/arch/arm64/boot/dts/qcom/sm8650.dtsi b/arch/arm64/boot/dts/qcom/sm8650.dtsi
-index e14d3d778b71bbbd0c8fcc851eebc9df9ac09c31..1f1893592a3bbb14ba32c6121e9346018ffc53a3 100644
---- a/arch/arm64/boot/dts/qcom/sm8650.dtsi
-+++ b/arch/arm64/boot/dts/qcom/sm8650.dtsi
-@@ -4257,6 +4257,10 @@ gpucc: clock-controller@3d90000 {
- 				 <&gcc GCC_GPU_GPLL0_CLK_SRC>,
- 				 <&gcc GCC_GPU_GPLL0_DIV_CLK_SRC>;
-
-+			power-domains = <&rpmhpd RPMHPD_CX>,
-+					<&rpmhpd RPMHPD_MX>,
-+					<&rpmhpd RPMHPD_MXC>;
-+
- 			#clock-cells = <1>;
- 			#reset-cells = <1>;
- 			#power-domain-cells = <1>;
--- 
-2.50.1
-

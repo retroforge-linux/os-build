@@ -1,13 +1,13 @@
 # Kernel source pin. kernel/build.sh reads the five fields below; CI's upstream-watch reads
 # `version:`. Everything else here is notes for the next bump and the next HW gate.
 #
-# Current: 7.3.8, pinned 2026-12-06 (issue #63). Builds; not booted yet. The per-board HW gate
-# for the 7.3 series is not finished (see "7.3.x on hardware" below).
-version:    7.3.8
-url:        https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.8.tar.xz
-sha256:     92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec
-git_tag:    v7.3.8
-git_commit: 5c986616994475d0e5f56f22dfddd2fadcd2c07b
+# Current: OpenHandheldCollective/linux linux-7.4.y at 66fca582bc04 (v7.4-rc3 plus 349 OHC
+# commits), pinned 2026-12-12. Not booted yet (see "OHC 7.4" below).
+version:    7.4-rc3-ohc
+url:        https://github.com/OpenHandheldCollective/linux/archive/66fca582bc040f959280a73546b35dc264697185.tar.gz
+sha256:     4aad6316584820fd274c8da912f0d14bee732e2bfc49553da97ef2820637182f
+git_tag:    linux-7.4.y
+git_commit: 66fca582bc040f959280a73546b35dc264697185
 
 # ============================== The fields ==============================
 #
@@ -26,6 +26,12 @@ git_commit: 5c986616994475d0e5f56f22dfddd2fadcd2c07b
 # git_commit is the dereferenced tag (`git ls-remote origin 'v<version>^{}'`), not the annotated
 # tag object, which has a different sha. Resolving the previous pin's tag and getting back the
 # git_commit it records is a cheap way to check you dereferenced.
+
+# An OHC pin has no signed checksum. url is GitHub's archive of git_commit, git_tag names the
+# branch it came from, and sha256 is the archive's own hash, checked by unpacking it and comparing
+# its tree with git_commit's (git write-tree over the unpacked files, added with -f: the kernel
+# tracks a few files its own .gitignore names). source-mirror keeps the copy as
+# sources/linux-<version>.tar.gz, so GitHub re-packing its archives cannot change what we build.
 
 # ============================== Pin history ==============================
 #
@@ -60,9 +66,53 @@ git_commit: 5c986616994475d0e5f56f22dfddd2fadcd2c07b
 #                       replaced by stable's own fix for the same qrtr HELLO race.
 #   7.3.8   2026-12-06  issue #63: 7.3.6-7.3.8 in one step; thirteen of ours deleted (twelve
 #                       landed, 0881 superseded), five landed in part, 0284 now load-bearing.
+#   7.4-rc3-ohc  2026-12-12  base moved to OHC linux-7.4.y (66fca582bc04): 180 of ours deleted,
+#                       247 kept (31 changed), 4 added. See "OHC 7.4".
 #
 # A point release inside a series is a prediction about effort, never about risk: 7.2.5 needed a
 # new patch and 7.2.6 broke Wi-Fi, and both were found on hardware, not by an offline gate.
+
+# ============================== OHC 7.4 ==============================
+#
+# Base: OpenHandheldCollective/linux, branch linux-7.4.y, at 66fca582bc04 ("OHC: Add CI"):
+# v7.4-rc3 plus 349 OHC commits (ROCKNIX's device trees and drivers, Teguh Sobirin's Retroid
+# Pocket work, spycat88's, armada's and others'), taken as is. Nothing of OHC's is left out except
+# where a patch of ours reverts or replaces it (below). docs/kernel-ohc-7.4.md lists OHC's
+# commits against our stack and every decision on ours.
+#
+# Method: a git tree of 7.3.8 with one commit per patch, cherry-picked in lexical order onto the
+# OHC commit. A pick was dropped when every line it adds or removes was already in v7.4-rc3 or
+# OHC, taken when under 15% was, and read by hand otherwise. Clean picks were also checked for
+# code they doubled: 0890, 0993, 1105 and 1110 doubled what OHC or rc3 had and were dropped. The
+# result was replayed in lexical order (no conflicts), and each patch file regenerated from its
+# commit only where the old file no longer gave the same result at --fuzz=0 (65 of them, plus 0943
+# and the renamed 1037 and 1038). Check: kernel/patches/ applied by build.sh's loop to the unpacked
+# archive gives exactly the reviewed tree.
+#
+# Deleted (180): 161 carried by OHC, 18 in v7.4-rc3, and 0156, whose pick came out empty.
+# Kept (247): 31 changed in substance and carry an "OHC 7.4 bump" note in their header and README
+# row. Added (4): 0119, which reverts OHC f114b4849677's floor on the GMU rails ahead of 0120 (the
+# fix upstream took, 89625a08484d in v7.4-rc6); 0271, 0282 and 1061, which 7.3.8's stable had
+# and v7.4-rc3 does not.
+#
+# Where a patch of ours overrides OHC:
+#   0119  reverts f114b4849677 (GMU rail floor) for 0120.
+#   0370  v2 in place of OHC's v1, 449a0c80 (boot scanout quiesce).
+#   0560  our video-mode il97680a,rpnova panel driver in place of 438f32b2 (command mode).
+#   0745 0750 0755 0760 0762 0765 0780 0910  our driver files over OHC's copies (joypad
+#         calibration, konkr_sysbtn's suspend gate, hv-haptics, the pm8150b charger).
+#   1015  reverts ROCKNIX's serial-number MAC code (9c06f368 2bf3c633 51527f5d 61d2b942) for
+#         qcom_socinfo_serial_mac(); the addresses are the same.
+#   1020  reverts Mani's hci_qca f1f85e6c (fails the probe on a pwrseq error) for Loic's v7.
+#   1044  limits OHC 44839867's altmode defer to SM8750 again: on every SoC it blacks out the
+#         AYANEO SM8550 panels.
+#   1095  Eliza UFS on its own data instead of SM8550's (b919ad3e).
+#   1170  MPM pin 2 as SM6115's TSENS critical interrupt; OHC 770f2a3e has QCM2290's wiring.
+#
+# Taken from OHC with changes outside kernel/: the battmgr battery is "battery", not
+# "qcom-battmgr-bat" (ROCKNIX's rename, bf6600ed2f7d and 3052fb7c92e7); the device profiles, the
+# two LED triggers and the hardware-map tests follow it. OHC also carries 07b0dca0, Richard
+# Acayan's ath10k in-order RX A-MSDU change, which its own subject marks as stalled upstream.
 
 # ============================== 7.3.8 ==============================
 #

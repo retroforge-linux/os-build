@@ -267,8 +267,10 @@ def main():
 
     rows = []
     k = pin(ROOT / "kernel" / "SOURCE.pin")
-    rows.append((k["sha256"], "file", k["url"], f"sources/{asset(k['url'].rsplit('/', 1)[1])}",
-                 "kernel/SOURCE.pin"))
+    # linux-<version>.tar.<ext>, the name kernel/build.sh saves it under (a GitHub archive's own
+    # name is the bare commit)
+    kname = f"linux-{k['version']}.tar.{k['url'].rsplit('.tar.', 1)[1]}"
+    rows.append((k["sha256"], "file", k["url"], f"sources/{asset(kname)}", "kernel/SOURCE.pin"))
     g = pin(ROOT / "packages" / "mesa-x86" / "guest.pin")
     base, _, ext = g["url"].rsplit("/", 1)[1].rpartition(".")
     rows.append((g["sha256"], "file", g["url"], "fex-rootfs/" + asset(f"{base}-{g['version']}.{ext}"),

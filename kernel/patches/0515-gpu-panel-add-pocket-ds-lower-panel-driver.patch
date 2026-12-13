@@ -1,12 +1,19 @@
 diff -rupbN linux.orig/drivers/gpu/drm/panel/Kconfig linux/drivers/gpu/drm/panel/Kconfig
 
+---
+ drivers/gpu/drm/panel/Kconfig            |  10 +
+ drivers/gpu/drm/panel/Makefile           |   1 +
+ drivers/gpu/drm/panel/panel-ar11-5inch.c | 307 +++++++++++++++++++++++
+ 3 files changed, 318 insertions(+)
+ create mode 100644 drivers/gpu/drm/panel/panel-ar11-5inch.c
+
 diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
-index 087f5a1f8..5d5935669 100644
+index 046e781a2bea..b48ca25426c1 100644
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -47,6 +47,16 @@ config DRM_PANEL_AR02_3INCH
- 	  Say Y here if you want to enable support for Ayaneo Pocket DMG
- 	  1080x1240 60hz Panel.
+@@ -64,6 +64,16 @@ config DRM_PANEL_AR14
+ 
+ 	  To compile this driver as a module, choose M here.
  
 +config DRM_PANEL_AR11_5INCH
 +       tristate "Ayaneo Pocket DS lower panel driver"
@@ -22,20 +29,20 @@ index 087f5a1f8..5d5935669 100644
  	tristate "ARM Versatile panel driver"
  	depends on OF
 diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
-index f90777e89..6e8b9bf37 100644
+index d87803307f34..fc138f3b2315 100644
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -3,6 +3,7 @@ obj-$(CONFIG_DRM_PANEL_ABT_Y030XX067A) += panel-abt-y030xx067a.o
- obj-$(CONFIG_DRM_PANEL_ANBERNIC_TD4310) += panel-anbernic-td4310.o
- obj-$(CONFIG_DRM_PANEL_AR06_4INCH) += panel-ar06-4inch.o
+@@ -4,6 +4,7 @@ obj-$(CONFIG_DRM_PANEL_AR06_4INCH) += panel-ar06-4inch.o
  obj-$(CONFIG_DRM_PANEL_AR02_3INCH) += panel-ar02-3inch.o
+ obj-$(CONFIG_DRM_PANEL_AR14) += panel-ar14-144hz.o
+ obj-$(CONFIG_DRM_PANEL_ANBERNIC_TD4310) += panel-anbernic-td4310.o
 +obj-$(CONFIG_DRM_PANEL_AR11_5INCH) += panel-ar11-5inch.o
  obj-$(CONFIG_DRM_PANEL_ARM_VERSATILE) += panel-arm-versatile.o
  obj-$(CONFIG_DRM_PANEL_ASUS_Z00T_TM5P5_NT35596) += panel-asus-z00t-tm5p5-n35596.o
  obj-$(CONFIG_DRM_PANEL_AUO_A030JTN01) += panel-auo-a030jtn01.o
 diff --git a/drivers/gpu/drm/panel/panel-ar11-5inch.c b/drivers/gpu/drm/panel/panel-ar11-5inch.c
 new file mode 100644
-index 000000000..fa7d38789
+index 000000000000..fa7d38789f25
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-ar11-5inch.c
 @@ -0,0 +1,307 @@

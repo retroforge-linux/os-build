@@ -91,7 +91,7 @@ PANELS = {
 
 # Power-supply drivers by compatible: the supplies each registers, as (name, kind). "battery" is a
 # Battery that reports a capacity; "companion" is a Battery-typed node that does not (bq256xx's).
-BATTMGR = [("qcom-battmgr-bat", "battery"), ("qcom-battmgr-usb", "charger"),
+BATTMGR = [("battery", "battery"), ("qcom-battmgr-usb", "charger"),
            ("qcom-battmgr-wls", "charger")]
 BATTMGR_X86 = BATTMGR + [("qcom-battmgr-ac", "charger")]   # sc8280xp / x1e80100 variants
 BQ256XX = [("bq256xx-charger", "charger"), ("bq256xx-battery", "companion")]

@@ -13,11 +13,14 @@ the SoCCP on every SM8750 board, and the driver has to hold its bus path
 until the image it loads is in D3 (see the PAS driver change). A board
 that ships no soccp.mbn keeps that vote and still wakes from s2idle.
 ---
+ arch/arm64/boot/dts/qcom/sm8750.dtsi | 72 ++++++++++++++++++++++++++++
+ 1 file changed, 72 insertions(+)
+
 diff --git a/arch/arm64/boot/dts/qcom/sm8750.dtsi b/arch/arm64/boot/dts/qcom/sm8750.dtsi
-index 6f2114c..a47c19d 100644
+index 01889b9ecffe..5d6cf3af8251 100644
 --- a/arch/arm64/boot/dts/qcom/sm8750.dtsi
 +++ b/arch/arm64/boot/dts/qcom/sm8750.dtsi
-@@ -962,6 +962,73 @@ ipa_smp2p_in: ipa-modem-to-ap {
+@@ -961,6 +961,73 @@ ipa_smp2p_in: ipa-modem-to-ap {
  		/* TODO: smem mailbox in and out */
  	};
  
@@ -91,8 +94,8 @@ index 6f2114c..a47c19d 100644
  	soc: soc@0 {
  		compatible = "simple-bus";
  
-@@ -2489,6 +2556,11 @@ tcsr_mutex: hwlock@1f40000 {
- 			#hwlock-cells = <1>;
+@@ -2783,6 +2850,11 @@ adreno_smmu: iommu@3da0000 {
+ 			dma-coherent;
  		};
  
 +		tcsr: syscon@1fc0000 {

@@ -34,7 +34,7 @@ PIN="$ROOT/kernel/SOURCE.pin"
 pin() { sed -n "s/^$1:[[:space:]]*//p" "$PIN" | head -1; }
 KVER="$(pin version)"; KURL="$(pin url)"; KSHA="$(pin sha256)"
 WORK="${WORK:-$ROOT/work/kernel}"
-TARBALL="$WORK/linux-${KVER}.tar.xz"
+TARBALL="$WORK/linux-${KVER}.tar.${KURL##*.tar.}"
 
 if [ -n "$BASE_CONFIG" ]; then
   echo "[retroforge] base-config=$BASE_CONFIG (verbatim) kernel=$KVER"
@@ -45,14 +45,17 @@ else
 fi
 
 # Fetch + verify the pinned tarball (idempotent), then extract a clean tree. source-mirror first
-# (tools/source-mirror/rf-fetch), cdn.kernel.org second, the pinned sha256 either way.
+# (tools/source-mirror/rf-fetch), the pinned URL second, the pinned sha256 either way.
 mkdir -p "$WORK"
 [ -f "$TARBALL" ] || "$ROOT/tools/source-mirror/rf-fetch" --sha256 "$KSHA" "$TARBALL" "$KURL" \
   || { echo "could not fetch $KURL" >&2; exit 1; }
 echo "${KSHA}  ${TARBALL}" | sha256sum -c - || { echo "sha256 mismatch — refusing to build" >&2; exit 1; }
+# The tarball's top directory is linux-<version> on kernel.org and linux-<commit> for a GitHub
+# archive, so strip it and unpack into linux-<version> either way.
 SRCDIR="$WORK/linux-${KVER}"
 rm -rf "$SRCDIR"
-tar -C "$WORK" -xf "$TARBALL"
+mkdir -p "$SRCDIR"
+tar -C "$SRCDIR" --strip-components=1 -xf "$TARBALL"
 echo "[retroforge] source ready at $SRCDIR"
 
 # --- Apply out-of-tree patches in lexical order (rename files to reorder) ---

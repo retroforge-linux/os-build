@@ -10,16 +10,20 @@ On Eliza, split only above the mixer width, reserve one-mixer outputs
 from the top mixer down, and always give a DSI output its DSPPs as the
 vendor driver does. The bottom panel then gets LM2 and its DSPP, colour
 changes need no modeset, and DisplayPort gets LM3.
+
+OHC 7.4 bump (2026-12-12): the split rule is OHC a647b9c2 (Teguh
+Sobirin). Left here are dspp_for_dsi and taking the one mixer from the
+top.
 ---
- .../gpu/drm/msm/disp/dpu1/catalog/dpu_12_4_eliza.h |  2 ++
- drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c           | 33 ++++++++++++++++++++--
- drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h     |  7 +++++
- drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c             | 20 ++++++++++---
- drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h             |  1 +
- 5 files changed, 56 insertions(+), 7 deletions(-)
+ .../msm/disp/dpu1/catalog/dpu_12_4_eliza.h    |  2 ++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c      | 27 +++++++++++++++++--
+ .../gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h    |  6 +++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c        | 20 +++++++++++---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h        |  1 +
+ 5 files changed, 50 insertions(+), 6 deletions(-)
 
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_4_eliza.h b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_4_eliza.h
-index 067c93f..88f2ed4 100644
+index 067c93f894ad..88f2ed4c9db8 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_4_eliza.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_4_eliza.h
 @@ -10,6 +10,8 @@ static const struct dpu_caps eliza_dpu_caps = {
@@ -32,7 +36,7 @@ index 067c93f..88f2ed4 100644
  	.pixel_ram_size = DEFAULT_PIXEL_RAM_SIZE,
  };
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
-index 9139e48..1a23f0a 100644
+index 281db2b84d12..a3bb3a38fe92 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
 @@ -58,6 +58,28 @@ static struct dpu_kms *_dpu_crtc_get_kms(struct drm_crtc *crtc)
@@ -64,15 +68,7 @@ index 9139e48..1a23f0a 100644
  static struct drm_encoder *get_encoder_from_crtc(struct drm_crtc *crtc)
  {
  	struct drm_device *dev = crtc->dev;
-@@ -1614,11 +1636,14 @@ static struct msm_display_topology dpu_crtc_get_topology(
- 		topology.num_lm = 2;
- 	else if (dpu_kms->catalog->caps->has_3d_merge &&
- 		 topology.num_dsc == 0)
--		topology.num_lm = (mode->hdisplay > MAX_HDISPLAY_SPLIT) ? 2 : 1;
-+		topology.num_lm = (mode->hdisplay >
-+				   (dpu_kms->catalog->caps->single_lm_to_mixer_width ?
-+				    dpu_kms->catalog->caps->max_mixer_width :
-+				    MAX_HDISPLAY_SPLIT)) ? 2 : 1;
+@@ -1634,7 +1656,7 @@ static struct msm_display_topology dpu_crtc_get_topology(
  	else
  		topology.num_lm = 1;
  
@@ -81,7 +77,7 @@ index 9139e48..1a23f0a 100644
  		topology.num_dspp = topology.num_lm;
  
  	return topology;
-@@ -1736,7 +1761,8 @@ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
+@@ -1759,7 +1781,8 @@ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
  	    (!clone_mode_requested && clone_mode_enabled))
  		new_crtc_state->mode_changed = true;
  
@@ -92,22 +88,21 @@ index 9139e48..1a23f0a 100644
  
  	return 0;
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
-index 447bbd4..10a5adb 100644
+index 447bbd4f47b1..2ffb6a8505aa 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
-@@ -279,6 +279,11 @@ struct dpu_rotation_cfg {
+@@ -279,6 +279,10 @@ struct dpu_rotation_cfg {
   * @has_dim_layer      dim layer feature status
   * @has_idle_pc        indicate if idle power collapse feature is supported
   * @has_3d_merge       indicate if 3D merge is supported
-+ * @single_lm_to_mixer_width  one LM up to max_mixer_width (not 1080) for a
-+ *                     single non-DSC interface, and one-LM outputs take mixers
-+ *                     from the top, as Qualcomm's SDE does on this chip
++ * @single_lm_to_mixer_width  one-LM outputs take mixers from the top, as
++ *                     Qualcomm's SDE does on this chip
 + * @dspp_for_dsi       a DSI output always holds DSPPs, as Qualcomm's SDE
 + *                     reserves one for every DSI display on this chip
   * @max_linewidth      max linewidth for sspp
   * @max_linewidth_scaling  max linewidth for a scaled sspp fetch, 0 if same
   * @pixel_ram_size     size of latency hiding and de-tiling buffer in bytes
-@@ -292,6 +297,8 @@ struct dpu_caps {
+@@ -292,6 +296,8 @@ struct dpu_caps {
  	bool has_dim_layer;
  	bool has_idle_pc;
  	bool has_3d_merge;
@@ -117,7 +112,7 @@ index 447bbd4..10a5adb 100644
  	u32 max_linewidth;
  	u32 max_linewidth_scaling;
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
-index 6ef2806..9fdfd80 100644
+index 6ef2806e7993..9fdfd80e8cf9 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
 @@ -54,6 +54,7 @@ int dpu_rm_init(struct drm_device *dev,
@@ -164,7 +159,7 @@ index 6ef2806..9fdfd80 100644
  		 * Reset lm_count to an even index. This will drop the previous
  		 * primary mixer if failed to find its peer.
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h
-index ccd6440..4b62ffe 100644
+index ccd64404f12d..4b62ffee447e 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h
 @@ -39,6 +39,7 @@ struct dpu_rm {

@@ -27,6 +27,9 @@ Tested on Lenovo Legion Y700 Gen4 (TB322FC, SM8750P): charging and
 discharging, UPower state-of-charge and rate are unchanged and power_now
 is no longer exposed.
 
+OHC 7.4 bump (2026-12-12): the SM8750 battery is named "battery", as
+OHC's battmgr names the others (bf6600ed2f7d).
+
 Signed-off-by: Xu Qianhui <xiaqinghuan@mail.ustc.edu.cn>
 Link: https://lore.kernel.org/r/20261027132949.242685-1-xiaqinghuan@mail.ustc.edu.cn
 ---
@@ -34,7 +37,7 @@ Link: https://lore.kernel.org/r/20261027132949.242685-1-xiaqinghuan@mail.ustc.ed
  1 file changed, 27 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
-index a61de761fdd9..ac886454c279 100644
+index 8999dc17bb0f..2046aba27f23 100644
 --- a/drivers/power/supply/qcom_battmgr.c
 +++ b/drivers/power/supply/qcom_battmgr.c
 @@ -24,6 +24,7 @@ enum qcom_battmgr_variant {
@@ -45,7 +48,7 @@ index a61de761fdd9..ac886454c279 100644
  	QCOM_BATTMGR_X1E80100,
  };
  
-@@ -919,9 +920,13 @@ static const enum power_supply_property sm8550_bat_props[] = {
+@@ -920,9 +921,13 @@ static const enum power_supply_property sm8550_bat_props[] = {
  	POWER_SUPPLY_PROP_TIME_TO_EMPTY_AVG,
  	POWER_SUPPLY_PROP_INTERNAL_RESISTANCE,
  	POWER_SUPPLY_PROP_STATE_OF_HEALTH,
@@ -60,7 +63,7 @@ index a61de761fdd9..ac886454c279 100644
  };
  
  static const struct power_supply_desc sm8550_bat_psy_desc = {
-@@ -934,6 +939,23 @@ static const struct power_supply_desc sm8550_bat_psy_desc = {
+@@ -935,6 +940,23 @@ static const struct power_supply_desc sm8550_bat_psy_desc = {
  	.property_is_writeable = qcom_battmgr_bat_is_writeable,
  };
  
@@ -72,7 +75,7 @@ index a61de761fdd9..ac886454c279 100644
 + * this platform.
 + */
 +static const struct power_supply_desc sm8750_bat_psy_desc = {
-+	.name = "qcom-battmgr-bat",
++	.name = "battery",
 +	.type = POWER_SUPPLY_TYPE_BATTERY,
 +	.properties = sm8550_bat_props,
 +	.num_properties = ARRAY_SIZE(sm8550_bat_props) - 1,
@@ -84,7 +87,7 @@ index a61de761fdd9..ac886454c279 100644
  static int qcom_battmgr_ac_get_property(struct power_supply *psy,
  					enum power_supply_property psp,
  					union power_supply_propval *val)
-@@ -1623,6 +1645,7 @@ static const struct of_device_id qcom_battmgr_of_variants[] = {
+@@ -1685,6 +1707,7 @@ static const struct of_device_id qcom_battmgr_of_variants[] = {
  	{ .compatible = "qcom,sc8180x-pmic-glink", .data = (void *)QCOM_BATTMGR_SC8280XP },
  	{ .compatible = "qcom,sc8280xp-pmic-glink", .data = (void *)QCOM_BATTMGR_SC8280XP },
  	{ .compatible = "qcom,sm8550-pmic-glink", .data = (void *)QCOM_BATTMGR_SM8550 },
@@ -92,7 +95,7 @@ index a61de761fdd9..ac886454c279 100644
  	{ .compatible = "qcom,x1e80100-pmic-glink", .data = (void *)QCOM_BATTMGR_X1E80100 },
  	/* Unmatched devices falls back to QCOM_BATTMGR_SM8350 */
  	{}
-@@ -1704,7 +1727,9 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+@@ -1766,7 +1789,9 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
  		 */
  		battmgr->unit = QCOM_BATTMGR_UNIT_mAh;
  

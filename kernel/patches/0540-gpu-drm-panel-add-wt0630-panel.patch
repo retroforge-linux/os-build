@@ -12,12 +12,12 @@ thanks KancyJoe <kancy2333@outlook.com>
  create mode 100644 drivers/gpu/drm/panel/panel-wt0600-2k.c
 
 diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
-index 2c333da6b..c2f59936f 100644
+index ca2e91402658..70bde812fd7a 100644
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -1478,6 +1478,18 @@ config DRM_PANEL_WIDECHIPS_WS2401
- 	  480x800 display controller used in panels such as Samsung LMS380KF01.
- 	  This display is used in the Samsung Galaxy Ace 2 GT-I8160 (Codina).
+@@ -1661,6 +1661,18 @@ config DRM_PANEL_AYANEO_AR16_4INCH
+ 
+ 	  To compile this driver as a module, choose M here.
  
 +config DRM_PANEL_AYANEO_WT0600_2K
 +	tristate "Ayaneo WT0600/WT0630 2K dual-DSI video mode panels"
@@ -35,10 +35,10 @@ index 2c333da6b..c2f59936f 100644
  	tristate "Xinpeng XPP055C272 panel driver"
  	depends on OF
 diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
-index 51354e89d..b4c34b07c 100644
+index 6c7804c63597..62ba69281842 100644
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -143,4 +143,5 @@ obj-$(CONFIG_DRM_PANEL_VISIONOX_RM692E5) += panel-visionox-rm692e5.o
+@@ -159,4 +159,5 @@ obj-$(CONFIG_DRM_PANEL_VISIONOX_RM692E5) += panel-visionox-rm692e5.o
  obj-$(CONFIG_DRM_PANEL_VISIONOX_VTDR6130) += panel-visionox-vtdr6130.o
  obj-$(CONFIG_DRM_PANEL_VISIONOX_R66451) += panel-visionox-r66451.o
  obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
@@ -46,7 +46,7 @@ index 51354e89d..b4c34b07c 100644
  obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
 diff --git a/drivers/gpu/drm/panel/panel-wt0600-2k.c b/drivers/gpu/drm/panel/panel-wt0600-2k.c
 new file mode 100644
-index 000000000..b97c7d8a6
+index 000000000000..b97c7d8a6b86
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-wt0600-2k.c
 @@ -0,0 +1,337 @@

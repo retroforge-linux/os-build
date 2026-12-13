@@ -5,29 +5,18 @@ retroforge, 7.3.1 bump: v7.3 adds pm_runtime_force_suspend/resume around the
 port suspend/resume. The IRQ is still masked before uart_suspend_port(), and is
 now re-enabled on every error return of either path, so a failed suspend or
 resume does not leave the UART deaf.
+
+OHC 7.4 bump (2026-12-12): OHC 65bc30a4 masks the IRQ across suspend the
+same way. Left here are the enable_irq() calls on the failure paths.
 ---
- drivers/tty/serial/qcom_geni_serial.c | 17 ++++++++++++++---
- 1 file changed, 14 insertions(+), 3 deletions(-)
+ drivers/tty/serial/qcom_geni_serial.c | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/tty/serial/qcom_geni_serial.c b/drivers/tty/serial/qcom_geni_serial.c
-index dbb1bb7..be68c66 100644
+index 8bdab1dcc452..66cb97fa3e56 100644
 --- a/drivers/tty/serial/qcom_geni_serial.c
 +++ b/drivers/tty/serial/qcom_geni_serial.c
-@@ -2101,9 +2101,12 @@ static int qcom_geni_serial_suspend(struct device *dev)
- 		geni_icc_set_bw(&port->se);
- 	}
- 
-+	disable_irq(uport->irq);
- 	ret = uart_suspend_port(private_data->drv, uport);
--	if (ret)
-+	if (ret) {
-+		enable_irq(uport->irq);
- 		return ret;
-+	}
- 
- 	/*
- 	 * When no_console_suspend is set the console must remain active
-@@ -2112,7 +2115,11 @@ static int qcom_geni_serial_suspend(struct device *dev)
+@@ -2122,7 +2122,11 @@ static int qcom_geni_serial_suspend(struct device *dev)
  	if (!console_suspend_enabled && uart_console(uport))
  		return 0;
  
@@ -40,7 +29,7 @@ index dbb1bb7..be68c66 100644
  }
  
  static int qcom_geni_serial_resume(struct device *dev)
-@@ -2124,8 +2131,10 @@ static int qcom_geni_serial_resume(struct device *dev)
+@@ -2134,8 +2138,10 @@ static int qcom_geni_serial_resume(struct device *dev)
  
  	if (console_suspend_enabled || !uart_console(uport)) {
  		ret = pm_runtime_force_resume(dev);
@@ -52,12 +41,3 @@ index dbb1bb7..be68c66 100644
  	}
  
  	if (console_suspend_enabled && uart_console(uport)) {
-@@ -2135,6 +2144,8 @@ static int qcom_geni_serial_resume(struct device *dev)
- 	}
- 
- 	ret = uart_resume_port(private_data->drv, uport);
-+
-+	enable_irq(uport->irq);
- 	if (uart_console(uport)) {
- 		geni_icc_set_tag(&port->se, QCOM_ICC_TAG_ALWAYS);
- 		geni_icc_set_bw(&port->se);

@@ -63,12 +63,30 @@ register where v3 has a window per CTL. One DSPP engaged for the single-mixer
 display or LUTDMA errors after boot; the 10 arm-smmu faults in the first second
 are the board's pre-existing continuous-splash handoff, not this.
 ---
---- a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_10_0_sm8650.h
+ drivers/gpu/drm/msm/Makefile                  |   1 +
+ .../msm/disp/dpu1/catalog/dpu_10_0_sm8650.h   |   9 +-
+ .../msm/disp/dpu1/catalog/dpu_12_0_sm8750.h   |   1 +
+ .../msm/disp/dpu1/catalog/dpu_9_0_sm8550.h    |   9 +-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c      | 192 ++++++++-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h      |  14 +
+ .../gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c    |  27 ++
+ .../gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h    |  25 ++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_ctl.c    |   9 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dspp.c   | 183 +++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dspp.h   |  34 ++
+ .../gpu/drm/msm/disp/dpu1/dpu_hw_reg_dma.c    | 388 ++++++++++++++++++
+ .../gpu/drm/msm/disp/dpu1/dpu_hw_reg_dma.h    |  82 ++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c       | 118 ++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h       |   2 +
+ 15 files changed, 1076 insertions(+), 18 deletions(-)
+ create mode 100644 drivers/gpu/drm/msm/disp/dpu1/dpu_hw_reg_dma.c
+ create mode 100644 drivers/gpu/drm/msm/disp/dpu1/dpu_hw_reg_dma.h
+
 diff --git a/drivers/gpu/drm/msm/Makefile b/drivers/gpu/drm/msm/Makefile
-index 0b8f2cafed19..97dbb56e41f3 100644
+index 8887bf217226..f22b7f03d43d 100644
 --- a/drivers/gpu/drm/msm/Makefile
 +++ b/drivers/gpu/drm/msm/Makefile
-@@ -89,6 +89,7 @@ msm-display-$(CONFIG_DRM_MSM_DPU) += \
+@@ -92,6 +92,7 @@ msm-display-$(CONFIG_DRM_MSM_DPU) += \
  	disp/dpu1/dpu_hw_sspp.o \
  	disp/dpu1/dpu_hw_sspp_v13.o \
  	disp/dpu1/dpu_hw_dspp.o \
@@ -161,7 +179,7 @@ index ee1ef7a0da21..0ff8a63d896f 100644
  	.pingpong = sm8550_pp,
  	.dsc_count = ARRAY_SIZE(sm8550_dsc),
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
-index b1aea5769777..7077d90ba013 100644
+index 2f2019ec5c6d..ce055e2e4c18 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
 @@ -44,6 +44,13 @@
@@ -178,7 +196,7 @@ index b1aea5769777..7077d90ba013 100644
  static struct dpu_kms *_dpu_crtc_get_kms(struct drm_crtc *crtc)
  {
  	struct msm_drm_private *priv = crtc->dev->dev_private;
-@@ -844,6 +851,8 @@ static void _dpu_crtc_get_gc_lut(struct drm_crtc_state *state,
+@@ -848,6 +855,8 @@ static void _dpu_crtc_get_gc_lut(struct drm_crtc_state *state,
  	gc_lut->flags = 0;
  }
  
@@ -187,7 +205,7 @@ index b1aea5769777..7077d90ba013 100644
  static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
  {
  	struct drm_crtc_state *state = crtc->state;
-@@ -853,10 +862,14 @@ static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
+@@ -857,10 +866,14 @@ static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
  	struct dpu_hw_gc_lut *gc_lut;
  	struct dpu_hw_ctl *ctl;
  	struct dpu_hw_dspp *dspp;
@@ -204,7 +222,7 @@ index b1aea5769777..7077d90ba013 100644
  		return;
  
  	for (i = 0; i < cstate->num_mixers; i++) {
-@@ -884,18 +897,80 @@ static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
+@@ -888,18 +901,80 @@ static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
  				dspp->ops.setup_gc(dspp, NULL);
  			} else {
  				gc_lut = kzalloc_obj(*gc_lut);
@@ -290,7 +308,7 @@ index b1aea5769777..7077d90ba013 100644
  }
  
  static void dpu_crtc_atomic_begin(struct drm_crtc *crtc,
-@@ -1011,6 +1086,7 @@ static void dpu_crtc_destroy_state(struct drm_crtc *crtc,
+@@ -1015,6 +1090,7 @@ static void dpu_crtc_destroy_state(struct drm_crtc *crtc,
  	DRM_DEBUG_ATOMIC("crtc%d\n", crtc->base.id);
  
  	__drm_atomic_helper_crtc_destroy_state(state);
@@ -298,7 +316,7 @@ index b1aea5769777..7077d90ba013 100644
  
  	kfree(cstate);
  }
-@@ -1169,10 +1245,46 @@ static struct drm_crtc_state *dpu_crtc_duplicate_state(struct drm_crtc *crtc)
+@@ -1173,10 +1249,46 @@ static struct drm_crtc_state *dpu_crtc_duplicate_state(struct drm_crtc *crtc)
  
  	/* duplicate base helper */
  	__drm_atomic_helper_crtc_duplicate_state(crtc, &cstate->base);
@@ -345,7 +363,7 @@ index b1aea5769777..7077d90ba013 100644
  static void dpu_crtc_atomic_print_state(struct drm_printer *p,
  					const struct drm_crtc_state *state)
  {
-@@ -1423,7 +1535,7 @@ static struct msm_display_topology dpu_crtc_get_topology(
+@@ -1440,7 +1552,7 @@ static struct msm_display_topology dpu_crtc_get_topology(
  	else
  		topology.num_lm = 1;
  
@@ -354,7 +372,7 @@ index b1aea5769777..7077d90ba013 100644
  		topology.num_dspp = topology.num_lm;
  
  	return topology;
-@@ -1541,6 +1653,38 @@ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
+@@ -1565,6 +1677,38 @@ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
  	    (!clone_mode_requested && clone_mode_enabled))
  		new_crtc_state->mode_changed = true;
  
@@ -393,7 +411,7 @@ index b1aea5769777..7077d90ba013 100644
  	return 0;
  }
  
-@@ -1559,6 +1703,15 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
+@@ -1583,6 +1727,15 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
  
  	bool needs_dirtyfb = dpu_crtc_needs_dirtyfb(crtc_state);
  
@@ -409,7 +427,7 @@ index b1aea5769777..7077d90ba013 100644
  	/* don't reallocate resources if only ACTIVE has beeen changed */
  	if (crtc_state->mode_changed || crtc_state->connectors_changed) {
  		rc = dpu_crtc_assign_resources(crtc, crtc_state);
-@@ -1566,6 +1719,12 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
+@@ -1590,6 +1743,12 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
  			return rc;
  	}
  
@@ -422,8 +440,8 @@ index b1aea5769777..7077d90ba013 100644
  	if (crtc_state->planes_changed || crtc_state->zpos_changed) {
  		if (dpu_use_virtual_planes)
  			rc = dpu_crtc_reassign_planes(crtc, crtc_state);
-@@ -1870,6 +2029,8 @@ static const struct drm_crtc_funcs dpu_crtc_funcs = {
- 	.reset = dpu_crtc_reset,
+@@ -1894,6 +2053,8 @@ static const struct drm_crtc_funcs dpu_crtc_funcs = {
+ 	.atomic_create_state = dpu_crtc_create_state,
  	.atomic_duplicate_state = dpu_crtc_duplicate_state,
  	.atomic_destroy_state = dpu_crtc_destroy_state,
 +	.atomic_set_property = dpu_crtc_atomic_set_property,
@@ -431,7 +449,7 @@ index b1aea5769777..7077d90ba013 100644
  	.atomic_print_state = dpu_crtc_atomic_print_state,
  	.late_register = dpu_crtc_late_register,
  	.verify_crc_source = dpu_crtc_verify_crc_source,
-@@ -1938,12 +2099,23 @@ struct drm_crtc *dpu_crtc_init(struct drm_device *dev, struct drm_plane *plane,
+@@ -1962,12 +2123,23 @@ struct drm_crtc *dpu_crtc_init(struct drm_device *dev, struct drm_plane *plane,
  
  	if (dpu_kms->catalog->dspp_count) {
  		const struct dpu_dspp_cfg *dspp = &dpu_kms->catalog->dspp[0];
@@ -458,7 +476,7 @@ index b1aea5769777..7077d90ba013 100644
  	}
  
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
-index 6eaba5696e8e..b5c916b2043b 100644
+index 5eac9948a271..1a07638528e4 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
 @@ -156,6 +156,10 @@ struct dpu_crtc_frame_event {
@@ -490,10 +508,10 @@ index 6eaba5696e8e..b5c916b2043b 100644
  
  #define to_dpu_crtc_state(x) \
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
-index 668a9ce3cfd5..7afe49d5d2b3 100644
+index 1ed2755169d0..6d8bd7245a56 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
-@@ -463,11 +463,38 @@ static const struct dpu_dspp_sub_blks sdm845_dspp_sblk = {
+@@ -498,11 +498,38 @@ static const struct dpu_dspp_sub_blks sdm845_dspp_sblk = {
  		.len = 0x40, .version = 0x10008},
  };
  
@@ -533,7 +551,7 @@ index 668a9ce3cfd5..7afe49d5d2b3 100644
  
  /*************************************************************
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
-index f45faf87333e..cfd04c05f933 100644
+index b00b5283ad73..447bbd4f47b1 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
 @@ -82,6 +82,9 @@ enum {
@@ -546,7 +564,7 @@ index f45faf87333e..cfd04c05f933 100644
  	DPU_DSPP_MAX
  };
  
-@@ -335,6 +338,26 @@ struct dpu_lm_sub_blks {
+@@ -340,6 +343,26 @@ struct dpu_lm_sub_blks {
  struct dpu_dspp_sub_blks {
  	struct dpu_pp_blk pcc;
  	struct dpu_pp_blk gc;
@@ -573,7 +591,7 @@ index f45faf87333e..cfd04c05f933 100644
  };
  
  struct dpu_pingpong_sub_blks {
-@@ -752,6 +775,8 @@ struct dpu_mdss_cfg {
+@@ -757,6 +780,8 @@ struct dpu_mdss_cfg {
  	u32 dspp_count;
  	const struct dpu_dspp_cfg *dspp;
  
@@ -1351,18 +1369,18 @@ index 000000000000..d52d3e968f25
 +
 +#endif /* _DPU_HW_REG_DMA_H */
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
-index da3556eb6ecc..bab5090fc1d5 100644
+index 138ebaeb2a1e..d96818cc01ae 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
-@@ -33,6 +33,7 @@
- #include "dpu_formats.h"
+@@ -36,6 +36,7 @@
  #include "dpu_hw_vbif.h"
+ #include "dpu_hw_rotator.h"
  #include "dpu_kms.h"
 +#include "dpu_hw_dspp.h"
  #include "dpu_plane.h"
  #include "dpu_vbif.h"
  #include "dpu_writeback.h"
-@@ -97,6 +98,43 @@ static int _dpu_danger_signal_status(struct seq_file *s,
+@@ -100,6 +101,43 @@ static int _dpu_danger_signal_status(struct seq_file *s,
  	return 0;
  }
  
@@ -1406,7 +1424,7 @@ index da3556eb6ecc..bab5090fc1d5 100644
  static int dpu_debugfs_danger_stats_show(struct seq_file *s, void *v)
  {
  	return _dpu_danger_signal_status(s, true);
-@@ -306,6 +344,7 @@ static int dpu_kms_debugfs_init(struct msm_kms *kms, struct drm_minor *minor)
+@@ -309,6 +347,7 @@ static int dpu_kms_debugfs_init(struct msm_kms *kms, struct drm_minor *minor)
  	debugfs_create_x32(DPU_DEBUGFS_HWMASKNAME, 0600, entry, p);
  
  	dpu_debugfs_danger_init(dpu_kms, entry);
@@ -1414,7 +1432,7 @@ index da3556eb6ecc..bab5090fc1d5 100644
  	dpu_debugfs_vbif_init(dpu_kms, entry);
  	dpu_debugfs_core_irq_init(dpu_kms, entry);
  	dpu_debugfs_sspp_init(dpu_kms, entry);
-@@ -886,11 +925,27 @@ static int _dpu_kms_drm_obj_init(struct dpu_kms *dpu_kms)
+@@ -898,11 +937,27 @@ static int _dpu_kms_drm_obj_init(struct dpu_kms *dpu_kms)
  	return 0;
  }
  
@@ -1442,9 +1460,9 @@ index da3556eb6ecc..bab5090fc1d5 100644
  	_dpu_kms_mmu_destroy(dpu_kms);
  
  	dpu_kms->hw_vbif = NULL;
-@@ -1135,6 +1190,63 @@ unsigned long dpu_kms_get_clk_rate(struct dpu_kms *dpu_kms, char *clock_name)
- 
- #define	DPU_PERF_DEFAULT_MAX_CORE_CLK_RATE	412500000
+@@ -1185,6 +1240,63 @@ static void dpu_kms_stop_boot_scanout(struct dpu_kms *dpu_kms)
+ 	}
+ }
  
 +/* The LUTDMA engine sits in the MDSS register space outside "mdp"; the DT names it */
 +static int _dpu_kms_reg_dma_init(struct dpu_kms *dpu_kms)
@@ -1506,7 +1524,7 @@ index da3556eb6ecc..bab5090fc1d5 100644
  static int dpu_kms_hw_init(struct msm_kms *kms)
  {
  	struct dpu_kms *dpu_kms;
-@@ -1214,6 +1326,11 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
+@@ -1266,6 +1378,11 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
  		goto err_pm_put;
  	}
  
@@ -1518,8 +1536,8 @@ index da3556eb6ecc..bab5090fc1d5 100644
  	struct dpu_hw_vbif *hw;
  	const struct dpu_vbif_cfg *vbif = dpu_kms->catalog->vbif;
  
-@@ -1464,6 +1581,7 @@ static int __maybe_unused dpu_runtime_resume(struct device *dev)
- 	}
+@@ -1524,6 +1641,7 @@ static int __maybe_unused dpu_runtime_resume(struct device *dev)
+ 	dpu_hw_rotator_resume(dpu_kms->rotator);
  
  	dpu_vbif_init_memtypes(dpu_kms);
 +	_dpu_kms_reg_dma_resume(dpu_kms);
@@ -1527,7 +1545,7 @@ index da3556eb6ecc..bab5090fc1d5 100644
  	drm_for_each_encoder(encoder, ddev)
  		dpu_encoder_virt_runtime_resume(encoder);
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
-index e39831a397b1..5c7365717a62 100644
+index e48be7ff984a..592c3b0f2ad9 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
 @@ -21,6 +21,7 @@
@@ -1538,7 +1556,7 @@ index e39831a397b1..5c7365717a62 100644
  #include "dpu_rm.h"
  #include "dpu_core_perf.h"
  
-@@ -83,6 +84,7 @@ struct dpu_kms {
+@@ -85,6 +86,7 @@ struct dpu_kms {
  
  	struct dpu_hw_vbif *hw_vbif;
  	struct dpu_hw_mdp *hw_mdp;

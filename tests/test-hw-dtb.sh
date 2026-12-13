@@ -181,7 +181,7 @@ BOARD = r"""
 
 GOOD = {
     "RETROFORGE_PRIMARY_CONNECTOR": "DSI-2",
-    "RETROFORGE_HW_BATTERY": "qcom-battmgr-bat",
+    "RETROFORGE_HW_BATTERY": "battery",
     "RETROFORGE_HW_CHARGER": "qcom-battmgr-usb",
     "RETROFORGE_HW_BACKLIGHT": "ae96000.dsi.0",
     "RETROFORGE_HW_THERMAL_CPU": "cpu7-top-thermal",
@@ -222,7 +222,7 @@ else:
     ok("backlights: an SY7758 without enable-gpios does not register, and says so",
        "sy7758-backlight" not in board.backlights and any("enable-gpios" in p for p in board.problems))
     ok("GPU devfreq: the Adreno, not its GMU", list(board.gpus) == ["3d00000.gpu"], list(board.gpus))
-    ok("supplies: pmic-glink's battmgr", board.supplies.get("qcom-battmgr-bat") == "battery"
+    ok("supplies: pmic-glink's battmgr", board.supplies.get("battery") == "battery"
        and board.supplies.get("qcom-battmgr-usb") == "charger", board.supplies)
     ok("fan: pwm-fan with an enabled PWM", "pwmfan" in board.fans)
     conns = [(c, h.name, p.strings("compatible")[0]) for c, h, p in board.dsi_connectors()]
@@ -240,7 +240,7 @@ else:
     ok("a zone without its -thermal suffix fails", not r["RETROFORGE_HW_THERMAL_CPU"][0])
     r = run_check(dict(GOOD, RETROFORGE_HW_THERMAL_CPU="cpu0-thermal"))
     ok("a zone whose sensor is disabled fails", not r["RETROFORGE_HW_THERMAL_CPU"][0])
-    r = run_check(dict(GOOD, RETROFORGE_HW_BATTERY="battery", RETROFORGE_HW_CHARGER="qcom-battmgr-bat"))
+    r = run_check(dict(GOOD, RETROFORGE_HW_BATTERY="qcom-battmgr-bat", RETROFORGE_HW_CHARGER="battery"))
     ok("a battery that is not there, and a battery pinned as the charger, fail",
        not r["RETROFORGE_HW_BATTERY"][0] and not r["RETROFORGE_HW_CHARGER"][0])
     r = run_check(dict(GOOD, RETROFORGE_HW_FAN="gpio_fan", RETROFORGE_HW_GPU_DEVFREQ="3d6a000.gmu"))

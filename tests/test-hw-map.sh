@@ -104,8 +104,8 @@ CASE="stale pins"
 # An SM8550-shaped board whose profile names things it does not have: each pin is logged and the
 # node is detected instead, so a wrong name costs a warning and not the link.
 rm -rf "$S"; mkdir -p "$S/class"
-mk class/power_supply/qcom-battmgr-bat/type Battery
-mk class/power_supply/qcom-battmgr-bat/capacity 55
+mk class/power_supply/battery/type Battery
+mk class/power_supply/battery/capacity 55
 mk class/power_supply/qcom-battmgr-usb/type USB
 mk class/power_supply/qcom-battmgr-usb/online 1
 mk class/backlight/ae94000.dsi.0/brightness 100
@@ -115,10 +115,10 @@ mk class/thermal/thermal_zone30/type gpuss-0-thermal
 mk class/hwmon/hwmon5/name pwmfan
 mk class/hwmon/hwmon5/fan1_input 3000
 mkdir -p "$S/class/devfreq/3d00000.gpu"
-run env RETROFORGE_HW_BATTERY=battery RETROFORGE_HW_CHARGER=pm8150b-charger RETROFORGE_HW_BACKLIGHT=backlight \
+run env RETROFORGE_HW_BATTERY=qcom-battmgr-bat RETROFORGE_HW_CHARGER=pm8150b-charger RETROFORGE_HW_BACKLIGHT=backlight \
     RETROFORGE_HW_THERMAL_CPU=cpu7-top-thermal RETROFORGE_HW_FAN=gpio_fan RETROFORGE_HW_GPU_DEVFREQ=5900000.gpu \
     && ok "runs" || bad "exit $?"
-[ "$(target battery)" = class/power_supply/qcom-battmgr-bat ] && ok "absent battery pin -> detected battery" || bad "battery -> $(target battery)"
+[ "$(target battery)" = class/power_supply/battery ] && ok "absent battery pin -> detected battery" || bad "battery -> $(target battery)"
 [ "$(target charger)" = class/power_supply/qcom-battmgr-usb ] && ok "absent charger pin -> detected charger" || bad "charger -> $(target charger)"
 [ "$(target backlight)" = class/backlight/ae94000.dsi.0 ] && ok "absent backlight pin -> detected backlight" || bad "backlight -> $(target backlight)"
 [ "$(target thermal/cpu)" = class/thermal/thermal_zone1 ] && ok "absent zone pin -> the pattern's zone" || bad "thermal/cpu -> $(target thermal/cpu)"
@@ -126,7 +126,7 @@ run env RETROFORGE_HW_BATTERY=battery RETROFORGE_HW_CHARGER=pm8150b-charger RETR
 [ "$(target gpu)" = class/devfreq/3d00000.gpu ] && ok "absent devfreq pin -> detected devfreq" || bad "gpu -> $(target gpu)"
 n=$(grep -c 'is not on this board -- detecting instead' "$T/stderr")
 [ "$n" = 6 ] && ok "each stale pin is logged" || bad "$n warnings: $(cat "$T/stderr")"
-run env RETROFORGE_HW_BATTERY=qcom-battmgr-bat RETROFORGE_HW_THERMAL_GPU=gpuss-0-thermal && ! grep -q 'detecting instead' "$T/stderr" \
+run env RETROFORGE_HW_BATTERY=battery RETROFORGE_HW_THERMAL_GPU=gpuss-0-thermal && ! grep -q 'detecting instead' "$T/stderr" \
     && ok "pins that exist are not logged" || bad "stderr: $(cat "$T/stderr")"
 
 # =================================================================================================

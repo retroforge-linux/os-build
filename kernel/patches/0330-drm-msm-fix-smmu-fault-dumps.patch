@@ -282,12 +282,27 @@ Still not reviewed or merged upstream. Upstream marks every patch here
 Assisted-by: LLM.
 
 ---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c      |  36 ++++-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c   |   9 +-
+ .../drm/msm/disp/dpu1/dpu_encoder_phys_wb.c   |   2 +-
+ .../gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c    |   4 +-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c     |   5 +-
+ drivers/gpu/drm/msm/disp/mdp4/mdp4_crtc.c     |   4 +-
+ drivers/gpu/drm/msm/disp/mdp4/mdp4_plane.c    |   2 +-
+ drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c     |   4 +-
+ drivers/gpu/drm/msm/disp/mdp5/mdp5_plane.c    |   2 +-
+ drivers/gpu/drm/msm/msm_atomic.c              |  17 +--
+ drivers/gpu/drm/msm/msm_drv.h                 |   4 +-
+ drivers/gpu/drm/msm/msm_fb.c                  |  75 ++++++---
+ drivers/gpu/drm/msm/msm_kms.c                 | 142 ++++++++++++++++++
+ drivers/gpu/drm/msm/msm_kms.h                 |  19 +++
+ 14 files changed, 269 insertions(+), 56 deletions(-)
 
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
-index 42d0a529b..b1aea5769 100644
+index b44550d4bbc8..2f2019ec5c6d 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
-@@ -1213,7 +1213,7 @@ static void dpu_crtc_disable(struct drm_crtc *crtc,
+@@ -1217,7 +1217,7 @@ static void dpu_crtc_disable(struct drm_crtc *crtc,
  	}
  
  	/* Disable/save vblank irq handling */
@@ -296,7 +311,7 @@ index 42d0a529b..b1aea5769 100644
  
  	drm_for_each_encoder_mask(encoder, crtc->dev,
  				  old_crtc_state->encoder_mask) {
-@@ -1301,7 +1301,7 @@ static void dpu_crtc_enable(struct drm_crtc *crtc,
+@@ -1305,7 +1305,7 @@ static void dpu_crtc_enable(struct drm_crtc *crtc,
  	}
  
  	/* Enable/restore vblank irq handling */
@@ -305,7 +320,7 @@ index 42d0a529b..b1aea5769 100644
  }
  
  static bool dpu_crtc_needs_dirtyfb(struct drm_crtc_state *cstate)
-@@ -1480,8 +1480,8 @@ static int dpu_crtc_assign_resources(struct drm_crtc *crtc,
+@@ -1504,8 +1504,8 @@ static int dpu_crtc_assign_resources(struct drm_crtc *crtc,
  
  		cstate->mixers[i].hw_lm = to_dpu_hw_mixer(hw_lm[i]);
  		cstate->mixers[i].lm_ctl = to_dpu_hw_ctl(hw_ctl[ctl_idx]);
@@ -316,7 +331,7 @@ index 42d0a529b..b1aea5769 100644
  	}
  
  	cstate->num_mixers = num_lm;
-@@ -1496,6 +1496,26 @@ static int dpu_crtc_assign_resources(struct drm_crtc *crtc,
+@@ -1520,6 +1520,26 @@ static int dpu_crtc_assign_resources(struct drm_crtc *crtc,
   *
   * Check if the changes in the object properties demand full mode set.
   */
@@ -343,7 +358,7 @@ index 42d0a529b..b1aea5769 100644
  int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
  				struct drm_crtc_state *new_crtc_state)
  {
-@@ -1506,6 +1526,11 @@ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
+@@ -1530,6 +1550,11 @@ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
  
  	DRM_DEBUG_ATOMIC("%d\n", crtc->base.id);
  
@@ -355,7 +370,7 @@ index 42d0a529b..b1aea5769 100644
  	/* there might be cases where encoder needs a modeset too */
  	drm_for_each_encoder_mask(drm_enc, crtc->dev, new_crtc_state->encoder_mask) {
  		if (dpu_encoder_needs_modeset(drm_enc, new_crtc_state->state))
-@@ -1535,8 +1560,7 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
+@@ -1559,8 +1584,7 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
  	bool needs_dirtyfb = dpu_crtc_needs_dirtyfb(crtc_state);
  
  	/* don't reallocate resources if only ACTIVE has beeen changed */
@@ -366,44 +381,18 @@ index 42d0a529b..b1aea5769 100644
  		if (rc < 0)
  			return rc;
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
-index 1f20695f8..c9ea303a4 100644
+index f802d6dddf02..020e53d18cc8 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
-@@ -1160,6 +1160,7 @@ static void dpu_encoder_virt_atomic_mode_set(struct drm_encoder *drm_enc,
+@@ -1163,6 +1163,7 @@ static void dpu_encoder_virt_atomic_mode_set(struct drm_encoder *drm_enc,
  	struct dpu_hw_blk *hw_ctl[MAX_CHANNELS_PER_ENC];
  	struct dpu_hw_blk *hw_dsc[MAX_CHANNELS_PER_ENC];
  	struct dpu_hw_blk *hw_cwb[MAX_CHANNELS_PER_ENC];
 +	struct dpu_hw_blk *hw_cdm = NULL;
- 	int num_ctl, num_pp, num_dsc, num_pp_per_intf;
+ 	int num_ctl, num_lm, num_pp, num_dsc, num_pp_per_intf;
  	int num_cwb = 0;
  	bool is_cwb_encoder;
-@@ -1205,9 +1206,10 @@ static void dpu_encoder_virt_atomic_mode_set(struct drm_encoder *drm_enc,
- 						       ARRAY_SIZE(hw_pp));
- 	}
- 
--	for (i = 0; i < num_cwb; i++) {
--		dpu_enc->hw_cwb[i] = to_dpu_hw_cwb(hw_cwb[i]);
--		cwb_mask |= BIT(dpu_enc->hw_cwb[i]->idx - CWB_0);
-+	for (i = 0; i < MAX_CWB_PER_ENC; i++) {
-+		dpu_enc->hw_cwb[i] = i < num_cwb ? to_dpu_hw_cwb(hw_cwb[i]) : NULL;
-+		if (dpu_enc->hw_cwb[i])
-+			cwb_mask |= BIT(dpu_enc->hw_cwb[i]->idx - CWB_0);
- 	}
- 
- 	dpu_enc->cwb_mask = cwb_mask;
-@@ -1222,22 +1224,21 @@ static void dpu_encoder_virt_atomic_mode_set(struct drm_encoder *drm_enc,
- 	num_dsc = dpu_rm_get_assigned_resources(&dpu_kms->rm, global_state,
- 						drm_enc->crtc, DPU_HW_BLK_DSC,
- 						hw_dsc, ARRAY_SIZE(hw_dsc));
--	for (i = 0; i < num_dsc; i++) {
--		dpu_enc->hw_dsc[i] = to_dpu_hw_dsc(hw_dsc[i]);
--		dsc_mask |= BIT(dpu_enc->hw_dsc[i]->idx - DSC_0);
-+	for (i = 0; i < MAX_CHANNELS_PER_ENC; i++) {
-+		dpu_enc->hw_dsc[i] = i < num_dsc ? to_dpu_hw_dsc(hw_dsc[i]) : NULL;
-+		if (dpu_enc->hw_dsc[i])
-+			dsc_mask |= BIT(dpu_enc->hw_dsc[i]->idx - DSC_0);
- 	}
- 
+@@ -1249,14 +1250,12 @@ static void dpu_encoder_virt_atomic_mode_set(struct drm_encoder *drm_enc,
  	dpu_enc->dsc_mask = dsc_mask;
  
  	if ((dpu_enc->disp_info.intf_type == INTF_WB && conn_state->writeback_job) ||
@@ -422,7 +411,7 @@ index 1f20695f8..c9ea303a4 100644
  	/*
  	 * There may be 4 PP and 2 INTF for quad pipe case, so INTF is not
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_wb.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_wb.c
-index 22433bfbe..5db33e49c 100644
+index 22433bfbea1e..5db33e49c345 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_wb.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_wb.c
 @@ -615,7 +615,7 @@ static void dpu_encoder_phys_wb_cleanup_wb_job(struct dpu_encoder_phys *phys_enc
@@ -434,13 +423,44 @@ index 22433bfbe..5db33e49c 100644
  	wb_enc->wb_job = NULL;
  	wb_enc->wb_conn = NULL;
  }
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c
+index 3ea4982cbdb3..4f7c185c30e0 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c
+@@ -692,7 +692,7 @@ static void rot_job_work(struct work_struct *work)
+ 	dma_fence_signal(&job->scanout);
+ 	dma_fence_signal(&job->fence);
+ 	dma_fence_put(job->in_fence);
+-	msm_framebuffer_cleanup(job->fb, false);
++	msm_framebuffer_cleanup(job->fb, NULL, false);
+ 	drm_framebuffer_put(job->fb);
+ 	dma_fence_put(&job->scanout);
+ 	dma_fence_put(&job->fence);
+@@ -727,7 +727,7 @@ struct dma_fence *dpu_hw_rotator_queue(struct dpu_hw_rotator *rot,
+ 		return NULL;
+ 	}
+ 	if (dpu_format_populate_plane_sizes(fb, &job->src)) {
+-		msm_framebuffer_cleanup(fb, false);
++		msm_framebuffer_cleanup(fb, NULL, false);
+ 		kfree(job);
+ 		return NULL;
+ 	}
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
-index 7b92082d3..0e986b533 100644
+index f1008c7bdbe5..fbef9c1e7368 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
-@@ -684,7 +684,8 @@ static void dpu_plane_cleanup_fb(struct drm_plane *plane,
- 
- 	DPU_DEBUG_PLANE(pdpu, "FB[%u]\n", old_state->fb->base.id);
+@@ -864,7 +864,7 @@ static int dpu_plane_prepare_fb(struct drm_plane *plane,
+ 	if (pstate->needs_rotate) {
+ 		ret = dpu_plane_rot_prepare(plane, &pdpu->rot, new_state);
+ 		if (ret) {
+-			msm_framebuffer_cleanup(new_state->fb, pstate->needs_dirtyfb);
++			msm_framebuffer_cleanup(new_state->fb, NULL, pstate->needs_dirtyfb);
+ 			return ret;
+ 		}
+ 	}
+@@ -888,7 +888,8 @@ static void dpu_plane_cleanup_fb(struct drm_plane *plane,
+ 	dpu_plane_rot_bufs_put(old_pstate->rot_bufs);
+ 	old_pstate->rot_bufs = NULL;
  
 -	msm_framebuffer_cleanup(old_state->fb, old_pstate->needs_dirtyfb);
 +	msm_framebuffer_cleanup(old_state->fb, old_state->crtc,
@@ -449,7 +469,7 @@ index 7b92082d3..0e986b533 100644
  
  static int dpu_plane_check_inline_rotation(struct dpu_plane *pdpu,
 diff --git a/drivers/gpu/drm/msm/disp/mdp4/mdp4_crtc.c b/drivers/gpu/drm/msm/disp/mdp4/mdp4_crtc.c
-index 57dfce584..2d73ac3d8 100644
+index 93050b3c3548..f638ee7cbcea 100644
 --- a/drivers/gpu/drm/msm/disp/mdp4/mdp4_crtc.c
 +++ b/drivers/gpu/drm/msm/disp/mdp4/mdp4_crtc.c
 @@ -267,7 +267,7 @@ static void mdp4_crtc_atomic_disable(struct drm_crtc *crtc,
@@ -471,7 +491,7 @@ index 57dfce584..2d73ac3d8 100644
  	mdp_irq_register(&mdp4_kms->base, &mdp4_crtc->err);
  
 diff --git a/drivers/gpu/drm/msm/disp/mdp4/mdp4_plane.c b/drivers/gpu/drm/msm/disp/mdp4/mdp4_plane.c
-index 9459f70ce..5f669a02d 100644
+index f9067e508f4c..4134fe78e59c 100644
 --- a/drivers/gpu/drm/msm/disp/mdp4/mdp4_plane.c
 +++ b/drivers/gpu/drm/msm/disp/mdp4/mdp4_plane.c
 @@ -97,7 +97,7 @@ static void mdp4_plane_cleanup_fb(struct drm_plane *plane,
@@ -484,7 +504,7 @@ index 9459f70ce..5f669a02d 100644
  
  
 diff --git a/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c b/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c
-index 4c4a897fc..e9e559276 100644
+index 1e1fff37380c..f595cbbc1277 100644
 --- a/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c
 +++ b/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c
 @@ -499,7 +499,7 @@ static void mdp5_crtc_atomic_disable(struct drm_crtc *crtc,
@@ -506,10 +526,10 @@ index 4c4a897fc..e9e559276 100644
  
  static void mdp5_crtc_atomic_enable(struct drm_crtc *crtc,
 diff --git a/drivers/gpu/drm/msm/disp/mdp5/mdp5_plane.c b/drivers/gpu/drm/msm/disp/mdp5/mdp5_plane.c
-index 841f444a8..dacb387d9 100644
+index 7e878c698247..2b74d9c25651 100644
 --- a/drivers/gpu/drm/msm/disp/mdp5/mdp5_plane.c
 +++ b/drivers/gpu/drm/msm/disp/mdp5/mdp5_plane.c
-@@ -155,7 +155,7 @@ static void mdp5_plane_cleanup_fb(struct drm_plane *plane,
+@@ -151,7 +151,7 @@ static void mdp5_plane_cleanup_fb(struct drm_plane *plane,
  		return;
  
  	DBG("%s: cleanup: FB[%u]", plane->name, fb->base.id);
@@ -519,10 +539,10 @@ index 841f444a8..dacb387d9 100644
  
  static int mdp5_plane_atomic_check_with_state(struct drm_crtc_state *crtc_state,
 diff --git a/drivers/gpu/drm/msm/msm_atomic.c b/drivers/gpu/drm/msm/msm_atomic.c
-index a8babf1db..7b480981b 100644
+index 7f3df13edb57..246dab827429 100644
 --- a/drivers/gpu/drm/msm/msm_atomic.c
 +++ b/drivers/gpu/drm/msm/msm_atomic.c
-@@ -185,22 +185,7 @@ int msm_atomic_check(struct drm_device *dev, struct drm_atomic_commit *state)
+@@ -187,22 +187,7 @@ int msm_atomic_check(struct drm_device *dev, struct drm_atomic_commit *state)
  {
  	struct msm_drm_private *priv = dev->dev_private;
  	struct msm_kms *kms = priv->kms;
@@ -547,7 +567,7 @@ index a8babf1db..7b480981b 100644
  	if (kms && kms->funcs && kms->funcs->check_mode_changed)
  		ret = kms->funcs->check_mode_changed(kms, state);
 diff --git a/drivers/gpu/drm/msm/msm_drv.h b/drivers/gpu/drm/msm/msm_drv.h
-index 3d5679be4..b1893261e 100644
+index 2840e8a5052d..9fad2c191ff2 100644
 --- a/drivers/gpu/drm/msm/msm_drv.h
 +++ b/drivers/gpu/drm/msm/msm_drv.h
 @@ -254,7 +254,9 @@ int msm_gem_prime_pin(struct drm_gem_object *obj);
@@ -562,10 +582,10 @@ index 3d5679be4..b1893261e 100644
  struct drm_gem_object *msm_framebuffer_bo(struct drm_framebuffer *fb, int plane);
  const struct msm_format *msm_framebuffer_format(struct drm_framebuffer *fb);
 diff --git a/drivers/gpu/drm/msm/msm_fb.c b/drivers/gpu/drm/msm/msm_fb.c
-index ee17a47f3..dc5847521 100644
+index 60c108d35d2a..cc71c42d4e12 100644
 --- a/drivers/gpu/drm/msm/msm_fb.c
 +++ b/drivers/gpu/drm/msm/msm_fb.c
-@@ -23,9 +23,12 @@ struct msm_framebuffer {
+@@ -22,9 +22,12 @@ struct msm_framebuffer {
  	/* Count of # of attached planes which need dirtyfb: */
  	refcount_t dirtyfb;
  
@@ -579,7 +599,7 @@ index ee17a47f3..dc5847521 100644
  };
  #define to_msm_framebuffer(x) container_of(x, struct msm_framebuffer, base)
  
-@@ -50,9 +53,17 @@ static int msm_framebuffer_dirtyfb(struct drm_framebuffer *fb,
+@@ -45,9 +48,17 @@ static int msm_framebuffer_dirtyfb(struct drm_framebuffer *fb,
  					 clips, num_clips);
  }
  
@@ -598,7 +618,7 @@ index ee17a47f3..dc5847521 100644
  	.dirty = msm_framebuffer_dirtyfb,
  };
  
-@@ -74,6 +85,18 @@ void msm_framebuffer_describe(struct drm_framebuffer *fb, struct seq_file *m)
+@@ -69,6 +80,18 @@ void msm_framebuffer_describe(struct drm_framebuffer *fb, struct seq_file *m)
  }
  #endif
  
@@ -617,7 +637,7 @@ index ee17a47f3..dc5847521 100644
  /* prepare/pin all the fb's bo's for scanout.
   */
  int msm_framebuffer_prepare(struct drm_framebuffer *fb, bool needs_dirtyfb)
-@@ -86,7 +109,9 @@ int msm_framebuffer_prepare(struct drm_framebuffer *fb, bool needs_dirtyfb)
+@@ -81,7 +104,9 @@ int msm_framebuffer_prepare(struct drm_framebuffer *fb, bool needs_dirtyfb)
  	if (needs_dirtyfb)
  		refcount_inc(&msm_fb->dirtyfb);
  
@@ -628,7 +648,7 @@ index ee17a47f3..dc5847521 100644
  		return 0;
  
  	for (i = 0; i < n; i++) {
-@@ -94,32 +119,47 @@ int msm_framebuffer_prepare(struct drm_framebuffer *fb, bool needs_dirtyfb)
+@@ -89,32 +114,47 @@ int msm_framebuffer_prepare(struct drm_framebuffer *fb, bool needs_dirtyfb)
  		ret = msm_gem_get_and_pin_iova(fb->obj[i], vm, &msm_fb->iova[i]);
  		drm_dbg_state(fb->dev, "FB[%u]: iova[%d]: %08llx (%d)\n",
  			      fb->base.id, i, msm_fb->iova[i], ret);
@@ -688,7 +708,7 @@ index ee17a47f3..dc5847521 100644
  }
  
  uint32_t msm_framebuffer_iova(struct drm_framebuffer *fb, int plane)
-@@ -233,14 +273,15 @@ static struct drm_framebuffer *msm_framebuffer_init(struct drm_device *dev,
+@@ -199,14 +239,15 @@ msm_framebuffer_init(struct drm_device *dev, const struct drm_format_info *info,
  
  	drm_helper_mode_fill_fb_struct(dev, fb, info, mode_cmd);
  
@@ -707,7 +727,7 @@ index ee17a47f3..dc5847521 100644
  
  	return fb;
 diff --git a/drivers/gpu/drm/msm/msm_kms.c b/drivers/gpu/drm/msm/msm_kms.c
-index e5d0ea629..034a26837 100644
+index e5d0ea629448..034a268379db 100644
 --- a/drivers/gpu/drm/msm/msm_kms.c
 +++ b/drivers/gpu/drm/msm/msm_kms.c
 @@ -11,8 +11,10 @@
@@ -869,10 +889,10 @@ index e5d0ea629..034a26837 100644
  {
  	struct msm_kms *kms = arg;
 diff --git a/drivers/gpu/drm/msm/msm_kms.h b/drivers/gpu/drm/msm/msm_kms.h
-index f25b31e50..72d1b6e1b 100644
+index 30666e02957b..af0a50c954e0 100644
 --- a/drivers/gpu/drm/msm/msm_kms.h
 +++ b/drivers/gpu/drm/msm/msm_kms.h
-@@ -135,6 +135,13 @@ struct msm_drm_thread {
+@@ -137,6 +137,13 @@ struct msm_drm_thread {
  	struct kthread_worker *worker;
  };
  
@@ -886,7 +906,7 @@ index f25b31e50..72d1b6e1b 100644
  struct msm_kms {
  	const struct msm_kms_funcs *funcs;
  	struct drm_device *dev;
-@@ -170,8 +177,14 @@ struct msm_kms {
+@@ -172,8 +179,14 @@ struct msm_kms {
  
  	struct workqueue_struct *wq;
  	struct msm_drm_thread event_thread[MAX_CRTCS];
@@ -901,7 +921,7 @@ index f25b31e50..72d1b6e1b 100644
  static inline int msm_kms_init(struct msm_kms *kms,
  		const struct msm_kms_funcs *funcs)
  {
-@@ -180,6 +193,12 @@ static inline int msm_kms_init(struct msm_kms *kms,
+@@ -182,6 +195,12 @@ static inline int msm_kms_init(struct msm_kms *kms,
  	for (i = 0; i < ARRAY_SIZE(kms->commit_lock); i++)
  		mutex_init(&kms->commit_lock[i]);
  

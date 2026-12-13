@@ -31,45 +31,39 @@ never started, and when the firmware answered it the count of started
 vdevs came out one too low (or warned at zero). The start now stays
 pending until it has succeeded.]
 
-diff --git a/drivers/net/wireless/ath/ath10k/core.h b/drivers/net/wireless/ath/ath10k/core.h
---- a/drivers/net/wireless/ath/ath10k/core.h
-+++ b/drivers/net/wireless/ath/ath10k/core.h
-@@ -592,6 +592,8 @@ struct ath10k_vif {
- 
- 	bool is_started;
- 	bool is_up;
-+	bool start_pending;
-+	struct cfg80211_chan_def pending_chandef;
- 	bool spectral_enabled;
- 	bool ps;
- 	u32 aid;
+OHC 7.4 bump (2026-12-12): OHC has v1 as 246579f8 (Noxwell). On top of
+it, the pending flag is cleared only on success, and a re-assign with
+the BSS peer already there starts at once.
+---
+ drivers/net/wireless/ath/ath10k/mac.c | 27 +++++++++++++++++++++++++--
+ 1 file changed, 25 insertions(+), 2 deletions(-)
+
 diff --git a/drivers/net/wireless/ath/ath10k/mac.c b/drivers/net/wireless/ath/ath10k/mac.c
+index 3017fe574a6a..7257856707b2 100644
 --- a/drivers/net/wireless/ath/ath10k/mac.c
 +++ b/drivers/net/wireless/ath/ath10k/mac.c
-@@ -7603,6 +7603,22 @@ static int ath10k_sta_state(struct ieee80211_hw *hw,
- 						ATH10K_MAX_NUM_PEER_IDS);
- 
+@@ -7608,9 +7608,11 @@ static int ath10k_sta_state(struct ieee80211_hw *hw,
  		spin_unlock_bh(&ar->data_lock);
-+
-+		if (arvif->start_pending && !sta->tdls) {
-+			ret = ath10k_vdev_start(arvif, &arvif->pending_chandef);
-+			if (ret) {
+ 
+ 		if (arvif->start_pending && !sta->tdls) {
+-			arvif->start_pending = false;
+ 			ret = ath10k_vdev_start(arvif, &arvif->pending_chandef);
+ 			if (ret) {
 +				/* The start stays pending: the vdev is not
 +				 * started, so unassign must not stop it.
 +				 */
-+				ath10k_warn(ar, "failed to start vdev %i after peer create: %d\n",
-+					    arvif->vdev_id, ret);
-+				ath10k_peer_delete(ar, arvif->vdev_id, sta->addr);
-+				ath10k_mac_dec_num_stations(arvif, sta);
-+				kfree(arsta->tx_stats);
-+				goto exit;
-+			}
+ 				ath10k_warn(ar, "failed to start vdev %i after peer create: %d\n",
+ 					    arvif->vdev_id, ret);
+ 				ath10k_peer_delete(ar, arvif->vdev_id, sta->addr);
+@@ -7618,6 +7620,7 @@ static int ath10k_sta_state(struct ieee80211_hw *hw,
+ 				kfree(arsta->tx_stats);
+ 				goto exit;
+ 			}
 +			arvif->start_pending = false;
-+		}
+ 		}
  
  		if (!sta->tdls)
- 			goto exit;
-@@ -8988,6 +9004,22 @@ unlock:
+@@ -9004,6 +9007,22 @@ ath10k_mac_op_change_chanctx(struct ieee80211_hw *hw,
  	mutex_unlock(&ar->conf_mutex);
  }
  
@@ -92,67 +86,18 @@ diff --git a/drivers/net/wireless/ath/ath10k/mac.c b/drivers/net/wireless/ath/at
  static int
  ath10k_mac_op_assign_vif_chanctx(struct ieee80211_hw *hw,
  				 struct ieee80211_vif *vif,
-@@ -9009,12 +9041,26 @@ ath10k_mac_op_assign_vif_chanctx(struct ieee80211_hw *hw,
+@@ -9025,9 +9044,13 @@ ath10k_mac_op_assign_vif_chanctx(struct ieee80211_hw *hw,
  		return -EBUSY;
  	}
  
--	ret = ath10k_vdev_start(arvif, &ctx->def);
--	if (ret) {
--		ath10k_warn(ar, "failed to start vdev %i addr %pM on freq %d: %d\n",
--			    arvif->vdev_id, vif->addr,
--			    ctx->def.chan->center_freq, ret);
--		goto err;
+-	if (QCA_REV_WCN3990(ar) && arvif->vdev_type == WMI_VDEV_TYPE_STA) {
 +	if (QCA_REV_WCN3990(ar) && arvif->vdev_type == WMI_VDEV_TYPE_STA &&
 +	    !ath10k_mac_vif_has_bss_peer(arvif, link_conf->bssid)) {
-+		/* WCN39xx firmware expects the BSS peer to exist before the
-+		 * vdev is started. Defer the start until the peer is created.
+ 		/* WCN39xx firmware expects the BSS peer to exist before the
+ 		 * vdev is started. Defer the start until the peer is created.
 +		 * When mac80211 assigns a channel context again with the AP
 +		 * station already added, the peer exists and no other will
 +		 * follow, so the vdev is started here.
-+		 */
-+		arvif->pending_chandef = ctx->def;
-+		arvif->start_pending = true;
-+		ath10k_dbg(ar, ATH10K_DBG_MAC, "mac vdev %i start deferred until peer create\n",
-+			   arvif->vdev_id);
-+	} else {
-+		ret = ath10k_vdev_start(arvif, &ctx->def);
-+		if (ret) {
-+			ath10k_warn(ar, "failed to start vdev %i addr %pM on freq %d: %d\n",
-+				    arvif->vdev_id, vif->addr,
-+				    ctx->def.chan->center_freq, ret);
-+			goto err;
-+		}
- 	}
- 
- 	arvif->is_started = true;
-@@ -9059,7 +9105,10 @@ ath10k_mac_op_assign_vif_chanctx(struct ieee80211_hw *hw,
- 	return 0;
- 
- err_stop:
--	ath10k_vdev_stop(arvif);
-+	if (arvif->start_pending)
-+		arvif->start_pending = false;
-+	else
-+		ath10k_vdev_stop(arvif);
- 	arvif->is_started = false;
- 	ath10k_mac_vif_setup_ps(arvif);
- 
-@@ -9097,10 +9146,14 @@ ath10k_mac_op_unassign_vif_chanctx(struct ieee80211_hw *hw,
- 		arvif->is_up = false;
- 	}
- 
--	ret = ath10k_vdev_stop(arvif);
--	if (ret)
--		ath10k_warn(ar, "failed to stop vdev %i: %d\n",
--			    arvif->vdev_id, ret);
-+	if (arvif->start_pending) {
-+		arvif->start_pending = false;
-+	} else {
-+		ret = ath10k_vdev_stop(arvif);
-+		if (ret)
-+			ath10k_warn(ar, "failed to stop vdev %i: %d\n",
-+				    arvif->vdev_id, ret);
-+	}
- 
- 	arvif->is_started = false;
- 
+ 		 */
+ 		arvif->pending_chandef = ctx->def;
+ 		arvif->start_pending = true;

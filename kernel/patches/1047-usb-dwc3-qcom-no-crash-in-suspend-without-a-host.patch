@@ -19,29 +19,23 @@ the same unguarded read and gets the same guard. ROCKNIX's extra
 dwc->xhci check is dropped: both callers only get here after
 dwc3_qcom_is_host(), which is dwc->xhci != NULL.
 
+OHC 7.4 bump (2026-12-12): the dwc3 legacy half is OHC 19d691a7
+(xenocideend). Left here is the dwc3-qcom.c half, which now checks
+dwc->xhci before reading its drvdata.
 ---
-diff --git a/drivers/usb/dwc3/dwc3-qcom-legacy.c b/drivers/usb/dwc3/dwc3-qcom-legacy.c
-index d3fad0f..3fa9105 100644
---- a/drivers/usb/dwc3/dwc3-qcom-legacy.c
-+++ b/drivers/usb/dwc3/dwc3-qcom-legacy.c
-@@ -327,6 +327,9 @@ static enum usb_device_speed dwc3_qcom_read_usb2_speed(struct dwc3_qcom *qcom, i
- 	 * FIXME: Fix this layering violation.
- 	 */
- 	hcd = platform_get_drvdata(dwc->xhci);
-+	/* no host (xhci failed to probe or restore): nothing to read, and no crash */
-+	if (!hcd || !hcd->self.root_hub)
-+		return USB_SPEED_UNKNOWN;
- 
- #ifdef CONFIG_USB
- 	udev = usb_hub_find_child(hcd->self.root_hub, port_index + 1);
+ drivers/usb/dwc3/dwc3-qcom.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
 diff --git a/drivers/usb/dwc3/dwc3-qcom.c b/drivers/usb/dwc3/dwc3-qcom.c
-index 1281060..a216882 100644
+index 5f42fa51c60f..c590a922a803 100644
 --- a/drivers/usb/dwc3/dwc3-qcom.c
 +++ b/drivers/usb/dwc3/dwc3-qcom.c
-@@ -242,6 +242,9 @@ static enum usb_device_speed dwc3_qcom_read_usb2_speed(struct dwc3_qcom *qcom, i
+@@ -241,7 +241,10 @@ static enum usb_device_speed dwc3_qcom_read_usb2_speed(struct dwc3_qcom *qcom, i
+ 	/*
  	 * FIXME: Fix this layering violation.
  	 */
- 	hcd = platform_get_drvdata(dwc->xhci);
+-	hcd = platform_get_drvdata(dwc->xhci);
++	hcd = dwc->xhci ? platform_get_drvdata(dwc->xhci) : NULL;
 +	/* no host (xhci failed to probe or restore): nothing to read, and no crash */
 +	if (!hcd || !hcd->self.root_hub)
 +		return USB_SPEED_UNKNOWN;

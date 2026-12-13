@@ -66,10 +66,10 @@ and the code are unchanged; 0531-0533 follow the new file name.
  create mode 100644 drivers/gpu/drm/panel/panel-ddic-icna35xx.c
 
 diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
-index 0228fb1a1..9c2edece2 100644
+index b48ca25426c1..7082eb141cce 100644
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -177,6 +177,17 @@ config DRM_PANEL_BOE_XM91080G
+@@ -194,6 +194,17 @@ config DRM_PANEL_BOE_XM91080G
  	  Say Y if you want to enable support for panels based on the
  	  Xm-Plus XM91080G controller.
  
@@ -88,20 +88,20 @@ index 0228fb1a1..9c2edece2 100644
  	tristate "EBBG FT8719 panel driver"
  	depends on GPIOLIB
 diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
-index 9d156338a..16edcb4fe 100644
+index fc138f3b2315..a7be63587eaa 100644
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -15,6 +15,7 @@ obj-$(CONFIG_DRM_PANEL_BOE_TV101WUM_LL2) += panel-boe-tv101wum-ll2.o
+@@ -16,6 +16,7 @@ obj-$(CONFIG_DRM_PANEL_BOE_TH101MB31UIG002_28A) += panel-boe-th101mb31ig002-28a.
+ obj-$(CONFIG_DRM_PANEL_BOE_TV101WUM_LL2) += panel-boe-tv101wum-ll2.o
  obj-$(CONFIG_DRM_PANEL_BOE_TV101WUM_NL6) += panel-boe-tv101wum-nl6.o
  obj-$(CONFIG_DRM_PANEL_CHIPONE_ICNA35XX) += panel-chipone-icna35xx.o
- obj-$(CONFIG_DRM_PANEL_BOE_XM91080G) += panel-boe-xm91080g.o
 +obj-$(CONFIG_DRM_PANEL_DDIC_ICNA35XX) += panel-ddic-icna35xx.o
  obj-$(CONFIG_DRM_PANEL_CHIPWEALTH_CH13726A) += panel-chipwealth-ch13726a.o
  obj-$(CONFIG_DRM_PANEL_DSI_CM) += panel-dsi-cm.o
  obj-$(CONFIG_DRM_PANEL_LVDS) += panel-lvds.o
 diff --git a/drivers/gpu/drm/panel/panel-ddic-icna35xx.c b/drivers/gpu/drm/panel/panel-ddic-icna35xx.c
 new file mode 100644
-index 000000000..abe1d2478
+index 000000000000..abe1d2478643
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-ddic-icna35xx.c
 @@ -0,0 +1,816 @@

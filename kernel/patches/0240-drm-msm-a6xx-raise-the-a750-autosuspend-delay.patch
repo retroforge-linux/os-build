@@ -34,14 +34,14 @@ A5xx entries already set a per-GPU 250 ms.
 
 Signed-off-by: Philippe Simons <simons.philippe@gmail.com>
 ---
-retroforge: not posted. Workaround for the trigger, not the GMU root cause.
- drivers/gpu/drm/msm/adreno/a6xx_catalog.c | 2 +-
+ drivers/gpu/drm/msm/adreno/a7xx_catalog.c | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)
 
-diff --git a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
---- a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
-+++ b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
-@@ -1588,7 +1588,7 @@
+diff --git a/drivers/gpu/drm/msm/adreno/a7xx_catalog.c b/drivers/gpu/drm/msm/adreno/a7xx_catalog.c
+index 729d5fd63955..2996263dc89e 100644
+--- a/drivers/gpu/drm/msm/adreno/a7xx_catalog.c
++++ b/drivers/gpu/drm/msm/adreno/a7xx_catalog.c
+@@ -425,7 +425,7 @@ static const struct adreno_info a7xx_gpus[] = {
  			[ADRENO_FW_GMU] = "gmu_gen70900.bin",
  		},
  		.gmem = 3 * SZ_1M,
