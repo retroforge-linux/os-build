@@ -588,3 +588,15 @@ Drop either when mesa takes an equivalent change.
   `b->key->patch_vertices`, already part of the program key. All our GPUs. Applies at fuzz 0 on top
   of 0003-0048. Not tested here; the reason to take it is the Turnip half's CTS hang on the
   A650 (4 control points in, 3 out). Drop at the bump that carries it, together with 0027.
+
+## 16- and 8-bit storage on the Adreno 630 (0051), added 2026-12-13
+
+- **0051-tu-enable-16-bit-and-8-bit-storage-on-a630.patch** — ours, not posted upstream. 0028's
+  properties (`storage_16bit`, `storage_16bit_typed_only`, `storage_8bit`) on the A630 entry, for the
+  AYN Odin (SDM845). Turnip as A630 and the Odin's stock driver (LineageOS, V@0502) both offered neither
+  16- nor 8-bit storage, so DXVK 3 found no adapter; the A630 already has multiViewport. Upstream kept
+  `storage_16bit` to "newer a6xx", whose 16-bit descriptor also serves 32-bit access (06000f42ede); the
+  A630 is older and has no isam.v, the A610/A613 case, so typed-only is set without testing the A630
+  without it. Applies at fuzz 0 on top of 0003-0050; on drm-shim Turnip as A630 reports both features.
+  Not run on the GPU yet: the CTS 8- and 16-bit storage groups and the 8-bit compute check (0028's)
+  are owed on the Odin once it boots Linux. Captures: `~/Documents/adreno-blob-captures/a630-odin`.

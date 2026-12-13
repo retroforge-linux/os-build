@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 13 Dec 2026 12:00:00 -0800
+Subject: [PATCH] tu: enable 16-bit and 8-bit storage on A630
+
+The A630 has no isam.v either, and as an older a6xx its 16-bit
+descriptor cannot be used for 32-bit accesses, which is why it never got
+storage_16bit. Give it what the A610 and A613 use: typed-only 16-bit
+storage and 8-bit storage. DXVK 3 requires 8-bit storage, so it finds
+no adapter on the A630 without this.
+---
+ src/freedreno/common/freedreno_devices.py | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 94401a5..2d74630 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -576,6 +576,9 @@ add_gpus([
+         CHIP.A6XX,
+         [a6xx_base, a6xx_gen1, GPUProps(
+             QCTDD04536579 = True,
++            storage_16bit = True,
++            storage_16bit_typed_only = True,
++            storage_8bit = True,
+         )],
+         num_ccu = 2,
+         tile_align_w = 32,
