@@ -6,14 +6,16 @@ Subject: [PATCH] drm: panel: Add Innolux TD4328 panel driver
 Add Innolux TD4328 panel driver used by AYN Odin device.
 
 Carried as panel-ayn-odin-td4328 so it stays apart from the Odin 2's
-TD4328 driver, and moved to drm_of_get_panel_orientation().
+TD4328 driver, and moved to drm_of_get_panel_orientation(). The back
+porch is 201 so the DSI link runs at stock's panel-clockrate (957 Mbps
+a lane, 13 ms a frame instead of 14.5) and the mode stays 60 Hz.
 
 Signed-off-by: Anton Bambura <jenneron@protonmail.com>
 ---
  drivers/gpu/drm/panel/Kconfig                 |   9 +
  drivers/gpu/drm/panel/Makefile                |   1 +
- drivers/gpu/drm/panel/panel-ayn-odin-td4328.c | 290 ++++++++++++++++++
- 3 files changed, 300 insertions(+)
+ drivers/gpu/drm/panel/panel-ayn-odin-td4328.c | 294 ++++++++++++++++++
+ 3 files changed, 304 insertions(+)
  create mode 100644 drivers/gpu/drm/panel/panel-ayn-odin-td4328.c
 
 diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
@@ -50,10 +52,10 @@ index 95a26a614..138e1291c 100644
  obj-$(CONFIG_DRM_PANEL_BOE_TD4320) += panel-boe-td4320.o
 diff --git a/drivers/gpu/drm/panel/panel-ayn-odin-td4328.c b/drivers/gpu/drm/panel/panel-ayn-odin-td4328.c
 new file mode 100644
-index 000000000..bff7f4616
+index 000000000..e8e1376f9
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-ayn-odin-td4328.c
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,294 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +// Copyright (c) 2026 FIXME
 +// Generated with linux-mdss-dsi-panel-driver-generator from vendor device tree:
@@ -210,12 +212,16 @@ index 000000000..bff7f4616
 +	return 0;
 +}
 +
++/*
++ * Command mode: the panel never sees the porches. The wide back porch only lifts the
++ * DSI link to stock's rate (957 Mbps a lane) while the mode stays 60 Hz.
++ */
 +static const struct drm_display_mode odin_td4328_mode = {
-+	.clock = (1080 + 60 + 10 + 60) * (1920 + 20 + 8 + 20) * 60 / 1000,
++	.clock = (1080 + 60 + 10 + 201) * (1920 + 20 + 8 + 20) * 60 / 1000,
 +	.hdisplay = 1080,
 +	.hsync_start = 1080 + 60,
 +	.hsync_end = 1080 + 60 + 10,
-+	.htotal = 1080 + 60 + 10 + 60,
++	.htotal = 1080 + 60 + 10 + 201,
 +	.vdisplay = 1920,
 +	.vsync_start = 1920 + 20,
 +	.vsync_end = 1920 + 20 + 8,
