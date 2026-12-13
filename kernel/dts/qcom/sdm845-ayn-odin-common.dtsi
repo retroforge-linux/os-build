@@ -277,8 +277,11 @@
 		fan-supply = <&fan_pwr>;
 		cooling-levels = <0 51 77 102 128 153 179 204 230 255>;
 
+		interrupts-extended = <&tlmm 30 IRQ_TYPE_EDGE_RISING>;
+		pulses-per-revolution = <2>;
+
 		pinctrl-names = "default";
-		pinctrl-0 = <&pwm_fan_active>;
+		pinctrl-0 = <&pwm_fan_active>, <&fan_tach_active>;
 	};
 
 	connector {
@@ -1098,6 +1101,13 @@
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-down;
+	};
+
+	fan_tach_active: fan-tach-active {
+		pins = "gpio30";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
 	};
 
 	panel_reset_active: panel-reset-active {
