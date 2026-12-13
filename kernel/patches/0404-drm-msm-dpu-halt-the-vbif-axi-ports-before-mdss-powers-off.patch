@@ -1,5 +1,5 @@
 From: sunshineinabox <aqemail@gmail.com>
-Date: Sat, 12 Dec 2026 08:00:00 +0000
+Date: Mon, 14 Dec 2026 08:00:00 +0000
 Subject: [PATCH] drm/msm/dpu: halt the VBIF AXI ports before MDSS powers off
 
 Qualcomm's display driver halts the VBIF AXI ports before MDSS powers
@@ -9,20 +9,79 @@ Halt them on DPU 10 and newer, where the vendor driver always does, once
 no output is left on. Idle power collapse with a command-mode panel lit
 keeps DSI and MDSS up, so it is left alone. The halt is released on
 resume in case the register kept its value.
----
- drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c | 12 +++++++
- drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h |  2 ++
- drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.c | 38 +++++++++++++++++++++
- drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.h | 18 ++++++++++
- drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c     | 13 +++++++
- drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c    | 30 ++++++++++++++++
- drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.h    |  2 ++
- 7 files changed, 115 insertions(+)
 
+Before that, force the UIDLE QACTIVE_HF override on where the vendor
+driver does: SM8550, SM8650, SM8750 and Eliza. Without it SM8750 can
+come back from the power collapse with the display's memory reads stuck
+and the panel black. Resume clears it again.
+
+Neither is done before an output has been on since boot. The vendor
+driver keeps MDSS powered through the boot splash and lets go only after
+its first commit, so it never does either before that.
+---
+ drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_10_0_sm8650.h |  1 +
+ drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_0_sm8750.h |  1 +
+ drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_4_eliza.h  |  1 +
+ drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_9_0_sm8550.h  |  1 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c             | 14 ++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h             |  2 ++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h          |  3 +++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.c             | 38 ++++++++++++++++++++++++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.h             | 18 ++++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c                 | 38 ++++++++++++++++++++++++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h                 |  5 +++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c                | 30 ++++++++++++++++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.h                |  2 ++
+ 13 files changed, 154 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_10_0_sm8650.h b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_10_0_sm8650.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_10_0_sm8650.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_10_0_sm8650.h
+@@ -14,6 +14,7 @@ static const struct dpu_caps sm8650_dpu_caps = {
+ 	.has_dim_layer = true,
+ 	.has_idle_pc = true,
+ 	.has_3d_merge = true,
++	.has_qactive_override = true,
+ 	.max_linewidth = 8192,
+ 	.pixel_ram_size = DEFAULT_PIXEL_RAM_SIZE,
+ };
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_0_sm8750.h b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_0_sm8750.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_0_sm8750.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_0_sm8750.h
+@@ -15,6 +15,7 @@ static const struct dpu_caps sm8750_dpu_caps = {
+ 	.has_dim_layer = true,
+ 	.has_idle_pc = true,
+ 	.has_3d_merge = true,
++	.has_qactive_override = true,
+ 	.max_linewidth = 8192,
+ 	.pixel_ram_size = DEFAULT_PIXEL_RAM_SIZE,
+ };
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_4_eliza.h b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_4_eliza.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_4_eliza.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_12_4_eliza.h
+@@ -10,6 +10,7 @@ static const struct dpu_caps eliza_dpu_caps = {
+ 	.has_dim_layer = true,
+ 	.has_idle_pc = true,
+ 	.has_3d_merge = true,
++	.has_qactive_override = true,
+ 	.single_lm_to_mixer_width = true,
+ 	.dspp_for_dsi = true,
+ 	.max_linewidth = 8192,
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_9_0_sm8550.h b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_9_0_sm8550.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_9_0_sm8550.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_9_0_sm8550.h
+@@ -14,6 +14,7 @@ static const struct dpu_caps sm8550_dpu_caps = {
+ 	.has_dim_layer = true,
+ 	.has_idle_pc = true,
+ 	.has_3d_merge = true,
++	.has_qactive_override = true,
+ 	.max_linewidth = 5120,
+ 	.pixel_ram_size = DEFAULT_PIXEL_RAM_SIZE,
+ };
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
-@@ -1334,6 +1334,18 @@ out:
+@@ -1334,9 +1334,22 @@ void dpu_encoder_virt_runtime_resume(struct drm_encoder *drm_enc)
  	mutex_unlock(&dpu_enc->enc_lock);
  }
  
@@ -41,6 +100,18 @@ diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/d
  static void dpu_encoder_virt_atomic_enable(struct drm_encoder *drm_enc,
  					struct drm_atomic_commit *state)
  {
++	struct msm_drm_private *priv = drm_enc->dev->dev_private;
+ 	struct dpu_encoder_virt *dpu_enc = NULL;
+ 	int ret = 0;
+ 	struct drm_display_mode *cur_mode = NULL;
+@@ -1376,6 +1389,7 @@ static void dpu_encoder_virt_atomic_enable(struct drm_encoder *drm_enc,
+ 	_dpu_encoder_virt_enable_helper(drm_enc);
+ 
+ 	dpu_enc->enabled = true;
++	WRITE_ONCE(to_dpu_kms(priv->kms)->output_seen, true);
+ 
+ out:
+ 	mutex_unlock(&dpu_enc->enc_lock);
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
@@ -53,6 +124,26 @@ diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h b/drivers/gpu/drm/msm/d
  uint32_t dpu_encoder_get_clones(struct drm_encoder *drm_enc);
  
  struct drm_encoder *dpu_encoder_init(struct drm_device *dev,
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
+@@ -284,6 +284,8 @@ struct dpu_rotation_cfg {
+  *                     from the top, as Qualcomm's SDE does on this chip
+  * @dspp_for_dsi       a DSI output always holds DSPPs, as Qualcomm's SDE
+  *                     reserves one for every DSI display on this chip
++ * @has_qactive_override  UIDLE has the QACTIVE_HF override, which Qualcomm's
++ *                     SDE forces on before the AXI halt and MDSS power-off
+  * @max_linewidth      max linewidth for sspp
+  * @max_linewidth_scaling  max linewidth for a scaled sspp fetch, 0 if same
+  * @pixel_ram_size     size of latency hiding and de-tiling buffer in bytes
+@@ -299,6 +301,7 @@ struct dpu_caps {
+ 	bool has_3d_merge;
+ 	bool single_lm_to_mixer_width;
+ 	bool dspp_for_dsi;
++	bool has_qactive_override;
+ 	/* SSPP limits */
+ 	u32 max_linewidth;
+ 	u32 max_linewidth_scaling;
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.c
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.c
@@ -167,7 +258,34 @@ diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_vbif.h b/drivers/gpu/drm/msm/d
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
-@@ -1582,6 +1582,18 @@ static int __maybe_unused dpu_runtime_suspend(struct device *dev)
+@@ -1576,12 +1576,48 @@ static void dpu_dev_remove(struct platform_device *pdev)
+ 	component_master_del(&pdev->dev, &msm_drm_ops);
+ }
+ 
++/* UIDLE is 0x80000 into MDSS, 0x7f000 past the DPU registers */
++#define DPU_UIDLE_QACTIVE_HF_OVERRIDE	(0x7f000 + 0xc)
++
++/*
++ * Qualcomm's SDE forces the UIDLE QACTIVE_HF override on before it halts the
++ * AXI ports and powers MDSS off. It only ever writes the register; so does
++ * this. The power collapse clears it, and resume clears it in case MDSS
++ * stayed up.
++ */
++static void dpu_kms_force_qactive(struct dpu_kms *dpu_kms, bool force)
++{
++	if (!dpu_kms->catalog->caps->has_qactive_override ||
++	    force == dpu_kms->qactive_forced)
++		return;
++
++	writel(force ? BIT(0) | BIT(31) : 0,
++	       dpu_kms->mmio + DPU_UIDLE_QACTIVE_HF_OVERRIDE);
++	wmb(); /* lands before the AXI halt */
++	dpu_kms->qactive_forced = force;
++}
++
+ static int __maybe_unused dpu_runtime_suspend(struct device *dev)
+ {
+ 	int i;
  	struct platform_device *pdev = to_platform_device(dev);
  	struct msm_drm_private *priv = platform_get_drvdata(pdev);
  	struct dpu_kms *dpu_kms = to_dpu_kms(priv->kms);
@@ -177,23 +295,42 @@ diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/
 +	/*
 +	 * MDSS powers off only once every output is off. Idle power collapse
 +	 * with a command-mode panel still lit keeps DSI and MDSS up, so the
-+	 * ports stay open then.
++	 * ports stay open then. Nothing is done before the first output since
++	 * boot: the vendor driver holds MDSS on through the boot splash.
 +	 */
 +	drm_for_each_encoder(encoder, dpu_kms->dev)
 +		active |= dpu_encoder_is_enabled(encoder);
-+	if (!active)
++	if (!active && READ_ONCE(dpu_kms->output_seen)) {
++		dpu_kms_force_qactive(dpu_kms, true);
 +		dpu_vbif_axi_halt(dpu_kms, true);
++	}
  
  	dpu_hw_rotator_suspend(dpu_kms->rotator);
  	clk_bulk_disable_unprepare(dpu_kms->num_clocks, dpu_kms->clocks);
-@@ -1608,6 +1620,7 @@ static int __maybe_unused dpu_runtime_resume(struct device *dev)
+@@ -1608,6 +1644,8 @@ static int __maybe_unused dpu_runtime_resume(struct device *dev)
  		DPU_ERROR("clock enable failed rc:%d\n", rc);
  		return rc;
  	}
 +	dpu_vbif_axi_halt(dpu_kms, false);
++	dpu_kms_force_qactive(dpu_kms, false);
  	dpu_hw_rotator_resume(dpu_kms->rotator);
  
  	dpu_vbif_init_memtypes(dpu_kms);
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
+@@ -85,6 +85,11 @@ struct dpu_kms {
+ 	struct dpu_rm rm;
+ 
+ 	struct dpu_hw_vbif *hw_vbif;
++
++	/* UIDLE QACTIVE_HF override forced on for power-off */
++	bool qactive_forced;
++	/* an output has been on since boot */
++	bool output_seen;
+ 	struct dpu_hw_mdp *hw_mdp;
+ 	struct dpu_reg_dma *reg_dma;
+ 
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_vbif.c
