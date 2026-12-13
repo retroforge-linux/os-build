@@ -1103,11 +1103,12 @@
 		bias-disable;
 	};
 
+	/* Pulled down so TE cannot float while the panel is off */
 	panel_te_active: panel-te-active {
 		pins = "gpio10";
 		function = "mdp_vsync";
 		drive-strength = <2>;
-		bias-disable;
+		bias-pull-down;
 	};
 
 	hdmi_hpd: hdmi-hpd-active {
