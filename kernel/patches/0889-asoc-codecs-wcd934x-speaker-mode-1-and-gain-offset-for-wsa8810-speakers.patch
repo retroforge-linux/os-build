@@ -1,0 +1,194 @@
+From 3a8a37b1031d5bf222a32d16d275eaa5ddb8e3b4 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 13 Dec 2026 13:51:39 -0800
+Subject: [PATCH] ASoC: codecs: wcd934x: speaker mode 1 and -1.5 dB offset for
+ WSA8810 speakers
+
+Qualcomm's downstream sdm845 machine driver puts the codec in speaker
+mode 1 and sets a -1.5 dB speaker gain offset when the speakers are
+WSA8810 amplifiers (techpack/audio/asoc/sdm845.c:4148-4153), as on the
+AYN Odin. Mode 1 is a 12 dB compander gain and a 5.5 V smart boost
+limit (wcd934x.c:650-657). The offset sets bit 0 of the RX7/RX8 SEC1
+and MIX_SEC0 registers and lowers the path gain two steps while a
+speaker compander is on, and undoes both at power-down
+(wcd934x.c:3914-3966, 4030-4077).
+
+Mainline does neither, so the speaker boost stays at its reset value.
+Do both when the codec node has qcom,wsa8810-speakers.
+---
+ .../bindings/sound/qcom,wcd934x.yaml          |  7 ++
+ sound/soc/codecs/wcd934x.c                    | 88 ++++++++++++++++++-
+ 2 files changed, 93 insertions(+), 2 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/sound/qcom,wcd934x.yaml b/Documentation/devicetree/bindings/sound/qcom,wcd934x.yaml
+index 3a7334e41..290ad8534 100644
+--- a/Documentation/devicetree/bindings/sound/qcom,wcd934x.yaml
++++ b/Documentation/devicetree/bindings/sound/qcom,wcd934x.yaml
+@@ -104,6 +104,13 @@ properties:
+     minItems: 8
+     maxItems: 8
+ 
++  qcom,wsa8810-speakers:
++    type: boolean
++    description:
++      The speakers are WSA8810 amplifiers on the codec's SoundWire master. The
++      codec then runs its speaker compander and boost in speaker mode 1 and
++      lowers the speaker path gain by 1.5 dB while a speaker compander is on.
++
+   clock-output-names:
+     const: mclk
+ 
+diff --git a/sound/soc/codecs/wcd934x.c b/sound/soc/codecs/wcd934x.c
+index 6b8bd3740..adda175cf 100644
+--- a/sound/soc/codecs/wcd934x.c
++++ b/sound/soc/codecs/wcd934x.c
+@@ -544,6 +544,7 @@ struct wcd934x_codec {
+ 	int dmic_4_5_clk_cnt;
+ 	int dmic_sample_rate;
+ 	int comp_enabled[COMPANDER_MAX];
++	bool wsa8810_spkr;
+ 	int sysclk_users;
+ 	struct mutex sysclk_mutex;
+ 	/* mbhc module */
+@@ -2213,6 +2214,33 @@ static void wcd934x_hw_init(struct wcd934x_codec *wcd)
+ 	regmap_update_bits(rm, WCD934X_CPE_SS_DMIC_CFG, 0x80, 0x00);
+ }
+ 
++/*
++ * WSA8810 speakers: the downstream sdm845 machine driver puts the codec in
++ * speaker mode 1 for them (compander gain 12 dB, smart boost max 5.5 V).
++ */
++static const struct {
++	u16 reg;
++	u8 mask;
++	u8 val;
++} wcd934x_spkr_mode1[] = {
++	{ WCD934X_CDC_COMPANDER7_CTL3, 0x80, 0x00 },
++	{ WCD934X_CDC_COMPANDER8_CTL3, 0x80, 0x00 },
++	{ WCD934X_CDC_COMPANDER7_CTL7, 0x01, 0x00 },
++	{ WCD934X_CDC_COMPANDER8_CTL7, 0x01, 0x00 },
++	{ WCD934X_CDC_BOOST0_BOOST_CTL, 0x7c, 0x44 },
++	{ WCD934X_CDC_BOOST1_BOOST_CTL, 0x7c, 0x44 },
++};
++
++static void wcd934x_set_spkr_mode1(struct snd_soc_component *comp)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(wcd934x_spkr_mode1); i++)
++		snd_soc_component_update_bits(comp, wcd934x_spkr_mode1[i].reg,
++					      wcd934x_spkr_mode1[i].mask,
++					      wcd934x_spkr_mode1[i].val);
++}
++
+ static int wcd934x_comp_init(struct snd_soc_component *component)
+ {
+ 	struct wcd934x_codec *wcd = dev_get_drvdata(component->dev);
+@@ -3009,6 +3037,8 @@ static int wcd934x_comp_probe(struct snd_soc_component *component)
+ 	 */
+ 	__wcd934x_cdc_mclk_enable(wcd, true);
+ 	wcd934x_comp_init(component);
++	if (wcd->wsa8810_spkr)
++		wcd934x_set_spkr_mode1(component);
+ 
+ 	for (i = 0; i < NUM_CODEC_DAIS; i++)
+ 		INIT_LIST_HEAD(&wcd->dai[i].slim_ch_list);
+@@ -4297,6 +4327,40 @@ static int wcd934x_codec_enable_interp_clk(struct snd_soc_dapm_widget *w,
+ 	return 0;
+ }
+ 
++/*
++ * The -1.5 dB WSA8810 speaker gain offset, which downstream applies while a
++ * speaker compander is on: bit 0 of the RX7/RX8 SEC1 and MIX_SEC0 registers
++ * is set and the path gain drops 2 steps, both undone at power-down. Returns
++ * the change to add to gain_reg.
++ */
++static int wcd934x_spkr_gain_offset(struct snd_soc_component *comp,
++				    u16 gain_reg, int event)
++{
++	struct wcd934x_codec *wcd = dev_get_drvdata(comp->dev);
++	unsigned int on = event == SND_SOC_DAPM_POST_PMU ? 0x01 : 0x00;
++
++	if (!wcd->wsa8810_spkr ||
++	    !(wcd->comp_enabled[COMPANDER_7] || wcd->comp_enabled[COMPANDER_8]))
++		return 0;
++
++	switch (gain_reg) {
++	case WCD934X_CDC_RX7_RX_VOL_CTL:
++	case WCD934X_CDC_RX8_RX_VOL_CTL:
++	case WCD934X_CDC_RX7_RX_VOL_MIX_CTL:
++	case WCD934X_CDC_RX8_RX_VOL_MIX_CTL:
++		break;
++	default:
++		return 0;
++	}
++
++	snd_soc_component_update_bits(comp, WCD934X_CDC_RX7_RX_PATH_SEC1, 0x01, on);
++	snd_soc_component_update_bits(comp, WCD934X_CDC_RX7_RX_PATH_MIX_SEC0, 0x01, on);
++	snd_soc_component_update_bits(comp, WCD934X_CDC_RX8_RX_PATH_SEC1, 0x01, on);
++	snd_soc_component_update_bits(comp, WCD934X_CDC_RX8_RX_PATH_MIX_SEC0, 0x01, on);
++
++	return on ? -2 : 2;
++}
++
+ static int wcd934x_codec_enable_mix_path(struct snd_soc_dapm_widget *w,
+ 					 struct snd_kcontrol *kc, int event)
+ {
+@@ -4319,9 +4383,17 @@ static int wcd934x_codec_enable_mix_path(struct snd_soc_dapm_widget *w,
+ 		break;
+ 
+ 	case SND_SOC_DAPM_POST_PMU:
++		offset_val = wcd934x_spkr_gain_offset(comp, gain_reg, event);
+ 		val = snd_soc_component_read(comp, gain_reg);
+ 		val += offset_val;
+-		snd_soc_component_write(comp, gain_reg, val);
++		snd_soc_component_write(comp, gain_reg, val & 0xff);
++		break;
++	case SND_SOC_DAPM_POST_PMD:
++		offset_val = wcd934x_spkr_gain_offset(comp, gain_reg, event);
++		if (offset_val) {
++			val = snd_soc_component_read(comp, gain_reg) + offset_val;
++			snd_soc_component_write(comp, gain_reg, val & 0xff);
++		}
+ 		break;
+ 	}
+ 
+@@ -4367,6 +4439,7 @@ static int wcd934x_codec_enable_main_path(struct snd_soc_dapm_widget *w,
+ 					  int event)
+ {
+ 	struct snd_soc_component *comp = snd_soc_dapm_to_component(w->dapm);
++	int offset_val;
+ 	u16 gain_reg;
+ 
+ 	gain_reg = WCD934X_CDC_RX0_RX_VOL_CTL + (w->shift *
+@@ -4374,8 +4447,17 @@ static int wcd934x_codec_enable_main_path(struct snd_soc_dapm_widget *w,
+ 
+ 	switch (event) {
+ 	case SND_SOC_DAPM_POST_PMU:
++		offset_val = wcd934x_spkr_gain_offset(comp, gain_reg, event);
+ 		snd_soc_component_write(comp, gain_reg,
+-				snd_soc_component_read(comp, gain_reg));
++				(snd_soc_component_read(comp, gain_reg) +
++				 offset_val) & 0xff);
++		break;
++	case SND_SOC_DAPM_POST_PMD:
++		offset_val = wcd934x_spkr_gain_offset(comp, gain_reg, event);
++		if (offset_val)
++			snd_soc_component_write(comp, gain_reg,
++				(snd_soc_component_read(comp, gain_reg) +
++				 offset_val) & 0xff);
+ 		break;
+ 	}
+ 
+@@ -5852,6 +5934,8 @@ static int wcd934x_codec_parse_data(struct wcd934x_codec *wcd)
+ 
+ 	of_property_read_u32(dev->parent->of_node, "qcom,dmic-sample-rate",
+ 			     &wcd->dmic_sample_rate);
++	wcd->wsa8810_spkr = of_property_read_bool(dev->of_node,
++						  "qcom,wsa8810-speakers");
+ 
+ 	cfg->mbhc_micbias = MIC_BIAS_2;
+ 	cfg->anc_micbias = MIC_BIAS_2;
+-- 
+2.56.1
+
