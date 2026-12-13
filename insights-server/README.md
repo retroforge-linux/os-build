@@ -25,7 +25,7 @@ per device in SQLite, and shows the numbers on a password-protected stats page.
 | `lib/common.php`, `lib/mmdb.php` | database helpers and the GeoIP reader |
 | `data/` | the SQLite database and `country.mmdb` live here |
 | `geoip-update.sh` | fetches the free DB-IP country database |
-| `.htaccess`, `lib/.htaccess`, `data/.htaccess` | Apache: serve only the two pages |
+| `.htaccess`, `lib/.htaccess`, `data/.htaccess` | Apache: serve only `index.php`, `report.php` and `stats.php` |
 
 ## Install
 
@@ -35,8 +35,9 @@ per device in SQLite, and shows the numbers on a password-protected stats page.
    `rootfs/overlay/usr/bin/retroforge-insights`.
 2. Copy `config.sample.php` to `config.php`. Set `stats_password` to something long, and set
    `id_secret` once to a random value (`php -r 'echo bin2hex(random_bytes(32)), "\n";'`). Reports are
-   refused (503) until `id_secret` is set. Never change it and keep a copy: devices are stored under
-   `HMAC-SHA256(id_secret, their ID)`, so a new secret makes every device look new.
+   refused (503) until `id_secret` is set to at least 16 characters. Never change it and keep a
+   copy: devices are stored under `HMAC-SHA256(id_secret, their ID)`, so a new secret makes every
+   device look new.
 3. Make `data/` writable by PHP (`chmod 775 data`, or whatever your host's panel calls it). SQLite
    needs to write the folder, not just the file.
 4. Get the GeoIP file: run `./geoip-update.sh` on the host, or download
@@ -90,7 +91,7 @@ behind the sign-in.
 | `201 {"status":"created"}` | first report from this `device_id` |
 | `200 {"status":"updated"}` | returning device |
 | `400` | not JSON, unknown `schema`, `device_id` not 20 lowercase hex digits |
-| `503` (before any write) | `id_secret` not set in `config.php` |
+| `503` (before any write) | `id_secret` not set in `config.php`, or shorter than 16 characters |
 | `405` / `413` | not a POST / body too large |
 | `503` | database error (the client retries) |
 

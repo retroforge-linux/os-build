@@ -22,7 +22,7 @@ Settings calibrates a unit in a minute, and the result is re-applied at every bo
 
 | driver | compatible | boards |
 |---|---|---|
-| rsinput | `gamepad,rsinput` | Odin 2 family, RP6, Nova, Odin 3, RP Classic |
+| rsinput | `gamepad,rsinput` | Odin 2 family, RP6, Nova, Odin 3, RP Classic, RP Duo / Duo Lite Plus |
 | retroid | `retroid,retroid-pocket-gamepad` | RP5 / Mini / Flip 2, Thor Lite |
 | mangmi-pocket-max | `mangmi,pocket-max-joypad`, `mangmi,air-y-pro-joypad` | Pocket Max, Air Y Pro |
 | mangmi | `rocknix,mangmi-air-x-joypad`, `rocknix,mangmi-air-y-joypad` | Air X, Air Y |
@@ -64,7 +64,8 @@ than the shorter side; trigger `rest != full` and deadzone smaller than `|full -
 
 Defaults, in order: the driver's compiled values; the DT's `joypad,axis-<left|right>-<x|y> =
 <min center max deadzone>` and `joypad,axis-<left|right>-trigger = <rest full deadzone>` (signed
-cells; today the Odin 3, Odin 2, RP6 and Nova set them); then the driver's start-up rest sampling,
+cells; today the Odin 3, Odin 2, RP6, Nova and RP Duo set them, and the Duo Lite Plus its
+sticks); then the driver's start-up rest sampling,
 which moves a stick's range with its rest point and only a trigger's rest. An axis written from
 sysfs is no longer moved by that sampling; `reset` brings back the sampled defaults.
 
@@ -169,7 +170,7 @@ at the shell's start):
 - **Left / Right stick deadzone (%)**: 0-15 % of the axis' shorter side, saved 0.6 s after the
   slider rests.
 - **Reset calibration**: "Removes the calibration data and resets the controller": driver
-  defaults, this unit's saved entry deleted.
+  defaults, then the factory values where the pad has them; this unit's saved entry deleted.
 
 The wizard replaces the rows while it runs, for the sticks and the triggers in one pass:
 

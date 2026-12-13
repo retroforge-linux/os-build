@@ -24,8 +24,8 @@ three things the curve does not express:
 | `min_pwm` / `max_pwm` | `51` / `255` | Hard floor and ceiling; the floor is what keeps the fan from stalling |
 
 The temperature fed into the curve is a blended average of the hottest three of the
-CPU/GPU/video/memory thermal zones. `retroforge-powerd` publishes that same number as its
-`Temperature` property, so what a client shows is what the curve is evaluated against.
+CPU/GPU/video/memory thermal zones. `retroforge-powerd` publishes that blend, unsmoothed, as its
+`Temperature` property; the curve is evaluated against its EWMA (`smoothing`).
 
 ## The editable form: fixed temperature stops
 
@@ -49,8 +49,9 @@ Config is three layers, lowest first:
 2. `/etc/retroforge/power.conf` — the operator's own overrides
 3. `/etc/retroforge/power.conf.d/*.conf` — drop-ins, read in sorted order
 
-`retroforge-powerd` writes only `50-fan-curves.conf` in layer 3, and rewrites that file in full on
-every `FanCurve` set. Layer 2 is never touched, because `configparser` cannot round-trip comments
+`retroforge-powerd` writes only `50-fan-curves.conf` (the curve) and `50-leds.conf` (the LEDs) in
+layer 3, and rewrites `50-fan-curves.conf` in full on every `FanCurve` set. Layer 2 is never
+touched, because `configparser` cannot round-trip comments
 and a curve edit must not eat an operator's notes. An operator who wants the last word
 can use a higher-numbered drop-in (`90-mine.conf`), which is read after ours.
 

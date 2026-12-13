@@ -12,7 +12,7 @@ two threads, 15 s per run).
 |---|---|
 | CPU governor **ondemand** (retroforge-powerd) | 7.8 ms/frame, 1% missed, game threads on the A73s |
 | Stock scheduler (EEVDF), no sched_ext | see LAVD below |
-| **Animated Effects off** (OGUI, patch 0006) | the idle shell otherwise pins the GPU at 1050 MHz |
+| **Animated Effects off** (OGUI, patch 0008) | the idle shell otherwise pins the GPU at 1050 MHz |
 | `--composite-blit` + `--force-composition-rotation` (session.conf) | single layers and two layers (a HUD) scan out pre-rotated, UBWC, on the DPU planes; ~1.1 ms of GPU per layer per frame for the rotated copy |
 | `TU_DEBUG=noconform` (until Mesa 26.3) | turnip only offered Vulkan 1.3 on the A610 with it; 26.3 offers it on every a6xx and dropped noconform |
 | Mesa ISA floor `armv8-a+crc` + outline atomics | ARMv8.2 code SIGILLs here |
@@ -22,10 +22,10 @@ two threads, 15 s per run).
 | Pitfall | Measured | Guard |
 |---|---|---|
 | Touch on the SPI touchscreen | taps unrotated: axes swapped, scrolling inverted | gamescope patch 0033 |
-| OGUI home banner's animated god-rays shader | idle shell: 40 submits/s at 47 ms GPU each, GPU at 1050 MHz, ~20 fps; with it hidden: zero submits, GPU runtime-suspended at 320 MHz | OGUI patch 0006: Settings > General > Animated Effects, default off |
+| OGUI home banner's animated god-rays shader | idle shell: 40 submits/s at 47 ms GPU each, GPU at 1050 MHz, ~20 fps; with it hidden: zero submits, GPU runtime-suspended at 320 MHz | OGUI patch 0008: Settings > Display > Effects > Animated Effects, default off |
 | **schedutil** turns on energy-aware scheduling | EAS packs game threads onto the A53s: 36 ms/frame, **95% missed** | retroforge-powerd writes `sched_energy_aware=0` after every governor change (`[cpu] energy_aware=off`). schedutil with EAS off: 7.8 ms, 1-2% missed, 15-20% lower average clocks than ondemand |
 | **scx_lavd** | puts one of two game threads on the A53s: 35-48 ms, 76-86% missed, under every governor | SM6115 profiles set `RETROFORGE_CPU_SCHEDULERS=none` |
-| OGUI **core count** slider | PowerStation offlined from the top: "4 cores" kept the four A53s | PowerStation patch 0003: fastest cores (cpu_capacity) kept online first |
+| OGUI **core count** slider | PowerStation offlined from the top: "4 cores" kept the four A53s | PowerStation patch 0004: fastest cores (cpu_capacity) kept online first |
 | Screenshots (gamescope) | every screenshot crashed gamescope (no cached+coherent memory type on the A610) | gamescope patch 0032 |
 | Battery state in OGUI | 50% / charging on a full battery: UPower averaged in the charger's empty companion supply; also drove the docked/undocked performance profile | kernel patch 0967 (built, not yet booted) |
 | GPU load in OGUI / PowerStation | `gpu_busy_percent` "not supported" | kernel patch 0265 (built, not yet booted) |
@@ -41,7 +41,7 @@ from a throwaway probe plugin, OGUI forced to redraw continuously, hiding one br
 | Change | GPU per frame | Menu navigation, frames on screen |
 |---|---|---|
 | stock, 1920x1080 | 19.6 ms | 27/s |
-| + banner collage clipped by scissor (OGUI patch 0007) | 13.9 ms | |
+| + banner collage clipped by scissor (OGUI patch 0009) | 13.9 ms | |
 | + rendered at the 1280x800 design size (`RETROFORGE_UI_VIEWPORT_RENDER=1`) | 7.9 ms | 34/s |
 | + low-processor mode off for 1.5 s after input (plugin) | 7.9 ms | **61/s** |
 
@@ -124,7 +124,8 @@ only when its main loop next wakes to paint.
 - **ARMSX2 VsyncQueueSize = 1** (seed): one frame of EE run-ahead instead of two, same fps
   (31.3 vs 31.4 heavy scene; 0 costs 7%). Already presents MAILBOX with vsync off.
 - **Input path:** InputPlumber's evdev source polls every 2.5 ms (~1.3 ms average); its targets
-  are event-driven (the 8 ms target interval is only a fallback tick); it ships prebuilt.
+  are event-driven (the 8 ms target interval is only a fallback tick); it is built from source in
+  `packages/inputplumber`.
 - **The panel has one mode, 60 Hz**; a game below 60 fps waits ~half a refresh for the latch
   (8.7 ms mean in God of War).
 
@@ -148,7 +149,8 @@ only when its main loop next wakes to paint.
 - **Interrupts**: all device IRQs land on cpu0; worst case (Wi-Fi download) cpu0 spends ~9% of one
   A53 on irq+softirq (Wi-Fi ~2,100/s, GPU ~240/s, joypad UART ~250/s). Spreading them over
   cpu1-3 is a small, low-priority gain.
-- **Fan**: the gpio fan reported 8,600 rpm at 36 C on the factory curve's 64/255 PWM floor;
+- **Fan**: the gpio fan reported 8,600 rpm at 36 C on what was then the factory curve's 64/255 PWM
+  floor (the Air X profiles now switch it by temperature instead, see `docs/fan-curve.md`);
   gpio-fan has few steps -- worth a listen and a curve check, not a performance issue.
 
 ## Steam on this SoC

@@ -21,7 +21,7 @@ lands on**, in both directions, and that nothing writes to the disk it did not b
 - [ ] Build is a **DEV** image. Every check below needs root over SSH, and a RELEASE build has no
       `sudo`/`su` — the dev key is baked for root. Source `dev.env` before the build.
 - [ ] The device's ABL is in **Linux mode with "force external" available**. Linux mode tries
-      internal first and takes it whenever the internal ESP carries `bootaa64.efi`, so without
+      internal first and takes it whenever the internal disk carries a slot entry, so without
       force-external the card is never reached and none of Group 1 can run.
 - [ ] `journalctl -b -1` is unreliable here (stale RTC). Record `journalctl --list-boots` and query
       by `_BOOT_ID=` when comparing across reboots.
@@ -31,9 +31,8 @@ lands on**, in both directions, and that nothing writes to the disk it did not b
 This is the evidence every "did it touch the other disk" check compares against. Take it while
 booted from internal, with **no card inserted**.
 
-**`sgdisk` is NOT on the image** — gptfdisk is not in the package list, so every `sgdisk -p` below
-has to be `sfdisk -d`, which is in util-linux and is equally sector-exact (it prints `start=` and
-`size=` per partition). Confirmed missing on a 2026-09-01 DEV card.
+Every partition-table check below is `sfdisk -d`, which is in util-linux and is sector-exact (it
+prints `start=` and `size=` per partition).
 
 ```
 lsblk -o NAME,PARTLABEL,SIZE,PARTUUID,FSTYPE
@@ -43,7 +42,8 @@ sfdisk -d /dev/<internal> | sha256sum
 
 - [ ] Baseline saved off-device. The number that matters most is the **end sector of the internal
       `retroforge-home` partition** — that is the only thing `systemd-repart` would move.
-- [ ] Copy `/esp/SteamOS/conf/A.conf` off the internal ESP (contents + mtime).
+- [ ] Record `retroforge-bootctl status` once the session has settled: the entry file names under
+      `loader/entries/` on the internal boot-a and boot-b, and the `loader.conf` default.
 
 ---
 
@@ -56,10 +56,9 @@ The common case, and the one that must not have moved. Run on a board with **no 
 - [ ] `ls -l /dev/retroforge/` → **8 links**, all resolving to partitions of the booted disk.
 - [ ] `findmnt -no SOURCE /home /esp` → both on the booted disk.
 - [ ] `/home` filled the card (`df -h /home` ≈ card size, not the flashed ~1G) — `grow-home` ran.
-- [ ] **0.2 Second boot.** `cat /esp/SteamOS/conf/A.conf` → `boot-attempts: 0` once the session
-      has been up 30s (mark-good cleared it), and `boot-count` incremented.
-      > Read the file, do NOT use `steamos-bootconf --conf-dir /esp/SteamOS/conf config --image A`:
-      > that invocation prints nothing and exits 0, so it looks like a pass no matter what.
+- [ ] **0.2 Second boot.** `ls /run/retroforge/bootfs/a/loader/entries/` → `retroforge-a+3.conf`
+      once the session has been up 30s (OpenABL renamed it to `retroforge-a+2-1.conf` before the
+      boot; mark-good put it back).
 
 > If Group 0 regresses, stop. Everything below is about *which* disk; this is about whether the
 > mechanism broke the only configuration that already worked.
@@ -89,27 +88,24 @@ on a first boot, so a card that has already grown cannot exercise the destructiv
 - [ ] `journalctl -b 0 -u retroforge-grow-home | grep -oE '/dev/[a-z0-9]+'` → **only booted-disk
       devices.** Before this branch `grow-home` resolved home by label, took its parent disk, and
       ran `systemd-repart --dry-run=no` on it, so this is the destructive path named directly.
-- [ ] Internal `/esp/SteamOS/conf/A.conf` unchanged — mount it read-only by PARTUUID, not by label.
-      > **Compare contents only; the mtime is NOT an instrument, and a baseline read from a live
-      > rw mount is worse than none.** Observed 2026-09-01: `SteamOS/conf` still carried an Aug 22
-      > dirent timestamp while its contents were from that day. Take this baseline from a read-only
-      > mount, from a system that is not the one writing it — a value read from inside the internal
-      > session is that session's `/esp`, which on a device with a card inserted need not be the
-      > disk you think you are reading.
-      > **`boot-attempts` is the field to watch, and it moves before Linux.** Stage 2 increments it
-      > on the disk it was loaded from (fixed in the module by device-path scoping). If
-      > the internal counter is one higher than its baseline after a card boot, the card's stage 2
-      > counted on the wrong ESP — that is a stage-2 regression, not a flush or a udev problem. The
-      > **There is nothing to read off the panel — a healthy count is SILENT.** The module printed
-      > `boot-attempts <n> -> <n+1>` until 2026-09-01, when HW confirmed nobody can see it (the
-      > success arm has no dwell, and drawing the menu clears the screen — true even on a first
-      > boot, where the menu waits). The line was removed rather than given a dwell. Read the conf:
-      > the booted disk's own `A.conf` within ~60s of the session appearing shows `boot-attempts: 1`
-      > before `mark-good` clears it, and the OTHER disk's `A.conf`, read offline, must be unchanged
-      > against a baseline taken before this boot. Mask `retroforge-boot-good.{service,path}` first if
-      > you want the value to survive long enough to read comfortably.
-- [ ] **1.4 Boot accounting stays on the card.** Card's `A.conf` shows `boot-attempts: 0` after the
-      session settles; the internal one still shows its baseline value.
+- [ ] Internal slot entries unchanged — mount the internal boot-a, boot-b and ESP read-only by
+      PARTUUID, not by label, and compare the file names under `loader/entries/` and
+      `loader/loader.conf` against the baseline.
+      > **Compare names and contents only; the mtime is NOT an instrument, and a baseline read from
+      > a live rw mount is worse than none.** Observed 2026-09-01 (GRUB era): `SteamOS/conf` still
+      > carried an Aug 22 dirent timestamp while its contents were from that day. A value read from
+      > inside a session is that session's `/esp` and `/run/retroforge/bootfs/{a,b}`, which on a
+      > device with a card inserted need not be the disk you think you are reading.
+      > **The counter is the name to watch, and it moves before Linux.** OpenABL renames the entry
+      > it boots (`retroforge-a+3.conf` → `retroforge-a+2-1.conf`), and `mark-good` puts the booted
+      > slot back to `+3` through `/run/retroforge/bootfs/{a,b}`. If an internal entry's name
+      > differs from its baseline after a card boot, the count or the confirmation landed on the
+      > wrong disk.
+      > There is nothing to read off the panel. Mask `retroforge-boot-good.{service,path}` first if
+      > you want the booted disk's `+2-1` to survive long enough to read.
+- [ ] **1.4 Boot accounting stays on the card.** `retroforge-bootctl status` on the card shows its
+      slot A entry back at `retroforge-a+3.conf` after the session settles; the internal entry names
+      still match the baseline.
 - [ ] **1.5** Reboot (force-external again) → still boots the card, counter still clears. Two clean
       cycles, because a counter that climbs takes several boots to become visible.
 
@@ -126,7 +122,8 @@ here it is the *card* that must be left alone, and the internal install is the l
 - [ ] **2.2** `findmnt -no SOURCE /home /esp` → both internal. Confirm `/home` is the internal
       library, not the card's.
 - [ ] **2.3 The card was not written.** `sfdisk -d /dev/<card>` matches what was flashed; the
-      card's `A.conf` untouched.
+      card's entry names (`loader/entries/` on its boot-a and boot-b) and `loader/loader.conf`
+      untouched.
 - [ ] The card's ext4 was **not** resized (`dumpe2fs -h /dev/<card-home> | grep 'Block count'`
       against the flashed image).
 
@@ -230,8 +227,8 @@ handle and counted on the first volume carrying `\SteamOS\conf\A.conf`; every re
 carries one, so with two media inserted the firmware's enumeration order picked the install to
 count — observed incrementing the **internal** conf while a card was the medium booting. Since
 `mark-good` clears through `/esp`, which this branch scopes to the booted disk, such a count is
-never cleared. Fixed in `boot/patches/grub/0002-*` by scoping the sweep to the disk stage 2 was
-loaded from (device-path prefix before the `HD()` node).
+never cleared. Fixed at the time in the GRUB stage-2 patches (removed with GRUB in 811f15a8) by
+scoping the sweep to the disk stage 2 was loaded from (device-path prefix before the `HD()` node).
 It was first filed as a lost vfat flush, which it is not — `holo-bootconf`'s `write_config` does
 `msync` → `rename` → `fsync` file → `fsync` dir, and all four fields of that conf are replaced by
 the one `rename`, so three of them cannot land while the fourth stays stale.

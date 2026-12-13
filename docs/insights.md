@@ -83,7 +83,8 @@ same score), before any game; `MemoryMax=192M` is a ceiling well above its peak.
   only), next to the board's model, SoC and a 4-bit check on the serial (the top 4 bits of a salted
   sha256), and derives it again when any of those differ. Changing the salt's `-v1` or the server's
   `id_secret` makes every device look new.
-- **soc** is qcom socinfo's `machine`, falling back to the device profile's SoC class.
+- **soc** is qcom socinfo's `machine`, then its `soc_id`, falling back to the device profile's SoC
+  class.
 - **install_target** is the bus of the disk the root was booted from (`ufs`, `sd`, `emmc`, `usb`,
   `nvme`), read from the initramfs handoff `/run/retroforge/boot`; **storage_gb** is that disk's size.
 - **country** is not sent. The server derives it from the request IP with a GeoIP database and does
@@ -97,8 +98,9 @@ First boot's Finished page has a toggle above **Start playing**: **Help improve 
 sending anonymous usage data**, on by default. Start playing saves it. Later, **Settings > Developer
 > Usage data**, the last row of that page ("Help improve RetroForge by sending anonymous usage data.
 You can view this at https://insights.retroforge.org."), changes it. Both write `INSIGHTS=on` or `INSIGHTS=off` to `/home/player/.config/retroforge/insights.conf`.
-`INSIGHTS=on` sends; any other value is off. With no answer saved (a device set up before first boot
-asked) it is on, but only once OpenGamepadUI's first boot has finished (`[general] first_boot=false`
+`INSIGHTS=on` (or `1`, `yes`, `true`, `enabled`, any case) sends; any other non-empty value is off.
+With no answer saved (a device set up before first boot asked) it is on, but only once
+OpenGamepadUI's first boot has finished (`[general] first_boot=false`
 in `~player/.local/share/opengamepadui/settings.cfg`), so nothing goes out while the first-boot
 pages are still showing. The Settings row shows such a device as on.
 
