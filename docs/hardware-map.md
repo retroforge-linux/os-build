@@ -60,6 +60,7 @@ journal line above is how a wrong name will show.
 | SM8250 | `battery` / `pm8150b-charger` | `cpu7-top-thermal` / `gpu-top-thermal` | `skin-msm-thermal` | `pwmfan`, no tach | `3d00000.gpu` |
 | SM7750 | `qcom-battmgr-bat` / `qcom-battmgr-usb` | `cpu7-top-thermal` / `gpuss0-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
 | SM6115 | `battery` / `bq256xx-charger` | `cpu67-thermal` / `gpu-thermal` (+ `battery-thermal`) | — | `gpio_fan` (two-speed gpio-fan), no tach | `5900000.gpu` |
+| SDM845 | `battery` / `pmi8998_charger` | `cpu7-thermal` / `gpu-top-thermal` | — | `pwmfan`, no tach | `5000000.gpu` |
 | SM4450 | `qcom-battmgr-bat` / `qcom-battmgr-usb` | `cpu6-0-thermal` / `gpu-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
 
 - **Battery, charger.** SM8550/SM8650 report through pmic_glink's battmgr; its USB supply has
@@ -105,6 +106,7 @@ journal line above is how a wrong name will show.
 | MANGMI Air X MQ65, MQ66, MQ66B (SM6115) | `backlight` (pwm) | `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` (9 pixels each) |
 | MANGMI Air Y (SM6115) | `backlight` (pwm) | `ring` = `rgb:l*` (10 pixels) |
 | Retroid Pocket Classic, Rev Q, Classic 6, Classic 6 Rev Q (SM4450) | `ae94000.dsi.0` | — |
+| AYN Odin M0, M2 (SDM845) | `backlight` (PMI8998 WLED) | `ring-left`/`ring-right` = `blue:backlight-1,3` / `2,4` (strip and stick lamps, blue on/off gpio-leds); the LPG's `rgb:status` is not grouped |
 | Anbernic RG 55G1 (SM4450) | `backlight` (pwm, inverted) | `power` = `*:indicator` (red/green/amber on/off gpio-leds); `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` (8 segments each) |
 
 `power` is the PM8550 LPG's multicolor `power-led`. A panel that drives its own brightness over
@@ -142,8 +144,8 @@ Known gaps, from the source:
 - **retroforge-powerd** drives the `fan` link's hwmon (a two-speed gpio-fan is switched on/off at
   the curve's first step, or at the board's `RETROFORGE_FAN_ON_ABOVE`/`_OFF_BELOW` temperatures) and every LED in `leds/<group>/` (colour on multicolor LEDs; a
   `red:`/`green:`/`blue:` channel LED at its component of the colour; of on/off coloured LEDs
-  (`max_brightness` 1, e.g. the RG 55G1's red/green/amber lamps) only the one nearest the colour,
-  lit whenever the brightness is above 0; brightness on all; off for
+  (`max_brightness` 1, e.g. the RG 55G1's red/green/amber lamps) only those of the nearest colour
+  (the Odin's four blue lamps light together), lit whenever the brightness is above 0; brightness on all; off for
   suspend). It falls back to scanning sysfs only when the map is absent or names
   no LEDs. Its D-Bus interface (`org.retroforge.Power1`) is how a UI changes them: `FanCurve`,
   `LedCount`, `LedEnabled`, `LedColor` (R, G, B), `LedBrightness` (0-255), kept in

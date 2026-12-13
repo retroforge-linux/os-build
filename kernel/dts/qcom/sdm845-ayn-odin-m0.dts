@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (c) 2024, Anton Bambura.
+ */
+
+/dts-v1/;
+
+#include "sdm845-ayn-odin-common.dtsi"
+
+/ {
+	model = "AYN Odin M0";
+	compatible = "ayn,odin-m0", "ayn,odin", "qcom,sdm845";
+};
+
+&display_panel {
+	status = "okay";
+	compatible = "ayn,odin-m0-panel";
+	rotation = <90>;
+};

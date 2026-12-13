@@ -93,6 +93,10 @@ qcom/vpu/vpu30_p4_s7.mbn   qcom/vpu/vpu30_p4.mbn    98d40a86af3b300bb55faa694bf1
 # common DTSI carries the node), same one-decoder situation as the SoCs above.
 qcom/vpu/vpu35_p4_s7.mbn   qcom/vpu/vpu35_p4.mbn    26c92bd0e62a131e487431cf63a1b50fee83d8f7094f04df4dfbc523881ce0fc
 
+# Venus (SDM845, AYN Odin): the name the sdm845 venus resource and the Odin DTS ask for.
+# WHENCE: VIDEO.VE.5.2-00023-PROD-2; the Odin's own image is VE.5.2-00053.
+qcom/venus-5.2/venus.mbn   qcom/venus-5.2/venus.mbn f0db557f5f929306ca908263c4f80c1d87adc8d415bca62bd6aa6a23016d1985
+
 # ---------------------------------------------------------------------------------------
 # SM8250 (Snapdragon 865) — Retroid Pocket 5 / Flip2 / Mini / Mini V2, AYN Thor Lite,
 # MANGMI Pocket Max. Unlike SM8550/SM8650, almost the whole SM8250 firmware set is OPEN:

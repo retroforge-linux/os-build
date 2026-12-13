@@ -75,7 +75,16 @@ grep -qE '^SUBSYSTEM=="video4linux", ATTR\{name\}=="qcom-iris-decoder", SYMLINK\
   || bad "no plain qcom-iris-decoder -> /dev/video-dec0 rule"
 ! grep -q 'ATTRS{modalias}' <<<"$dec" && ok "the decoder link names no SoC" \
   || bad "the decoder link is narrowed to a SoC: the others' Steam UI decodes in software"
-! grep -q 'qcom-venus' "$CODEC" && ok "no venus rules (venus is not built)" || bad "a rule still names venus"
+# Venus drives only SDM845 (the AYN Odin): its links follow kernel.config, so a venus turned off
+# again takes its rules with it.
+if grep -qx 'CONFIG_VIDEO_QCOM_VENUS=[ym]' "$ROOT/kernel/kernel.config"; then
+  grep -qE '^SUBSYSTEM=="video4linux", ATTR\{name\}=="qcom-venus-decoder", SYMLINK\+="video-dec0"$' <<<"$dec" \
+    && grep -qE 'ATTR\{name\}=="qcom-venus-encoder".*SYMLINK\+="video-enc0"' "$CODEC" \
+    && ok "venus is built: qcom-venus-decoder/-encoder -> /dev/video-dec0/-enc0" \
+    || bad "venus is built but its decoder or encoder has no link"
+else
+  ! grep -q 'qcom-venus' "$CODEC" && ok "no venus rules (venus is not built)" || bad "a rule still names venus"
+fi
 grep -qE 'ATTR\{name\}=="qcom-iris-encoder".*SYMLINK\+="video-enc0"' "$CODEC" \
   && ok "qcom-iris-encoder -> /dev/video-enc0" || bad "no rule for qcom-iris-encoder"
 
