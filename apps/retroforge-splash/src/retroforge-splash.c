@@ -1085,18 +1085,26 @@ static int drm_successor_is_scanning(void) {
     memset(&res, 0, sizeof res);
     res.count_planes = n;
     res.plane_id_ptr = (uint64_t)(uintptr_t)ids;
-    int found = 0;
+    int found = 0, ours = 0, unread = 0;
     if (!ioctl(dr.fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &res)) {
         for (uint32_t i = 0; i < res.count_planes && !found; i++) {
             struct drm_mode_get_plane pl;
             memset(&pl, 0, sizeof pl);
             pl.plane_id = ids[i];
-            if (ioctl(dr.fd, DRM_IOCTL_MODE_GETPLANE, &pl)) continue;
+            if (ioctl(dr.fd, DRM_IOCTL_MODE_GETPLANE, &pl)) { unread = 1; continue; }
+            if (pl.fb_id == dr.fb_id) ours = 1;
             if (pl.crtc_id == dr.crtc_id && pl.fb_id && pl.fb_id != dr.fb_id) {
                 note("display handed over (plane %u on crtc %u now scanning fb %u)",
                      pl.plane_id, pl.crtc_id, pl.fb_id);
                 found = 1;
             }
+        }
+        // Or the successor took our framebuffer off its plane without putting one of its own on
+        // our CRTC: gamescope turns off the CRTC we leave on its second panel (its patch 0064) and
+        // drives that panel from another. Nothing scans our buffer out any more.
+        if (!found && !ours && !unread) {
+            note("display handed over (fb %u on no plane, crtc %u turned off)", dr.fb_id, dr.crtc_id);
+            found = 1;
         }
     }
     free(ids);
