@@ -2,9 +2,10 @@
 
 A release image ships the SSH server **on**, but with no host keys baked in and no account that
 has a password. Nothing about that grants access: sshd is **key-only**, so a running server with
-no authorized key admits nobody. There is no build flag, no baked key, and no default credential
-anywhere in the tree. Host keys are generated per-device the first time sshd starts (openssh's own
-`sshdgenkeys.service`).
+no authorized key admits nobody. A release image has no baked key and no default credential; only a
+dev card (`RETROFORGE_DEV=1`) bakes one, root's key from `RETROFORGE_SSH_PUBKEY`
+(`rootfs/lib-assemble-devcard.sh`). Host keys are generated per-device the first time sshd starts
+(openssh's own `sshdgenkeys.service`).
 
 Access is granted at runtime, as a **key only**, to the session user `player` (uid 1000, home
 `/home/player`). Delivering that key over the network is the job of a small pairing daemon,
@@ -59,8 +60,8 @@ while the switch is on.
    present and the key is in the usual place. If you have no key yet, `ssh-keygen -t ed25519`
    works identically there. CRLF line endings in the key file are handled.
 
-   `<device>` is the device's IP address. While the daemon is running the device also advertises
-   itself over mDNS, so `retroforge.local` usually works too — on Windows that resolves natively on
+   `<device>` is the device's IP address. The device also announces its name over mDNS, so
+   `retroforge.local` usually works too — on Windows that resolves natively on
    recent builds, and otherwise needs Bonjour installed, so prefer the address if the name does not
    resolve.
 3. The key is appended to `player`'s `authorized_keys`. sshd is already running, so you can
@@ -109,19 +110,21 @@ Together those mean a release bundle installed into the inactive slot **trial-bo
 already reachable by an already-paired machine** — which is what makes a headless release update
 verifiable on a board with no serial console.
 
-Use `player`, not `root`: `/root` is on the read-only root filesystem and does not survive the
-slot write, so a key placed there is gone after the first update.
+Use `player`, not `root`: the daemon only ever writes `player`'s keys. (`/root` is bind-mounted from
+`/home/.retroforge/offload/root`, so a key placed there by hand survives an update too; a factory
+reset removes both.)
 
 ## The mDNS advertisement
 
 - mDNS advertising is non-fatal on both halves. (It shipped once as a fatal `ExecStartPre` writing
   into `/etc` under `ProtectSystem=full`, which mounts `/etc` read-only; the write failed `EROFS`
   and took the whole daemon down with it. `tests/test-pairingd.sh` pins that it stays non-fatal.)
-- **The advert is published by systemd-resolved, not avahi.** resolved already answers mDNS on
-  this image — it is what resolves `retroforge.local`, since `nsswitch.conf` carries no
-  `mdns_minimal` and `nss-mdns` is not installed — so avahi existed to publish this one service
-  and put a *second* responder on 5353. The daemon registers on the `org.freedesktop.resolve1` bus
-  once its socket is bound, and the unit's `ExecStopPost` withdraws it. Two things about that were
+- **The advert is published by systemd-resolved, not avahi.** resolved already does mDNS on this
+  image — it is what resolves `.local` names on the device, since `nsswitch.conf` carries no
+  `mdns_minimal` and `nss-mdns` is not installed. avahi-daemon still runs on every image
+  (`60-retroforge-shares.preset`) and announces the SMB shares and the `retroforge.local` name;
+  only the pairing advert goes through resolved. The daemon registers on the
+  `org.freedesktop.resolve1` bus once its socket is bound, and the unit's `ExecStopPost` withdraws it. Two things about that were
   measured on a Pocket ACE (systemd 258) rather than assumed, and both are load-bearing:
   - the registration is **not** tied to the caller's bus connection. The daemon exiting without
     unregistering leaves the advert live, which is why withdrawal is an `ExecStopPost` (it runs

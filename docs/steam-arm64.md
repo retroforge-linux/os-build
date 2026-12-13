@@ -3,7 +3,8 @@
 **Status (2026-10-10):** the cause is found and the fix is written. Valve's arm64 client ran on the
 MANGMI Air X (Cortex-A73/A53) up to its Big Picture sign-in screen, self-updated to the current
 build, inside Valve's arm64 Steam Runtime, with the userspace LSE shim. The kernel fix
-(`kernel/patches/0025`) is built but has not booted on hardware yet.
+(`kernel/patches/0025`, with 0026 and 0027; `CONFIG_ARM64_LSE_EMULATION=y`) has shipped on every image
+since; the shim (`tools/lse/`) is a test tool only.
 
 ## What fails
 
@@ -147,7 +148,8 @@ Emulators, the client signed in and showed Big Picture, and Hades launched from 
 game's window focused. In the steamrt3c container the same launch had ended at once (`bwrap: execvp
 true`).
 
-Not yet seen: the 42 restart from a real client, an x86-only Linux game. Nor, here, that
+Not yet seen: the 42 restart from a real client. (An x86-only Linux game has run since: Megabonk,
+under FEX on the Air X, below.) Nor, here, that
 `-steamdeck` keeps `package/beta` on `steamdeck_stable` through a client update: that was measured
 upstream, not on this tree.
 
@@ -178,7 +180,7 @@ instead, so signing into Steam Client is enough (`apps/ogui-retroforge-plugin`: 
   family) is listed too. Before the client has signed in once, only the installed games are listed.
 - **Launch**: `steam -gamepadui -steamos3 -steampal -steamdeck -silent steam://rungameid/<appid>`,
   as the Steam plugin starts them. OGUI takes the Steam app id from that argument, so gamescope
-  focuses the game's window and OGUI's Steam handling (and patches 0017 and 0020) applies.
+  focuses the game's window and OGUI's Steam handling (and patch 0017) applies.
   `/usr/bin/steam` may then start a game Steam has started here before without the client
   ("Starting games without Steam", below).
 - **Install and Uninstall** (OGUI's own buttons on a game). Steam has no command line that installs
@@ -686,7 +688,7 @@ Checked on 2026-10-16:
   SIGKILLed, and the next start mounted the real tree (ICDs, `libvulkan_freedreno.so` and `ld.so`
   for both arches readable).
 - In a linux/arm64 container with `/dev/fuse` (Debian's squashfuse 0.5.2 and fuse3 3.17.2; the
-  image ships 0.6.1), as a non-root player, with the real helper and wrapper:
+  image ships 0.6.3), as a non-root player, with the real helper and wrapper:
   - `fetch` took the real image from a local server and matched the then-fixed pin's sha256
     (`5d0c1a38...5f5f2a`).
   - squashfuse mounted it, and `graphics_provider.json`, both ICDs, both `libvulkan_freedreno.so`
@@ -697,8 +699,9 @@ Checked on 2026-10-16:
     mounted again nor released), after `steam` was SIGKILLed, and after a TERM to every process of
     the launch. A killed squashfuse's dead mount was replaced at the next start.
 
-Not yet seen: the FEX tool using this provider, an x86 game or Proton running, anything on
-hardware, and FEX on ARMv8.0.
+Not yet seen then: the FEX tool using this provider, an x86 game or Proton running, anything on
+hardware, and FEX on ARMv8.0. All of it has been since: Megabonk under FEX on our guest, on the Air X
+(SM6115), below.
 
 ### FEX's server, started before the launch
 
@@ -725,7 +728,7 @@ setup client` until the unit stopped (Parking Garage Rally Circuit after a crash
 On FEX-2611 the server first gained nothing anyway: Megabonk's window 30-38 s after the launch with it or
 without (2026-11-24). The runtime's helpers keep running without Multiblock on every version.
 
-**The tool's branch** (Apps > Steam Client > "FEX for Linux games", `steam_fex.gd`,
+**The tool's branch** (Settings > Games > Steam > "FEX for Linux games", `steam_fex.gd`,
 `/usr/bin/retroforge-steam-fex status|set BRANCH`). Steam's FEX tool (app 3127680) is one copy for every
 x86 Linux game, with Valve's branches as its Properties > Betas offers them: `public` (Stable:
 FEX-2607-76, built 2026-07-10), `beta` (FEX-2611, 2026-11-05) and `bleeding-edge` (FEX-2611-112 on
@@ -837,23 +840,26 @@ driver ("thunks"); Valve's tool leaves them off, so there the guest's x86 Mesa i
 and run under emulation. RetroForge turns the GL one on per game, by default ("The device's own
 driver", below); the guest's x86 Mesa then drives Vulkan games and a game the player sets to x86 Mesa.
 
-The guest is downloaded, never shipped: `/usr/share/retroforge/steam/x86-guest.pin` names a
-squashfs image that the device fetches and mounts under `/home` with squashfuse. It starts out on
-FEX's own ArchLinux RootFS (2026-08-11), whose Mesa is FEX's build of upstream 26.2.0, without our
-Adreno patches.
+The guest is downloaded, never shipped: `/usr/share/retroforge/steam/x86-guest.pin` names FEX's
+ArchLinux RootFS channel (**The guest**, above), which the device fetches into `/home` and mounts while
+Steam runs, with the kernel's squashfs and overlayfs through root, else squashfuse (**The mount**,
+above). FEX's image carries upstream Arch Mesa, without our Adreno patches. The image carries our own
+x86 Mesa and lays it over the guest at mount time (**Our Mesa over it**, above):
+`packages/mesa-x86` builds it from the same Mesa tarball and patches as the host driver, for x86_64
+and i686 (Turnip, and GL on freedreno; Valve's own FEX guest Mesa ships zink over Turnip instead,
+which fails inside Steam's runtime container), and `rootfs/lib-assemble-x86-mesa.sh` puts it in the
+image (user decision 2026-10-18: built into the image, so nothing needs hosting). FEX's own Mesa is
+the driver only on an image built with `RETROFORGE_X86_MESA=0`, or over a guest older than the
+payload's snapshot. A Mesa bump in `packages/mesa` carries into the payload with nothing to edit
+there (`make mesa-x86`, a prerequisite of the root filesystem).
 
-`packages/mesa-x86` builds the replacement: the same Mesa tarball and patches as the host driver,
-for x86_64 and i686 (Turnip, and GL on freedreno; Valve's own FEX guest Mesa ships zink over
-Turnip instead, which fails inside Steam's runtime container), laid over that same FEX RootFS as `retroforge-fex-guest-<mesa version>-<revision>.sqsh`.
-Composing it checks that both arches' ICDs and GL libraries resolve to our build and that every
-library we add loads in the guest. `.github/workflows/release-fex-guest.yml` publishes it as a
-Release asset (manual dispatch only, tag `fex-guest/v<version>`).
-
-To switch devices to it, set `x86-guest.pin`'s `name`, `version`, `url` and `sha256` to the
-published image (the release notes print all four) and ship that in a bundle. The Release asset's
-url works as-is since the repo went public (2026-11); before that a device, which has no GitHub
-login, could not download it. A Mesa bump in `packages/mesa` carries into the guest with nothing to edit
-there; it needs a new dispatch and a pin bump. Details and the bump steps:
+Optional: `packages/mesa-x86/compose.sh` lays the payload over FEX's RootFS as one image,
+`retroforge-fex-guest-<mesa version>-<revision>.sqsh`, and checks that both arches' ICDs and GL
+libraries resolve to our build and that every library we add loads in the guest.
+`.github/workflows/release-fex-guest.yml` publishes it as a Release asset (manual dispatch only, tag
+`fex-guest/v<version>`). No device uses it unless `x86-guest.pin` is changed to name it as a fixed
+image (`name`, `version`, `url` and `sha256`, which the release notes print) and that ships in a
+bundle; the asset's url works as-is since the repo went public (2026-11). Details:
 [`packages/mesa-x86/README.md`](../packages/mesa-x86/README.md).
 
 Seen on hardware (Air X, 2026-11-23): our guest mounted and driving Megabonk, on its x86 Mesa (GL and
@@ -942,9 +948,9 @@ same app config carries the game's FEX TSO either way.
 
 ## Proton-CachyOS arm64, and DXVK-Sarek for the Adreno 610/613 (downloaded, not shipped)
 
-**Why the A610 needs it (2026-10-16).** Turnip in Mesa 26.2.5 (`packages/mesa`) gives the A610 only
-Vulkan 1.0. It reaches 1.3 because `etc/retroforge/session.conf` exports `TU_DEBUG=noconform` on the
-SM6115, and that also fakes `multiViewport`. Mesa 26.3 (final ~2026-11-04) removes noconform and keeps
+**Why the A610 needs it (2026-10-16).** Turnip in Mesa 26.2.5 (`packages/mesa` then) gave the A610 only
+Vulkan 1.0. It reached 1.3 because `etc/retroforge/session.conf` exported `TU_DEBUG=noconform` on the
+SM6115, and that also faked `multiViewport`. Mesa 26.3 (final ~2026-11-04) removes noconform and keeps
 multiViewport off on a6xx_gen1_low (Mesa 82b86896). Every upstream DXVK (1.10.3, 2.x, 3.x) requires
 multiViewport, so after that bump DXVK-Sarek was the only DXVK that created a device on the A610, until
 Mesa patch 0043 (2026-12-04) faked it again for DXVK 2 and later alone (drirc `tu_fake_multi_viewport`:
@@ -982,7 +988,8 @@ the MANGMI Air X: Hades (D3D11) 37.8-39.8 fps against DXVK-Sarek's 23.7-25.1, Me
 DXVK's DXGI and vkd3d-proton (19.6 fps, first run) once 0043's drirc rule covered vkd3d-proton too: Unity's
 D3D12 needs a D3D11-on-12 device, which DXVK builds on vkd3d-proton's VkDevice, and DXVK-Sarek has none.
 So they get the row, upstream DXVK their Default too, and the per-game `user_settings.py`
-(`DXVK_LOW_SETTINGS`, which keeps their vkd3d-proton settings); the Sarek-for-every-game text is
+(`DXVK_SETTINGS`, the same as every board; `DXVK_LOW_SETTINGS`, with their vkd3d-proton settings, from
+2026-12-04 to 12-05); the Sarek-for-every-game text is
 recognised as ours and rewritten at the next `install` (user, 2026-12-04). The SM8250's A650 had DXVK-Sarek as its Default
 from 2026-12-01 to 12-04; since Mesa 0026 it runs DXVK 3, and upstream DXVK is its Default too (user,
 2026-12-04). The text of ours written there then is recognised and rewritten at the next `install` (a store
@@ -1065,7 +1072,7 @@ textures, `OpenSharedResourceGeneric: Handle not found`, also separate).
 **Apps > Proton (2026-10-31).** One entry of the Apps list for the Proton RetroForge keeps for
 Windows games, because Steam, GOG and Epic share it: on a CPU with LSE atomics Proton-CachyOS arm64, on
 an ARMv8.0 CPU its ARMv8.0 rebuild (below). The plugin adds the entry itself (`proton_tool.gd`; no
-`retroforge-emu` catalog row), credited to the releases' GitHub owner (CachyOS, retroforge-linux). Its
+`retroforge-emu` catalog row), credited to the releases' GitHub owner (retroforge-linux). Its
 page is the tool's row, with its installed release and a Download button (Update once installed) that
 shows the download's percentage. Steam Client's page keeps only Steam's own rows (keep it running,
 start games without it). Until 2026-10-31 a "CachyOS Proton arm64" row sat under Apps > Steam Client,
@@ -1079,9 +1086,9 @@ download goes on if OGUI restarts. `install` puts the newest release in place as
 selects it in Steam. The percentage is `~/.local/share/retroforge/steam-compat-tools.progress` (0-100,
 then `unpacking`; gone when the run ends). `retroforge-proton status` (`steam-compat-tools status`)
 prints the tool this device takes as JSON: `name`, `display_name`, `author`, `homepage`, `installed`
-(the release tag, or null) and `armv8`. The store launcher (GOG, Epic) uses the same tool, with the same
-`install`, at a game's first install and each launch when the game has no Proton of its own: one
-download serves both. Log: `~/.local/share/retroforge/steam-compat-tools.log`.
+(the release tag, or null), `path` (its complete folder, or null), `armv8` and `steam_default`. The
+store launcher (GOG, Epic) uses the same tool, with the same `install`, at a game's first install and
+each launch when the game has no Proton of its own: one download serves both. Log: `~/.local/share/retroforge/steam-compat-tools.log`.
 
 **Which release: a channel.** `/usr/share/retroforge/steam/proton-cachyos-arm64.pin` names a channel,
 not a version: the device resolves what is published now. Each `install` makes one request to GitHub's
@@ -1121,8 +1128,9 @@ running Steam reads the new `toolmanifest.vdf` at its next start.
 **Using it.** Steam reads `compatibilitytools.d` only when it starts, so restart Steam once the row
 says it is installed. Then select "Proton-CachyOS arm64 (RetroForge)" per game (Properties >
 Compatibility > Force the use of a specific Steam Play compatibility tool), or for every game
-(Settings > Compatibility > Default compatibility tool). Nothing edits Steam's `config.vdf`: choosing
-the tool is the player's, once.
+(Settings > Compatibility > Default compatibility tool). `install` never edits Steam's `config.vdf`:
+choosing the tool is the player's, once, except where our build is Steam's tool
+(`retroforge-steam-proton`, "When it is installed", below) and for a game set in Game settings (above).
 
 **What it never touches.** Each folder it installs carries `.retroforge-pin` (name, tag, asset, sha512,
 sha256). A folder without one is someone else's: other tools, and a Proton-CachyOS the player installed,
@@ -1151,16 +1159,15 @@ Updates, the wait while a process runs from the tool, and the move from per-rele
 by `tests/test-steam-compat-tools.sh` with small fake releases and a fake API.
 
 Not yet seen:
-- Whether the arm64 client lists the tool. Its `compatibilitytool.vdf` says `to_oslist linux`, and
-  steamclient.so has "Ignoring tool %s as it's for a different target platform %s.".
 - Whether the arm64 client keeps a game's tool across an update under the rewritten name (that Steam
   keys `CompatToolMapping` by the internal name is how it works on x86; not watched on this client).
 - Whether a game in Steam Linux Runtime 4.0 (pressure-vessel) shows the tool's path in
   `/proc/<pid>/maps` as the check expects; if not, an update goes in while the game runs.
 - Whether the client's environment reaches games: the client runs on the host, games in Steam
   Linux Runtime 4.0. `user_settings.py` covers that either way.
-- Steam fetching 4185400 on arm64, a game run with the tool, Sarek on an A610 or A613, the plugin's
-  Download row on a device, anything on hardware. A release after `cachyos-11.0-20261005-slr` is not ISA-scanned before
+- Sarek on an A613, the plugin's Download row on a device. (Seen since: the arm64 client running
+  games with the tool, Steam Linux Runtime 4.0 included, and Sarek on the A610: Hades and Megabonk on
+  the Air X, above.) A release after `cachyos-11.0-20261005-slr` is not ISA-scanned before
   players get it.
 
 ## ARMv8.0 CPUs: Proton-CachyOS rebuilt for them (downloaded, not shipped)
@@ -1334,7 +1341,7 @@ its next launch). Nothing runs in the background, and only games that are played
 took 21 s on the Pocket FIT Elite at half its cores and idle priority. Without Steam installed there is
 no `fossilize_replay`, and nothing happens. Earlier, from 2026-12-03 to 12-04, Steam's background
 processing was turned on for the Adreno 7xx with the image's loader given to the whole client
-(53d7cc76): reverted, since that replay compiled under zink's identity. Background processing is on
+(228fbc51): reverted (eac17acb), since that replay compiled under zink's identity. Background processing is on
 again since 2026-12-06 (above), on every board and without the loader.
 
 ### A card moved to another board (2026-12-04)
@@ -1456,14 +1463,11 @@ at 720p60, its decoder's ceiling with 1080p30.
 
 ## Open
 
-- Boot the kernel with 0025 and drop the shim (0025 also removes the shim's one weakness: no
-  signal is involved, so a thread's signal mask cannot matter).
 - On the Adreno 610, Steam's idle sign-in screen alone kept the GPU ~80% busy (its CEF GPU
   thread 49%, webhelper 13%, compositor 8%, Xwayland 6%): the background animates. To measure
   after sign-in.
 - One `steamwebhelper` child segfaulted once at startup (Chromium restarted it).
 - Integration: who owns the Guide button when OGUI launches Steam -- with Big Picture in front,
   Steam's input takes the quick-bar chord.
-- On hardware: the owned list from the device's own caches, and Install and Uninstall through
-  Steam's dialog (the formats were checked on a Mac client's caches).
+- On hardware: Install and Uninstall through Steam's dialog.
 - x86 games need FEX: Valve's on CPUs with LSE; on ARMv8.0 none (Windows build with our Proton instead).

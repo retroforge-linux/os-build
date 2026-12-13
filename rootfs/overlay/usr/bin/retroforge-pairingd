@@ -27,9 +27,9 @@ THE CONSENT MODEL — read this before changing anything here
 WHAT IT GRANTS
     An approved registration appends one key to the session user's authorized_keys. That is all:
     sshd is already running (it ships enabled, key-only), so no port has to be opened here. It
-    never sets a password, never touches root's authorized_keys (which would not survive a slot
-    update anyway — /root is on the read-only root, the session user's home is a partition of its
-    own), and never grants anything a second registration could escalate.
+    never sets a password, never touches root's authorized_keys (/root is bind-mounted from
+    /home/.retroforge/offload/root; the session user's home is on the /home partition too), and
+    never grants anything a second registration could escalate.
 """
 
 import http.server
