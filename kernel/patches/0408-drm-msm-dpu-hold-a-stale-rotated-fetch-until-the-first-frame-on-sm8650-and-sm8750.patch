@@ -11,10 +11,9 @@ yet: the pipe's and LUTDMA's bus clients stay busy and the panel's first
 DSI command never completes, so the panel stays black.
 
 When a modeset puts a plane on a pipe whose last setup rotated, halt that
-pipe's VBIF client until the new setup is flushed and the CRTC's first
-frame is kicked off, the way Qualcomm's driver halts plane requests while
-it resets a CRTC. Holding it through the commit-done wait would block that
-frame. The OT limit update in between leaves a held client halted.
+pipe's VBIF client until the CRTC's first frame has started on the new
+setup, the way Qualcomm's driver halts plane requests while it resets a
+CRTC. The OT limit update in between leaves a held client halted.
 
 Only on SM8650 and SM8750.
 ---
@@ -27,7 +26,7 @@ Only on SM8650 and SM8750.
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
-@@ -534,6 +534,54 @@ static void dpu_kms_put_held_fb(struct dpu_held_fb *held)
+@@ -534,6 +534,53 @@ static void dpu_kms_put_held_fb(struct dpu_held_fb *held)
  	kfree(held);
  }
  
@@ -37,8 +36,7 @@ diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/
 + * brings a pipe back whose last setup rotated, on SM8750 that stale rotated
 + * fetch holds the display's read path while the interface is not running
 + * yet, and the panel's DSI commands and LUTDMA time out. Keep the pipe's bus
-+ * client halted until the new setup is flushed and the CRTC's first frame is
-+ * kicked off. Not longer: the frame cannot finish while the pipe is halted.
++ * client halted until the CRTC's first frame has started on the new setup.
 + */
 +static void dpu_kms_hold_stale_fetch(struct dpu_kms *dpu_kms,
 +				     struct dpu_sw_pipe *pipe,
@@ -82,7 +80,7 @@ diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/
  static void dpu_kms_prepare_commit(struct msm_kms *kms,
  				   struct drm_atomic_commit *state)
  {
-@@ -543,7 +591,7 @@ static void dpu_kms_prepare_commit(struct msm_kms *kms,
+@@ -543,7 +590,7 @@ static void dpu_kms_prepare_commit(struct msm_kms *kms,
  	struct drm_plane *plane;
  	int i, j;
  
@@ -91,7 +89,7 @@ diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/
  		return;
  
  	guard(mutex)(&dpu_kms->held_lock);
-@@ -564,9 +612,14 @@ static void dpu_kms_prepare_commit(struct msm_kms *kms,
+@@ -564,9 +611,14 @@ static void dpu_kms_prepare_commit(struct msm_kms *kms,
  			if (!drm_rect_width(&pstate->pipe_cfg[j].src_rect))
  				continue;
  
@@ -109,16 +107,17 @@ diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/
  		}
  	}
  }
-@@ -634,6 +687,9 @@ static void dpu_kms_flush_commit(struct msm_kms *kms, unsigned crtc_mask)
- 		trace_dpu_kms_commit(DRMID(crtc));
- 		dpu_crtc_commit_kickoff(crtc);
- 	}
-+
+@@ -643,6 +695,10 @@ static void dpu_kms_complete_commit(struct msm_kms *kms, unsigned crtc_mask)
+ 
+ 	DPU_ATRACE_BEGIN("kms_complete_commit");
+ 
++	/* the first frame has started, with the new setup latched */
 +	if (dpu_kms->hold_stale_fetch)
 +		dpu_kms_release_held_xins(dpu_kms, crtc_mask);
- }
++
+ 	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask)
+ 		dpu_crtc_complete_commit(crtc);
  
- static void dpu_kms_complete_commit(struct msm_kms *kms, unsigned crtc_mask)
 @@ -1430,6 +1486,7 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
  
  	dpu_kms->hold_fbs = dpu_kms->catalog == &dpu_sm8650_cfg ||
