@@ -2,7 +2,7 @@
 
 ## Today: `.github/workflows/ci.yml`
 
-Three jobs, no secrets, on every push and pull request:
+Three jobs, no secrets, on every push to `main` and every pull request:
 
 | job | what it runs | needs |
 |---|---|---|
@@ -13,13 +13,15 @@ Three jobs, no secrets, on every push and pull request:
 ## Today: `.github/workflows/overlay.yml` — the package compile pass
 
 Builds the from-source overlay packages a **pull request** touches, to prove they still compile.
-It publishes nothing and needs no secrets. Triggered by a change to any overlay input
+It publishes no packages; its one secret is the optional `SOURCE_MIRROR_TOKEN` of the `source-mirror`
+job. Triggered by a change to any overlay input
 (`packages/*/source.pin`, its patches, a local `PKGBUILD`, `build-overlay.sh`, `inputhash.sh`,
 `build/builder.pin`, `build/snapshot.pin`, `build/lib-pins.sh`), plus `workflow_dispatch`.
 
 | job | runner | what it runs |
 |---|---|---|
 | `plan` | x86 | `verify-lock-rows.sh`, then a `git diff` against the base ref → the build matrix |
+| `source-mirror` | x86 | `source-mirror.yml`: uploads to retroforge-linux/source-mirror what `mirror/sources.lock` names and the mirror lacks; without the token it warns and the build goes on |
 | `build` | `ubuntu-24.04-arm` | one job per *changed* package: `build-overlay.sh --only <pkg> --no-index` (PRs and dispatches only) |
 | `warm` | `ubuntu-24.04-arm` | on `main` only: restore the overlay cache, `build-overlay.sh --prune-retired`, save it back |
 
@@ -28,7 +30,8 @@ Three properties this leans on:
 - **Native aarch64, so no emulation.** `build-overlay.sh`'s own binfmt probe passes and it never
   registers qemu or needs `--privileged`. `vars.OVERLAY_RUNNER` overrides the label; do **not**
   point it at a self-hosted runner while this repo is public.
-- **Fork PRs run it fine**, now that nothing is published: `contents: read`, no secrets, no registry.
+- **Fork PRs run it fine**: `contents: read`, no registry, and `source-mirror` without its token
+  warns and lets the build go on.
 - **Unknown scope widens the check.** A dispatch with no diff base, or a change to the builder
   itself, selects every package rather than none.
 
@@ -69,19 +72,21 @@ itself as skipped there and runs wherever a PKI is mounted:
 
 ## Today: the release image builds
 
-`.github/workflows/image.yml` is a `workflow_call`-only builder: restore the overlay cache `warm`
-saved on `main` → `build-overlay.sh --prune-retired` (a re-index when nothing moved, ~30 min cold) →
-`make toolchain` → `make sdcard` or `make bundle`, with `df -h` into the step
-summary.
-work/ peaks near 30 GB and out/ near 21 GB against ~109 G free on the runner, measured by
-`preflight.yml` — there is room, and an earlier design that deleted each stage's inputs as it went
+`.github/workflows/image.yml` is a `workflow_call`-only builder: `source-mirror` → `mesa-x86` (the
+x86 guest Mesa, built natively on an x86 runner) → `build`: restore the overlay cache `warm` saved on `main` →
+`build-overlay.sh --prune-retired` (a re-index when nothing moved, ~30 min cold) → `make toolchain` →
+`make sdcard` (the card) or `make rootfs` (the bundles, signed afterwards by
+`sign-publish-bundle.yml`), with `df -h` into the step summary.
+work/ peaks near 30 GB and out/ near 21 GB against ~109 G free on the runner, measured
+2026-07-30 by a since-removed `preflight.yml` — there is room, and an earlier design that deleted
+each stage's inputs as it went
 was reverted as cleverness bought against a limit that is not there. Thin callers invoke it on
 their own triggers, because a flashable card and a field update are wanted at
 different cadences:
 
 | workflow | trigger | secrets | ships to |
 |---|---|---|---|
-| `release-sdcard.yml` | `image/v*` tag (`card/v*` up to v0.0.8), or manual | `GITHUB_TOKEN`, plus the ScreenScraper login (`RETROFORGE_SS_*`, baked into the image); `release-cards` for its reviewer | a GitHub Release carrying the card and its checksums (the build's `manifest.lock` stays in the workflow artifact) |
+| `release-sdcard.yml` | `image/v*` tag (`card/v*` up to v0.0.8), or manual | `GITHUB_TOKEN`, plus the ScreenScraper login (`RETROFORGE_SS_*`, baked into the image), `SOURCE_MIRROR_TOKEN` for the build, and `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_AI_TOKEN` for the release notes; `release-cards` for its reviewer | a GitHub Release carrying the card and its checksums (the build's `manifest.lock` stays in the workflow artifact) |
 | `release-bundle.yml` | `ota/v*` tag, or manual | `RAUC_CERT_PEM`/`RAUC_KEY_PEM` and `R2_*`, in the `release-signing` environment (`ota/v*` tags only) | the Cloudflare R2 bucket in `vars.R2_BUCKET`, `<channel>/` prefix, served at `https://ota.retroforge.org` (see `docs/ota.md`) |
 | `nightly-bundle.yml` | daily 02:30 UTC, or manual (`force` to build an unchanged or CI-red `main`) | `RAUC_NIGHTLY_CERT_PEM`/`RAUC_NIGHTLY_KEY_PEM` (a 90-day cert, `make renew-nightly-cert`) and `R2_*`, in the `nightly-signing` environment (`main` only, **no reviewer**) | the same bucket, `nightly/` prefix; skipped when `main` has not moved or `ci.yml` has not passed on it, rebuilt anyway when the published nightly is over 30 days old |
 
@@ -147,8 +152,9 @@ job's steps live in the reusable `sign-publish-bundle.yml` (inputs `channel`, `e
 - **The run ends published or red.** Missing R2 credentials fail the job before anything is
   signed, and `ota/publish-bundle.sh` checks the bundle against the device keyring and refuses a
   DEV-image payload before it moves a byte.
-- `verify-signing.sh` asserts the key matches the committed cert *as public-key digests*, so a
-  stale or truncated secret fails there instead of producing bundles no device accepts.
+- A stale or truncated key secret is caught by `ota/publish-bundle.sh`'s keyring gate, after
+  signing and before anything is published. `verify-signing.sh`'s key-vs-cert check (*as public-key
+  digests*) runs only where a PKI is mounted (`PKIDIR=... make test-signing`).
 - **The CA key never reaches a runner.** That is what the two-level PKI is for: if the release key
   leaks, mint a new cert offline under the same CA, commit it, update the secret — no device is
   affected. See `ota/gen-signing-ca.sh`.

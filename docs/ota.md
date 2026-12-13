@@ -34,7 +34,7 @@ until reflashed (or given `OTA_URL` in `/etc/retroforge/ota.conf`).
 <bucket>/
   stable/
     latest.json                   -> <R2_PUBLIC_BASE>/stable/latest.json
-    retroforge-0.2.0.raucb        -> <R2_PUBLIC_BASE>/stable/retroforge-0.2.0.raucb
+    retroforge-v0.2.0.raucb       -> <R2_PUBLIC_BASE>/stable/retroforge-v0.2.0.raucb
   beta/
   nightly/
 ```
@@ -139,8 +139,8 @@ download 404s after the user has already said yes.
 ### `latest.json`
 
 ```json
-{ "version": "0.2.0", "build": "20260803T120000Z", "git": "abc1234",
-  "bundle": "retroforge-0.2.0.raucb", "size": 3758096384, "sha256": "…" }
+{ "version": "v0.2.0", "build": "20260803T120000Z", "git": "abc1234",
+  "bundle": "retroforge-v0.2.0.raucb", "size": 3758096384, "sha256": "…" }
 ```
 
 `version` is the identity the client compares and dedupes on (`build` stands in when the version is
@@ -156,14 +156,14 @@ could not also rewrite.
 
 ```sh
 # 1. build and sign — the version must be set BEFORE the rootfs, see docs/RUNBOOK.md
-RETROFORGE_VERSION=0.2.0 PKIDIR=$HOME/retroforge-pki make bundle
+RETROFORGE_VERSION=v0.2.0 PKIDIR=$HOME/retroforge-pki make bundle
 
 # 2. install it on a device and confirm it boots, BEFORE anyone else gets it
-ssh player@<device> rauc install /path/to/retroforge-0.2.0.raucb
+ssh player@<device> rauc install /path/to/retroforge-v0.2.0.raucb
 
 # 3. publish — normally by tagging ota/v0.2.0 (below); by hand, with the R2 credentials exported:
 R2_ACCOUNT_ID=… R2_ACCESS_KEY_ID=… R2_SECRET_ACCESS_KEY=… R2_BUCKET=… R2_PUBLIC_BASE=… \
-  make publish-bundle BUNDLE=out/images/retroforge-0.2.0.raucb
+  make publish-bundle BUNDLE=out/images/retroforge-v0.2.0.raucb
 ```
 
 Step 2 installs from a **local file**. The device streams when `retroforge-update` drives it (below), but
@@ -172,9 +172,9 @@ unconditional fall-through to a plain full-slot copy, so a workstation install w
 it always did. It simply gains nothing from adaptive — there is no download to shrink.
 
 Step 2 is not optional and is not ceremony. Nothing on the device confirms a trial boot that never
-reaches a session, so a bundle that comes up to a black screen needs about six manual power-cycles to
-recover — on a device with no serial console. Every published bundle gets a hardware install first
-— except a nightly, which is published untested by design ([Nightly](#nightly)).
+reaches a session, so a bundle that comes up to a black screen needs three forced power-cycles before
+OpenABL falls back to the old slot — on a device with no serial console. Every published bundle gets
+a hardware install first — except a nightly, which is published untested by design ([Nightly](#nightly)).
 
 ### The device streams; it does not download
 
@@ -261,8 +261,8 @@ RETROFORGE_VERSION=<bumped> PKIDIR=$HOME/retroforge-pki make bundle
 
 # 3. install it with rauc directly (no server needed). rauc also accepts an https URL and
 #    streams it; with a server, `retroforge-update` on the device does the same.
-scp out/images/retroforge-<bumped>.raucb player@<device>:
-ssh player@<device> rauc install retroforge-<bumped>.raucb
+scp -i work/dev-ssh/id_ed25519 out/images/retroforge-<bumped>.raucb root@<device>:/home/
+ssh -i work/dev-ssh/id_ed25519 root@<device> rauc install /home/retroforge-<bumped>.raucb
 ```
 
 
@@ -387,11 +387,11 @@ Set up once, in the Cloudflare dashboard:
 3. **Create an API token** scoped to that one bucket with *Object Read & Write*. It needs delete as well
    as write (the prune). Its access key ID and secret are `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`;
    the account ID is `R2_ACCOUNT_ID` (the scripts' name for it).
-4. **In GitHub**: `CLOUDFLARE_ACCOUNT_ID` (the account ID; the workflows hand it to the scripts as
-   `R2_ACCOUNT_ID` and to the release notes), `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
-   `RAUC_CERT_PEM` and `RAUC_KEY_PEM` as **secrets** of the `release-signing` environment;
-   `R2_BUCKET` and `R2_PUBLIC_BASE` as **variables** of it. `CLOUDFLARE_ACCOUNT_ID` stays a repository
-   secret, because the release notes job, which names no environment, reads it too.
+4. **In GitHub**: `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `RAUC_CERT_PEM` and `RAUC_KEY_PEM` as
+   **secrets** of the `release-signing` environment; `R2_BUCKET` and `R2_PUBLIC_BASE` as
+   **variables** of it. `CLOUDFLARE_ACCOUNT_ID` (the account ID; the workflows hand it to the scripts
+   as `R2_ACCOUNT_ID` and to the release notes) is a repository secret, because the release notes
+   job, which names no environment, reads it too.
 
 **Caching.** `latest.json` changes in place, so the publisher uploads it with
 `Cache-Control: no-cache` and reads it back over HTTPS after writing. Bundles never change once
@@ -400,7 +400,7 @@ headers, exempt `*/latest.json` from them, or a release (or a rollback) stays in
 cache expires.
 
 **Budget.** R2's free tier is 10 GB of storage with no egress charge. Three bundles per channel at
-~530 MiB, across `stable` and `beta`, is about 3.1 GiB. Raise `RETROFORGE_OTA_KEEP` with that in mind.
+~530 MiB, across `stable`, `beta` and `nightly`, is about 4.7 GiB. Raise `RETROFORGE_OTA_KEEP` with that in mind.
 
 ## Trust model
 

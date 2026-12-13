@@ -144,9 +144,9 @@ jobs:
           # the keyring and the dev-image refusal in ota/publish-bundle.sh are not relaxed
           # here. The channel decides who is offered it, not whether it is trustworthy.
           #
-          # Retention is per-channel for free: publish-bundle.sh writes to $DOCROOT/$CHANNEL
+          # Retention is per-channel for free: publish-bundle.sh writes to r2:$R2_BUCKET/$CHANNEL
           # and prunes within it, so a run of betas can never evict the stable release a
-          # device on `rel` is still being offered.
+          # device on `stable` is still being offered.
           #
           # A `-nightly` suffix is REFUSED here: nightly-bundle.yml alone publishes to `nightly`, from
           # main on a schedule, signed by the nightly cert in `nightly-signing`. Without this line an

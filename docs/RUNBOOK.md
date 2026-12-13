@@ -5,7 +5,7 @@ for why SSH is shaped the way it is, [`ota.md`](ota.md) for the update server, a
 of the scripts named below for why each step is shaped the way it is.
 
 Every `make` invocation below runs from the repo root. A dev build needs its environment sourced
-**before every one of them** (`set -a; . ./dev.env; set +a`) — see the README's Building section.
+**before every one of them** (`set -a; . ./dev.env; set +a`) — see the README's Build section (For developers).
 
 ## Prerequisite: the device already runs OpenABL
 
@@ -23,10 +23,10 @@ That process is theirs to own and keep current; it is not reproduced here.
 Two properties of it govern everything below:
 
 - **It has two modes, Android or Linux, and the choice persists in the `devinfo` partition** — so
-  set it in ABL's own menu. retroforge never writes `devinfo`: it is in the installer's deny list,
-  the format is ABL-private, and on Qualcomm parts that partition also carries unlock and verity
-  state. With Linux mode selected, **Volume-Up is a one-time override back to Android** — it
-  chooses a mode, not a medium.
+  set it in ABL's own menu. retroforge never writes `devinfo`: the installer writes only inside the
+  old `userdata` extent or unallocated space, the format is ABL-private, and on Qualcomm parts that
+  partition also carries unlock and verity state. With Linux mode selected, **Volume-Up is a
+  one-time override back to Android** — it chooses a mode, not a medium.
 - **Linux mode tries internal storage first**, falling through to the card only when no internal
   drive carries a boot entry (ours are on boot-a/boot-b), `/EFI/BOOT/bootaa64.efi` or `/KERNEL`. On a device with nothing installed to
   internal that is invisible — the card simply boots. On one that has something, the card needs
@@ -73,7 +73,7 @@ sdcard` on a dev box (no `RETROFORGE_DEV`) builds the same kind of image, which 
 tested on hardware without waiting for a run.
 
 The card is an asset of the `image/v*` GitHub Release (`card/v*` up to v0.0.8), next to its
-checksums and the package lock it was built from. A release card compresses to 524 MiB (gz -6,
+checksums (the package lock stays in the run's `retroforge-sdcard-meta` artifact). A release card compresses to 524 MiB (gz -6,
 measured 2026-10-13), well inside GitHub's 2 GiB per-asset cap; `release-sdcard.yml` refuses to
 publish one that has grown past it.
 The asset is named for the release, `retroforge-<version>.img.gz`. The repo is public, so it
@@ -90,18 +90,18 @@ gzip -dc retroforge-v1.3.0.img.gz | sudo dd of=/dev/sdX bs=4M conv=fsync status=
 one, not a size one, and `.gz` is what balenaEtcher and Raspberry Pi Imager open.
 
 Both kinds of tag get a GitHub Release whose notes open with what changed, written by Cloudflare
-Workers AI (`@cf/mistralai/mistral-small-3.1-24b-instruct`, or the `RELEASE_NOTES_MODEL` repo
+Workers AI (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`, or the `RELEASE_NOTES_MODEL` repo
 variable) from the commits since the previous tag in the same series. It needs the
 `CLOUDFLARE_AI_TOKEN` secret (an API token with Workers AI Read + Edit) and the `CLOUDFLARE_ACCOUNT_ID` secret R2 publishing uses too;
-it is free within the Workers plan's 10,000 neurons a day (~120 per release). Without the token, or
+it is free within the Workers plan's 10,000 neurons a day (~200 per release). Without the token, or
 on any failure, `.github/scripts/release-notes.sh` writes the plain commit list instead, so a release
 never waits on it. An `ota/` Release carries notes only (the bundle is on R2), is never marked
 Latest, and is a pre-release for a beta tag.
 
 To cut a card: tag `image/vX.Y.Z`. To cut an update instead, tag `ota/vX.Y.Z` — the two ship on
 independent cadences and a bundle is expected far more often than a card. There is nothing to line
-up first: the release run compiles the overlay from the sources in the commit it is building
-(~34 min on top of the image), so a tag is never waiting on a separate pipeline to have published
+up first: the release run restores `main`'s overlay cache and rebuilds only the packages whose sources
+moved in the commit it is building (~30 min cold), so a tag is never waiting on a separate pipeline to have published
 anything.
 
 An update goes to the **stable** channel unless its version has a pre-release suffix:
@@ -137,7 +137,7 @@ packages/build-overlay.sh --only gamescope    # force one package
 cat work/repo/aarch64/.stamps/gamescope.hash  # what was built, vs. inputhash.sh on the dir
 ```
 
-`make-sdcard.sh` lays the **full** GPT — ESP + root-A/-B + var-A/-B + home, with `/home` carrying an
+`make-sdcard.sh` lays the **full** GPT — ESP + boot-A/-B + root-A/-B + var-A/-B + home, with `/home` carrying an
 empty `player` home (`image/lib-homestage.sh`, shared with the internal installer) that grows to fill
 the card on first boot. boot-a carries slot A's kernel, initramfs and DTBs and its entry
 (`retroforge-a+3.conf`); boot-b carries the same for B when B is
@@ -258,10 +258,10 @@ verification` at creation, so a green `make` is not evidence the bundle is valid
 it yourself, **through the shipped config**:
 
 ```sh
-rauc --conf=rootfs/overlay/etc/rauc/system.conf info out/images/retroforge-<version>.raucb
+rauc info --conf=rootfs/overlay/etc/rauc/system.conf --keyring=ota/rauc/retroforge-ca.pem out/images/retroforge-<version>.raucb
 ```
 
-Do not use `rauc info --keyring <ca>` — that applies rauc's default `smimesign` purpose, which
+Do not drop `--conf`: `rauc info --keyring <ca>` alone applies rauc's default `smimesign` purpose, which
 accepts only `emailProtection` or no EKU, and therefore rejects our `codeSigning` release cert
 with `unsuitable certificate purpose`. It is a false red. The shipped `system.conf` sets
 `check-purpose=codesign`.
@@ -276,14 +276,14 @@ R2_ACCOUNT_ID=… R2_ACCESS_KEY_ID=… R2_SECRET_ACCESS_KEY=… R2_BUCKET=… R2
 Puts the bundle in the R2 bucket and flips the channel pointer at it (normally CI does this on an
 `ota/v*` tag; `docs/ota.md`). Devices fetch from `https://ota.retroforge.org` (images before
 2026-10-13 carry a placeholder host that never resolves), and
-`retroforge-update` on the device currently reports "no update" regardless (it still gates on a Steam
-login file that RetroForge never creates; see `docs/ota.md`). Until both are resolved, install by hand. **Install it on a device first** (below) — nothing on the device ends an unconfirmed
-trial boot, so a bundle that comes up to a black screen costs ~6 manual power-cycles to recover on
-hardware with no serial console. Every published bundle gets a hardware install before it ships.
+`retroforge-update` offers an update only once first-boot setup is finished (`docs/ota.md`, "The
+first-boot gate"). **Install it on a device first** (below) — nothing on the device ends an unconfirmed
+trial boot, so a bundle that comes up to a black screen costs three forced power-cycles before OpenABL falls
+back to the old slot, on hardware with no serial console. Every published bundle gets a hardware install before it ships.
 
 The publisher verifies the signature against the CA baked into every device's keyring before it moves
 a byte, and there is no override: a bundle built without `PKIDIR` carries an ephemeral 7-day cert and
-would be a ~4 GB download the fleet discards at the last step. Server contract, retention, rollback
+would be a ~530 MiB download the fleet discards at the last step. Server contract, retention, rollback
 and cert renewal are in **`docs/ota.md`**.
 
 ### Install it
@@ -297,7 +297,7 @@ signature is the gate. See `docs/ota.md` — it was accepted as a design choice.
 ssh player@<device> rauc install /path/to/retroforge-<version>.raucb
 ```
 
-Not as `root`: `/root` is on the read-only root and does not survive the slot write. Watch for
+Not as `root`: a release device has no root login. Watch for
 `Verifying signature done` (~20%) — that is the device's own keyring accepting the bundle.
 
 Every install writes the whole slot today (`[image.rootfs]` names `rootfs.img` and nothing else),
@@ -415,7 +415,7 @@ make test-signing               # RAUC signing self-test (container)
 ```
 
 CI runs `make test`, the installer disk suites (`test-select-target`, `test-carve`) and
-`make test-signing` on every push and pull request. A pull request that
+`make test-signing` on every push to `main` and every pull request. A pull request that
 touches a package also gets a compile pass over the packages it changed
 (`.github/workflows/overlay.yml`). `make test` needs no
 build, no container, no root and no device — it executes the shipped artifacts against a sandbox.

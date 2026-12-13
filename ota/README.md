@@ -8,15 +8,15 @@ What is inside the root is `rootfs/`; laying it onto a disk is `image/`.
 Updates are A/B and atomic (RAUC + Btrfs read-only root). A slot switch carries `/etc` with it,
 because `/etc` is an overlay whose upper dir lives on the per-slot `/var` — which is why the
 post-install hook rsyncs `/var` across on update
-(`rootfs/overlay/usr/lib/rauc/post-install.sh`; rationale and HW evidence in `docs/worklog/DONE.md`).
+(`rootfs/overlay/usr/lib/rauc/post-install.sh`, rationale in its header).
 
 ## The bundle
 
 | File | Purpose |
 |---|---|
-| `genbundle.sh [version]` | Wrap the root image into a signed RAUC bundle (`.raucb`) for OTA. Dev builds mint an ephemeral cert; release builds pass `RAUC_CERT`/`RAUC_KEY`. |
+| `genbundle.sh` | Wrap the root image into a signed RAUC bundle (`.raucb`) for OTA. No arguments: the version is read from the image's `rootfs.release`. Dev builds mint an ephemeral cert; release builds pass `RAUC_CERT`/`RAUC_KEY`. |
 | `rauc/manifest.raucm.in` | RAUC update-manifest template (`@VERSION@`; `compatible=retroforge`). |
-| `rauc/verify-signing.sh` | The signing self-test. Every case is a negative — it feeds a deliberately broken config or cert profile through the shipped `system.conf` and asserts the verification refuses it. `make test-signing` (container-only: it signs real bundles, so it needs rauc). Covered in turn by `tests/test-verify-signing.sh`, which proves those negatives still bite. |
+| `rauc/verify-signing.sh` | The signing self-test. Signs a throwaway bundle and verifies it through the shipped `system.conf`, plus one negative: a signature from an unrelated CA must be refused. Covered in turn by `tests/test-verify-signing.sh` (`make test-signing`, container-only: it signs real bundles, so it needs rauc), which feeds it deliberately broken configs and cert profiles and requires it to go red. |
 | `rauc/release.cert.pem`, `release.ext` | The release signing profile. Note the `.gitignore` carve-out: every PEM under `rauc/` is asserted to carry no PRIVATE KEY by `tests/test-verify-signing.sh`, so the exception is policed by a test rather than by care. |
 
 ## Publishing

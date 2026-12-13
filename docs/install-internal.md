@@ -19,6 +19,7 @@ channel ([ota.md](ota.md)). The card's OS itself is not copied. Connect to Wi-Fi
 - [How it runs](#how-it-runs)
 - [SD card ROMs](#sd-card-roms)
 - [Testing it on a dev card](#testing-it-on-a-dev-card)
+- [Factory reset](#factory-reset)
 - [What it deliberately does not do](#what-it-deliberately-does-not-do)
 
 ---
