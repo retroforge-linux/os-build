@@ -1,0 +1,90 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 13 Dec 2026 00:32:37 -0800
+Subject: [PATCH] drm/msm/dpu: use the SDM845 v2 bandwidth limits
+
+sdm845_perf_data has the SDM845 v1 numbers from the vendor
+sdm845-sde.dtsi. Its v2 overlay (sdm845-v2.dtsi) raises max_bw to
+9.6 GB/s and min_core_ib to 4.8 GB/s, and the AYN Odin's stock DT
+carries 9.6 GB/s. max_bw_high is the bandwidth ceiling in atomic
+check; min_core_ib is not used yet.
+
+SDM670 shared the table and keeps the old values in its own copy:
+its vendor DT has 6.8 GB/s.
+
+Signed-off-by: sunshineinabox <aqemail@gmail.com>
+---
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_4_0_sdm845.h b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_4_0_sdm845.h
+index b608d2bb6..349515de5 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_4_0_sdm845.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_4_0_sdm845.h
+@@ -265,10 +265,11 @@ static const struct dpu_intf_cfg sdm845_intf[] = {
+ 	},
+ };
+ 
++/* SDM845 v2 values; v1 had max_bw 6.8 GB/s and min_core_ib 2.4 GB/s */
+ static const struct dpu_perf_cfg sdm845_perf_data = {
+-	.max_bw_low = 6800000,
+-	.max_bw_high = 6800000,
+-	.min_core_ib = 2400000,
++	.max_bw_low = 9600000,
++	.max_bw_high = 9600000,
++	.min_core_ib = 4800000,
+ 	.min_llcc_ib = 800000,
+ 	.min_dram_ib = 800000,
+ 	.undersized_prefill_lines = 2,
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_4_1_sdm670.h b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_4_1_sdm670.h
+index 54b4a83ee..dcf3791ad 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_4_1_sdm670.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_4_1_sdm670.h
+@@ -125,6 +125,42 @@ static const struct dpu_mdss_version sdm670_mdss_ver = {
+ 	.core_minor_ver = 1,
+ };
+ 
++static const struct dpu_perf_cfg sdm670_perf_data = {
++	.max_bw_low = 6800000,
++	.max_bw_high = 6800000,
++	.min_core_ib = 2400000,
++	.min_llcc_ib = 800000,
++	.min_dram_ib = 800000,
++	.undersized_prefill_lines = 2,
++	.xtra_prefill_lines = 2,
++	.dest_scale_prefill_lines = 3,
++	.macrotile_prefill_lines = 4,
++	.yuv_nv12_prefill_lines = 8,
++	.linear_prefill_lines = 1,
++	.downscaling_prefill_lines = 1,
++	.amortizable_threshold = 25,
++	.min_prefill_lines = 24,
++	.danger_lut_tbl = {0xf, 0xffff, 0x0},
++	.safe_lut_tbl = {0xfff0, 0xf000, 0xffff},
++	.qos_lut_tbl = {
++		{.nentry = ARRAY_SIZE(sdm845_qos_linear),
++		.entries = sdm845_qos_linear
++		},
++		{.nentry = ARRAY_SIZE(sdm845_qos_macrotile),
++		.entries = sdm845_qos_macrotile
++		},
++		{.nentry = ARRAY_SIZE(sdm845_qos_nrt),
++		.entries = sdm845_qos_nrt
++		},
++	},
++	.cdp_cfg = {
++		{.rd_enable = 1, .wr_enable = 1},
++		{.rd_enable = 1, .wr_enable = 0}
++	},
++	.clk_inefficiency_factor = 105,
++	.bw_inefficiency_factor = 120,
++};
++
+ const struct dpu_mdss_cfg dpu_sdm670_cfg = {
+ 	.mdss_ver = &sdm670_mdss_ver,
+ 	.caps = &sdm845_dpu_caps,
+@@ -145,7 +181,7 @@ const struct dpu_mdss_cfg dpu_sdm670_cfg = {
+ 	.intf_count = ARRAY_SIZE(sdm845_intf),
+ 	.intf = sdm845_intf,
+ 	.vbif = &sdm845_vbif,
+-	.perf = &sdm845_perf_data,
++	.perf = &sdm670_perf_data,
+ };
+ 
+ #endif
