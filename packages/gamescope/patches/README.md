@@ -30,13 +30,37 @@ root (the `gamescope/` checkout inside makepkg's `$srcdir`) by
 0029-rendervulkan-safe-compute-fallback.patch           (ROCKNIX fork 0025)
 0030-composite-blit-keeps-the-dpu-colour-management.patch   (ours: 0027 under 0014/0018)
 0031-composite-blit-build-under-werror-format-security.patch   (ours: one-line build fix for 0027)
+0032-rendervulkan-mappable-image-without-cached-coherent-memory.patch
+0033-wlserver-rotate-touch-on-spi-and-soc-touchscreens.patch
+0034-composite-blit-keep-the-rotated-copy-of-an-unchanged-layer.patch
+0035-scan-out-a-client-pre-rotated-buffer-unrotated.patch
+0036-wlserver-touch-does-not-show-the-cursor.patch
+0040-drm-drive-a-secondary-output.patch
+0041-steamcompmgr-route-second-screen-windows-to-the-secondary-output.patch
+0042-paint-the-secondary-output-direct-scanout-first.patch
+0043-wlserver-route-the-secondary-touchscreen-to-the-secondary-output.patch
+0044-secondary-output-direct-scanout-rotated-on-the-plane.patch
+0045-xwayland-the-secondary-output-gets-its-own-area-of-the-x-screen.patch
+0046-secondary-output-panel-off-while-nothing-is-shown-there.patch
 0047-drm-offer-an-edid-less-internal-panels-native-modes-as-refresh-rates.patch   (Kettle Linux 0019, via Nova-Deck 0026)
 0048-steamcompmgr-refresh-only-request-takes-the-exact-mode.patch   (Nova-Deck 0027)
 0049-steamcompmgr-steam-on-another-xwayland-sees-the-focus.patch   (ours: Steam Input under OpenGamepadUI)
+0050-steamcompmgr-hold-the-boot-splash-until-the-shell-draws.patch
+0054-layer-bound-the-fifo-queue.patch
+0055-layer-late-input-sampling.patch
+0056-wlserver-close-the-kms-device-under-the-wlserver-lock.patch
+0057-pipewire-capture-at-the-size-of-steams-x-screen.patch
+0058-drmbackend-place-a-layer-the-right-way-round-on-a-left-side-up-panel.patch
+0059-drmbackend-scan-the-cursor-out-on-a-plane.patch
+0060-steamcompmgr-turn-the-cursor-once-on-a-rotated-panel.patch
+0061-drmbackend-pixel-shift-for-oled-panels.patch
+0062-steamcompmgr-drop-the-held-frame-when-nothing-is-focused.patch
+0063-wlserver-release-a-cursor-surfaces-commit-at-once.patch
 ```
 
-`0008`-`0013` are **retired** (see below), and so are `0022`-`0024`, which is why the pre-rotation
-series took `0026`-`0030`. The numbering is kept as-is rather than compacted, so
+`0008`-`0013` are **retired** (see below), and so are `0015` and `0022`-`0024`, which is why the
+pre-rotation series took `0026`-`0030`. `0037`-`0039` and `0051`-`0053` were never used in this
+repo. The numbering is kept as-is rather than compacted, so
 older commit messages and memories still resolve.
 
 `0001` — **REUSED 2026-09-12 for `--rotated-output-max-height`** (the number was freed when the
@@ -77,7 +101,7 @@ makes gamescope EXIT, so if this patch is ever dropped, that session.conf line m
 
 The ORIGINAL `0001` — **GONE, and deliberately not replaced: it is UPSTREAM as of 3.16.28.** It rotated the
 portrait-native Pocket S2 panel in gamescope's **GPU composite** step (the msm DPU cannot
-`ROTATE_90` a LINEAR plane; root cause in `docs/archive/bringup-phase2.md` step 1e), and it was upstream PR
+`ROTATE_90` a LINEAR plane), and it was upstream PR
 [#2228](https://github.com/ValveSoftware/gamescope/pull/2228), merged verbatim as `38fb50fc`
 ("Add composited output rotation for displays that can't rotate at scanout"). Verified before
 dropping: the shipped tree carries the same `drm_plane_supported_rotations()` helper and the same
@@ -125,19 +149,24 @@ To use it: add it back to `source.pin`, rebuild, and `export GAMESCOPE_DEBUG_FOC
 `gamescopectl debug_focus_candidates 1` live once a session is reachable. Output goes to
 the journal (`journalctl -b -u retroforge-session`) — grep that for `cand:`.
 
+**While it is in `source.pin`, `fetchlock.sh` reports the gamescope row as built from UNADOPTED
+sources.** That is expected on a dev card and is exactly why it must come back out of `source.pin`
+before any commit or release build; taking it out restores the locked `inputhash.sh` value (no
+`make relock`).
+
 `0007` — declares a `subprojects/wayland-protocols.wrap` so meson vendors wayland-protocols. Needed
 by the 3.16.28 bump: it moved the wlroots submodule to 0.20, which requires
-`wayland-protocols >= 1.47`, and the pinned holo snapshot ships 1.45 — the build failed at configure
+`wayland-protocols >= 1.47`, and the holo snapshot pinned then shipped 1.45 — the build failed at configure
 time. Paired with `wayland-protocols` in `-Dforce_fallback_for` in `../PKGBUILD`; **both halves are
 required**, the wrap alone does nothing while a system copy is visible. Cheap to carry because
 wayland-protocols is data (XML protocol definitions + a pkg-config file), not a library we link.
 Full rationale, and why this beats bumping `build/snapshot.pin`, is in the patch header.
 
 **The 3.16.28 dependency ladder, and why it stops at one patch.** gamescope 3.16.26+ needs
-wlroots 0.20, which needs wayland-protocols ≥ 1.47, and the pinned holo base ships 1.45. That is the
+wlroots 0.20, which needs wayland-protocols ≥ 1.47, and the holo base pinned then shipped 1.45. That is the
 whole problem, and `0007` is the whole fix — *provided the vendored protocols are pinned to 1.48*.
 Reaching for the newest (1.49) adds two more links that do not otherwise exist: 1.49 uses a `frozen=`
-attribute the base's wayland-scanner 1.24.0 cannot parse, which forces vendoring a newer wayland for
+attribute that base's wayland-scanner 1.24.0 could not parse, which forces vendoring a newer wayland for
 its scanner, which then fails against gamescope's own `protocol/meson.build`
 (`get_variable(pkgconfig:)` cannot read an InternalDependency). **Take the oldest version that clears
 the floor, not the newest that exists** — the rule that would have saved three builds here.
@@ -145,10 +174,6 @@ the floor, not the newest that exists** — the rule that would have saved three
 There is no intermediate gamescope tag that avoids this: 3.16.25 is the last release on wlroots 0.19,
 and 3.16.26 — the first with composite rotation upstream — is already on 0.20. Any version new enough
 to let us drop `0001` needs `0007`.
-
-**While it is in `source.pin`, `fetchlock.sh` reports the gamescope row as built from UNADOPTED
-sources.** That is expected on a dev card and is exactly why it must come back out, with a
-`make relock`, before any commit or release build.
 
 `0008`-`0013` — **RETIRED 2026-09-14 when HDR was dropped (issue #93).** The EDID-synthesis +
 HDR series (third-party, by virtudude and enjihn) is gone from the tree and from `source.pin`, along
@@ -255,8 +280,8 @@ block, which leaves only a per-channel diagonal expressible — so a colour temp
 gamut mapping or a look LUT each cost a full composite on every frame they are live. That limit is
 mainline's, not the hardware's: on DPU 9.0+ the colour LUT blocks sit behind a LUT bus with no
 memory-mapped write path, reachable only by the LUTDMA engine, which mainline does not drive.
-Kernel patches `0530`-`0532` port that engine and expose the DSPP inverse gamma as a 256-entry
-CRTC `DEGAMMA_LUT` and the 17³ gamut block as a `DPU_3D_LUT` blob. This patch drives them: the
+Kernel patch `0360` (with `0365`, `0394` and the DTS patches `1145`/`1190`) ports that engine and
+exposes the DSPP inverse gamma as a 256-entry CRTC `DEGAMMA_LUT` and the 17³ gamut block as a `DPU_3D_LUT` blob. This patch drives them: the
 shader leaves its gamma 2.2 shaper and 3D LUT unbound and the DPU applies the same pair post-blend,
 on the scanout path *and* the composite path.
 
@@ -334,8 +359,8 @@ path as a coherence fix, but HW showed it does NOT move SteamUI's auto-scale —
 diagonal-invariant and Steam keys off mm *magnitude*; the actual UI-scale fix is the panel-mm bump in
 the Pocket S2 panel patch — which was itself later overturned: HW showed the Steam client stopped
 honouring panel mm for gamepad-UI scale entirely, and `GAMESCOPE_FAKE_OUTPUT_MM` above is the lever
-that replaced it. **That `kernel/patches/0062` citation is stale** — renumbering moved 0062 onto the
-SY7758 backlight driver, which has nothing to do with panel size. It was dropped once the incremental overlay build made a gamescope-only
+that replaced it. **That `kernel/patches/0062` citation is stale** — there is no kernel patch 0062 any
+more. It was dropped once the incremental overlay build made a gamescope-only
 recompile cheap, and the number was later reused by the `GAMESCOPE_FAKE_OUTPUT_MM` patch above.)
 
 `0020` + `0021` — **libliftoff plane stacking on msm** (sunshineinabox; ROCKNIX PR #3377 gamescope
@@ -377,8 +402,9 @@ the cap running fast, this one the stutter when a game cannot hold it.
 
 **The 3.17.0 bump (2026-10-26, ported from Nova-Deck 09b8a3c4).** Every patch was restacked on the
 tag as a git series and regenerated with `git diff`, headers kept apart from dated notes. `0014`,
-`0017` and `0018` are Nova-Deck's own 3.17.0 re-rolls (we carried them byte for byte, and they lost
-their `tests/` hunks: we build with `-Denable_tests=false`, so those never compiled). Real
+`0017` and `0018` carry the same hunks as Nova-Deck's own 3.17.0 re-rolls (index lines and offsets
+regenerated on our stack; they lost their `tests/` hunks: we build with `-Denable_tests=false`, so
+those never compiled). Real
 conflicts, each with a RE-ROLLED note in its header: `0019` (rgba8 gone from the dst images it
 wraps), `0027` (upstream now sets `bTransferSrc` itself), `0029` (pooled upscale images and
 `oTextureSeqNo`), `0030` (the composite now sits in `if ( !bReuseLastComposite )`), `0035`

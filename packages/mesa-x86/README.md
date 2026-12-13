@@ -33,8 +33,8 @@ every command buffer, under emulation. Whether Valve's tool turns thunks on has 
 nothing here assumes it does.
 
 FEX's ArchLinux RootFS already carries a Mesa: FEX's own build of upstream 26.2.0, every driver,
-with LLVM. It runs, but it is not ours: none of [`../mesa/patches`](../mesa/patches) (the a830
-chip id, `VK_QCOM_rotated_copy_commands`, pre-rotated presents ...), and a different version from
+with LLVM. It runs, but it is not ours: none of [`../mesa/patches`](../mesa/patches) (pre-rotated
+presents, the A610 register table, Turnip autotune ...), and a different version from
 the host. This directory rebuilds the guest's Mesa from `packages/mesa`'s pin, so a host bump is a
 guest bump.
 
@@ -44,7 +44,7 @@ guest bump.
 snapshot the guest was made from, so nothing links against a newer library than the guest ships.
 The source is `packages/mesa/fetch-source.sh`'s verified tarball and the patches are
 `packages/mesa/source.pin`'s, in order. The `VERSION` string is the host's
-(`26.2.4-retroforge1.2.1`), so `GL_VERSION` and `libgallium-<version>.so` name the same build on
+(`<pkgver>-retroforge<epoch>.<pkgrel>.<suffix>`, `26.3.1-retroforge1.1.1` now), so `GL_VERSION` and `libgallium-<version>.so` name the same build on
 both sides.
 
 | option | guest | host | why |
@@ -118,7 +118,7 @@ guest stays FEX's in everything but the driver.
 packages/mesa-x86/build.sh                  # -> work/mesa-x86/out/payload (cached by input hash)
 packages/mesa-x86/build.sh --configure-only # meson setup for both arches, then stop
 packages/mesa-x86/compose.sh                # -> out/fex-guest/
-packages/mesa-x86/compose.sh --print-version   # 26.2.4-1 (also --print-asset, --print-tag)
+packages/mesa-x86/compose.sh --print-version   # 26.3.1-1 (also --print-asset, --print-tag)
 ```
 
 Both need docker (or podman) and run `linux/amd64` containers: native on an x86_64 host, emulated
@@ -142,14 +142,14 @@ was private it could not be.
 ## Switching devices to it: `x86-guest.pin`
 
 `rootfs/overlay/usr/share/retroforge/steam/x86-guest.pin` names the guest a device downloads and
-mounts, and starts out on FEX's own ArchLinux RootFS (2026-08-11). Our image is the
-same kind of file with the same layout, so switching is four fields, all printed in the release
-notes:
+mounts, and follows FEX's ArchLinux channel (its newest dated image). Our image is the
+same kind of file with the same layout, so switching replaces `channel`, `distro` and `type` with
+`version`, `url` and `sha256` (and sets `name`), the four fields printed in the release notes:
 
 ```
 name: retroforge-fex-guest
-version: 26.2.4-1
-url: <public url of retroforge-fex-guest-26.2.4-1.sqsh>
+version: 26.3.1-1
+url: <public url of retroforge-fex-guest-26.3.1-1.sqsh>
 sha256: <the .sha256 asset's hash>
 ```
 

@@ -6,7 +6,7 @@ the order listed by `patches:` in [`../source.pin`](../source.pin). Each is appl
 by [`packages/build-overlay.sh`](../../build-overlay.sh), inserted right after the first `cd`
 in the PKGBUILD's `prepare()`.
 
-Numbers are not reused: the gaps (0001, 0002, 0015, 0016) are patches upstream took, 0023 and 0024
+Numbers are not reused (except 0002, see Dropped): the gaps (0001, 0002, 0015, 0016) are patches upstream took, 0023 and 0024
 ours that were dropped; all are listed under Dropped.
 
 ## Dropped
@@ -52,8 +52,8 @@ apply, `build-overlay.sh` / `makepkg` fails fast before the package is built.
 ## Pre-rotated presents (0003-0013), added 2026-10-09
 
 The twelve commits sunshineinabox carries on top of upstream Mesa in ROCKNIX
-(`projects/ROCKNIX/packages/graphics/mesa/patches/0001`-`0012` on `next`, which pins the same
-26.2.4 tarball we do; also the fork at gitlab.freedesktop.org/sunshineinabox/mesa, `89ba0269`).
+(`projects/ROCKNIX/packages/graphics/mesa/patches/0001`-`0012` on `next`, which pinned the same
+26.2.4 tarball we did at the time; also the fork at gitlab.freedesktop.org/sunshineinabox/mesa, `89ba0269`).
 In order (the first, `tu` implementing `VK_QCOM_rotated_copy_commands`, is upstream since 26.3):
 the Wayland WSI sorts surface formats, gets `vkCmdBlitImage2` in its dispatch table, supports a rotated `preTransform`, and
 gains OPTIONAL pre-rotated presents (`vk_wsi_wayland_prerotate` driconf / env, 90/180/270: the
@@ -67,8 +67,9 @@ What it is for: a board whose display plane cannot rotate (SM6115) otherwise pay
 per frame in the compositor. With these the CLIENT rotates once at present, cheaply (a transfer
 blit, `VK_QCOM_rotated_copy_commands` on Adreno), and a compositor that honours buffer transforms
 (KWin, sway) scans the buffer out directly. ROCKNIX sets the two variables per board from
-`prerotate_env` in its `001-functions`. Under gamescope the client side is NOT used: gamescope
-rotates layers itself, and its own rotated-blit patches (`packages/gamescope`) use the same
+`prerotate_env` in its `001-functions`. Under gamescope on SM6115 the client side IS used
+(`vk_wsi_wayland_prerotate=90` from `etc/retroforge/session.conf`); gamescope `0035` scans the
+tagged buffer out unrotated, and gamescope's own rotated-blit patches (`packages/gamescope`) use the same
 `VK_QCOM_rotated_copy_commands`, upstream in Turnip since 26.3. Off unless the variable is set, so every
 other board is unaffected. Applied cleanly on 26.2.4 (checked 2026-10-09). Rebased onto 26.3.1
 (2026-11-21): two doc/caps lines next to new upstream ones (`needs_split_planar_samplers`, a2xx-only
@@ -84,8 +85,8 @@ a context on the Air X. The values come from libwrap captures of a draw, a copy 
 dispatch, diffed against Turnip on drm-shim. In the table, TPL1_DBG_ECO_CNTL becomes 0x8000,
 SP_CHICKEN_BITS 0x400 and UCHE_UNKNOWN_0E12 0x10000001. It adds the blob's writes of
 UCHE_UNKNOWN_0E11, VFD_DBG_ECO_CNTL, RB_UNKNOWN_8E09 (0x4, the same value the A710 uses with one
-CCU), SP_UNKNOWN_0CE2-0CE7 and RB_UNKNOWN_8A00-8A30. Two props change: `prim_alloc_threshold`
-(3, the blob's value) and `highest_bank_bit` (14). The bank bit is only a fallback, since Turnip
+CCU), SP_UNKNOWN_0CE2-0CE7 and RB_UNKNOWN_8A00-8A30. Three props change: `prim_alloc_threshold`
+(3, the blob's value), `has_8bpp_ubwc` (off: the blob tiles R8 without UBWC) and `highest_bank_bit` (14). The bank bit is only a fallback, since Turnip
 asks the kernel, and every A610 SoC (SM6115, SM4250, SM6125) reports 14 there and in KGSL.
 
 Left out on purpose: UCHE_CLIENT_PF, because the msm kernel sets it to 0x81 for its fault
@@ -116,7 +117,7 @@ query sits after upstream's reworked `MSM_PARAM_GMEM_BASE` read. 0019's
 `force_render_mode_reason` is upstream's rename of `gmem_disable_reason`, and its vs-params payload
 count moved into upstream's rewritten `tu6_emit_vs_params`, which now loads `num_vec4` vec4s (2
 with software multiview). That function still built `tu_draw_state` positionally, which would have put
-the iova into the `payload_dwords` field 0017 adds first. It is designated now.
+the iova into the `payload_dwords` field 0019 adds first. It is designated now.
 - **0017** — the bandwidth algorithm predicts both modes in microseconds instead of comparing byte
   counts. Costs come from a table per GPU (A610, A613, A650, A722, A740, A750, A830) built from probe
   reports on retail devices, in cycles at the kernel's max clock and leaning cheap. The A650 row is
