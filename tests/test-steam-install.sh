@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline test for /usr/lib/retroforge/steam-install: Steam Client from Main menu > Emulators
+# Offline test for /usr/lib/retroforge/steam-install: Steam Client from Main menu > Apps
 # (through retroforge-emu), with its progress.
 #
 #   tests/test-steam-install.sh

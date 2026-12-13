@@ -26,7 +26,8 @@
 # ON UNLESS TURNED OFF. First boot's Finished page (a toggle, on by default, OGUI patch 0088) and
 # Settings > Developer > Usage data (insights_setting.gd) write INSIGHTS=on|off to
 #   /home/player/.config/retroforge/insights.conf
-# INSIGHTS=on sends, any other value is off. With no answer saved it is on, but only once
+# INSIGHTS=on (or 1/yes/true/enabled, any case) sends, any other value is off. With no answer saved
+# (no file, or an empty value) it is on, but only once
 # OpenGamepadUI's first boot has finished ([general] first_boot=false in its settings.cfg). The unit's
 # ExecCondition runs `enabled` first. The file lives on /home, so the choice survives every OTA.
 #

@@ -166,7 +166,7 @@ BOOTSTRAP_PKGS=(base)
 #                       smb.service). Already pulled in as a dependency; listed because the image
 #                       now ENABLES avahi-daemon (60-retroforge-shares.preset), which must not depend on
 #                       some other package keeping it around.
-#   PortMaster's needs (Main menu > Emulators downloads it into ~/roms/ports/PortMaster; plan Phase
+#   PortMaster's needs (Main menu > Apps downloads it into ~/roms/ports/PortMaster; plan Phase
 #   4b). Its GUI is python + pysdl2 on the system SDL2 libraries:
 #   sdl2_ttf/sdl2_image  its text and images. sdl2_image's JPEG XL support brings libjxl + highway
 #                       + gperftools (~17 MiB), measured 2026-10-11.
@@ -187,7 +187,7 @@ BOOTSTRAP_PKGS=(base)
 #                       that check does not depend on rsync keeping it around.
 #   fuse-overlayfs      lays our x86 Mesa (/usr/lib/retroforge/x86-mesa) over that RootFS, read-only,
 #                       as the player (/usr/lib/retroforge/steam-x86-guest).
-#   Valve's arm64 Steam client, which Main menu > Emulators > Steam Client downloads into the home,
+#   Valve's arm64 Steam client, which Main menu > Apps > Steam Client downloads into the home,
 #   run raw on the host by /usr/bin/steam, as Nova-Deck does, rather than inside Valve's Steam
 #   Runtime container (games' own pressure-vessel cannot start nested inside it):
 #   gtk2                steamui.so links libgtk-x11-2.0 and libgdk_pixbuf-2.0. Back in the root for

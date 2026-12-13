@@ -157,7 +157,7 @@ esac
 SIZE="$(stat -c %s "$BUNDLE_ABS")"
 log "computing sha256 over $((SIZE / 1024 / 1024)) MiB"
 SHA="$(sha256sum "$BUNDLE_ABS" | cut -d' ' -f1)"
-log "publishing v$VERSION (mode $MODE${BUILD:+, build $BUILD}${GIT:+, git $GIT}) to $BASE_URL/$CHANNEL/"
+log "publishing v${VERSION#v} (mode $MODE${BUILD:+, build $BUILD}${GIT:+, git $GIT}) to $BASE_URL/$CHANNEL/"
 
 RCLONE="$(rclone_bin)"
 
@@ -282,4 +282,4 @@ if [ "$KEEP" -ge 1 ]; then
   fi
 fi
 
-log "devices on channel '$CHANNEL' will be offered v$VERSION on their next check"
+log "devices on channel '$CHANNEL' will be offered v${VERSION#v} on their next check"

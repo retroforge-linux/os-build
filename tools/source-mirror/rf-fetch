@@ -9,7 +9,7 @@
 # (XferCommand). Argument order is DLAGENTS' and XferCommand's: %o %u.
 #
 # THE ROW of mirror/sources.lock whose URL is URL gives the sha256 and where source-mirror keeps
-# the copy ($RF_MIRROR_BASE/<release>/<asset>, e.g. sources/linux-7.3.5.tar.xz). The copy comes
+# the copy ($RF_MIRROR_BASE/<release>/<asset>, e.g. sources/linux-7.3.8.tar.xz). The copy comes
 # first, URL only on a miss or a mismatch, and whichever host answers, a file that does not hash
 # to the sha256 is refused. --sha256 is the caller's own pin: it is checked the same way, and a
 # lock row that disagrees with it (a lock not yet refreshed after a bump) is ignored, so the file

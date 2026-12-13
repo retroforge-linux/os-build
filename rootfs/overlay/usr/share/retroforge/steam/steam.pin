@@ -1,4 +1,4 @@
-# Valve's arm64 Steam client: the CHANNEL it is downloaded from (installed from Main menu > Emulators
+# Valve's arm64 Steam client: the CHANNEL it is downloaded from (installed from Main menu > Apps
 # > Steam Client by steam-install).
 #
 # Read by /usr/lib/retroforge/steam-bootstrap. The client build is not pinned to a version here: the

@@ -2,7 +2,7 @@
 # steam-bootstrap — set up Valve's arm64 Steam client in the player's home.
 #   steam-bootstrap            for /usr/bin/steam, on every start: prints the client's path on stdout.
 #                              Exit 10, downloading nothing, when the client is not installed: the
-#                              player installs "Steam Client" from Main menu > Emulators
+#                              player installs "Steam Client" from Main menu > Apps
 #                              (steam-install), where the download shows its progress.
 #   steam-bootstrap --install  for steam-install: the client, downloaded when it is missing, then its
 #                              path on stdout. With RETROFORGE_STEAM_PROGRESS=1 the download also logs
@@ -257,7 +257,7 @@ def main(argv):
         # Without --install, nothing is downloaded for a client that is not there. The store's Steam
         # Client entry is where it is installed, with its progress shown.
         if argv != ["--install"] and not os.path.isfile(path):
-            log("Steam Client is not installed: install it from Main menu > Emulators > Steam Client")
+            log("Steam Client is not installed: install it from Main menu > Apps > Steam Client")
             return EXIT_NOT_INSTALLED
         lock_dir = os.path.join(DATA, "retroforge")
         os.makedirs(lock_dir, exist_ok=True)

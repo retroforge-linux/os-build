@@ -11,9 +11,9 @@
 # genuinely different mechanisms:
 #   snapshot/stripped/prebuilt  the FILE — the exact bytes fetched and installed.
 #   retroforge                    the SOURCES — packages/inputhash.sh over that package's
-#     source.pin + patches + local PKGBUILD + build/builder.pin. These are built here and are not
-#     bit-reproducible, so an artifact hash would move on every rebuild from unchanged
-#     inputs. Rows sharing a hash come from one split PKGBUILD (mesa emits three).
+#     source.pin + patches + local PKGBUILD (+ its *.install and local_sources) + build/builder.pin.
+#     These are built here and are not bit-reproducible, so an artifact hash would move on every
+#     rebuild from unchanged inputs. Rows sharing a hash come from one split PKGBUILD (mesa: five rows).
 # 'stripped' rows are installed like 'snapshot' ones and then deleted from the release
 # image: rootfs/conf/seal.list declares them, rootfs/seal-rootfs.sh removes them.
 abseil-cpp 20260817.0-2 aarch64 snapshot 92452a4b106ab9b54d4e5460c6a781429d44eac0d7dcd57b7640f55799c11eae

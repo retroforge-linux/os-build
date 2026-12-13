@@ -4,7 +4,7 @@ An x86_64 + i686 build of **our** Mesa (Turnip, plus freedreno for GL), from the
 same patches as the host driver in [`../mesa`](../mesa). `make mesa-x86` builds it (`build.sh`), and
 `rootfs/lib-assemble-x86-mesa.sh` puts it in the OS image at `/usr/lib/retroforge/x86-mesa/root`
 with `payload.conf` (the Arch snapshot it was built against, the Mesa version). The guest itself,
-FEX's ArchLinux RootFS, is not in the image: a device downloads it (Main menu > Emulators > Steam
+FEX's ArchLinux RootFS, is not in the image: a device downloads it (Main menu > Apps > Steam
 Client) and `steam-x86-guest` lays this payload over it whenever it mounts it (the kernel's overlayfs
 through root's `steam-x86-guest-kernel`, else `fuse-overlayfs`)
 (user decision 2026-10-18: built into the image, so nothing needs hosting). `RETROFORGE_X86_MESA=0`

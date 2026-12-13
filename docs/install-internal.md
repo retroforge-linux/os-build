@@ -154,7 +154,7 @@ On an internal install the card slot is free, and a card in it is a second ROM l
   by the two copies and stay on internal storage when the card is out.
 - **Art and emulators.** `retroforge-scrape` scrapes the card's ROMs into the same art folder, and the
   emulators start a card's ROM by its path like any other. The emulators' own game lists (Open from
-  Main menu > Emulators) still only show `~/roms`.
+  Main menu > Apps) still only show `~/roms`.
 - **Where it is mounted.** At `/run/retroforge/sdcard`, once (`automount.sh`, a runtime systemd mount
   unit bound to the card), and unmounted when the card is pulled out. The library, the scraper, the
   launcher and the share all read it there.

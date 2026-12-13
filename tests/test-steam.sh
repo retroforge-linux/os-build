@@ -153,7 +153,7 @@ CASE="fresh card, not installed"
 mkpin
 mkclient "$T/client.zip"; mkmanifest "$T/client.zip"
 bootn
-[ "$RC" = 10 ] && [ -z "$OUT" ] && grep -q "Steam Client is not installed: install it from Main menu > Emulators > Steam Client" <<<"$ERR" \
+[ "$RC" = 10 ] && [ -z "$OUT" ] && grep -q "Steam Client is not installed: install it from Main menu > Apps > Steam Client" <<<"$ERR" \
   && ok "without --install: exit 10, says where Steam Client is installed" || bad "rc=$RC out=$OUT err=$ERR"
 [ ! -e "$STEAM_ROOT/steamrtarm64" ] && ok "and downloads nothing" || bad "$(ls -la "$STEAM_ROOT" 2>&1 | head)"
 OUT="$(python3 "$BOOT" --bogus 2>"$T/err")"; RC=$?
@@ -377,10 +377,10 @@ rm -f "$CCONF"
 
 CASE="wrapper: Steam Client not installed"
 cp "$W/bootstrap" "$W/bootstrap.real"
-printf '#!/usr/bin/env bash\necho "steam-bootstrap: Steam Client is not installed: install it from Main menu > Emulators > Steam Client" >&2\nexit 10\n' >"$W/bootstrap"
+printf '#!/usr/bin/env bash\necho "steam-bootstrap: Steam Client is not installed: install it from Main menu > Apps > Steam Client" >&2\nexit 10\n' >"$W/bootstrap"
 wrap 0 steam://rungameid/42
 [ "$WRC" = 1 ] && [ ! -e "$W/count" ] && ok "exit 1, the client is not started" || bad "rc=$WRC runs=$(cat "$W/count" 2>/dev/null)"
-[ "$(grep -c . <<<"$WERR")" = 1 ] && grep -q "Main menu > Emulators > Steam Client" <<<"$WERR" \
+[ "$(grep -c . <<<"$WERR")" = 1 ] && grep -q "Main menu > Apps > Steam Client" <<<"$WERR" \
   && ok "the bootstrap's one line says where to install it, and nothing more" || bad "stderr: $WERR"
 mv "$W/bootstrap.real" "$W/bootstrap"
 

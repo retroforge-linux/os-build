@@ -814,7 +814,7 @@ fi
 # Steam itself is NOT shipped, and is not missing either. The OGUI Steam plugin launches games with
 # `steam ... steam://rungameid/<id>`, so the image carries /usr/bin/steam: a wrapper that runs Valve's
 # arm64 client from the player's home, raw on the host (gtk2, libibus and lsof are in the base for it).
-# The client is installed from Main menu > Emulators > Steam Client (/usr/lib/retroforge/steam-install,
+# The client is installed from Main menu > Apps > Steam Client (/usr/lib/retroforge/steam-install,
 # through steam-bootstrap: ~3 GB after the client's own update, which the install runs too); until
 # then the wrapper downloads nothing and says where to install it. None of what is downloaded is
 # pinned to a version: steam.pin names the client channel (steamdeck_stable), and each download is

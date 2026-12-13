@@ -7,7 +7,7 @@
 #   retroforge-launch --reset <emulator>                 (its settings back to the seeds: emu_reset)
 #   retroforge-launch --restore-display <launcher pid>   (the detached watcher; window_size module)
 #
-# --gui starts the emulator's own UI with no ROM: Main menu > Emulators > Open, for the settings OGUI
+# --gui starts the emulator's own UI with no ROM: Main menu > Apps > Open, for the settings OGUI
 # does not expose. It runs exactly like a ROM (prepare, seed, own session, exit handling below),
 # with the definition's gui_args in place of args.
 #

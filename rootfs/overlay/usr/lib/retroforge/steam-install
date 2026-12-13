@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# steam-install — installs Steam from the shell's Main menu > Emulators, where the player sees the
+# steam-install — installs Steam from the shell's Main menu > Apps, where the player sees the
 # download's progress, instead of a first start that downloads for minutes with nothing on screen.
 #
 #     steam-install status               -> JSON on stdout: {"steam-client": {...}}
