@@ -17,14 +17,16 @@ Only scaled planes get a LUT. The rotated 1:1 pass-through pipe keeps the
 scaler on with no LUT, as before.
 
 ONE LUT FORMAT FOR QSEED 3.0 AND 3.2/3.3 -- the dispatch is sourced, not
-assumed. The table is 10 separable LUTs x 33 words, the QSEED3Lite layout,
-and the patch carries no version gate. That is correct: both this driver
-(dpu_hw_setup_scaler3) and the downstream SDE driver (get_scaler_lut() in
-sde_hw_util.c) send every scaler_version >= 0x2004 to the same
-qseed3lite writer, which is what Qualcomm programs on 3.0 (SM8250) and
-3.2/3.3 (SM8550, SM8650) alike. What that does NOT settle is how the
-taps LOOK on a 3.2 part; the wide SM8650 panel is the only board that
-scales in production, so judge it there.
+assumed. The table is 10 separable LUTs x 33 words, the QSEED3Lite layout.
+Both this driver (dpu_hw_setup_scaler3) and the downstream SDE driver
+(get_scaler_lut() in sde_hw_util.c) send every scaler_version >= 0x2004
+to the same qseed3lite writer, which is what Qualcomm programs on 3.0
+(SM8250) and 3.2/3.3 (SM8550, SM8650) alike. Older scalers are left out:
+QSEED3 1.x (SDM845, 0x1003) goes to the QSEED3 writer, which loads only
+60-word LUTs and skips this table while the filter select still goes
+out, so those planes keep the built-in bilinear. What that does NOT
+settle is how the taps LOOK on a 3.2 part; the wide SM8650 panel is the
+only board that scales in production, so judge it there.
 
 Rebased onto 0351: the first hunk's context is the adjust_c default line,
 which 0351 keeps at 0350's value.
@@ -49,10 +51,10 @@ quality one; the quality verdict is Pocket Max's. NOT judged: a game --
 photographic content is where Catmull-Rom ringing would show first.
 
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
-index 53e1ce925..dfa8ad51e 100644
+index 4d8686048..92c2fc326 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
-@@ -465,6 +465,101 @@ module_param_array(dpu_de_adjust_b, int, NULL, 0644);
+@@ -464,6 +464,101 @@ module_param_array(dpu_de_adjust_b, int, NULL, 0644);
  static int dpu_de_adjust_c[DPU_MAX_DE_CURVES];
  module_param_array(dpu_de_adjust_c, int, NULL, 0644);
  
@@ -154,12 +156,14 @@ index 53e1ce925..dfa8ad51e 100644
  static void _dpu_plane_setup_scaler3(struct dpu_hw_sspp *pipe_hw,
  		uint32_t src_w, uint32_t src_h, uint32_t dst_w, uint32_t dst_h,
  		struct dpu_hw_scaler3_cfg *scale_cfg,
-@@ -577,6 +672,19 @@ static void _dpu_plane_setup_scaler3(struct dpu_hw_sspp *pipe_hw,
+@@ -578,6 +673,21 @@ static void _dpu_plane_setup_scaler3(struct dpu_hw_sspp *pipe_hw,
  			scale_cfg->de.adjust_c[i] = clamp(dpu_de_adjust_c[i], -512, 511);
  		}
  	}
 +
-+	if (scaled && (dpu_nearest || dpu_filter_lut)) {
++	/* The table is QSEED3Lite's; QSEED3 1.x (SDM845) reads 60-word LUTs. */
++	if (scaled && (dpu_nearest || dpu_filter_lut) &&
++	    pipe_hw->cap->sblk->scaler_blk.version >= 0x2004) {
 +		unsigned int lut = dpu_nearest ? DPU_LUT_NEAREST :
 +				   _dpu_plane_scaler_lut(src_w, src_h, dst_w, dst_h);
 +
