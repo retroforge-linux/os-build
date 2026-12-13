@@ -203,6 +203,32 @@ check("[cpu] energy_aware=on leaves EAS on", eas.read_text().strip(), "1")
 eas.unlink(); gov.cpu_energy_aware = False; gov.apply_cpu_governor()
 check("a kernel without the EAS sysctl is left alone", eas.exists(), False)
 
+# ------------------------------------------------------------ the board's boost default ---
+# RETROFORGE_CPU_BOOST=1 (the AYN Odin: stock runs the 2.80 GHz boost step) turns cpufreq boost on
+# with the boot governor, once per boot; other boards leave the kernel's default (off).
+boost = tmpd / "boost"
+pd.CPU_BOOST = boost
+pd.BOOT_GOVERNOR_MARKER = tmpd / "run" / "boot-governor-applied"
+def boost_board(value):
+    fake_env.write_text("#!/bin/sh\necho RETROFORGE_DEVICE_ID=x\necho RETROFORGE_CPU_BOOST=%s\n" % value)
+    fake_env.chmod(0o755)
+    pd.DEVICE_ENV = fake_env
+def boot(value, before):
+    boost_board(value)
+    if pd.BOOT_GOVERNOR_MARKER.exists():
+        pd.BOOT_GOVERNOR_MARKER.unlink()
+    boost.write_text(before + "\n")
+    gov.cpu_energy_aware = False
+    gov.apply_boot_cpu_governor()
+    return boost.read_text().strip()
+check("RETROFORGE_CPU_BOOST=1 turns boost on at boot", boot("1", "0"), "1")
+check("an empty RETROFORGE_CPU_BOOST leaves boost off", boot("''", "0"), "0")
+check("  ...and does not turn off a boost something else set", boot("''", "1"), "1")
+boost_board("1"); boost.write_text("0\n"); gov.apply_boot_cpu_governor()
+check("a powerd restart in the same boot leaves PowerStation's boost alone", boost.read_text().strip(), "0")
+boost.unlink(); pd.BOOT_GOVERNOR_MARKER.unlink(); gov.apply_boot_cpu_governor()
+check("a kernel without a boost step is left alone", boost.exists(), False)
+
 failed = [n for s, n in results if s != "PASS"]
 for status, name in results:
     print(f"{status} {name}")
