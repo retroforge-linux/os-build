@@ -17,3 +17,8 @@
 	compatible = "ayn,odin-m0-panel";
 	rotation = <90>;
 };
+
+/* gamescope's rotation of this panel needs the touch X axis flipped */
+&touchscreen {
+	synaptics,x-flip;
+};
