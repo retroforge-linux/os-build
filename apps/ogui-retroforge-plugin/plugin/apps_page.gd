@@ -15,6 +15,9 @@ extends ScrollContainer
 ## else goes through /usr/bin/retroforge-emu (list / check / install / rollback / remove); the page
 ## never downloads or verifies anything itself.
 ##
+## Left over (plan emulator-cleanup D3): emulators dropped from the catalog that left files in the
+## home (`retroforge-emu leftovers`) get a page each, with what they left and Clean up (_add_leftover).
+##
 ## Steam Client (retroforge-emu's "kind": "steam", installed by steam-install) shows its rows from
 ## emu_state.gd, then the Steam rows (steam_rows): no Delete and no emulator settings. Its progress
 ## comes from the file steam-install writes (the entry's "progress"), and Open starts Steam's own UI.
@@ -35,6 +38,7 @@ const EmuOptions := preload("emu_options.gd")
 const EmuState := preload("emu_state.gd")
 const EmuReset := preload("emu_reset.gd")
 const EmuCleanup := preload("emu_cleanup.gd")
+const LEFTOVER := "leftover:"  # before a retired emulator's id, in the screen's list and emulator_id
 const PROGRESS_POLL := 0.5  # s between download progress samples
 const CHECK_TIMEOUT := 60.0  # s a background `check` may take (two GitHub calls)
 const EXIT_TEXT := {
@@ -56,10 +60,15 @@ var state_updater_scene := load("res://core/systems/state/state_updater.tscn") a
 var state_watcher_scene := load("res://core/systems/state/state_watcher.tscn") as PackedScene
 var focus_group_setter_script := load("res://core/systems/input/focus_group_setter.gd") as GDScript
 
+## retroforge-emu's path: EMU_TOOL; tests/test-plugin.sh points it at the repo's copy.
+var emu_tool := EMU_TOOL
 ## The state this page owns on the screen's state machine; A on a list entry pushes it.
 var state: State
 ## `retroforge-emu list`'s emulators (id -> entry), read by load_catalog().
 var catalog := {}
+## `retroforge-emu leftovers`' retired emulators that left files (id -> entry), read by load_catalog().
+## The screen lists them under "Left over" as LEFTOVER + id (emu_cleanup.gd's header).
+var leftovers := {}
 ## The emulator shown ("" = none yet).
 var emulator_id := ""
 ## Adds the Steam rows (plugin.gd: keep running, start without Steam) to the box it gets, under Steam
@@ -142,6 +151,7 @@ func _build_rows() -> void:
 ## Read the catalog again (`retroforge-emu list`): installed versions, updates.
 func load_catalog() -> void:
 	catalog = _list()
+	leftovers = _leftovers()
 	var proton: Dictionary = proton_entry.call() if proton_entry.is_valid() else {}
 	if not proton.is_empty() and not catalog.has("proton"):
 		catalog["proton"] = proton
@@ -162,7 +172,7 @@ func _check(id: String, name_text: String, row: Control) -> void:
 	_checking[id] = true
 	row.disabled = true
 	row.description = "Asking upstream..."
-	var cmd := Command.create(EMU_TOOL, ["check", id, "--refresh"])
+	var cmd := Command.create(emu_tool, ["check", id, "--refresh"])
 	cmd.timeout = CHECK_TIMEOUT
 	var code := -1
 	if cmd.execute() == OK:
@@ -201,6 +211,8 @@ func refresh() -> void:
 		_add_label("No emulator catalog found")
 	elif catalog.has(emulator_id):
 		_add_emulator(emulator_id, catalog[emulator_id])
+	elif emulator_id.begins_with(LEFTOVER) and leftovers.has(emulator_id.trim_prefix(LEFTOVER)):
+		_add_leftover(emulator_id.trim_prefix(LEFTOVER), leftovers[emulator_id.trim_prefix(LEFTOVER)])
 	_focus_group.current_focus = null
 	_focus_group.recalculate_focus()
 	_confine_focus()
@@ -226,13 +238,82 @@ func _confine_focus() -> void:
 
 func _list() -> Dictionary:
 	var output: Array = []
-	if OS.execute(EMU_TOOL, ["list"], output) != 0 or output.is_empty():
+	if OS.execute(emu_tool, ["list"], output) != 0 or output.is_empty():
 		logger.warn("retroforge-emu list failed")
 		return {}
 	var parsed = JSON.parse_string(str(output[0]))
 	if not parsed is Dictionary:
 		return {}
 	return parsed.get("emulators", {})
+
+
+## What retired emulators left in the home (`retroforge-emu leftovers`); {} when it fails or none did.
+func _leftovers() -> Dictionary:
+	var output: Array = []
+	if OS.execute(emu_tool, ["leftovers"], output) != 0 or output.is_empty():
+		logger.warn("retroforge-emu leftovers failed")
+		return {}
+	var parsed = JSON.parse_string(str(output[0]))
+	var found = parsed.get("leftovers") if parsed is Dictionary else null
+	return found if found is Dictionary else {}
+
+
+## A Left over page: what the retired emulator left, and Clean up.
+func _add_leftover(id: String, entry: Dictionary) -> void:
+	var names := {}
+	for key in catalog:
+		names[key] = str(catalog[key].get("name", key))
+	var label := Label.new()
+	label.text = EmuCleanup.leftover_text(entry, names)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rows.add_child(label)
+	var name_text := str(entry.get("name", id))
+	var row = row_scene.instantiate()
+	row.text = "Clean up"
+	row.description = "Removes its download, settings and caches, and if you choose, the files it keeps in its own folders. Saves and states in ~/saves and ~/states are kept."
+	row.button_text = "Clean up"
+	row.separator_visible = false
+	row.button_up.connect(_clean_up.bind(id, name_text, row))
+	_rows.add_child(row)
+
+
+## Left over > Clean up: remove --clean, then --everything if the player says so (emu_cleanup.gd).
+func _clean_up(id: String, name_text: String, row: Control) -> void:
+	if _busy.has(id):
+		return
+	if not launch_manager.get_running().is_empty():
+		_notify("Close the running game before cleaning up " + name_text)
+		return
+	_busy[id] = true
+	var dry := Command.create(emu_tool, ["remove", id, "--everything", "--dry-run"])
+	var summary := {}
+	if dry.execute() == OK and (await dry.finished) == 0:
+		summary = EmuCleanup.summarize(dry.stdout)
+	else:
+		logger.warn("%s: remove --dry-run: %s" % [id, dry.stderr.strip_edges()])
+	var level := ""
+	var dialog := get_tree().get_first_node_in_group("dialog") as Dialog
+	for step in EmuCleanup.cleanup_steps(name_text, summary):
+		if not dialog and step.level != "download":
+			break  # nobody to ask: never more than the download (OGUI always has its dialog)
+		if dialog:
+			dialog.open(row, step.text, step.confirm, step.cancel)
+			if not await dialog.choice_selected:
+				break
+		level = step.level
+	if level == "":
+		_busy.erase(id)
+		return
+	var cmd := Command.create(emu_tool, EmuCleanup.remove_args(id, level))
+	var code := -1
+	if cmd.execute() == OK:
+		code = await cmd.finished as int
+	_busy.erase(id)
+	if code != 0:
+		logger.warn("%s: clean up (%s) exited %d: %s" % [id, level, code, cmd.stderr])
+	_notify(EmuCleanup.cleanup_result_text(name_text, code))
+	_reload()
 
 
 func _add_label(text: String) -> void:
@@ -350,7 +431,7 @@ func _install(id: String, name_text: String, args: Array, emu: Dictionary, row: 
 	var before = emu.get("installed")
 	var argv: Array[String] = []
 	argv.assign(args)  # Command.create takes Array[String]
-	var cmd := Command.create(EMU_TOOL, argv)
+	var cmd := Command.create(emu_tool, argv)
 	if cmd.execute() != OK:
 		_busy.erase(id)
 		_notify("Could not start the download of " + name_text)
@@ -392,7 +473,7 @@ func _rollback(id: String, name_text: String, args: Array, row: Control) -> void
 		return
 	_busy[id] = true
 	row.disabled = true
-	var cmd := Command.create(EMU_TOOL, args)
+	var cmd := Command.create(emu_tool, args)
 	var code := -1
 	if cmd.execute() == OK:
 		code = await cmd.finished as int
@@ -455,7 +536,7 @@ func _remove(id: String, name_text: String, row: Control) -> void:
 		_notify("Close the running game before deleting " + name_text)
 		return
 	_busy[id] = true
-	var dry := Command.create(EMU_TOOL, ["remove", id, "--everything", "--dry-run"])
+	var dry := Command.create(emu_tool, ["remove", id, "--everything", "--dry-run"])
 	var summary := {}
 	if dry.execute() == OK and (await dry.finished) == 0:
 		summary = EmuCleanup.summarize(dry.stdout)
@@ -464,6 +545,8 @@ func _remove(id: String, name_text: String, row: Control) -> void:
 	var level := ""
 	var dialog := get_tree().get_first_node_in_group("dialog") as Dialog
 	for step in EmuCleanup.steps(name_text, summary):
+		if not dialog and step.level != "download":
+			break  # nobody to ask: never more than the download (OGUI always has its dialog)
 		if dialog:
 			dialog.open(row, step.text, step.confirm, step.cancel)
 			if not await dialog.choice_selected:
@@ -472,7 +555,7 @@ func _remove(id: String, name_text: String, row: Control) -> void:
 	if level == "":
 		_busy.erase(id)
 		return
-	var cmd := Command.create(EMU_TOOL, EmuCleanup.remove_args(id, level))
+	var cmd := Command.create(emu_tool, EmuCleanup.remove_args(id, level))
 	var code := -1
 	if cmd.execute() == OK:
 		code = await cmd.finished as int

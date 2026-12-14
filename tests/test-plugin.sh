@@ -187,7 +187,7 @@ grep -q '^func get_launcher_icon(item: LibraryLaunchItem) -> String:' "$SRC/libr
 
 # A Revert row runs its own args (the row's ["rollback", id]), never a second hardcoded copy of them.
 grep -q '_rollback.bind(id, name_text, args, row)' "$SRC/apps_page.gd" \
-  && grep -q 'var cmd := Command.create(EMU_TOOL, args)' "$SRC/apps_page.gd" \
+  && grep -q 'var cmd := Command.create(emu_tool, args)' "$SRC/apps_page.gd" \
   && ok "apps_page.gd reverts with the row's own args" \
   || bad "apps_page.gd does not revert with the row's own args"
 
@@ -724,6 +724,14 @@ else
   HOME="$CH" RETROFORGE_EMU_DIR="$T/cleanup-emus" RETROFORGE_EMU_DATA_DIR="$T/cleanup-defs" RETROFORGE_CATALOG="$T/none.json" \
     python3 "$ROOT/rootfs/overlay/usr/bin/retroforge-emu" remove dummy --everything --dry-run > "$T/cleanup-dry.json" 2>/dev/null \
     || echo "{}" > "$T/cleanup-dry.json"
+  # Left over (plan D3): a retired emulator with settings, a download and an armN64-like shared folder.
+  printf '{"schema": 1, "emulators": {"oldemu": {"name": "Old Emu", "replaced_by": ["dummy", "x", "y"], "footprint": {"settings": [".config/oldemu"]}, "shared": ["saves/n64/OldCore"]}}}\n' > "$T/cleanup-retired.json"
+  mkdir -p "$CH/.config/oldemu" "$CH/saves/n64/OldCore" "$T/cleanup-emus/oldemu"; echo c > "$CH/.config/oldemu/c.cfg"
+  echo pak > "$CH/saves/n64/OldCore/pak"; head -c 9000 /dev/zero > "$T/cleanup-emus/oldemu/1.AppImage"
+  for a in leftovers "remove oldemu --everything --dry-run"; do
+    HOME="$CH" RETROFORGE_EMU_DIR="$T/cleanup-emus" RETROFORGE_EMU_DATA_DIR="$T/cleanup-defs" RETROFORGE_CATALOG="$T/none.json" \
+      RETROFORGE_RETIRED="$T/cleanup-retired.json" python3 "$ROOT/rootfs/overlay/usr/bin/retroforge-emu" $a 2>/dev/null || echo "{}"
+  done > "$T/cleanup-retired.out"
   cat >"$T/names_test.gd" <<GD
 extends SceneTree
 
@@ -892,6 +900,26 @@ func test_emu_cleanup() -> void:
 	check("cleanup: sizes", [EmuCleanup.size_text(0), EmuCleanup.size_text(3000), EmuCleanup.size_text(120 << 20),
 		EmuCleanup.size_text(1536 << 20), EmuCleanup.size_text(20 << 30)],
 		["less than 1 KB", "2.9 KB", "120 MB", "1.5 GB", "20 GB"])
+	var lines := FileAccess.get_file_as_string("$T/cleanup-retired.out").split("\n")
+	var left = JSON.parse_string(lines[0])
+	var entry: Dictionary = left.get("leftovers", {}).get("oldemu", {}) if left is Dictionary else {}
+	var text := EmuCleanup.leftover_text(entry, {"dummy": "Dummy"})
+	check("left over: the real list: its name, who replaced it, the shared folder for the player to delete",
+		["Old Emu is no longer part of RetroForge (Dummy, x and y took its place)" in text,
+		"~/saves/n64/OldCore" in text, "delete it yourself" in text], [true, true, true])
+	check("left over: one replacement reads alone", "(Dummy took its place)" in EmuCleanup.leftover_text(
+		{"name": "O", "replaced_by": ["dummy"], "bytes": 1}, {"dummy": "Dummy"}), true)
+	var cs := EmuCleanup.cleanup_steps("Old Emu", EmuCleanup.summarize(lines[1]))
+	check("left over: Clean up is one step (download, settings, caches), Remove / Cancel, at --clean",
+		[cs.size(), cs[0].level if cs.size() else "", cs[0].cancel if cs.size() else ""], [1, "clean", "Cancel"])
+	var sm := EmuCleanup.summarize(lines[1])
+	check("left over: Clean up counts the download with the settings",
+		[int(sm.get("download_files", 0)), cs.size() > 0 and ("(%s)" % EmuCleanup.size_text(int(sm["clean_bytes"]) + int(sm["download_bytes"]))) in cs[0].text],
+		[1, true])
+	var data_only := EmuCleanup.cleanup_steps("O", {"data_files": 2, "data_bytes": 4096, "data_paths": [".local/share/o"]})
+	check("left over: only data left: its step comes first, with Cancel", [data_only.size(), data_only[0].level, data_only[0].cancel],
+		[1, "everything", "Cancel"])
+	check("left over: nothing left: no step", EmuCleanup.cleanup_steps("O", {}).size(), 0)
 	check("cleanup: results", [EmuCleanup.result_text("X", "download", 0), EmuCleanup.result_text("X", "clean", 0),
 		EmuCleanup.result_text("X", "everything", 5), EmuCleanup.result_text("X", "download", 5)],
 		["X deleted", "X and its settings are deleted", "X is deleted, but some of its files could not be removed",
@@ -3701,6 +3729,128 @@ GD
     if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
       bad "a script did not compile or failed: $(printf '%s\n' "$out" | grep -A2 'SCRIPT ERROR' | head -6)"
     fi
+  fi
+  # =================================================================================================
+  # Apps > Delete and Left over > Clean up (plan emulator-cleanup D2/D3) in OGUI: the real Apps screen
+  # and page against the repo's retroforge-emu on a scratch home, OGUI's Dialog pressed by a stand-in.
+  # The steps asked, what each answer removes, the Left over entry going once nothing is left -- and
+  # with no dialog to ask, never more than the download.
+  CASE="apps cleanup-ui"
+  if [ -z "$OGUI_PROJECT" ] || [ ! -f "$OGUI_PROJECT/project.godot" ]; then
+    printf '  skip %s -- no OGUI project (set RETROFORGE_OGUI_PROJECT)\n' "$CASE"
+  else
+    CU="$T/cleanup-ui"
+    cp "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
+    cu_home() {
+      rm -rf "$CU"; mkdir -p "$CU/home/.config/oldemu" "$CU/home/.local/share/oldemu" "$CU/home/saves/n64/OldCore" "$CU/emus/oldemu" \
+        "$CU/emus/dummy" "$CU/home/.config/dummy" "$CU/home/.local/share/dummy" "$CU/defs/dummy"
+      echo c > "$CU/home/.config/oldemu/a.cfg"; echo s > "$CU/home/.local/share/oldemu/1.st"; echo p > "$CU/home/saves/n64/OldCore/pak"
+      echo b > "$CU/emus/oldemu/1.AppImage"; echo b > "$CU/emus/dummy/v1.AppImage"; ln -s v1.AppImage "$CU/emus/dummy/current"
+      echo d > "$CU/home/.config/dummy/d.ini"; echo s > "$CU/home/.local/share/dummy/s.st"
+      printf '{"format": "appimage", "binary": "x", "args": ["{rom}"], "footprint": {"settings": [".config/dummy"], "data": [".local/share/dummy"]}}\n' > "$CU/defs/dummy/emulator.json"
+      printf '{"schema": 1, "emulators": {"oldemu": {"name": "Old Emu", "replaced_by": ["dummy"], "footprint": {"settings": [".config/oldemu"], "data": [".local/share/oldemu"]}, "shared": ["saves/n64/OldCore"]}}}\n' > "$CU/retired.json"
+      printf '{"schema": 1, "emulators": {"dummy": {"name": "Dummy", "author": "A", "systems": ["psx"], "github": "e/d", "tag": "v1", "asset": "^x$", "sha256": "00", "size": 1, "homepage": "https://e/", "licence": {"name": "MIT", "url": "https://e/"}}}}\n' > "$CU/catalog.json"
+    }
+    cat > "$OGUI_PROJECT/retroforge_cleanup_test.gd" <<GD
+extends SceneTree
+
+const MODE := "\$MODE"
+var failed := 0
+
+class FakeDialog extends Dialog:
+	var messages := []
+	var answers := []
+	func _ready() -> void:
+		pass
+	func open(_r: Control, msg: String = "", _c: String = "", _x: String = "") -> void:
+		messages.append(msg.split("\\n")[0])
+		var a = answers.pop_front() if not answers.is_empty() else false
+		(func(): choice_selected.emit(a)).call_deferred()
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func entries(screen) -> Array:
+	var out := []
+	for c in screen._list.get_children():
+		if not c is FocusGroup:
+			out.append(str(c.get("text")))
+	return out
+
+func press(screen, id: String, row_text: String) -> void:
+	screen._show(id)
+	await create_timer(0.4).timeout
+	for c in screen.page._rows.get_children():
+		if c.get("text") == row_text:
+			c.button_up.emit()
+	await create_timer(2.5).timeout
+
+func run() -> void:
+	var processor := ResourceProcessor.new()  # card_ui.tscn has one: it drives every Command
+	processor.registry = load("res://core/systems/resource/resource_registry.tres") as ResourceRegistry
+	root.add_child(processor)
+	var screen = load("res://plugins/retroforge/apps_screen.gd").new()
+	screen.setup(State.new(), load("res://plugins/retroforge/apps_page.gd"))
+	screen.page.emu_tool = "$ROOT/rootfs/overlay/usr/bin/retroforge-emu"
+	root.add_child(screen)
+	var dialog := FakeDialog.new()
+	if MODE != "nodialog":
+		dialog.add_to_group("dialog")
+	root.add_child(dialog)
+	screen._fill()
+	await create_timer(0.4).timeout
+	check(MODE + ": the list: the catalog, then Left over and the retired emulator", entries(screen), ["Dummy", "Left over", "Old Emu"])
+	match MODE:
+		"clean", "everything":
+			dialog.answers = [true, MODE == "everything"]
+			await press(screen, "leftover:oldemu", "Clean up")
+			check(MODE + ": Clean up asks the download and settings, then the data",
+				dialog.messages.map(func(m): return m.get_slice(" (", 0)), ["Clean up Old Emu", "Also remove what Old Emu keeps in its own folders"])
+		"delete":
+			dialog.answers = [true, true, false]
+			await press(screen, "dummy", "Delete")
+			check("delete: three steps", dialog.messages.map(func(m): return m.get_slice(" (", 0)),
+				["Delete Dummy?", "Also remove Dummy's settings and caches", "Also remove what Dummy keeps in its own folders"])
+		"nodialog":
+			await press(screen, "leftover:oldemu", "Clean up")
+			await press(screen, "dummy", "Delete")
+	screen._fill()
+	await create_timer(0.4).timeout
+	check(MODE + ": the list after", entries(screen), ["Dummy"] if MODE == "everything" else ["Dummy", "Left over", "Old Emu"])
+	quit(failed)
+GD
+    for MODE in clean everything delete nodialog; do
+      cu_home
+      sed "s/\\\$MODE/$MODE/" "$OGUI_PROJECT/retroforge_cleanup_test.gd" > "$OGUI_PROJECT/retroforge_cleanup_run.gd"
+      out="$(cd "$OGUI_PROJECT" && HOME="$CU/home" RETROFORGE_EMU_DIR="$CU/emus" RETROFORGE_EMU_DATA_DIR="$CU/defs" RETROFORGE_CATALOG="$CU/catalog.json" \
+        RETROFORGE_RETIRED="$CU/retired.json" timeout 120 "$GODOT" --headless --path . --script res://retroforge_cleanup_run.gd 2>&1)"; rc=$?
+      printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+      n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+      PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+      if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+        bad "$MODE: Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR' | head -3)"
+      fi
+      if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
+        bad "$MODE: a script did not compile or failed: $(printf '%s\n' "$out" | grep -A2 'SCRIPT ERROR' | head -6)"
+      fi
+      left="$(cd "$CU" && find home/.config/oldemu home/.local/share/oldemu home/.config/dummy home/.local/share/dummy home/saves emus/oldemu emus/dummy/current -type f -o -type l 2>/dev/null | sort | tr '\n' ' ')"
+      case $MODE in
+        clean)      want="home/.config/dummy/d.ini home/.local/share/dummy/s.st home/.local/share/oldemu/1.st home/saves/n64/OldCore/pak emus/dummy/current " ;;
+        everything) want="home/.config/dummy/d.ini home/.local/share/dummy/s.st home/saves/n64/OldCore/pak emus/dummy/current " ;;
+        delete)     want="home/.config/oldemu/a.cfg home/.local/share/dummy/s.st home/.local/share/oldemu/1.st home/saves/n64/OldCore/pak emus/oldemu/1.AppImage " ;;
+        nodialog)   want="home/.config/dummy/d.ini home/.config/oldemu/a.cfg home/.local/share/dummy/s.st home/.local/share/oldemu/1.st home/saves/n64/OldCore/pak emus/oldemu/1.AppImage " ;;
+      esac
+      want="$(tr ' ' '\n' <<<"$want" | grep . | sort | tr '\n' ' ')"
+      [ "$left" = "$want" ] && ok "$MODE: what is left on disk" || bad "$MODE: left $left, want $want"
+    done
+    rm -f "$OGUI_PROJECT/retroforge_cleanup_test.gd" "$OGUI_PROJECT/retroforge_cleanup_run.gd"
   fi
 fi
 

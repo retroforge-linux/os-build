@@ -2,13 +2,16 @@ extends Control
 
 ## The Apps screen, opened from the main menu's Apps entry (plugin.gd): a full-screen
 ## menu laid out like OGUI's Settings (settings_menu.tscn) -- every catalog emulator on the left,
-## the focused one's page on the right (apps_page.gd) under its name.
+## the focused one's page on the right (apps_page.gd) under its name. Under "Left over" at the end of
+## the list: the emulators dropped from the catalog that left files (apps_page.gd's leftovers).
 ##
 ## A plugin-owned State on OGUI's menu state machine shows it (fade in, focus on the list; Back
 ## pops it, as Settings). Inside, a plugin-owned StateMachine holds the page's state: A on an
 ## entry pushes it (focus into the page); Back pops it when it is there (the list takes the focus
 ## back), else closes the screen. Never a second settings_menu.tscn: it would bring OGUI's own settings pages and their
 ## global states with it.
+
+const LEFTOVER := "leftover:"  # apps_page.gd's: a Left over entry's id is it + the retired emulator's
 
 var menu_state_machine := load("res://assets/state/state_machines/menu_state_machine.tres") as StateMachine
 var card_button_scene := load("res://core/ui/components/card_button.tscn") as PackedScene
@@ -216,6 +219,21 @@ func _fill() -> void:
 		_list.add_child(entry)
 		if id == keep or focus == null:
 			focus = entry
+	# Apps' "Left over": emulators dropped from the catalog that left files (apps_page.gd). The page
+	# of Play Together has none.
+	var leftovers = page.get("leftovers")
+	if leftovers is Dictionary and not leftovers.is_empty():
+		var heading = section_scene.instantiate()
+		heading.text = "Left over"
+		_list.add_child(heading)
+		var old: Array = leftovers.keys()
+		old.sort_custom(func(a, b): return _name(LEFTOVER + a).naturalnocasecmp_to(_name(LEFTOVER + b)) < 0)
+		for id in old:
+			var entry := _entry(LEFTOVER + id)
+			_list.add_child(entry)
+			if LEFTOVER + id == keep or focus == null:
+				focus = entry
+		ids.append_array(old)
 	_list_focus.current_focus = focus
 	_list_focus.recalculate_focus()
 	page.emulator_id = ""  # rebuild the page from the catalog just read
@@ -224,6 +242,9 @@ func _fill() -> void:
 
 
 func _name(id: String) -> String:
+	var leftovers = page.get("leftovers")
+	if leftovers is Dictionary and id.begins_with(LEFTOVER):
+		return str(leftovers.get(id.trim_prefix(LEFTOVER), {}).get("name", id))
 	return str(page.catalog.get(id, {}).get("name", id))
 
 

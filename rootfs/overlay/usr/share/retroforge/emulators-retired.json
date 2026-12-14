@@ -1,0 +1,102 @@
+{
+  "notes": [
+    "Emulators dropped from the catalog, and what each left under $HOME (plan emulator-cleanup D3): retroforge-emu list reports their leftovers and remove --clean / --everything removes them, as for a catalog emulator (the emu_footprint module's header).",
+    "Dropping an emulator means moving its footprint here in the same commit; tests/test-launch.sh checks that every emulator.json deleted in git history has an entry.",
+    "Rebuilt on 2026-12-13 from each definition as it was before its deletion (seeds, tmpfiles links, notes), never measured on a device: most caches are not known.",
+    "shared: what it left in the shared layout under a folder of its own, reported (the dry run, list) and never removed: the player deletes it by hand. RetroArch's armN64 core wrote armN64/ into ~/bios (its shader cache) and ~/saves/n64 (Controller Pak saves); xemu's hard disk image (game saves and snapshots) is the player's own file in ~/saves/xbox."
+  ],
+  "schema": 1,
+  "emulators": {
+    "armgba": {
+      "name": "armGBA",
+      "retired": "2026-11-09",
+      "replaced_by": ["arqgba"],
+      "footprint": {
+        "settings": [".config/armgba"]
+      }
+    },
+    "clownmdemu": {
+      "name": "ClownMDEmu",
+      "retired": "2026-11-09",
+      "replaced_by": ["arqgen"],
+      "footprint": {
+        "settings": [".config/clownmdemu"],
+        "links": [
+          {"at": ".config/clownmdemu/md/Save Data", "to": "saves/md"},
+          {"at": ".config/clownmdemu/segacd/Save Data", "to": "saves/segacd"}
+        ]
+      }
+    },
+    "gopher64": {
+      "name": "gopher64",
+      "retired": "2026-10-20",
+      "replaced_by": ["arqn64"],
+      "footprint": {
+        "settings": [".config/gopher64", ".local/share/gopher64"],
+        "links": [
+          {"at": ".local/share/gopher64/saves", "to": "saves/n64"},
+          {"at": ".local/share/gopher64/states", "to": "states/n64"}
+        ]
+      }
+    },
+    "melonds": {
+      "name": "melonDS",
+      "retired": "2026-11-15",
+      "replaced_by": ["dsperate"],
+      "footprint": {
+        "settings": [".config/melonDS"]
+      }
+    },
+    "mgba": {
+      "name": "mGBA",
+      "retired": "2026-10-25",
+      "replaced_by": ["arqgba"],
+      "footprint": {
+        "settings": [".config/mgba"]
+      }
+    },
+    "quiver": {
+      "name": "Quiver Launcher",
+      "retired": "2026-10-31",
+      "replaced_by": [],
+      "footprint": {
+        "data": [".local/share/QuiverLauncher"]
+      }
+    },
+    "retroarch": {
+      "name": "RetroArch",
+      "retired": "2026-12-11",
+      "replaced_by": ["arqgba", "arqgen", "arqn64", "arqsnes"],
+      "footprint": {
+        "settings": [".config/retroarch"],
+        "data": [".config/retroarch/saves", ".config/retroarch/states"]
+      },
+      "shared": ["bios/armN64", "saves/n64/armN64"]
+    },
+    "rmg": {
+      "name": "RMG",
+      "retired": "2026-11-09",
+      "replaced_by": ["arqn64"],
+      "footprint": {
+        "settings": [".config/RMG"]
+      }
+    },
+    "snes9x": {
+      "name": "Snes9x",
+      "retired": "2026-11-09",
+      "replaced_by": ["arqsnes"],
+      "footprint": {
+        "settings": [".config/snes9x"]
+      }
+    },
+    "xemu": {
+      "name": "xemu",
+      "retired": "2026-11-08",
+      "replaced_by": ["hakux"],
+      "footprint": {
+        "settings": [".local/share/xemu"]
+      },
+      "shared": ["saves/xbox/xbox_hdd.qcow2"]
+    }
+  }
+}

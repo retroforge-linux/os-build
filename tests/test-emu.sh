@@ -123,7 +123,7 @@ chmod +x "$W/bin/curl"
 D="$W/emus"
 run() {  # run <args...>: sets OUT, ERR, RC
   OUT="$(HOME="$W/home" RETROFORGE_CURL="$W/bin/curl" RETROFORGE_EMU_DIR="$D" RETROFORGE_CATALOG="$W/catalog.json" \
-    RETROFORGE_EMU_DATA_DIR="$W/defs" RETROFORGE_MOUNTS="$W/mounts" PATH="$W/bin:$PATH" \
+    RETROFORGE_EMU_DATA_DIR="$W/defs" RETROFORGE_RETIRED="$W/retired.json" RETROFORGE_MOUNTS="$W/mounts" PATH="$W/bin:$PATH" \
     python3 "$EMU" "$@" 2>"$W/err")"
   RC=$?
   ERR="$(cat "$W/err")"
@@ -909,6 +909,55 @@ for args in "--clean --everything" "--force" "--dry-run --dry-run x"; do
   [ "$RC" = 2 ] && ok "remove dummy $args: exit 2" || bad "rc=$RC"
 done
 rm -rf "$W/defs/dummy"
+
+# =================================================================================================
+# Retired emulators (plan emulator-cleanup D3): no definition, their footprint in the retired list.
+# `leftovers` names those that left files a remove can take; remove uses the same footprint; what they
+# left in the shared layout ("shared") is reported and never removed.
+CASE="retired emulators"
+cat > "$W/retired.json" <<'EOF'
+{"schema": 1, "emulators": {"oldemu": {"name": "Old Emu", "retired": "2026-11-01", "replaced_by": ["dummy"],
+  "footprint": {"settings": [".config/oldemu"], "data": [".local/share/oldemu"],
+                "links": [{"at": ".config/oldemu/Save Data", "to": "saves/psx"}]},
+  "shared": ["saves/psx/OldEmu"]}}}
+EOF
+reset; mkdir -p "$H/.config/oldemu" "$H/saves/psx"; ln -s "$H/saves/psx" "$H/.config/oldemu/Save Data"
+run leftovers
+[ "$RC" = 0 ] && [ "$OUT" = '{"leftovers": {}}' ] && ok "an emptied folder and a login link are no leftover" || bad "rc=$RC out=$OUT"
+mkdir -p "$H/saves/psx/OldEmu"; echo pak > "$H/saves/psx/OldEmu/pak"
+run leftovers
+[ "$OUT" = '{"leftovers": {}}' ] && ok "what only the shared layout holds is no leftover row (no level removes it)" || bad "out=$OUT"
+echo cfg > "$H/.config/oldemu/old.cfg"; mkdir -p "$H/.local/share/oldemu" "$D/oldemu"; echo st > "$H/.local/share/oldemu/1.st"
+echo bin > "$D/oldemu/1.AppImage"; echo x > "$H/saves/psx/game.srm"
+run leftovers
+python3 - "$OUT" <<'PY' && ok "leftovers: name, what remove --everything frees (download included), the shared folder named" || bad "$OUT"
+import json, sys
+r = json.loads(sys.argv[1])["leftovers"]["oldemu"]
+assert r["name"] == "Old Emu" and r["replaced_by"] == ["dummy"] and r["files"] == 3 and r["bytes"] > 0
+assert [e["path"] for e in r["shared"]] == ["saves/psx/OldEmu"] and r["shared"][0]["files"] == 1
+PY
+run remove oldemu --everything --dry-run
+python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert [e["path"] for e in r["shared"]] == ["saves/psx/OldEmu"]; assert any(e["kind"] == "data" for e in r["entries"])' "$OUT" \
+  && ok "the dry run uses the retired footprint and reports the shared folder" || bad "$OUT"
+run remove oldemu --clean
+[ "$RC" = 0 ] && [ ! -e "$H/.config/oldemu" ] && [ ! -e "$D/oldemu" ] && [ -f "$H/.local/share/oldemu/1.st" ] \
+  && ok "remove --clean of a retired emulator: download and settings go, its data stays" || bad "rc=$RC err=$ERR"
+run remove oldemu --everything
+[ "$RC" = 0 ] && [ ! -e "$H/.local/share/oldemu" ] && [ -f "$H/saves/psx/OldEmu/pak" ] && [ -f "$H/saves/psx/game.srm" ] \
+  && ok "remove --everything: the data too; the shared folder and saves are never removed" || bad "rc=$RC"
+run leftovers
+[ "$OUT" = '{"leftovers": {}}' ] && ok "nothing left to remove: no leftover" || bad "out=$OUT"
+run remove gone --clean
+[ "$RC" = 2 ] && ok "an emulator neither a definition nor the retired list knows: --clean refused" || bad "rc=$RC"
+echo '{"schema": 1, "emulators": {"oldemu": {"name": "Old", "footprint": {}, "shared": ["home/x"]}}}' > "$W/retired.json"
+run leftovers; rc1=$RC; run remove oldemu --clean
+[ "$rc1" = 5 ] && [ "$RC" = 2 ] && ok "a shared path outside the shared layout: the list is refused" || bad "rc=$rc1/$RC"
+echo '{"schema": 1, "emulators": {"oldemu": {"name": "Old", "footprint": {"settings": ["saves/psx"]}}}}' > "$W/retired.json"
+run leftovers
+[ "$RC" = 5 ] && ok "a retired footprint under the same rules as a definition's" || bad "rc=$RC"
+rm -f "$W/retired.json"
+run leftovers
+[ "$RC" = 0 ] && [ "$OUT" = '{"leftovers": {}}' ] && ok "no retired list: no leftovers" || bad "rc=$RC out=$OUT"
 
 # =================================================================================================
 # Steam Client: not a catalog entry. `list` adds it from steam-install status, and its install is

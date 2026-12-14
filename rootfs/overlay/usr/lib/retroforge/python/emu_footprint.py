@@ -32,6 +32,13 @@
 # Symlinks are removed, never followed (the PPSSPP and hakuX links point into ~/saves and ~/states).
 # After a removal, folders left empty above an entry are removed up to its root, not the root itself
 # (Ymir's .local/share/StrikerX3). A path that cannot be removed is a warning; the others still go.
+#
+# RETIRED EMULATORS (plan D3): /usr/share/retroforge/emulators-retired.json keeps the footprint of each
+# emulator dropped from the catalog (its definition is gone), so what it left can still be found and
+# removed: {"schema": 1, "emulators": {"<id>": {"name", "retired": "<date>", "replaced_by": [<ids>],
+# "footprint": {...}, "shared": [<paths>]}}}. "shared" lists what it left in the shared layout under a
+# folder or file of its own (RetroArch's ~/saves/n64/armN64): inside roms, saves, states or bios,
+# measured for the player to see and NEVER removed -- the player deletes it by hand.
 import json
 import os
 import shutil
@@ -45,6 +52,8 @@ XDG_ROOTS = (".config", ".local/share", ".local/state", ".cache")
 # RetroForge's own folders inside the XDG roots: never an emulator's footprint.
 RETROFORGE_DIRS = tuple(f"{r}/retroforge" for r in XDG_ROOTS)
 BAD_CHARS = set("*?[]{}\\")
+SHARED_ROOTS = ("roms", "saves", "states", "bios")
+RETIRED_KEYS = {"name", "retired", "replaced_by", "footprint", "shared"}
 
 
 def own_files(emulator):
@@ -131,6 +140,55 @@ def load(emu_data_dir, emulator):
         return parse(d.get("footprint"), emulator)
     except ValueError as err:
         raise ValueError(f"{path}: {err}") from None
+
+
+def load_retired(path):
+    """emulators-retired.json -> {id: {"name", "retired", "replaced_by", "footprint": [(path, kind)],
+    "shared": [path]}}; {} when the file is missing. Raises ValueError naming what is wrong."""
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as err:
+        raise ValueError(f"{path}: {err}") from None
+    if not (isinstance(doc, dict) and doc.get("schema") == 1 and isinstance(doc.get("emulators"), dict)):
+        raise ValueError(f"{path}: not a schema 1 list of retired emulators")
+    out = {}
+    for emu, e in doc["emulators"].items():
+        def bad(why):
+            return ValueError(f"{path}: {emu}: {why}")
+        if not (isinstance(emu, str) and emu and all(c.islower() or c.isdigit() or c in "_-" for c in emu)):
+            raise ValueError(f"{path}: bad emulator id {emu!r}")
+        if not (isinstance(e, dict) and set(e) <= RETIRED_KEYS and {"name", "footprint"} <= set(e)
+                and isinstance(e["name"], str) and e["name"]):
+            raise bad(f"an entry is {{{', '.join(sorted(RETIRED_KEYS))}}} with a name and a footprint")
+        replaced = e.get("replaced_by", [])
+        shared = e.get("shared", [])
+        if not (isinstance(replaced, list) and all(isinstance(r, str) for r in replaced)):
+            raise bad("replaced_by must be a list of emulator ids")
+        if not (isinstance(shared, list) and all(_safe(p) and p.split("/")[0] in SHARED_ROOTS and "/" in p
+                                                 for p in shared)):
+            raise bad(f"shared paths lie inside {', '.join(SHARED_ROOTS)}, relative and normalised")
+        try:
+            footprint = parse(e["footprint"], emu)
+        except ValueError as err:
+            raise bad(err) from None
+        out[emu] = {"name": e["name"], "retired": e.get("retired"), "replaced_by": replaced,
+                    "footprint": footprint, "shared": shared}
+    return out
+
+
+def measure_shared(home, shared):
+    """--dry-run and list: [{"path", "bytes", "files"}] for each "shared" path that exists. Never removed."""
+    seen = set()
+    out = []
+    for path in shared:
+        full = os.path.join(home, path)
+        if os.path.lexists(full):
+            size, files = walk_size(full, set(), seen)
+            out.append({"path": path, "bytes": size, "files": files})
+    return out
 
 
 def inside(path, folder):

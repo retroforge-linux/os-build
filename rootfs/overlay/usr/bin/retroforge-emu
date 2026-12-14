@@ -2,6 +2,7 @@
 # retroforge-emu — installs, updates and removes the emulators ROM cards run (plan Phase 4, part 2).
 #
 #     retroforge-emu list                     -> JSON on stdout: every catalog emulator, tested vs installed
+#     retroforge-emu leftovers                -> JSON on stdout: what retired emulators left in the home
 #     retroforge-emu check [<emulator>] [--refresh]  -> JSON on stdout: upstream's newest build, per emulator
 #     retroforge-emu install <emulator> [--tested]   -> `N%` lines on stdout, forward-only, ending at 100%
 #     retroforge-emu rollback <emulator>      -> back to the AppImage kept from before the last switch
@@ -123,8 +124,17 @@
 # Takes the emulator's install lock, as install and rollback do. A path that cannot be removed is a
 # warning, the others still go: exit 5 then. The plugin never calls it while a game runs.
 #
+# RETIRED EMULATORS (plan emulator-cleanup D3): an emulator dropped from the catalog has no definition, so
+# its footprint is kept in /usr/share/retroforge/emulators-retired.json (the emu_footprint module's
+# header), and remove --clean / --everything / --dry-run use it as they use a definition's.
+# `leftovers` lists the retired emulators that left files a remove can take (an emptied folder, a login
+# link tmpfiles makes again, or the shared layout alone is none): {"leftovers": {"<id>": {"name", "retired", "replaced_by", "bytes",
+# "files", "shared": [{"path", "bytes", "files"}]}}}. bytes and files are what remove --everything
+# frees, the download included; "shared" is what it left in the shared layout, which no level removes
+# (the dry run reports it too, as "shared"). Not part of `list`: walking the home takes a moment.
+#
 # TEST SEAMS (tests/test-emu.sh runs this file): RETROFORGE_CURL, RETROFORGE_EMU_DIR, RETROFORGE_CATALOG,
-# RETROFORGE_STEAM_INSTALL, RETROFORGE_EMU_DATA_DIR.
+# RETROFORGE_STEAM_INSTALL, RETROFORGE_EMU_DATA_DIR, RETROFORGE_RETIRED.
 # RETROFORGE_GITHUB_TOKEN (CI only): sent to the GitHub API, for runners that share an IP.
 import fcntl
 import hashlib
@@ -154,6 +164,8 @@ EMU_DIR = os.environ.get("RETROFORGE_EMU_DIR", "/home/player/emulators")
 # The emulator definitions (retroforge-launch's): whether a download is an AppImage (emu_icon).
 EMU_DATA_DIR = os.environ.get("RETROFORGE_EMU_DATA_DIR", "/usr/share/retroforge/emulators")
 CATALOGS = [os.environ.get("RETROFORGE_CATALOG", ""), "/usr/share/retroforge/catalog.json"]
+# Emulators dropped from the catalog, with what each left in the home (RETIRED EMULATORS).
+RETIRED = os.environ.get("RETROFORGE_RETIRED", "/usr/share/retroforge/emulators-retired.json")
 GITHUB_API = "https://api.github.com"
 TOKEN = os.environ.get("RETROFORGE_GITHUB_TOKEN", "")
 EMU_ID = re.compile(r"[a-z0-9_-]+")
@@ -821,17 +833,15 @@ def cmd_remove(emu, level="download", dry_run=False):
     """remove [--clean | --everything] [--dry-run] (REMOVE LEVELS in the header)."""
     if not EMU_ID.fullmatch(emu or ""):
         raise Fail(EXIT_USAGE, f"bad emulator name '{emu}'")
-    footprint = []
-    if level != "download":
-        try:
-            footprint = emu_footprint.load(EMU_DATA_DIR, emu)
-        except ValueError as err:
-            raise Fail(EXIT_USAGE, str(err))
-        if footprint is None:
-            raise Fail(EXIT_USAGE, f"{emu}: its definition lists no footprint: only the download can be removed")
+    footprint, shared = [], []
+    if level != "download" or dry_run:
+        footprint, shared = footprint_of(emu)
+        if footprint is None and level != "download":
+            raise Fail(EXIT_USAGE, f"{emu}: no footprint known (its definition lists none, and it is not a retired "
+                       "emulator): only the download can be removed")
     d = os.path.join(EMU_DIR, emu)
     if dry_run:
-        return dry_run_remove(emu, d, footprint, level)
+        return dry_run_remove(emu, d, footprint or [], level, shared)
     lock = lock_dir(d)
     failed = 0
     try:
@@ -852,7 +862,45 @@ def cmd_remove(emu, level="download", dry_run=False):
     return EXIT_OK
 
 
-def dry_run_remove(emu, d, footprint, level):
+def footprint_of(emu):
+    """(footprint, shared): the definition's footprint, else the retired list's entry (RETIRED
+    EMULATORS); (None, []) when neither knows the emulator. Exit 2 for one that is wrong."""
+    try:
+        footprint = emu_footprint.load(EMU_DATA_DIR, emu)
+        if footprint is not None or os.path.isfile(os.path.join(EMU_DATA_DIR, emu, "emulator.json")):
+            return footprint, []
+        retired = emu_footprint.load_retired(RETIRED).get(emu)
+    except ValueError as err:
+        raise Fail(EXIT_USAGE, str(err))
+    return (retired["footprint"], retired["shared"]) if retired else (None, [])
+
+
+def cmd_leftovers():
+    """leftovers: JSON on stdout, what each retired emulator left in the home (RETIRED EMULATORS)."""
+    try:
+        retired = emu_footprint.load_retired(RETIRED)
+    except ValueError as err:
+        raise Fail(EXIT_LOCAL, str(err))
+    out = {}
+    for emu, r in sorted(retired.items()):
+        found, _ = emu_footprint.measure(HOME, emu, r["footprint"], "everything")
+        d = os.path.join(EMU_DIR, emu)
+        if os.path.lexists(d):
+            size, files = emu_footprint.walk_size(d, set(), set())
+            found.append({"path": os.path.relpath(d, HOME), "kind": "download", "bytes": size, "files": files})
+        shared = emu_footprint.measure_shared(HOME, r["shared"])
+        # Emptied folders and the login links tmpfiles makes again hold no files: no leftover (plan D5).
+        # Nor is what only the shared layout holds: no level removes it, so a row for it would never go.
+        if not any(e["files"] for e in found):
+            continue
+        out[emu] = {"name": r["name"], "retired": r["retired"], "replaced_by": r["replaced_by"],
+                    "bytes": sum(e["bytes"] for e in found), "files": sum(e["files"] for e in found),
+                    "shared": [e for e in shared if e["files"]]}
+    print(json.dumps({"leftovers": out}, sort_keys=True))
+    return EXIT_OK
+
+
+def dry_run_remove(emu, d, footprint, level, shared=()):
     """remove --dry-run: JSON on stdout, what the same call would remove; nothing changes."""
     seen = set()
     entries = []
@@ -865,7 +913,8 @@ def dry_run_remove(emu, d, footprint, level):
         found, warnings = emu_footprint.measure(HOME, emu, footprint, level)
         entries += found
     print(json.dumps({"emulator": emu, "level": level, "entries": entries, "warnings": warnings,
-                      "bytes": sum(e["bytes"] for e in entries)}, sort_keys=True))
+                      "bytes": sum(e["bytes"] for e in entries),
+                      "shared": emu_footprint.measure_shared(HOME, shared)}, sort_keys=True))
     return EXIT_OK
 
 
@@ -921,7 +970,7 @@ def remove_unpacked(emu):
 
 
 def main(argv):
-    usage = ("usage: retroforge-emu list | check [<emulator>] [--refresh] | install <emulator> [--tested]"
+    usage = ("usage: retroforge-emu list | leftovers | check [<emulator>] [--refresh] | install <emulator> [--tested]"
              " | rollback <emulator> | remove <emulator> [--clean | --everything] [--dry-run]")
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
     flags = {a for a in args if a.startswith("--")}
@@ -933,6 +982,8 @@ def main(argv):
         raise Fail(EXIT_USAGE, f"{names[0]}: Steam updates itself; only `install {names[0]}` applies")
     if cmd == "list" and not args:
         return cmd_list()
+    if cmd == "leftovers" and not args:
+        return cmd_leftovers()
     if cmd == "check" and flags <= {"--refresh"} and len(names) <= 1:
         return cmd_check(names[0] if names else None, "--refresh" in flags)
     if cmd == "install" and flags <= {"--tested"} and len(names) == 1:

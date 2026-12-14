@@ -7,15 +7,23 @@ checked on a device yet.
 Reviewed 2026-12-13 against main (e8645672): the code cited below still matches; Ymir (1e6d1c70,
 70c17e41) landed after f6cfb89d and is added. Review changes are marked *(review)*.
 
-Progress (2026-12-13): D1 and D2 are built. `emu_footprint.py` holds the rules (nesting by deepest
-entry, links that are real folders kept, empty vendor parents pruned); `retroforge-emu remove` takes
-`--clean`, `--everything`, `--dry-run` (sizes and file counts per entry) under the install lock;
+Progress (2026-12-14): D1, D2 and D3 are built. `emu_footprint.py` holds the rules (nesting by
+deepest entry, links that are real folders kept, empty vendor parents pruned); `retroforge-emu remove`
+takes `--clean`, `--everything`, `--dry-run` (sizes and file counts per entry) under the install lock;
 launch_def accepts and checks `footprint`; every definition has one, written from its definition and
 notes (the table below) and NOT yet checked on a device; test-launch.sh checks that each named path
-lies in the footprint and that no two emulators overlap. The Apps page's Delete asks step by step
-(`emu_cleanup.gd`), refused while a game runs. Still open: the device pass, D3, D4.
+lies in the footprint and that no two emulators overlap, retired ones included. The Apps page's
+Delete asks step by step (`emu_cleanup.gd`), refused while a game runs. D3:
+`/usr/share/retroforge/emulators-retired.json` holds the ten retired footprints (rebuilt from git
+history; `shared` = report-only paths in the shared layout, e.g. RetroArch's armN64 folders);
+`retroforge-emu leftovers` lists those with files left (not part of `list`: it walks the home); the
+Apps list ends with "Left over" entries whose page names what is left and offers Clean up. Tested
+end to end in OGUI (test-plugin.sh, apps cleanup-ui). Still open: the device pass, D4.
 
 Decided 2026-12-13: the proposed answers below (1-3), and for 4: the Apps page dialog first, then D3.
+One change to answer 2 in the building: a retired emulator gets a Left over entry only while it left
+something a remove can take; what only the shared layout holds is named on its page, but alone it
+makes no entry (no level removes it, so the entry would never go).
 
 ## Why
 

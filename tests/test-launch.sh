@@ -455,8 +455,10 @@ done
 # the definition or its catalog entry names under $HOME lies inside a footprint entry (or the
 # folder retroforge-emu unpacks the download into), and no emulator's entry lies inside another's:
 # one emulator's cleanup must never reach another's files.
-python3 - "$SEED_DIR" "$ROOT/rootfs/overlay/usr/share/retroforge/catalog.json" <<'PY' >"$T/footprint.out" 2>&1 \
-  && ok "every definition has a footprint holding every path it names, none inside another emulator's" \
+RETIRED="$ROOT/rootfs/overlay/usr/share/retroforge/emulators-retired.json"
+python3 - "$SEED_DIR" "$ROOT/rootfs/overlay/usr/share/retroforge/catalog.json" "$ROOT/rootfs/overlay/usr/lib/retroforge/python" \
+  "$RETIRED" <<'PY' >"$T/footprint.out" 2>&1 \
+  && ok "every definition has a footprint holding every path it names, none inside another emulator's (retired ones included)" \
   || bad "footprints: $(cat "$T/footprint.out")"
 import glob, json, os, sys
 seed_dir, catalog = sys.argv[1], json.load(open(sys.argv[2]))["emulators"]
@@ -493,6 +495,16 @@ for def_path in sorted(glob.glob(os.path.join(seed_dir, "*", "emulator.json"))):
             errors.append(f"{emu}: {p} is in no footprint entry")
     for p in entries:
         owners.setdefault(emu, []).append(p)
+# Retired emulators (plan D3): their footprints are in the same overlap check, both ways: a retired
+# emulator's Clean up must never reach a live one's files (melonDS / DSperate, RetroArch / arq*).
+sys.path.insert(0, sys.argv[3])
+import emu_footprint
+retired = emu_footprint.load_retired(sys.argv[4])
+for emu, r in retired.items():
+    if emu in owners or emu in catalog:
+        errors.append(f"{emu} is retired and still has a definition or a catalog entry")
+    errors += [f"{emu} is replaced by {x}, which has no definition" for x in r["replaced_by"] if x not in owners]
+    owners["retired " + emu] = [p for p, _ in r["footprint"]]
 for a, pa in owners.items():
     for b, pb in owners.items():
         if a != b:
@@ -500,6 +512,21 @@ for a, pa in owners.items():
 print("\n".join(errors))
 sys.exit(1 if errors else 0)
 PY
+# Every emulator.json deleted in git history has a retired entry, so "drop an emulator = move its
+# footprint into the retired list, same commit" is checked, not only agreed. Needs the history: a
+# shallow clone (CI's checkout) skips it.
+CASE="retired emulators"
+if [ "$(git -C "$ROOT" rev-parse --is-shallow-repository 2>/dev/null)" != false ]; then
+  printf '  skip %s -- a shallow clone: no history to read deleted definitions from\n' "$CASE"
+else
+  missing="$(git -C "$ROOT" log --diff-filter=D --name-only --format= -- 'rootfs/overlay/usr/share/retroforge/emulators/*/emulator.json' \
+    | sed -n 's|.*/emulators/\([^/]*\)/emulator.json$|\1|p' | sort -u | while read -r emu; do
+        [ -f "$SEED_DIR/$emu/emulator.json" ] && continue
+        python3 -c 'import json,sys; sys.exit(0 if sys.argv[2] in json.load(open(sys.argv[1]))["emulators"] else 1)' "$RETIRED" "$emu" || echo "$emu"
+      done)"
+  [ -z "$missing" ] && ok "every definition deleted in git history has a retired entry" || bad "no retired entry for: $missing"
+fi
+CASE="every emulator definition"
 for emu in $(sed -n 's/^[a-z0-9_]*=\([a-z0-9_-]*\)$/\1/p' "$LAUNCH_CONF" | sort -u); do
   [ -f "$SEED_DIR/$emu/emulator.json" ] && ok "launch.conf's $emu has a definition" || bad "launch.conf names $emu, which has no emulator.json"
 done
