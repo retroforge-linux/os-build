@@ -300,7 +300,15 @@ something.
   (`~/saves/n64/armN64/ControllerPak`, which arqN64 does not read) count as a leftover?
 - Where do the Clean up rows for retired emulators go: the Apps page, or a page of their own?
 
-Proposed answers *(review)*, for the user to decide:
+Decided by the user 2026-12-14: 1-3 as proposed below (as built). Left as they are, from the
+source check of the footprints: emulators that switch to a `./user` folder in their working
+directory (Dolphin, Azahar, Eden; the launcher sets none), Flycast's screenshots in $HOME (no
+xdg-user-dir in the image), Cemu's example keys.txt written through its link into ~/bios,
+DSperate's unpacked zips in ~/roms/nds/.dsperate (the player's to clean), the retired footprints
+(from git history, not source-checked). The device pass (How to fill each footprint) goes with the
+hardware test of the Delete dialog.
+
+Proposed answers *(review)*:
 
 1. `--everything` on the Apps page: yes, but only as the last step of the stepwise dialog (D2), after
    a dry run that names the data and its size.
