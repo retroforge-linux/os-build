@@ -7,7 +7,7 @@ checked on a device yet.
 Reviewed 2026-12-13 against main (e8645672): the code cited below still matches; Ymir (1e6d1c70,
 70c17e41) landed after f6cfb89d and is added. Review changes are marked *(review)*.
 
-Progress (2026-12-14): D1, D2 and D3 are built. `emu_footprint.py` holds the rules (nesting by
+Progress (2026-12-14): D1, D2, D3 and D4 are built. `emu_footprint.py` holds the rules (nesting by
 deepest entry, links that are real folders kept, empty vendor parents pruned); `retroforge-emu remove`
 takes `--clean`, `--everything`, `--dry-run` (sizes and file counts per entry) under the install lock;
 launch_def accepts and checks `footprint`; every definition has one, written from its definition and
@@ -18,7 +18,10 @@ Delete asks step by step (`emu_cleanup.gd`), refused while a game runs. D3:
 history; `shared` = report-only paths in the shared layout, e.g. RetroArch's armN64 folders);
 `retroforge-emu leftovers` lists those with files left (not part of `list`: it walks the home); the
 Apps list ends with "Left over" entries whose page names what is left and offers Clean up. Tested
-end to end in OGUI (test-plugin.sh, apps cleanup-ui). Still open: the device pass, D4.
+end to end in OGUI (test-plugin.sh, apps cleanup-ui). D4: board-caches removes every definition's
+`"board"` cache entries (`emu_footprint.py board-caches gpu|cpu`) instead of naming arqN64, arqSNES
+and RPCS3; a cache entry's optional `"files"` pattern limits it to matching files (RPCS3's `*.obj`).
+Still open: the device pass.
 
 Decided 2026-12-13: the proposed answers below (1-3), and for 4: the Apps page dialog first, then D3.
 One change to answer 2 in the building: a retired emulator gets a Left over entry only while it left

@@ -6,9 +6,12 @@
 #
 # Rules: the board is device-env's SoC class + GPU chip id, kept in ~/.cache/retroforge/cache-board.
 # No record: written, nothing cleared. Same SoC and GPU (another model or not): nothing cleared. Another
-# GPU: Mesa's caches, arqN64's and arqSNES's program binaries and Chromium's GPU caches go. Another SoC: FEX's code
-# caches (every Steam library, the stores, ~/.cache/fex-emu) and RPCS3's LLVM objects go. Steam's own
-# per-game caches, emulator caches, the shell's Godot cache, saves and settings always stay.
+# GPU: Mesa's caches, the emulators' GPU caches (their definitions' "board": "gpu" footprint entries:
+# arqN64's and arqSNES's program binaries) and Chromium's GPU caches go. Another SoC: FEX's code caches
+# (every Steam library, the stores, ~/.cache/fex-emu) and the emulators' CPU caches ("board": "cpu":
+# RPCS3's LLVM objects, only the *.obj its "files" names) go. Steam's own per-game caches, the other
+# emulator caches, the shell's Godot cache, saves and settings always stay. The shipped definitions are
+# read, so a definition that loses its board entry fails here.
 #
 # Runs on the host with no root, no device and no build (Linux: GNU find, du).
 set -uo pipefail
@@ -39,7 +42,8 @@ POCKETMAX=(SM8250 0x5143:0x06050002 "MANGMI Pocket Max")
 FIT=(SM8750 0x5143:0x44050001 "KONKR Pocket FIT Elite")
 
 run() {  # run: ERR, RC
-  env -i PATH="$PATH" HOME="$H" RETROFORGE_DEVICE_ENV="$T/device-env" bash "$CLI" 2>"$T/err"; RC=$?
+  env -i PATH="$PATH" HOME="$H" RETROFORGE_DEVICE_ENV="$T/device-env" RETROFORGE_EMU_DATA_DIR="${DEFS:-$ROOT/rootfs/overlay/usr/share/retroforge/emulators}" \
+    bash "$CLI" 2>"$T/err"; RC=$?
   ERR="$(cat "$T/err")"
 }
 put() { local f; for f in "$@"; do mkdir -p "${f%/*}"; head -c 4096 /dev/zero >"$f"; done; }
@@ -149,7 +153,8 @@ there "${KEPT[@]}" && ok "Steam's own caches, emulator caches, the shell's, save
 grep -q "moved from Retroid Pocket 5 (SM8250, GPU 0x5143:0x06050002) to KONKR Pocket FIT Elite (SM8750, GPU 0x5143:0x44050001): clearing the old board's GPU and CPU caches" <<<"$ERR" \
   && grep -qE "removed ~/.cache/mesa_shader_cache_db \([0-9]+ KiB\)$" <<<"$ERR" \
   && grep -qE "removed ~/.local/share/Steam/steamapps/shadercache/3405340/fex-emu/DiskCache \([0-9]+ KiB\)$" <<<"$ERR" \
-  && grep -q "removed 2 RPCS3 LLVM objects under ~/.cache/rpcs3/cache" <<<"$ERR" \
+  && grep -q "removed 2 rpcs3 files (\*.obj) under ~/.cache/rpcs3/cache" <<<"$ERR" \
+  && grep -qE "removed ~/bios/arqN64/cache \([0-9]+ KiB\)$" <<<"$ERR" \
   && grep -q "freed " <<<"$ERR" \
   && ok "the journal names the move, each removal with its size (disk use: 4 KiB on tmpfs, 8-12 on the runner's ext4), and the total" || bad "log: $ERR"
 ! grep -q "warning" <<<"$ERR" && ok "no warnings" || bad "warnings: $ERR"
@@ -171,6 +176,23 @@ run
 gone "${CPU_CACHES[@]}" && there "${GPU_CACHES[@]}" "${KEPT[@]}" \
   && ok "the CPU code caches go, the GPU caches stay" || bad "SoC-only move: $ERR"
 grep -q "clearing the old board's CPU caches" <<<"$ERR" && ok "logged as CPU only" || bad "log: $ERR"
+
+# =================================================================================================
+CASE="emulator caches come from the definitions"
+# A new emulator's board cache is covered by its definition alone; a definition that does not load is
+# skipped with a warning, the others still count.
+DEFS="$T/defs"; rm -rf "$DEFS"; mkdir -p "$DEFS/newemu" "$DEFS/broken" "$DEFS/plain"
+printf '{"format": "appimage", "binary": "x", "args": ["{rom}"], "footprint": {"cache": [{"path": ".cache/newemu/gl", "board": "gpu"}, {"path": ".cache/newemu/jit", "board": "cpu", "files": "*.bin"}, ".cache/newemu/other"]}}\n' >"$DEFS/newemu/emulator.json"
+printf '{"format": "appimage", "binary": "x", "args": ["{rom}"], "footprint": {"cache": [{"path": "saves/psx", "board": "gpu"}]}}\n' >"$DEFS/broken/emulator.json"
+printf '{"format": "appimage", "binary": "x", "args": ["{rom}"]}\n' >"$DEFS/plain/emulator.json"
+populate; put "$C/newemu/gl/p.bin" "$C/newemu/jit/a/f.bin" "$C/newemu/jit/a/keep.idx" "$C/newemu/other/x"
+mkdir -p "${RECORD%/*}"; record "${RP5[@]}"; board "${FIT[@]}"; run
+gone "$C/newemu/gl" "$C/newemu/jit/a/f.bin" && there "$C/newemu/jit/a/keep.idx" "$C/newemu/other/x" "$H/saves/psx/game.srm" \
+  && ok "a new definition's GPU cache goes whole, its CPU cache only the files it names, its other cache stays" || bad "$ERR"
+there "$H/bios/arqN64/cache/0123456789abcdef.bin" && ok "an emulator no definition names: its cache stays (nothing hard-coded)" || bad "arqN64 went"
+grep -q "warning: broken: footprint skipped" <<<"$ERR" && grep -q "removed 1 newemu files (\*.bin)" <<<"$ERR" \
+  && ok "the definition that does not load is a warning; the rest still go, logged" || bad "log: $ERR"
+DEFS=""
 
 # =================================================================================================
 CASE="a record without a GPU chip id"

@@ -21,10 +21,11 @@
 #   ~/.cache/mesa_shader_cache_db, ~/.cache/mesa_shader_cache   Mesa's cache for everything the
 #       session hosts (session.conf: Mesa-DB, 4G cap). Every entry is keyed by the GPU, so after a move
 #       all of it is the old GPU's, and Mesa-DB evicts only once the cap is full.
-#   ~/bios/arqN64/cache   arqN64's GL program binaries, named by GL_RENDERER + GL_VERSION + source:
-#       the old GPU's are never read again and never pruned.
-#   ~/bios/arqSNES/cache   arqSNES's compiled GPU programs (GL program binaries, Vulkan pipelines; its
-#       libretro/gpu.c): the old GPU's, likewise.
+#   The emulators' GPU caches: every footprint cache entry with "board": "gpu" in the definitions
+#       (emu_footprint's BOARD CACHES). Today ~/bios/arqN64/cache (arqN64's GL program binaries, named
+#       by GL_RENDERER + GL_VERSION + source: the old GPU's are never read again and never pruned) and
+#       ~/bios/arqSNES/cache (arqSNES's compiled GPU programs, likewise). A new emulator's is covered by
+#       its definition alone.
 #   Chromium's GPU caches (GrShaderCache, GraphiteDawnCache, ShaderCache; GPUCache, DawnWebGPUCache,
 #       DawnGraphiteCache, DawnCache in each profile) in Steam's htmlcache, the Xbox Cloud Gaming
 #       profile and ~/.config/chromium: program binaries and pipeline caches for the old GPU.
@@ -34,7 +35,9 @@
 #       another folder name (KONKR Pocket FIT Elite, 2026-12-04). Under every Steam library's
 #       steamapps/shadercache/<appid>, the stores' shadercache/<store>-<game>, and ~/.cache/fex-emu
 #       (FEX's default without a shader path). Megabonk's was 99 MB after one run.
-#   RPCS3's LLVM objects (~/.cache/rpcs3/cache/**/*.obj), compiled for the host CPU.
+#   The emulators' CPU caches: every "board": "cpu" entry, only the files its "files" pattern names
+#       when it has one. Today RPCS3's LLVM objects (~/.cache/rpcs3/cache/**/*.obj), compiled for the
+#       host CPU; the rest of that folder (shader caches, SPU data) is any board's.
 #
 # WHAT STAYS. Steam's per-game Mesa caches (steamapps/shadercache/<appid>/mesa_shader_cache_sf):
 # Steam sees its shader buckets change and prunes the old driver's folders itself ("Pruning old Mesa
@@ -49,13 +52,18 @@
 # record still moves to the new board: trying again at every boot would also take the new board's own
 # Mesa cache each time, for a folder that would most likely fail the same way.
 #
+# A definition that does not load is skipped with a warning (emu_footprint); the others still count.
+#
 # TEST SEAMS (tests/test-board-caches.sh): RETROFORGE_DEVICE_ENV, HOME, XDG_CACHE_HOME, XDG_DATA_HOME,
-# XDG_CONFIG_HOME, RETROFORGE_STEAM_ROOT.
+# XDG_CONFIG_HOME, RETROFORGE_STEAM_ROOT, RETROFORGE_EMU_DATA_DIR (the definitions; emu_footprint.py is
+# found next to this script, in python/).
 set -uo pipefail
 
 log() { printf 'retroforge-board-caches: %s\n' "$*" >&2; }
 
 DEVICE_ENV=${RETROFORGE_DEVICE_ENV:-/usr/lib/retroforge/device-env}
+FOOTPRINT=$(dirname "$(readlink -f "$0")")/python/emu_footprint.py
+EMU_DATA_DIR=${RETROFORGE_EMU_DATA_DIR:-/usr/share/retroforge/emulators}
 CACHE=${XDG_CACHE_HOME:-$HOME/.cache}
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
@@ -135,6 +143,36 @@ remove() {  # remove PATH...: each one there, logged with its size
     done
 }
 
+emulator_caches() {  # emulator_caches gpu|cpu: each definition's caches for that board part
+    local list emu rel files p before n kib errs rc
+    errs=$(mktemp) || { log "warning: no temporary file: the emulators' $1 caches stay"; failed=1; return; }
+    list=$(python3 -I "$FOOTPRINT" board-caches "$1" "$EMU_DATA_DIR" 2>"$errs"); rc=$?
+    while IFS= read -r l; do log "$l"; done <"$errs"
+    rm -f -- "$errs"
+    if [ "$rc" != 0 ]; then
+        log "warning: could not read the emulators' $1 caches from their definitions"; failed=1
+        return
+    fi
+    while IFS=$'\t' read -r emu rel files; do
+        [ -n "$rel" ] || continue
+        p=$HOME/$rel
+        if [ -z "$files" ]; then
+            remove "$p"
+            continue
+        fi
+        [ -d "$p" ] && [ ! -L "$p" ] || continue
+        before=$(kib_of "$p")
+        n=$(find "$p" -type f -name "$files" -delete -print 2>/dev/null | wc -l)
+        if [ "$n" -gt 0 ]; then
+            kib=$((before - $(kib_of "$p"))); [ "$kib" -ge 0 ] || kib=0
+            total_kib=$((total_kib + kib)); log "removed $n $emu files ($files) under $(tilde "$p") ($(size "$kib"))"
+        fi
+        if [ -n "$(find "$p" -type f -name "$files" -print -quit 2>/dev/null)" ]; then
+            log "warning: could not remove every $emu file ($files) under $(tilde "$p")"; failed=1
+        fi
+    done <<<"$list"
+}
+
 steam_libraries() {  # the client's root, then each "path" of libraryfolders.vdf (as steam-library reads it)
     printf '%s\n' "${STEAM_ROOT%/}"
     sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' \
@@ -144,8 +182,118 @@ steam_libraries() {  # the client's root, then each "path" of libraryfolders.vdf
 # --- GPU --------------------------------------------------------------------------------------------
 if [ -n "$gpu_changed" ]; then
     remove "$CACHE/mesa_shader_cache_db" "$CACHE/mesa_shader_cache"
-    remove "$HOME/bios/arqN64/cache"
-    remove "$HOME/bios/arqSNES/cache"
+    emulator_caches gpu
+    for profile in "$STEAM_ROOT/config/htmlcache" "$STORES/xbox/profile" "$CONFIG/chromium"; do
+        [ -d "$profile" ] || continue
+        remove "$profile/GrShaderCache" "$profile/GraphiteDawnCache" "$profile/ShaderCache"
+        for sub in "$profile"/*/; do
+            sub=${sub%/}
+            [ -d "$sub" ] && [ ! -L "$sub" ] || continue
+            remove "$sub/GPUCache" "$sub/DawnWebGPUCache" "$sub/DawnGraphiteCache" "$sub/DawnCache"
+        done
+    done
+fi
+
+# --- CPU --------------------------------------------------------------------------------------------
+if [ -n "$cpu_changed" ]; then
+    while IFS= read -r lib; do
+        [ -n "$lib" ] || continue
+        remove "$lib"/steamapps/shadercache/*/fex-emu/DiskCache
+    done < <(steam_libraries | awk '!seen[$0]++')
+    remove "$STORES"/shadercache/*/fex-emu/DiskCache "$CACHE/fex-emu/DiskCache"
+    emulator_caches cpu
+fi
+
+write_record() {
+    mkdir -p "${RECORD%/*}" && {
+        printf '# The board these caches were built on (/usr/lib/retroforge/board-caches).\n'
+        printf 'SOC=%s\nGPU=%s\nMODEL=%s\n' "$soc" "$gpu" "$name"
+    } >"$RECORD.tmp" && mv -f "$RECORD.tmp" "$RECORD" \
+        || { rm -f "$RECORD.tmp"; log "warning: could not write $RECORD"; return 1; }
+}
+
+if [ -z "$had_record" ]; then
+    write_record && log "recorded this board ($name: ${soc:-no SoC class}, GPU ${gpu:-unknown}); no caches cleared"
+    exit 0
+fi
+
+gpu_changed="" cpu_changed=""
+[ -n "$old_gpu" ] && [ -n "$gpu" ] && [ "$old_gpu" != "$gpu" ] && gpu_changed=1
+[ -n "$old_soc" ] && [ -n "$soc" ] && [ "$old_soc" != "$soc" ] && cpu_changed=1
+
+if [ -z "$gpu_changed" ] && [ -z "$cpu_changed" ]; then
+    if [ "$old_soc" != "$soc" ] || [ "$old_gpu" != "$gpu" ] || [ "$old_name" != "$name" ]; then
+        write_record && [ "$old_name" != "$name" ] \
+            && log "moved from ${old_name:-another board} to $name: same SoC and GPU, caches kept"
+    fi
+    exit 0
+fi
+
+which=GPU
+[ -n "$cpu_changed" ] && which=CPU
+[ -n "$gpu_changed" ] && [ -n "$cpu_changed" ] && which="GPU and CPU"
+log "moved from ${old_name:-another board} (${old_soc:-?}, GPU ${old_gpu:-?}) to $name (${soc:-?}, GPU ${gpu:-?}):" \
+    "clearing the old board's $which caches"
+
+total_kib=0 failed=""
+tilde() { case "$1" in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
+size() { awk -v k="$1" 'BEGIN { if (k >= 1024) printf "%.1f MiB", k / 1024; else printf "%d KiB", k }'; }
+kib_of() { du -sk -- "$@" 2>/dev/null | awk '{ s += $1 } END { print s + 0 }'; }
+
+remove() {  # remove PATH...: each one there, logged with its size
+    local p kib
+    for p in "$@"; do
+        [ -e "$p" ] || [ -L "$p" ] || continue
+        kib=$(kib_of "$p")
+        rm -rf -- "$p" 2>/dev/null
+        if [ -e "$p" ] || [ -L "$p" ]; then
+            log "warning: could not remove $(tilde "$p")"; failed=1
+        else
+            total_kib=$((total_kib + kib)); log "removed $(tilde "$p") ($(size "$kib"))"
+        fi
+    done
+}
+
+emulator_caches() {  # emulator_caches gpu|cpu: each definition's caches for that board part
+    local list emu rel files p before n kib errs rc
+    errs=$(mktemp) || { log "warning: no temporary file: the emulators' $1 caches stay"; failed=1; return; }
+    list=$(python3 -I "$FOOTPRINT" board-caches "$1" "$EMU_DATA_DIR" 2>"$errs"); rc=$?
+    while IFS= read -r l; do log "$l"; done <"$errs"
+    rm -f -- "$errs"
+    if [ "$rc" != 0 ]; then
+        log "warning: could not read the emulators' $1 caches from their definitions"; failed=1
+        return
+    fi
+    while IFS=$'\t' read -r emu rel files; do
+        [ -n "$rel" ] || continue
+        p=$HOME/$rel
+        if [ -z "$files" ]; then
+            remove "$p"
+            continue
+        fi
+        [ -d "$p" ] && [ ! -L "$p" ] || continue
+        before=$(kib_of "$p")
+        n=$(find "$p" -type f -name "$files" -delete -print 2>/dev/null | wc -l)
+        if [ "$n" -gt 0 ]; then
+            kib=$((before - $(kib_of "$p"))); [ "$kib" -ge 0 ] || kib=0
+            total_kib=$((total_kib + kib)); log "removed $n $emu files ($files) under $(tilde "$p") ($(size "$kib"))"
+        fi
+        if [ -n "$(find "$p" -type f -name "$files" -print -quit 2>/dev/null)" ]; then
+            log "warning: could not remove every $emu file ($files) under $(tilde "$p")"; failed=1
+        fi
+    done <<<"$list"
+}
+
+steam_libraries() {  # the client's root, then each "path" of libraryfolders.vdf (as steam-library reads it)
+    printf '%s\n' "${STEAM_ROOT%/}"
+    sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' \
+        "$STEAM_ROOT/steamapps/libraryfolders.vdf" 2>/dev/null | sed 's/\\\\/\\/g; s,/*$,,'
+}
+
+# --- GPU --------------------------------------------------------------------------------------------
+if [ -n "$gpu_changed" ]; then
+    remove "$CACHE/mesa_shader_cache_db" "$CACHE/mesa_shader_cache"
+    emulator_caches gpu
     for profile in "$STEAM_ROOT/config/htmlcache" "$STORES/xbox/profile" "$CONFIG/chromium"; do
         [ -d "$profile" ] || continue
         remove "$profile/GrShaderCache" "$profile/GraphiteDawnCache" "$profile/ShaderCache"

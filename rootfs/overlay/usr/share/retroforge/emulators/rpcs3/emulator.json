@@ -83,7 +83,12 @@
       ".config/rpcs3"
     ],
     "cache": [
-      ".cache/rpcs3"
+      ".cache/rpcs3",
+      {
+        "path": ".cache/rpcs3/cache",
+        "board": "cpu",
+        "files": "*.obj"
+      }
     ],
     "data": [
       ".config/rpcs3/savestates",

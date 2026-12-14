@@ -5,8 +5,11 @@
 #   "footprint": {                                   in emulator.json, every key optional:
 #     "settings": [".config/eden"],                  the emulator's own configuration
 #     "cache":    [".cache/eden",                    rebuildable; "board" says which board change
-#                  {"path": "bios/arqN64/cache",     makes it useless ("gpu" or "cpu"; plan D4,
-#                   "board": "gpu"}],                for board-caches)
+#                  {"path": "bios/arqN64/cache",     makes it useless ("gpu" or "cpu"): board-caches
+#                   "board": "gpu"},                 removes it when the card moves to a board with
+#                  {"path": ".cache/rpcs3/cache",    another GPU or SoC (BOARD CACHES below); "files",
+#                   "board": "cpu",                  only with "board": just the files under it whose
+#                   "files": "*.obj"}],              name matches (fnmatch), the rest is any board's
 #     "data":     [".local/share/eden"],             the player's: save states, firmware, emulated
 #                                                    drives the emulator keeps in its own folders
 #     "links":    [{"at": ".local/share/eden/keys",  made at login (retroforge-home.conf) into the
@@ -39,10 +42,16 @@
 # "footprint": {...}, "shared": [<paths>]}}}. "shared" lists what it left in the shared layout under a
 # folder or file of its own (RetroArch's ~/saves/n64/armN64): inside roms, saves, states or bios,
 # measured for the player to see and NEVER removed -- the player deletes it by hand.
+# BOARD CACHES (plan D4): `python3 emu_footprint.py board-caches gpu|cpu [<definitions folder>]` prints
+# one line per "board" cache entry of that kind in every definition: <emulator> TAB <path under $HOME>
+# TAB <"files" pattern, or nothing for the whole path>. /usr/lib/retroforge/board-caches removes them,
+# so a new emulator's board cache is covered by its definition alone. A definition that does not load
+# is skipped with a warning on stderr. Retired emulators are not read: Clean up removes their caches.
 import json
 import os
 import shutil
 import stat
+import sys
 
 KINDS = ("settings", "cache", "data", "links")
 LEVELS = {"download": (), "clean": ("retroforge", "settings", "cache", "links"),
@@ -81,7 +90,8 @@ def root_of(path, emulator):
 
 
 def _safe(path):
-    return (isinstance(path, str) and path not in ("", ".") and "\0" not in path and not path.startswith("/")
+    return (isinstance(path, str) and path not in ("", ".") and not any(ord(c) < 32 for c in path)
+            and not path.startswith("/")
             and os.path.normpath(path) == path and ".." not in path.split("/")
             and not BAD_CHARS & set(path) and path.strip() == path)
 
@@ -104,9 +114,11 @@ def parse(value, emulator):
                     raise ValueError(f'footprint.links entries are {{"at": <path>, "to": <path under $HOME>}}: {item!r}')
                 path = item["at"]
             elif kind == "cache" and isinstance(item, dict):
-                if not (set(item) <= {"path", "board"} and "path" in item and item.get("board", "gpu") in BOARDS):
+                if not (set(item) <= {"path", "board", "files"} and "path" in item
+                        and item.get("board", "gpu") in BOARDS and ("files" not in item or "board" in item)
+                        and ("files" not in item or _pattern_ok(item["files"]))):
                     raise ValueError(f'footprint.cache entries are a path or {{"path", "board": '
-                                     f'{" or ".join(BOARDS)}}}: {item!r}')
+                                     f'{" or ".join(BOARDS)}[, "files": <a file name pattern, no "/">]}}: {item!r}')
                 path = item["path"]
             else:
                 path = item
@@ -121,6 +133,35 @@ def parse(value, emulator):
     if dup:
         raise ValueError(f"footprint lists {', '.join(dup)} more than once")
     return sorted(entries)
+
+
+def _pattern_ok(pattern):
+    return (isinstance(pattern, str) and pattern.strip("*") != "" and "/" not in pattern
+            and not any(ord(c) < 32 for c in pattern))
+
+
+def board_caches(emu_data_dir, board, log):
+    """[(emulator, path, files pattern or "")]: every definition's "board" caches of that board kind."""
+    out = []
+    try:
+        names = sorted(os.listdir(emu_data_dir))
+    except OSError as err:
+        log(f"warning: cannot read {emu_data_dir}: {err}")
+        return out
+    for emu in names:
+        path = os.path.join(emu_data_dir, emu, "emulator.json")
+        if not os.path.isfile(path):
+            continue
+        try:
+            if load(emu_data_dir, emu) is None:
+                continue
+            with open(path) as f:
+                caches = json.load(f)["footprint"].get("cache", [])
+        except (OSError, ValueError, KeyError) as err:
+            log(f"warning: {emu}: footprint skipped: {err}")
+            continue
+        out += [(emu, c["path"], c.get("files", "")) for c in caches if isinstance(c, dict) and c.get("board") == board]
+    return out
 
 
 def load(emu_data_dir, emulator):
@@ -329,3 +370,17 @@ def remove(home, emulator, footprint, level, log):
         if kind != "retroforge":  # RetroForge's own folders stay, empty or not
             _prune(home, os.path.dirname(path), root_of(path, emulator))
     return failed
+
+
+def main(argv):
+    if len(argv) in (2, 3) and argv[0] == "board-caches" and argv[1] in BOARDS:
+        data_dir = argv[2] if len(argv) == 3 else os.environ.get("RETROFORGE_EMU_DATA_DIR", "/usr/share/retroforge/emulators")
+        for emu, path, files in board_caches(data_dir, argv[1], lambda m: print(m, file=sys.stderr)):
+            print(f"{emu}\t{path}\t{files}")
+        return 0
+    print("usage: emu_footprint.py board-caches gpu|cpu [<definitions folder>]", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
