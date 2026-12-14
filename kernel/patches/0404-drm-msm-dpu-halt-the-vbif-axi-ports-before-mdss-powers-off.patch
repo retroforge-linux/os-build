@@ -267,14 +267,14 @@ diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/
 +
 +/*
 + * Qualcomm's SDE forces the UIDLE QACTIVE_HF override on before it halts the
-+ * AXI ports and powers MDSS off. It only ever writes the register; so does
-+ * this. The power collapse clears it, and resume clears it in case MDSS
-+ * stayed up.
++ * AXI ports and powers MDSS off, and only ever writes it; so does this.
++ * Resume clears it in case MDSS stayed up. The first resume comes before
++ * dpu_kms_hw_init() reads the catalog.
 + */
 +static void dpu_kms_force_qactive(struct dpu_kms *dpu_kms, bool force)
 +{
-+	if (!dpu_kms->catalog->caps->has_qactive_override ||
-+	    force == dpu_kms->qactive_forced)
++	if (force == dpu_kms->qactive_forced || !dpu_kms->catalog ||
++	    !dpu_kms->catalog->caps->has_qactive_override)
 +		return;
 +
 +	writel(force ? BIT(0) | BIT(31) : 0,
