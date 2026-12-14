@@ -34,6 +34,7 @@ const Credits := preload("credits.gd")
 const EmuOptions := preload("emu_options.gd")
 const EmuState := preload("emu_state.gd")
 const EmuReset := preload("emu_reset.gd")
+const EmuCleanup := preload("emu_cleanup.gd")
 const PROGRESS_POLL := 0.5  # s between download progress samples
 const CHECK_TIMEOUT := 60.0  # s a background `check` may take (two GitHub calls)
 const EXIT_TEXT := {
@@ -279,7 +280,7 @@ func _add_emulator(id: String, emu: Dictionary) -> void:
 	if installed != null:
 		last = row_scene.instantiate()
 		last.text = "Delete"
-		last.description = "Removes the emulator. Its settings, saves and states are kept."
+		last.description = "Removes the emulator, and if you choose, its settings, caches and the files it keeps in its own folders. Saves and states in ~/saves and ~/states are kept."
 		last.button_text = "Delete"
 		last.separator_visible = false
 		last.button_up.connect(_remove.bind(id, name_text, last))
@@ -444,21 +445,41 @@ func _show_progress_file(path: String, id: String) -> void:
 		row.description = "Downloading %d%%" % mini(99, int(f.get_as_text().strip_edges()))
 
 
+## Delete: the download, then -- one question at a time, each only when there is something of that
+## kind -- its settings and caches, then what it keeps in its own folders (emu_cleanup.gd's header).
+## Never while a game runs: the emulator writes its settings back when it exits.
 func _remove(id: String, name_text: String, row: Control) -> void:
 	if _busy.has(id):
 		return
-	var dialog := get_tree().get_first_node_in_group("dialog") as Dialog
-	if dialog:
-		dialog.open(row, "Delete %s?\nIts settings, saves and states are kept." % name_text, "Delete", "Cancel")
-		if not await dialog.choice_selected:
-			return
+	if not launch_manager.get_running().is_empty():
+		_notify("Close the running game before deleting " + name_text)
+		return
 	_busy[id] = true
-	var cmd := Command.create(EMU_TOOL, ["remove", id])
+	var dry := Command.create(EMU_TOOL, ["remove", id, "--everything", "--dry-run"])
+	var summary := {}
+	if dry.execute() == OK and (await dry.finished) == 0:
+		summary = EmuCleanup.summarize(dry.stdout)
+	else:
+		logger.warn("%s: remove --dry-run: %s" % [id, dry.stderr.strip_edges()])
+	var level := ""
+	var dialog := get_tree().get_first_node_in_group("dialog") as Dialog
+	for step in EmuCleanup.steps(name_text, summary):
+		if dialog:
+			dialog.open(row, step.text, step.confirm, step.cancel)
+			if not await dialog.choice_selected:
+				break
+		level = step.level
+	if level == "":
+		_busy.erase(id)
+		return
+	var cmd := Command.create(EMU_TOOL, EmuCleanup.remove_args(id, level))
 	var code := -1
 	if cmd.execute() == OK:
 		code = await cmd.finished as int
 	_busy.erase(id)
-	_notify(name_text + (" deleted" if code == 0 else " could not be deleted"))
+	if code != 0:
+		logger.warn("%s: remove (%s) exited %d: %s" % [id, level, code, cmd.stderr])
+	_notify(EmuCleanup.result_text(name_text, level, code))
 	_reload()
 
 

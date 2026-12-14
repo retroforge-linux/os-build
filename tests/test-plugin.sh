@@ -715,6 +715,15 @@ GODOT="${RETROFORGE_GODOT:-$(command -v godot || true)}"
 if [ -z "$GODOT" ]; then
   printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
 else
+  # Apps > Delete (emu_cleanup.gd) reads retroforge-emu's dry run: one made by the real tool, so the
+  # two cannot drift apart. A dummy with settings, a cache, data, and an emptied data folder.
+  CH="$T/cleanup-home"; CD="$T/cleanup-defs/dummy"; mkdir -p "$CD" "$CH/.config/dummy" "$CH/.cache/dummy" \
+    "$CH/.local/share/dummy/states" "$CH/.local/share/dummy/empty"
+  printf '{"format": "appimage", "binary": "x", "args": ["{rom}"], "footprint": {"settings": [".config/dummy"], "cache": [".cache/dummy"], "data": [".local/share/dummy/states", ".local/share/dummy/empty"]}}\n' > "$CD/emulator.json"
+  head -c 3000 /dev/zero > "$CH/.config/dummy/a.ini"; head -c 5000 /dev/zero > "$CH/.local/share/dummy/states/1.st"
+  HOME="$CH" RETROFORGE_EMU_DIR="$T/cleanup-emus" RETROFORGE_EMU_DATA_DIR="$T/cleanup-defs" RETROFORGE_CATALOG="$T/none.json" \
+    python3 "$ROOT/rootfs/overlay/usr/bin/retroforge-emu" remove dummy --everything --dry-run > "$T/cleanup-dry.json" 2>/dev/null \
+    || echo "{}" > "$T/cleanup-dry.json"
   cat >"$T/names_test.gd" <<GD
 extends SceneTree
 
@@ -734,6 +743,7 @@ const SteamWatch := preload("$SRC/steam_watch.gd")
 const ChiakiWatch := preload("$SRC/chiaki_watch.gd")
 const CheevosText := preload("$SRC/cheevos_text.gd")
 const EmuReset := preload("$SRC/emu_reset.gd")
+const EmuCleanup := preload("$SRC/emu_cleanup.gd")
 const SYSTEMS := {"psx": "PlayStation", "ps2": "PlayStation 2"}
 var failed := 0
 
@@ -854,7 +864,38 @@ func _init() -> void:
 	test_steam_apps()
 	test_cheevos_text()
 	test_emu_reset()
+	test_emu_cleanup()
 	quit(1 if failed else 0)
+
+# Apps > Delete (emu_cleanup.gd): one question per kind the dry run found files of, each naming its
+# size; the data step names the folders. Saves and states are said to be kept at every step.
+func test_emu_cleanup() -> void:
+	var s := EmuCleanup.summarize(FileAccess.get_file_as_string("$T/cleanup-dry.json"))
+	check("cleanup: the real dry run: settings and cache counted, the emptied data folder not named",
+		[s.get("clean_files"), s.get("data_files"), s.get("data_paths")], [1, 1, [".local/share/dummy/states"]])
+	var st := EmuCleanup.steps("Dummy", s)
+	check("cleanup: three steps, levels download, clean, everything",
+		st.map(func(x): return x.level), ["download", "clean", "everything"])
+	check("cleanup: every step says saves and states are kept",
+		st.all(func(x): return EmuCleanup.KEPT_TEXT in x.text), true)
+	check("cleanup: the data step names its folder", "~/.local/share/dummy/states" in st[2].text, true)
+	check("cleanup: buttons", [st[0].confirm, st[0].cancel, st[1].confirm, st[1].cancel], ["Delete", "Cancel", "Remove", "Keep"])
+	var no_data := EmuCleanup.summarize('{"entries": [{"path": ".config/x", "kind": "settings", "bytes": 4096, "files": 2}, {"path": ".local/share/x", "kind": "data", "bytes": 4096, "files": 0}]}')
+	check("cleanup: data with no files: no third step", EmuCleanup.steps("X", no_data).size(), 2)
+	var links_only := EmuCleanup.summarize('{"entries": [{"path": ".config/x/L", "kind": "links", "bytes": 0, "files": 0}]}')
+	check("cleanup: only a login link left: Delete alone", EmuCleanup.steps("X", links_only).size(), 1)
+	check("cleanup: a failed dry run: Delete alone", [EmuCleanup.steps("X", EmuCleanup.summarize("")).size(),
+		EmuCleanup.summarize("not json"), EmuCleanup.summarize('{"entries": "x"}')], [1, {}, {}])
+	check("cleanup: args", [EmuCleanup.remove_args("x", "download"), EmuCleanup.remove_args("x", "clean"),
+		EmuCleanup.remove_args("x", "everything")],
+		[PackedStringArray(["remove", "x"]), PackedStringArray(["remove", "x", "--clean"]), PackedStringArray(["remove", "x", "--everything"])])
+	check("cleanup: sizes", [EmuCleanup.size_text(0), EmuCleanup.size_text(3000), EmuCleanup.size_text(120 << 20),
+		EmuCleanup.size_text(1536 << 20), EmuCleanup.size_text(20 << 30)],
+		["less than 1 KB", "2.9 KB", "120 MB", "1.5 GB", "20 GB"])
+	check("cleanup: results", [EmuCleanup.result_text("X", "download", 0), EmuCleanup.result_text("X", "clean", 0),
+		EmuCleanup.result_text("X", "everything", 5), EmuCleanup.result_text("X", "download", 5)],
+		["X deleted", "X and its settings are deleted", "X is deleted, but some of its files could not be removed",
+		"X could not be deleted"])
 
 # Apps > <emulator> > Reset settings (emu_reset.gd): shown for an emulator whose definition or
 # options.json names a settings file; the shipped definitions decide which.

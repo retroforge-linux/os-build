@@ -118,7 +118,8 @@
 # `--everything` also its "data": save states, firmware, emulated drives it keeps in its own folders.
 # ~/roms, ~/saves, ~/states and the shared ~/bios are never removed, at any level. A definition
 # without a footprint refuses both (exit 2). `--dry-run` changes nothing and prints JSON:
-# {"emulator", "level", "entries": [{"path" (under $HOME), "kind", "bytes"}], "warnings", "bytes"}.
+# {"emulator", "level", "entries": [{"path" (under $HOME), "kind", "bytes", "files"}], "warnings",
+# "bytes"}; "files" counts what is not a folder or a link (an emptied folder holds 0).
 # Takes the emulator's install lock, as install and rollback do. A path that cannot be removed is a
 # warning, the others still go: exit 5 then. The plugin never calls it while a game runs.
 #
@@ -857,8 +858,8 @@ def dry_run_remove(emu, d, footprint, level):
     entries = []
     for path in (d, unpacked_folder(emu)):
         if path and os.path.lexists(path):
-            entries.append({"path": os.path.relpath(path, HOME), "kind": "download",
-                            "bytes": emu_footprint.walk_size(path, set(), seen)})
+            size, files = emu_footprint.walk_size(path, set(), seen)
+            entries.append({"path": os.path.relpath(path, HOME), "kind": "download", "bytes": size, "files": files})
     warnings = []
     if level != "download":
         found, warnings = emu_footprint.measure(HOME, emu, footprint, level)

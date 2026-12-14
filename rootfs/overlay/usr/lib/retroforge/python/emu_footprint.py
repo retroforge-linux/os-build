@@ -170,29 +170,33 @@ def _skips(path, entries):
 
 
 def walk_size(top, skip, seen):
-    """Bytes on disk under `top` (lstat, links not followed), leaving out the paths in `skip`."""
-    total = 0
+    """(bytes on disk, files) under `top`, leaving out the paths in `skip`. lstat, links not followed;
+    a file is anything but a folder or a symlink, so an emptied folder or a lone login link counts 0
+    files (the Apps page asks about it only when it holds something)."""
     try:
         st = os.lstat(top)
     except FileNotFoundError:
-        return 0
+        return 0, 0
     if top in skip:
-        return 0
+        return 0, 0
+    total, files = 0, 0
     if (st.st_dev, st.st_ino) not in seen:
         seen.add((st.st_dev, st.st_ino))
         total += st.st_blocks * 512
+        files += 0 if stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode) else 1
     if stat.S_ISDIR(st.st_mode):
         try:
             names = os.listdir(top)
         except OSError:
-            return total
+            return total, files
         for name in names:
-            total += walk_size(os.path.join(top, name), skip, seen)
-    return total
+            b, f = walk_size(os.path.join(top, name), skip, seen)
+            total, files = total + b, files + f
+    return total, files
 
 
 def measure(home, emulator, footprint, level):
-    """--dry-run: [{"path", "kind", "bytes"}] for each entry the level removes that exists, plus the
+    """--dry-run: [{"path", "kind", "bytes", "files"}] for each entry the level removes that exists, plus the
     warnings. Bytes are disk usage, each entry's own (the entries inside it are counted as their own,
     or not at all when the level keeps them)."""
     remove, keep, warnings = plan(home, emulator, footprint, level)
@@ -204,7 +208,8 @@ def measure(home, emulator, footprint, level):
         if not os.path.lexists(full):
             continue
         skip = {os.path.join(home, p) for p in _skips(path, every)}
-        out.append({"path": path, "kind": kind, "bytes": walk_size(full, skip, seen)})
+        size, files = walk_size(full, skip, seen)
+        out.append({"path": path, "kind": kind, "bytes": size, "files": files})
     return out, warnings
 
 

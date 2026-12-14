@@ -7,13 +7,15 @@ checked on a device yet.
 Reviewed 2026-12-13 against main (e8645672): the code cited below still matches; Ymir (1e6d1c70,
 70c17e41) landed after f6cfb89d and is added. Review changes are marked *(review)*.
 
-Progress (2026-12-13): D1 and D2 are built, without the Apps page. `emu_footprint.py` holds the
-rules (nesting by deepest entry, links that are real folders kept, empty vendor parents pruned);
-`retroforge-emu remove` takes `--clean`, `--everything`, `--dry-run` under the install lock;
+Progress (2026-12-13): D1 and D2 are built. `emu_footprint.py` holds the rules (nesting by deepest
+entry, links that are real folders kept, empty vendor parents pruned); `retroforge-emu remove` takes
+`--clean`, `--everything`, `--dry-run` (sizes and file counts per entry) under the install lock;
 launch_def accepts and checks `footprint`; every definition has one, written from its definition and
 notes (the table below) and NOT yet checked on a device; test-launch.sh checks that each named path
-lies in the footprint and that no two emulators overlap. Still open: the device pass, the Apps page
-dialog (D2), D3, D4, and the open questions.
+lies in the footprint and that no two emulators overlap. The Apps page's Delete asks step by step
+(`emu_cleanup.gd`), refused while a game runs. Still open: the device pass, D3, D4.
+
+Decided 2026-12-13: the proposed answers below (1-3), and for 4: the Apps page dialog first, then D3.
 
 ## Why
 

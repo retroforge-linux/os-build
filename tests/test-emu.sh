@@ -854,6 +854,8 @@ kinds = {e["path"]: e["kind"] for e in r["entries"]}
 assert r["level"] == "everything" and r["bytes"] == sum(e["bytes"] for e in r["entries"]) > 0
 assert kinds[".config/dummy/savestates"] == "data" and kinds[".local/share/Vendor/Dummy/hdd/cache"] == "cache"
 assert kinds[".config/dummy/SAVEDATA"] == "links"
+files = {e["path"]: e["files"] for e in r["entries"]}
+assert files[".config/dummy/SAVEDATA"] == 0 and files[".config/dummy/savestates"] == 1 and files[".cache/dummy"] == 1
 assert ".config/dummy/STATES" not in kinds and any("STATES" in w for w in r["warnings"])
 assert ".config/retroforge/emulators/dummy.conf" in kinds and any(e["kind"] == "download" for e in r["entries"])
 assert not any(p.startswith(("saves", "states")) or p == "bios" for p in kinds)
