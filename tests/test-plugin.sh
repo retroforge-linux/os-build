@@ -3827,12 +3827,14 @@ func run() -> void:
 		"nodialog":
 			await press(screen, "leftover:oldemu", "Clean up")
 			await press(screen, "dummy", "Delete")
-	screen._fill()
-	await create_timer(0.4).timeout
+	await create_timer(0.4).timeout  # no _fill(): the page's list_changed rebuilds the list
 	# A Delete that kept Dummy's files (delete: its data; nodialog: all of it) lists it under Left over too.
 	var after := {"clean": ["Dummy", "Left over", "Old Emu"], "everything": ["Dummy"],
 			"delete": ["Dummy", "Left over", "Dummy", "Old Emu"], "nodialog": ["Dummy", "Left over", "Dummy", "Old Emu"]}
 	check(MODE + ": the list after", entries(screen), after[MODE])
+	if MODE == "everything":
+		check("everything: the Left over entry went: back on the list, on the first entry",
+			[screen._page_machine.current_state() == null, screen.page.emulator_id], [true, "dummy"])
 	quit(failed)
 GD
     for MODE in clean everything delete nodialog; do

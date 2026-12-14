@@ -61,14 +61,18 @@ var state_updater_scene := load("res://core/systems/state/state_updater.tscn") a
 var state_watcher_scene := load("res://core/systems/state/state_watcher.tscn") as PackedScene
 var focus_group_setter_script := load("res://core/systems/input/focus_group_setter.gd") as GDScript
 
+## The Left over entries changed (a Clean up, a Delete that kept files, a Download): the screen
+## rebuilds its list (apps_screen.gd).
+signal list_changed
+
 ## retroforge-emu's path: EMU_TOOL; tests/test-plugin.sh points it at the repo's copy.
 var emu_tool := EMU_TOOL
 ## The state this page owns on the screen's state machine; A on a list entry pushes it.
 var state: State
 ## `retroforge-emu list`'s emulators (id -> entry), read by load_catalog().
 var catalog := {}
-## `retroforge-emu leftovers`' retired emulators that left files (id -> entry), read by load_catalog().
-## The screen lists them under "Left over" as LEFTOVER + id (emu_cleanup.gd's header).
+## `retroforge-emu leftovers`' retired and uninstalled emulators that left files (id -> entry), read
+## by load_catalog(). The screen lists them under "Left over" as LEFTOVER + id (emu_cleanup.gd's header).
 var leftovers := {}
 ## The emulator shown ("" = none yet).
 var emulator_id := ""
@@ -592,8 +596,18 @@ func _reset(id: String, name_text: String, row: Control) -> void:
 
 
 func _reload() -> void:
+	var before := _leftover_ids()
 	load_catalog()
+	if _leftover_ids() != before:
+		list_changed.emit()  # the screen rebuilds its list, and this page with it
+		return
 	refresh()
+
+
+func _leftover_ids() -> Array:
+	var ids := leftovers.keys()
+	ids.sort()
+	return ids
 
 
 ## One option's dropdown: "Emulator's setting" (RetroForge leaves it alone; none on an option with a

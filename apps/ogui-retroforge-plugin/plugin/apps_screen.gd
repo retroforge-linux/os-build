@@ -63,6 +63,8 @@ func setup(screen_state: State, page_script: GDScript, screen_title := "Apps", n
 	page = page_script.new()
 	page.setup(page_state, null)
 	_content.add_child(page)
+	if page.has_signal("list_changed"):
+		page.list_changed.connect(_on_list_changed)
 
 	var watcher = state_watcher_scene.instantiate()
 	watcher.state = state
@@ -240,6 +242,17 @@ func _fill() -> void:
 	page.emulator_id = ""  # rebuild the page from the catalog just read
 	_show(focus.get_meta("emulator") if focus else "")
 	logger.info("%s screen: %d entr%s" % [title, ids.size(), "y" if ids.size() == 1 else "ies"])
+
+
+## A Clean up or a Delete changed the Left over entries: the list again, then the focus back on it. A
+## Left over entry that went hands the focus to its emulator's own entry, or the first.
+func _on_list_changed() -> void:
+	var id: String = page.emulator_id
+	if id.begins_with(LEFTOVER) and not page.leftovers.has(id.trim_prefix(LEFTOVER)):
+		page.emulator_id = id.trim_prefix(LEFTOVER) if page.catalog.has(id.trim_prefix(LEFTOVER)) else ""
+	_fill()
+	if _page_machine.current_state():
+		_page_machine.pop_state()  # the "emptied" focus setter puts the focus on the list's entry
 
 
 func _name(id: String) -> String:
