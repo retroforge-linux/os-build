@@ -16,7 +16,8 @@ extends ScrollContainer
 ## never downloads or verifies anything itself.
 ##
 ## Left over (plan emulator-cleanup D3): emulators dropped from the catalog that left files in the
-## home (`retroforge-emu leftovers`) get a page each, with what they left and Clean up (_add_leftover).
+## home, and catalog ones with nothing installed that still did (a Delete that kept them), from
+## `retroforge-emu leftovers`, get a page each, with what they left and Clean up (_add_leftover).
 ##
 ## Steam Client (retroforge-emu's "kind": "steam", installed by steam-install) shows its rows from
 ## emu_state.gd, then the Steam rows (steam_rows): no Delete and no emulator settings. Its progress

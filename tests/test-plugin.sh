@@ -920,6 +920,12 @@ func test_emu_cleanup() -> void:
 	check("left over: only data left: its step comes first, with Cancel", [data_only.size(), data_only[0].level, data_only[0].cancel],
 		[1, "everything", "Cancel"])
 	check("left over: nothing left: no step", EmuCleanup.cleanup_steps("O", {}).size(), 0)
+	var kept := EmuCleanup.leftover_text({"name": "Kept", "in_catalog": true, "bytes": 2048, "replaced_by": []}, {})
+	check("left over: a catalog emulator with nothing installed: not installed, Download picks them up",
+		["Kept is not installed" in kept, "Downloading it" in kept, "no longer part" in kept], [true, true, false])
+	var no_dl := EmuCleanup.cleanup_steps("Kept", {"clean_files": 2, "clean_bytes": 4096})
+	check("left over: no download: Clean up names only settings and caches",
+		[no_dl.size(), "Its settings and caches are removed." in no_dl[0].text, "download" in no_dl[0].text], [1, true, false])
 	check("cleanup: results", [EmuCleanup.result_text("X", "download", 0), EmuCleanup.result_text("X", "clean", 0),
 		EmuCleanup.result_text("X", "everything", 5), EmuCleanup.result_text("X", "download", 5)],
 		["X deleted", "X and its settings are deleted", "X is deleted, but some of its files could not be removed",
@@ -3733,8 +3739,8 @@ GD
   # =================================================================================================
   # Apps > Delete and Left over > Clean up (plan emulator-cleanup D2/D3) in OGUI: the real Apps screen
   # and page against the repo's retroforge-emu on a scratch home, OGUI's Dialog pressed by a stand-in.
-  # The steps asked, what each answer removes, the Left over entry going once nothing is left -- and
-  # with no dialog to ask, never more than the download.
+  # The steps asked, what each answer removes, the Left over entry going once nothing is left, a Delete
+  # that kept files adding one -- and with no dialog to ask, never more than the download.
   CASE="apps cleanup-ui"
   if [ -z "$OGUI_PROJECT" ] || [ ! -f "$OGUI_PROJECT/project.godot" ]; then
     printf '  skip %s -- no OGUI project (set RETROFORGE_OGUI_PROJECT)\n' "$CASE"
@@ -3823,7 +3829,10 @@ func run() -> void:
 			await press(screen, "dummy", "Delete")
 	screen._fill()
 	await create_timer(0.4).timeout
-	check(MODE + ": the list after", entries(screen), ["Dummy"] if MODE == "everything" else ["Dummy", "Left over", "Old Emu"])
+	# A Delete that kept Dummy's files (delete: its data; nodialog: all of it) lists it under Left over too.
+	var after := {"clean": ["Dummy", "Left over", "Old Emu"], "everything": ["Dummy"],
+			"delete": ["Dummy", "Left over", "Dummy", "Old Emu"], "nodialog": ["Dummy", "Left over", "Dummy", "Old Emu"]}
+	check(MODE + ": the list after", entries(screen), after[MODE])
 	quit(failed)
 GD
     for MODE in clean everything delete nodialog; do

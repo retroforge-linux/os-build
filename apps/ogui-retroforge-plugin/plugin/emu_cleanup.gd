@@ -16,7 +16,9 @@ extends RefCounted
 ## LEFT OVER (plan D3): an emulator dropped from the catalog has no Delete, only `retroforge-emu
 ## leftovers` and a page of its own under "Left over" with Clean up: the same steps without step 1 --
 ## its download goes with its settings and caches (cleanup_steps) -- and the page names what it left
-## in the shared layout, which nothing removes (leftover_text).
+## in the shared layout, which nothing removes (leftover_text). A catalog emulator with nothing
+## installed that still left files (a Delete that kept them; "in_catalog": true) gets the same page:
+## it says Download picks them up again instead, and Clean up names no download when there is none.
 
 const CLEAN_KINDS := ["retroforge", "settings", "cache", "links"]
 const DATA_KIND := "data"
@@ -73,8 +75,10 @@ static func cleanup_steps(name_text: String, summary: Dictionary) -> Array:
 	var out := []
 	var files := int(summary.get("clean_files", 0)) + int(summary.get("download_files", 0))
 	if files > 0:
-		out.append({"text": "Clean up %s (%s)?\nIts download, settings and caches are removed. %s"
-				% [name_text, size_text(int(summary.get("clean_bytes", 0)) + int(summary.get("download_bytes", 0))), KEPT_TEXT],
+		var what := ("Its download, settings and caches are removed." if int(summary.get("download_files", 0)) > 0
+				else "Its settings and caches are removed.")
+		out.append({"text": "Clean up %s (%s)?\n%s %s"
+				% [name_text, size_text(int(summary.get("clean_bytes", 0)) + int(summary.get("download_bytes", 0))), what, KEPT_TEXT],
 				"confirm": "Remove", "cancel": "Cancel", "level": "clean"})
 	var data := _data_step(name_text, summary)
 	if not data.is_empty():
@@ -103,6 +107,9 @@ static func leftover_text(entry: Dictionary, names: Dictionary) -> String:
 	var by := PackedStringArray()
 	for id in entry.get("replaced_by", []):
 		by.append(str(names.get(id, id)))
+	if entry.get("in_catalog") == true:
+		return ("%s is not installed, but it left %s in your home, which Clean up removes. Downloading it "
+				+ "again instead picks them up.") % [name_text, size_text(int(entry.get("bytes", 0)))]
 	var text := "%s is no longer part of RetroForge" % name_text
 	if not by.is_empty():
 		text += " (%s took its place)" % (by[0] if by.size() == 1

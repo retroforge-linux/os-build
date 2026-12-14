@@ -968,6 +968,35 @@ rm -f "$W/retired.json"
 run leftovers
 [ "$RC" = 0 ] && [ "$OUT" = '{"leftovers": {}}' ] && ok "no retired list: no leftovers" || bad "rc=$RC out=$OUT"
 
+# Left behind: a catalog emulator with nothing installed whose footprint still holds files (a Delete
+# that kept its settings) is a leftover too, "in_catalog": true, until it is downloaded again.
+CASE="left behind"
+footprint '{"settings": [".config/dummy"], "data": [".local/share/dummy"]}'
+reset; catalog v1; api v1
+mkdir -p "$H/.config/dummy" "$H/.local/share/dummy"
+run leftovers
+[ "$RC" = 0 ] && [ "$OUT" = '{"leftovers": {}}' ] && ok "not installed, only emptied folders: no leftover" || bad "rc=$RC out=$OUT"
+run install dummy; echo s > "$H/.config/dummy/x.ini"; echo st > "$H/.local/share/dummy/1.st"
+run leftovers
+[ "$OUT" = '{"leftovers": {}}' ] && ok "installed: never a leftover" || bad "out=$OUT"
+run remove dummy
+run leftovers
+python3 - "$OUT" <<'PY' && ok "Delete that kept its files: a leftover, in the catalog, its settings and data counted" || bad "$OUT"
+import json, sys
+r = json.loads(sys.argv[1])["leftovers"]["dummy"]
+assert r["name"] == "Dummy" and r["in_catalog"] is True and r["retired"] is None and r["replaced_by"] == []
+assert r["files"] == 2 and r["bytes"] > 0 and r["shared"] == []
+PY
+run remove dummy --clean
+[ "$RC" = 0 ] && [ ! -e "$H/.config/dummy" ] && [ -f "$H/.local/share/dummy/1.st" ] \
+  && ok "remove --clean with nothing installed: settings go, data stays" || bad "rc=$RC err=$ERR"
+run leftovers
+python3 -c 'import json,sys; assert json.loads(sys.argv[1])["leftovers"]["dummy"]["files"] == 1' "$OUT" \
+  && ok "its data alone still makes it a leftover" || bad "$OUT"
+run install dummy; run leftovers
+[ "$OUT" = '{"leftovers": {}}' ] && ok "downloaded again: off the list" || bad "out=$OUT"
+rm -rf "$W/defs/dummy"
+
 # =================================================================================================
 # Steam Client: not a catalog entry. `list` adds it from steam-install status, and its install is
 # steam-install's (progress lines and exit status passed through). There is no Steam CLI any more:

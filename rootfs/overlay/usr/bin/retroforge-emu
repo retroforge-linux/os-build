@@ -2,7 +2,7 @@
 # retroforge-emu — installs, updates and removes the emulators ROM cards run (plan Phase 4, part 2).
 #
 #     retroforge-emu list                     -> JSON on stdout: every catalog emulator, tested vs installed
-#     retroforge-emu leftovers                -> JSON on stdout: what retired emulators left in the home
+#     retroforge-emu leftovers                -> JSON on stdout: what retired and uninstalled emulators left in the home
 #     retroforge-emu check [<emulator>] [--refresh]  -> JSON on stdout: upstream's newest build, per emulator
 #     retroforge-emu install <emulator> [--tested]   -> `N%` lines on stdout, forward-only, ending at 100%
 #     retroforge-emu rollback <emulator>      -> back to the AppImage kept from before the last switch
@@ -132,6 +132,11 @@
 # "files", "shared": [{"path", "bytes", "files"}]}}}. bytes and files are what remove --everything
 # frees, the download included; "shared" is what it left in the shared layout, which no level removes
 # (the dry run reports it too, as "shared"). Not part of `list`: walking the home takes a moment.
+#
+# LEFT BEHIND: `leftovers` also lists each catalog emulator with nothing installed whose footprint
+# still holds files (a Delete that kept its settings or data), "in_catalog": true, "retired": null,
+# "replaced_by": [], "shared": []; retired ones carry "in_catalog": false. Downloading it again takes
+# it off the list.
 #
 # TEST SEAMS (tests/test-emu.sh runs this file): RETROFORGE_CURL, RETROFORGE_EMU_DIR, RETROFORGE_CATALOG,
 # RETROFORGE_STEAM_INSTALL, RETROFORGE_EMU_DATA_DIR, RETROFORGE_RETIRED.
@@ -876,28 +881,55 @@ def footprint_of(emu):
 
 
 def cmd_leftovers():
-    """leftovers: JSON on stdout, what each retired emulator left in the home (RETIRED EMULATORS)."""
+    """leftovers: JSON on stdout, what each retired emulator, and each catalog emulator with nothing
+    installed, left in the home (RETIRED EMULATORS, LEFT BEHIND)."""
     try:
         retired = emu_footprint.load_retired(RETIRED)
     except ValueError as err:
         raise Fail(EXIT_LOCAL, str(err))
     out = {}
     for emu, r in sorted(retired.items()):
-        found, _ = emu_footprint.measure(HOME, emu, r["footprint"], "everything")
-        d = os.path.join(EMU_DIR, emu)
-        if os.path.lexists(d):
-            size, files = emu_footprint.walk_size(d, set(), set())
-            found.append({"path": os.path.relpath(d, HOME), "kind": "download", "bytes": size, "files": files})
+        found = leftover_found(emu, r["footprint"])
         shared = emu_footprint.measure_shared(HOME, r["shared"])
-        # Emptied folders and the login links tmpfiles makes again hold no files: no leftover (plan D5).
-        # Nor is what only the shared layout holds: no level removes it, so a row for it would never go.
-        if not any(e["files"] for e in found):
+        if found is None:
             continue
         out[emu] = {"name": r["name"], "retired": r["retired"], "replaced_by": r["replaced_by"],
-                    "bytes": sum(e["bytes"] for e in found), "files": sum(e["files"] for e in found),
-                    "shared": [e for e in shared if e["files"]]}
+                    "in_catalog": False, "bytes": sum(e["bytes"] for e in found),
+                    "files": sum(e["files"] for e in found), "shared": [e for e in shared if e["files"]]}
+    try:
+        catalog = load_catalog()
+    except Fail:
+        catalog = {}
+    for emu, e in sorted(catalog.items()):
+        if emu in out or not EMU_ID.fullmatch(emu) or not isinstance(e, dict):
+            continue
+        try:
+            if installed_tag(emu, e) is not None:
+                continue
+            footprint = emu_footprint.load(EMU_DATA_DIR, emu)
+        except (Fail, ValueError) as err:
+            log(f"warning: {emu}: {err}")
+            continue
+        found = leftover_found(emu, footprint) if footprint is not None else None
+        if found is None:
+            continue
+        out[emu] = {"name": str(e.get("name", emu)), "retired": None, "replaced_by": [], "in_catalog": True,
+                    "bytes": sum(f["bytes"] for f in found), "files": sum(f["files"] for f in found), "shared": []}
     print(json.dumps({"leftovers": out}, sort_keys=True))
     return EXIT_OK
+
+
+def leftover_found(emu, footprint):
+    """What remove --everything would free for `emu` ([{"path", "kind", "bytes", "files"}], the
+    download folder included), or None when it holds no file: emptied folders and the login links
+    tmpfiles makes again are no leftover (plan D5), nor is what only the shared layout holds (no
+    level removes it, so a row for it would never go)."""
+    found, _ = emu_footprint.measure(HOME, emu, footprint, "everything")
+    d = os.path.join(EMU_DIR, emu)
+    if os.path.lexists(d):
+        size, files = emu_footprint.walk_size(d, set(), set())
+        found.append({"path": os.path.relpath(d, HOME), "kind": "download", "bytes": size, "files": files})
+    return found if any(e["files"] for e in found) else None
 
 
 def dry_run_remove(emu, d, footprint, level, shared=()):

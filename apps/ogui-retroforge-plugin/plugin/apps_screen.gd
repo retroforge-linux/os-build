@@ -3,7 +3,8 @@ extends Control
 ## The Apps screen, opened from the main menu's Apps entry (plugin.gd): a full-screen
 ## menu laid out like OGUI's Settings (settings_menu.tscn) -- every catalog emulator on the left,
 ## the focused one's page on the right (apps_page.gd) under its name. Under "Left over" at the end of
-## the list: the emulators dropped from the catalog that left files (apps_page.gd's leftovers).
+## the list: the emulators dropped from the catalog that left files, and the catalog ones with nothing
+## installed that still did (apps_page.gd's leftovers).
 ##
 ## A plugin-owned State on OGUI's menu state machine shows it (fade in, focus on the list; Back
 ## pops it, as Settings). Inside, a plugin-owned StateMachine holds the page's state: A on an
@@ -219,7 +220,7 @@ func _fill() -> void:
 		_list.add_child(entry)
 		if id == keep or focus == null:
 			focus = entry
-	# Apps' "Left over": emulators dropped from the catalog that left files (apps_page.gd). The page
+	# Apps' "Left over": emulators dropped from the catalog, or not installed, that left files (apps_page.gd). The page
 	# of Play Together has none.
 	var leftovers = page.get("leftovers")
 	if leftovers is Dictionary and not leftovers.is_empty():
