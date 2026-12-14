@@ -45,7 +45,7 @@
 # 32-bit EL0 (so no allow_mismatched), and neither board has a USB gamepad
 # (so no 045e:028e). The Odin 3's stick range lives in its DT (joypad,axis-*,
 # kernel patch 0742), no longer as rsinput module params here.
-# SM4450 (Snapdragon G1 Gen 2: 2x A78 + 6x A55) rows — the Anbernic RG 55G1 and four Retroid
+# SM4450 (Snapdragon G1 Gen 2: 2x A78 + 6x A55) rows — the Anbernic RG 47G1 / 55G1 and four Retroid
 # Pocket Classic revisions — carry only `gpt`, the one arg ROCKNIX's SM4450 EXTRA_CMDLINE adds
 # beyond our common line. No irqaffinity until a tuning pass measures one (ROCKNIX sets none),
 # and no allow_mismatched_32bit_el0: both clusters run 32-bit EL0.
@@ -55,6 +55,7 @@
 # from its composer on the M0 (2026-12-13); with kernel 0353's stock filter tables they looked right
 # on the M0's 1.35x Steam window. Otherwise nothing beyond the common line: ROCKNIX's SDM845
 # EXTRA_CMDLINE adds none, both clusters run 32-bit EL0, and no irqaffinity until a tuning pass.
+anbernic-rg47g1	Anbernic RG 47G1	sm4450-anbernic-rg47g1	gpt
 anbernic-rg55g1	Anbernic RG 55G1	sm4450-anbernic-rg55g1	gpt
 ayaneo-pocket-ace	AYANEO Pocket ACE	qcs8550-ayaneo-pocketace	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2 usbcore.interrupt_interval_override=045e:028e:2
 ayaneo-pocket-dmg	AYANEO Pocket DMG	qcs8550-ayaneo-pocketdmg	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2 usbcore.interrupt_interval_override=045e:028e:2

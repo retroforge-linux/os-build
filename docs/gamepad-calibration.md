@@ -26,7 +26,7 @@ Settings calibrates a unit in a minute, and the result is re-applied at every bo
 | retroid | `retroid,retroid-pocket-gamepad` | RP5 / Mini / Flip 2, Thor Lite |
 | mangmi-pocket-max | `mangmi,pocket-max-joypad`, `mangmi,air-y-pro-joypad` | Pocket Max, Air Y Pro |
 | mangmi | `rocknix,mangmi-air-x-joypad`, `rocknix,mangmi-air-y-joypad` | Air X, Air Y |
-| singleadc-joypad | `singleadc-joypad` | RG55G1 |
+| singleadc-joypad | `singleadc-joypad` | RG55G1, RG47G1 (sticks only) |
 
 ## Kernel interface
 

@@ -86,6 +86,7 @@ PANELS = {
     "ayaneo,ar18-panel": "borrows",         # 0595
     "mangmi,gh7005": "borrows",             # 0585
     "focaltech,ft7131m": "borrows",         # 0590
+    "focaltech,ft8201p": "borrows",         # 0592
     "retroidpocket,duolite-plus-hx83112a": "borrows",  # 0563
     "retroidpocket,duolite-plus-gh7005": "borrows",    # 0564
     "ayn,odin-m0-panel": "borrows",         # 0599

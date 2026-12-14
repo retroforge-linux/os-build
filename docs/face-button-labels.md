@@ -38,6 +38,7 @@ of a retail unit would still settle.
 | Retroid Pocket Classic 6, rev Q | sm4450-retroid-pocket-classic-6, -6-revq | other: 6 buttons, A B C / X Y Z rows | high | same page |
 | Retroid Pocket Duo | sm7750-retroidpocket-duo | Nintendo | high | goretroid.com Retroid Pocket Duo |
 | Retroid Pocket Duo Lite / Lite Plus | (no DTS yet) | Nintendo | high | goretroid.com Retroid Pocket Duo Lite |
+| Anbernic RG 47G1 | sm4450-anbernic-rg47g1 | Nintendo | low | assumed from the RG 55G1; not checked on a photo or the unit |
 | Anbernic RG 55G1 | sm4450-anbernic-rg55g1 | Nintendo | high | anbernic.com/products/rg-55g1 |
 | MANGMI Air X (MQ65/66/66B) | sm6115-mangmi-air-x-* | Nintendo | high (per-MQ low) | droix.net/product/mangmi-air-x/ |
 | MANGMI Air Y | sm6115-mangmi-air-y | Nintendo | medium | official teaser render only |

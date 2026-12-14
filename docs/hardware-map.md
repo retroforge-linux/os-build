@@ -107,6 +107,7 @@ journal line above is how a wrong name will show.
 | MANGMI Air Y (SM6115) | `backlight` (pwm) | `ring` = `rgb:l*` (10 pixels) |
 | Retroid Pocket Classic, Rev Q, Classic 6, Classic 6 Rev Q (SM4450) | `ae94000.dsi.0` | — |
 | AYN Odin M0, M2 (SDM845) | `backlight` (PMI8998 WLED) | `ring-left`/`ring-right` = `blue:backlight-1,3` / `2,4` (strip and stick lamps, blue on/off gpio-leds); the LPG's `rgb:charging` follows the battery (kernel trigger) and is not grouped |
+| Anbernic RG 47G1 (SM4450) | `backlight` (pwm, inverted, as the RG 55G1) | as the RG 55G1; its two extra blue lamps `blue:indicator-1`/`-2` are in no group |
 | Anbernic RG 55G1 (SM4450) | `backlight` (pwm, inverted) | `power` = `*:indicator` (red/green/amber on/off gpio-leds); `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` (8 segments each) |
 
 `power` is the PM8550 LPG's multicolor `power-led`. A panel that drives its own brightness over

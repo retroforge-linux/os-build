@@ -25,6 +25,7 @@ if [[ -z "$model" ]]; then
     model=$(tr -d '\0' </sys/firmware/devicetree/base/model 2>/dev/null || true)
 fi
 case "$model" in
+    "Anbernic RG 47G1")          profile=anbernic-rg47g1 ;;
     "Anbernic RG 55G1")          profile=anbernic-rg55g1 ;;
     "AYANEO Pocket ACE")         profile=ayaneo-pocket-ace ;;
     "AYANEO Pocket DMG")         profile=ayaneo-pocket-dmg ;;

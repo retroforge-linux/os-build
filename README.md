@@ -119,6 +119,7 @@ and recover path are in [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 | MANGMI Air X MQ66 | SM6115 | `mangmi-air-x-mq66` |
 | MANGMI Air X MQ66B | SM6115 | `mangmi-air-x-mq66b` |
 | MANGMI Air Y | SM6115 | `mangmi-air-y` |
+| Anbernic RG 47G1 | SM4450 | `anbernic-rg47g1` |
 | Anbernic RG 55G1 | SM4450 | `anbernic-rg55g1` |
 | Retroid Pocket Classic | SM4450 | `retroid-pocket-classic` |
 | Retroid Pocket Classic 6 | SM4450 | `retroid-pocket-classic-6` |
@@ -148,9 +149,10 @@ RetroForge build.
 > October 2026. Valve's arm64 Steam client needs ARMv8.1 LSE atomics, which the Air X's
 > Cortex-A73/A53 cores lack; the kernel emulates them ([`docs/steam-arm64.md`](docs/steam-arm64.md)).
 
-> **SM4450 (Anbernic RG 55G1, Retroid Pocket Classic) is a port in progress**, brought over from
-> ROCKNIX's SM4450 device in October 2026. The RG 55G1 runs RetroForge; the Retroid Pocket Classic
-> boards have not been booted on it yet.
+> **SM4450 (Anbernic RG 55G1 / RG 47G1, Retroid Pocket Classic) is a port in progress**, brought over
+> from ROCKNIX's SM4450 device in October 2026. The RG 55G1 runs RetroForge; the RG 47G1 (December
+> 2026, from its stock device tree) and the Retroid Pocket Classic boards have not been booted on it
+> yet.
 
 ## For developers
 
