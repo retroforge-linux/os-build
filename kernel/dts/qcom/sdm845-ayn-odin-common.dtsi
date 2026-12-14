@@ -273,7 +273,8 @@
 		compatible = "pwm-fan";
 		#cooling-cells = <2>;
 
-		pwms = <&pmi8998_lpg 1 50000>;
+		/* 53333 ns gives stock's 9-bit 18.8 kHz PWM, which 50000 ns does not on mainline */
+		pwms = <&pmi8998_lpg 1 53333>;
 		fan-supply = <&fan_pwr>;
 		cooling-levels = <0 51 77 102 128 153 179 204 230 255>;
 
