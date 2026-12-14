@@ -31,16 +31,21 @@ instead of opening the main menu over the quick bar.
 The single-capability intercept flipped to Always on the Guide press,
 so a profile's input layer (Guide held + R1) never reached the game.
 
+A plugin may set profile_filter: each profile OpenGamepadUI loads on a
+gamepad goes through it first, and the one it returns is loaded instead
+(RetroForge's Nintendo button layout returns its A/B-swapped copy, so the
+plain profile is never live, as it was until a plugin poll noticed).
+
 Also fixes set_gamepad_profile(): it broke out of the device loop as
 soon as a device had a gamepad target, before loading anything.
 ---
  assets/gamepad/profiles/ogui_focus.json     | 566 ++++++++++++++++++++
- core/global/launch_manager.gd               | 240 +++++++-
+ core/global/launch_manager.gd               | 251 ++++++++-
  core/systems/input/input_manager.gd         |  15 +-
  core/systems/input/input_plumber.gd         |  17 +-
  core/ui/card_ui/card_ui.gd                  |  24 +-
  core/ui/card_ui/gamepad/gamepad_settings.gd |   5 +-
- 6 files changed, 814 insertions(+), 53 deletions(-)
+ 6 files changed, 825 insertions(+), 53 deletions(-)
  create mode 100644 assets/gamepad/profiles/ogui_focus.json
 
 diff --git a/assets/gamepad/profiles/ogui_focus.json b/assets/gamepad/profiles/ogui_focus.json
@@ -616,10 +621,10 @@ index 0000000..6317b4e
 +	]
 +}
 diff --git a/core/global/launch_manager.gd b/core/global/launch_manager.gd
-index 2e8b5ee..d027f50 100644
+index bac0b17..3fcd12b 100644
 --- a/core/global/launch_manager.gd
 +++ b/core/global/launch_manager.gd
-@@ -72,6 +72,18 @@ var _focused_app_id := 0
+@@ -72,6 +72,22 @@ var _focused_app_id := 0
  var _orphan_windows := PackedInt64Array()
  var _input_manager: InputManager
  
@@ -634,11 +639,15 @@ index 2e8b5ee..d027f50 100644
 +## died) voids it. Used when the game has no gamepad profile of its own in the settings.
 +var _declared_profile := "/".join([OS.get_environment("XDG_RUNTIME_DIR"), "opengamepadui", "game_profile"])
 +var _ogui_focused := true
++## Called with each profile OpenGamepadUI is about to load on a gamepad, returns the profile to load
++## in its place: a plugin's own copy of it (RetroForge's Nintendo button layout swaps A/B and X/Y
++## this way, so the profile as given is never live, not even for a moment). Unset: as given.
++var profile_filter := Callable()
 +
  # Connect to Gamescope signals
  func _init() -> void:
  	_load_persist_data()
-@@ -99,9 +111,9 @@ func _init() -> void:
+@@ -99,9 +115,9 @@ func _init() -> void:
  			logger.debug("Focused app changed from " + str(_focused_app_id) + " to " + str(to))
  			_focused_app_id = to
  
@@ -650,7 +659,7 @@ index 2e8b5ee..d027f50 100644
  				return
  
  			# Find the running app for the given app id
-@@ -119,9 +131,12 @@ func _init() -> void:
+@@ -119,9 +135,12 @@ func _init() -> void:
  			logger.debug("Last app: " + str(last_app) + " current_app: " + str(self._current_app))
  			app_switched.emit(last_app, self._current_app)
  
@@ -666,7 +675,7 @@ index 2e8b5ee..d027f50 100644
  		_xwayland_primary.focused_app_updated.connect(on_focused_app_changed)
  
  		# Listen for when focusable apps change
-@@ -169,8 +184,8 @@ func _init() -> void:
+@@ -182,8 +201,8 @@ func _init() -> void:
  
  	# Whenever the in-game state is entered, set the gamepad profile
  	var on_game_state_entered := func(_from: State):
@@ -677,7 +686,7 @@ index 2e8b5ee..d027f50 100644
  
  		# If we don't want LaunchManager to manage overlay (I.E. overlay mode), return false always.
  		if not should_manage_overlay:
-@@ -181,8 +196,8 @@ func _init() -> void:
+@@ -194,8 +213,8 @@ func _init() -> void:
  			_xwayland_ogui.set_overlay(_ogui_window_id, 1)
  
  	var on_game_state_exited := func(_to: State):
@@ -688,7 +697,7 @@ index 2e8b5ee..d027f50 100644
  
  		# If we don't want LaunchManager to manage overlay (I.E. overlay mode), return false always.
  		if not should_manage_overlay:
-@@ -230,7 +245,8 @@ func setup(input_manager: InputManager):
+@@ -243,7 +262,8 @@ func setup(input_manager: InputManager):
  		return
  
  	_input_manager = input_manager
@@ -698,7 +707,7 @@ index 2e8b5ee..d027f50 100644
  
  
  ## Launches the given application and switches to the in-game state. Returns a
-@@ -496,26 +512,46 @@ func get_current_app_library_item() -> LibraryItem:
+@@ -513,26 +533,46 @@ func get_current_app_library_item() -> LibraryItem:
  
  ## Sets the gamepad profile for the running app with the given profile
  func set_app_gamepad_profile(app: RunningApp) -> void:
@@ -738,7 +747,7 @@ index 2e8b5ee..d027f50 100644
 +	if not declared.is_empty():
 +		logger.info("Loading the gamepad profile the launcher declared: " + declared)
 +		for device: CompositeDevice in input_plumber.get_composite_devices():
-+			device.load_profile_path(declared)
++			_load_profile(device, declared)
 +		return
 +
 +	logger.debug("Using global gamepad profile")
@@ -755,7 +764,7 @@ index 2e8b5ee..d027f50 100644
  	# Discover the currently set target for each gamepad to properly add additional
  	# capabilities based on that target
  	for device: CompositeDevice in input_plumber.get_composite_devices():
-@@ -528,11 +564,12 @@ func set_gamepad_profile(profile_path: String, target_gamepad: String = "") -> v
+@@ -545,11 +585,12 @@ func set_gamepad_profile(profile_path: String, target_gamepad: String = "") -> v
  					continue
  				target_gamepad = target.get("device_type")
  				break
@@ -772,18 +781,18 @@ index 2e8b5ee..d027f50 100644
  
  		# If no profile was specified, unset the gamepad profiles
  		if profile_path == "":
-@@ -556,7 +593,9 @@ func set_gamepad_profile(profile_path: String, target_gamepad: String = "") -> v
+@@ -573,7 +614,9 @@ func set_gamepad_profile(profile_path: String, target_gamepad: String = "") -> v
  				logger.warn("Failed to load gamepad profile: " + profile_path)
  				return
  
 -		InputPlumber.load_target_modified_profile(device, profile_path, target_gamepad)
 +		var modified := InputPlumber.save_target_modified_profile(profile_path, target_gamepad)
 +		if not modified.is_empty():
-+			device.load_profile_path(_with_guide_layer(modified))
++			_load_profile(device, _with_guide_layer(modified))
  
  		# Set the target gamepad if one was specified
  		if not target_gamepad.is_empty():
-@@ -573,6 +612,157 @@ func set_gamepad_profile(profile_path: String, target_gamepad: String = "") -> v
+@@ -590,6 +633,164 @@ func set_gamepad_profile(profile_path: String, target_gamepad: String = "") -> v
  	#notification_manager.show(notify)
  
  
@@ -795,7 +804,14 @@ index 2e8b5ee..d027f50 100644
 +		logger.error("Focus profile missing, OpenGamepadUI will not see gamepad input: " + FOCUS_PROFILE)
 +		return
 +	for device: CompositeDevice in input_plumber.get_composite_devices():
-+		device.load_profile_path(FOCUS_PROFILE)
++		_load_profile(device, FOCUS_PROFILE)
++
++
++## Loads `path` on `device`, through profile_filter when one is set.
++func _load_profile(device: CompositeDevice, path: String) -> void:
++	if profile_filter.is_valid():
++		path = profile_filter.call(path)
++	device.load_profile_path(path)
 +
 +
 +## Loads the profile of whoever has focus now, e.g. on a gamepad that was just added.

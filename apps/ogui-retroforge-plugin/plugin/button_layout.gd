@@ -22,10 +22,18 @@ extends RefCounted
 ## The profiles OGUI and the emulators own stay untouched; turning the layout off asks OGUI to
 ## load its own profile again.
 ##
-## OGUI gives no signal when it loads a profile, so the device is checked shortly after each
-## launch, switch and stop, after Settings > Gamepad closes, and every POLL_SECS besides (OGUI
-## also loads one on its own, e.g. on every focus change). The check is the device's profile
-## name: an in-process property read; busctl runs only when the profile has to change.
+## Every profile OGUI loads itself (the menus' on each focus change, a game's) goes through
+## OGUI's profile_filter (patch 0024), which hands it the swapped copy instead: the plain one is
+## never live. Before, the menus over a game ran unswapped until the next check, so B opened the
+## game card in the left menu and A closed it. Profiles loaded some other way are caught by the
+## checks: shortly after each launch, switch and stop, after Settings > Gamepad closes, and every
+## POLL_SECS besides. The check is the device's profile name: an in-process property read;
+## busctl runs only when the profile has to change.
+##
+## The button prompts follow: OGUI's glyphs name a button by its position ("A" is the bottom
+## one), so with the layout on, every icon mapping OGUI has loaded draws B's glyph for A, A's for
+## B, Y's for X and X's for Y, and a prompt shows the button that does the job. Mappings are
+## swapped in place (OGUI keeps each one it loads), and one loaded later is caught by the check.
 ## Stored in OGUI's settings, section "retroforge", key "nintendo_layout".
 ##
 ## A profile is never swapped while a button is held. InputPlumber drops a release it never saw
@@ -43,6 +51,9 @@ const SWAP := {"South": "East", "East": "South", "West": "North", "North": "West
 const DBUS_SWAP := {
 	"ui_accept": "ui_back", "ui_back": "ui_accept", "ui_action": "ui_context", "ui_context": "ui_action",
 }
+## Icon mapping textures that trade places with the layout on, and the meta on a mapping that has them traded
+const ICON_SWAP := [["south", "east"], ["west", "north"]]
+const ICON_META := "retroforge_nintendo"
 const IP_BUS := "org.shadowblip.InputPlumber"
 const IP_IFACE := "org.shadowblip.Input.CompositeDevice"
 
@@ -50,6 +61,7 @@ var settings := load("res://core/global/settings_manager.tres") as SettingsManag
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
 var _unswappable := {}  # profile names that cannot be swapped: not retried every poll
 var input_plumber := load("res://core/systems/input/input_plumber.tres") as InputPlumberInstance
+var input_icons := load("res://core/systems/input/input_icon_manager.tres") as InputIconManager
 var gamepad_settings_state := load("res://assets/state/states/gamepad_settings.tres") as State
 var toggle_scene := load("res://core/ui/components/toggle.tscn") as PackedScene
 var logger := Log.get_logger("RetroForgeButtons", Log.LEVEL.INFO)
@@ -84,6 +96,11 @@ func setup(scene_tree: SceneTree) -> RefCounted:
 	launch_manager.app_switched.connect(_recheck.unbind(2))
 	launch_manager.all_apps_stopped.connect(_recheck)
 	gamepad_settings_state.state_exited.connect(_recheck.unbind(1))
+	if "profile_filter" in launch_manager:
+		launch_manager.set("profile_filter", _filter_profile)
+	else:
+		logger.warn("OGUI has no profile_filter (patch 0024): its profiles are swapped by the checks only")
+	_sync_icons()
 	_recheck()
 	return self
 
@@ -98,16 +115,20 @@ func attach() -> bool:
 	_toggle = toggle_scene.instantiate()
 	_toggle.name = "RetroForgeNintendoLayout"
 	_toggle.text = "Nintendo button layout"
-	_toggle.description = "Swap A with B and X with Y: the bottom button goes back, the right one confirms. Applies to games and these menus."
+	_toggle.description = "Swap A with B and X with Y: the bottom button goes back, the right one confirms. Applies to games, these menus and their button prompts."
 	box.add_child(_toggle)
 	_toggle.button_pressed = enabled()
 	_toggle.toggled.connect(func(on: bool):
 		settings.set_value(SECTION, KEY, on)
+		_sync_icons()
 		_recheck())
 	return true
 
 
 func detach() -> void:
+	if "profile_filter" in launch_manager and (launch_manager.get("profile_filter") as Callable).get_object() == self:
+		launch_manager.set("profile_filter", Callable())
+	_sync_icons(false)
 	if is_instance_valid(_toggle):
 		_toggle.queue_free()
 	for t in [_timer, _poll]:
@@ -127,6 +148,7 @@ func _recheck() -> void:
 
 ## Cheap: does every gamepad's profile match the setting? If not, the full apply (after release).
 func _check() -> void:
+	_sync_icons()
 	if not _timer.is_stopped():
 		return
 	var on := enabled()
@@ -184,6 +206,44 @@ func apply() -> void:
 		launch_manager.refresh_gamepad_profile()
 
 
+## OGUI's profile_filter: the swapped copy of each profile OGUI is about to load, or the profile
+## as given when the layout is off or the profile cannot be swapped (the checks then leave it be).
+func _filter_profile(path: String) -> String:
+	if not enabled():
+		return path
+	var src := ProjectSettings.globalize_path(path)
+	var ext := src.get_extension()
+	if ext != "json" and ext != "yaml" and ext != "yml":
+		return path
+	if src.get_basename().ends_with("_nintendo"):
+		return path
+	var out := _swapped_path(src)
+	if not _write_swapped(src, out):
+		return path
+	return out
+
+
+## Every icon mapping OGUI has loaded draws its face buttons for the layout (`on`, null: the
+## setting); the prompts are redrawn when one changed.
+func _sync_icons(on: Variant = null) -> void:
+	if not input_icons or not "_loaded" in input_icons:
+		return
+	if on == null:
+		on = enabled()
+	var changed := false
+	for mapping in input_icons._loaded.values():
+		if not mapping is InputIconMapping or bool(mapping.get_meta(ICON_META, false)) == on:
+			continue
+		for pair in ICON_SWAP:
+			var texture = mapping.get(pair[0])
+			mapping.set(pair[0], mapping.get(pair[1]))
+			mapping.set(pair[1], texture)
+		mapping.set_meta(ICON_META, on)
+		changed = true
+	if changed:
+		input_icons.refresh()
+
+
 func _profile_path(dbus_path: String) -> String:
 	var out := []
 	var args := ["--system", "get-property", IP_BUS, dbus_path, IP_IFACE, "ProfilePath"]
@@ -220,6 +280,9 @@ func _write_swapped(src: String, dst: String) -> bool:
 		if out.is_empty():
 			logger.warn("Nintendo layout: " + src + " sends a face button out itself; left as it is")
 			return false
+	# Unchanged since the last time: no write (OGUI loads the menus' profile on every focus change)
+	if FileAccess.file_exists(dst) and FileAccess.get_file_as_string(dst) == out:
+		return true
 	DirAccess.make_dir_recursive_absolute(dst.get_base_dir())
 	var file := FileAccess.open(dst, FileAccess.WRITE)
 	if not file:

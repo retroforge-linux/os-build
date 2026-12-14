@@ -122,7 +122,10 @@
 #         target (it broke out of the device loop first). Whole numbers in the edited JSON are
 #         written back as integers: Godot read `version` as 1.0 and InputPlumber refused the file,
 #         so a game with no profile of its own kept the focus profile and got no input (HW, MANGMI
-#         Pocket Max, 2026-10-27: PortMaster). Goes with inputplumber patch 0002.
+#         Pocket Max, 2026-10-27: PortMaster). Goes with inputplumber patch 0002. Each profile OGUI
+#         loads goes through launch_manager.profile_filter first: the plugin's Nintendo button layout
+#         hands back its swapped copy, so the plain one is never live (2026-12-13: with the layout on,
+#         the left menu over a game ran unswapped until the plugin's next check, B opened the game card).
 #   0025  ours, for upstream: a game started from the Steam client's own UI, with the client launched by
 #         OGUI as an app of its own (Main menu > Emulators > Steam Client), got the client's app id:
 #         RunningApp stamps STEAM_GAME on every window of the app, every check, and the game runs under
