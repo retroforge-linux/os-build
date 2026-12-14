@@ -21,5 +21,6 @@
       "file": "libgl_RetroForge.txt",
       "to": "roms/ports/PortMaster/libgl_RetroForge.txt"
     }
-  ]
+  ],
+  "footprint": {}
 }

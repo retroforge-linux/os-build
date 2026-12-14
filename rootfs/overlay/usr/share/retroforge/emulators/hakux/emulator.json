@@ -30,5 +30,25 @@
       "arg": "scale",
       "default": "1"
     }
+  },
+  "footprint": {
+    "settings": [
+      ".local/share/hakux"
+    ],
+    "cache": [
+      ".local/share/hakux/cache",
+      ".local/share/hakux/hdd/Partition3",
+      ".local/share/hakux/hdd/Partition4",
+      ".local/share/hakux/hdd/Partition5"
+    ],
+    "data": [
+      ".local/share/hakux/hdd"
+    ],
+    "links": [
+      {
+        "at": ".local/share/hakux/hdd/Partition1",
+        "to": "saves/xbox"
+      }
+    ]
   }
 }

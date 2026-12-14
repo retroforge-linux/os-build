@@ -78,5 +78,10 @@
   "reset": [
     ".config/arq_nes/arq_nes.cfg",
     ".config/arq_nes/games"
-  ]
+  ],
+  "footprint": {
+    "settings": [
+      ".config/arq_nes"
+    ]
+  }
 }

@@ -78,5 +78,23 @@
   ],
   "reset": [
     ".config/ppsspp/PSP/SYSTEM/*_ppsspp.ini"
-  ]
+  ],
+  "footprint": {
+    "settings": [
+      ".config/ppsspp"
+    ],
+    "data": [
+      ".config/ppsspp/PSP/GAME"
+    ],
+    "links": [
+      {
+        "at": ".config/ppsspp/PSP/SAVEDATA",
+        "to": "saves/psp"
+      },
+      {
+        "at": ".config/ppsspp/PSP/PPSSPP_STATE",
+        "to": "states/psp"
+      }
+    ]
+  }
 }

@@ -31,5 +31,13 @@
   ],
   "reset": [
     ".config/azahar-emu/custom"
-  ]
+  ],
+  "footprint": {
+    "settings": [
+      ".config/azahar-emu"
+    ],
+    "data": [
+      ".local/share/azahar-emu"
+    ]
+  }
 }

@@ -76,5 +76,10 @@
   ],
   "reset": [
     ".local/share/duckstation/gamesettings"
-  ]
+  ],
+  "footprint": {
+    "settings": [
+      ".local/share/duckstation"
+    ]
+  }
 }

@@ -39,5 +39,19 @@
   ],
   "reset": [
     ".config/eden/custom"
-  ]
+  ],
+  "footprint": {
+    "settings": [
+      ".config/eden"
+    ],
+    "data": [
+      ".local/share/eden"
+    ],
+    "links": [
+      {
+        "at": ".local/share/eden/keys",
+        "to": "bios/switch/keys"
+      }
+    ]
+  }
 }

@@ -35,5 +35,10 @@
       "file": "update-onboarded",
       "to": ".local/share/StrikerX3/Ymir/state/updates/.onboarded"
     }
-  ]
+  ],
+  "footprint": {
+    "settings": [
+      ".local/share/StrikerX3/Ymir"
+    ]
+  }
 }

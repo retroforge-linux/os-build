@@ -79,5 +79,10 @@
   "reset": [
     ".config/arq_gba/arq_gba.cfg",
     ".config/arq_gba/games"
-  ]
+  ],
+  "footprint": {
+    "settings": [
+      ".config/arq_gba"
+    ]
+  }
 }

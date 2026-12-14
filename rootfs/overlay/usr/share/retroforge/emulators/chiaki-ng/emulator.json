@@ -22,5 +22,10 @@
     "SDL_NO_SIGNAL_HANDLERS": "1",
     "LD_PRELOAD": "/usr/lib/libglib-2.0.so.0:/usr/lib/libgobject-2.0.so.0:/usr/lib/libgio-2.0.so.0:/usr/lib/libgmodule-2.0.so.0"
   },
-  "gamepad_profile": "guide-hotkeys.yaml"
+  "gamepad_profile": "guide-hotkeys.yaml",
+  "footprint": {
+    "settings": [
+      ".config/Chiaki"
+    ]
+  }
 }

@@ -1,0 +1,268 @@
+# emu_footprint — everything an emulator writes under $HOME, and its removal at the level the player
+# picks: `retroforge-emu remove <emulator> [--clean | --everything] [--dry-run]` (plan
+# emulator-cleanup D1/D2). retroforge-launch checks the key with the rest of the definition.
+#
+#   "footprint": {                                   in emulator.json, every key optional:
+#     "settings": [".config/eden"],                  the emulator's own configuration
+#     "cache":    [".cache/eden",                    rebuildable; "board" says which board change
+#                  {"path": "bios/arqN64/cache",     makes it useless ("gpu" or "cpu"; plan D4,
+#                   "board": "gpu"}],                for board-caches)
+#     "data":     [".local/share/eden"],             the player's: save states, firmware, emulated
+#                                                    drives the emulator keeps in its own folders
+#     "links":    [{"at": ".local/share/eden/keys",  made at login (retroforge-home.conf) into the
+#                   "to": "bios/switch/keys"}]}      shared layout; `to` is never touched
+#
+# LEVELS. `remove` alone: the download (retroforge-emu, unchanged). --clean adds RetroForge's own files
+# for the emulator (OWN_FILES below), "settings", "cache" and "links". --everything adds "data".
+#
+# THE KINDS NEST: RPCS3's settings folder holds its save states and firmware, hakuX's data folder holds
+# its X/Y/Z caches. A path belongs to the DEEPEST footprint entry that contains it, and that entry's
+# kind decides whether a level removes it: --clean on RPCS3 removes .config/rpcs3 except savestates/
+# and dev_flash/ (data); --clean on hakuX removes the caches inside hdd/ and keeps the rest of hdd/.
+#
+# A LINK THAT IS NOT A LINK: tmpfiles `L` never replaces what is there, so an emulator that ran before
+# the link was made may have a real folder at `at` with the player's files in it (PPSSPP's
+# PSP/SAVEDATA, made by PPSSPP itself). Such an `at` is kept at every level, --everything included,
+# with a warning; the folders holding it then are not empty and stay too.
+#
+# SAFETY. Paths are relative to $HOME, normalised, without '..', glob characters or braces, and lie
+# INSIDE one of ROOTS (never a root itself): the XDG folders, or ~/bios/<a folder named after the
+# emulator, any case> (arqN64's cache). Never ~/roms, ~/saves, ~/states, the rest of ~/bios,
+# ~/emulators (the download, removed by retroforge-emu) or RetroForge's own folders (OWN_FILES).
+# Symlinks are removed, never followed (the PPSSPP and hakuX links point into ~/saves and ~/states).
+# After a removal, folders left empty above an entry are removed up to its root, not the root itself
+# (Ymir's .local/share/StrikerX3). A path that cannot be removed is a warning; the others still go.
+import json
+import os
+import shutil
+import stat
+
+KINDS = ("settings", "cache", "data", "links")
+LEVELS = {"download": (), "clean": ("retroforge", "settings", "cache", "links"),
+          "everything": ("retroforge", "settings", "cache", "links", "data")}
+BOARDS = ("gpu", "cpu")
+XDG_ROOTS = (".config", ".local/share", ".local/state", ".cache")
+# RetroForge's own folders inside the XDG roots: never an emulator's footprint.
+RETROFORGE_DIRS = tuple(f"{r}/retroforge" for r in XDG_ROOTS)
+BAD_CHARS = set("*?[]{}\\")
+
+
+def own_files(emulator):
+    """RetroForge's per-emulator files under $HOME (--clean), relative. The check cache entry
+    (~/.cache/retroforge/emu-check.json) is not a file of its own: retroforge-emu edits it."""
+    return [f".config/retroforge/emulators/{emulator}.conf",
+            f".local/state/retroforge/restore/{emulator}.json",
+            f".config/retroforge/seed-board/{emulator}"]
+
+
+def root_of(path, emulator):
+    """The root a footprint path lies strictly inside, or None when it lies inside none (refused)."""
+    if not _safe(path):
+        return None
+    if any(path == d or path.startswith(d + "/") for d in RETROFORGE_DIRS):
+        return None
+    for r in XDG_ROOTS:
+        if path.startswith(r + "/"):
+            return r
+    parts = path.split("/")
+    if parts[0] == "bios" and len(parts) >= 2 and parts[1].casefold() == emulator.casefold():
+        # ~/bios/<Emulator> itself may be listed: "bios" is then the root, never removed.
+        return "bios"
+    return None
+
+
+def _safe(path):
+    return (isinstance(path, str) and path not in ("", ".") and "\0" not in path and not path.startswith("/")
+            and os.path.normpath(path) == path and ".." not in path.split("/")
+            and not BAD_CHARS & set(path) and path.strip() == path)
+
+
+def parse(value, emulator):
+    """emulator.json's "footprint" -> [(path, kind)], sorted; None when absent. Raises ValueError
+    naming what is wrong."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - set(KINDS):
+        raise ValueError(f'footprint must be an object with only {", ".join(KINDS)}')
+    entries = []
+    for kind in KINDS:
+        items = value.get(kind, [])
+        if not isinstance(items, list):
+            raise ValueError(f"footprint.{kind} must be a list")
+        for item in items:
+            if kind == "links":
+                if not (isinstance(item, dict) and set(item) == {"at", "to"} and _safe(item["to"])):
+                    raise ValueError(f'footprint.links entries are {{"at": <path>, "to": <path under $HOME>}}: {item!r}')
+                path = item["at"]
+            elif kind == "cache" and isinstance(item, dict):
+                if not (set(item) <= {"path", "board"} and "path" in item and item.get("board", "gpu") in BOARDS):
+                    raise ValueError(f'footprint.cache entries are a path or {{"path", "board": '
+                                     f'{" or ".join(BOARDS)}}}: {item!r}')
+                path = item["path"]
+            else:
+                path = item
+            if root_of(path, emulator) is None:
+                raise ValueError(
+                    f"footprint path {path!r} must be relative and normalised, without '..', globs or braces, "
+                    f"inside {', '.join(XDG_ROOTS)} (not RetroForge's own folders) or bios/<{emulator}>, "
+                    "never one of those itself")
+            entries.append((path, kind))
+    paths = [p for p, _ in entries]
+    dup = sorted({p for p in paths if paths.count(p) > 1})
+    if dup:
+        raise ValueError(f"footprint lists {', '.join(dup)} more than once")
+    return sorted(entries)
+
+
+def load(emu_data_dir, emulator):
+    """The definition's footprint, [(path, kind)]; None when the definition has none or does not exist.
+    Raises ValueError for a definition that is not readable or a footprint that is wrong."""
+    path = os.path.join(emu_data_dir, emulator, "emulator.json")
+    try:
+        with open(path) as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as err:
+        raise ValueError(f"{path}: {err}") from None
+    if not isinstance(d, dict):
+        raise ValueError(f"{path}: not a JSON object")
+    try:
+        return parse(d.get("footprint"), emulator)
+    except ValueError as err:
+        raise ValueError(f"{path}: {err}") from None
+
+
+def inside(path, folder):
+    return path == folder or path.startswith(folder + "/")
+
+
+def _is_link_entry_real(home, path):
+    try:
+        return not stat.S_ISLNK(os.lstat(os.path.join(home, path)).st_mode)
+    except FileNotFoundError:
+        return False
+
+
+def plan(home, emulator, footprint, level):
+    """What `level` removes and what it keeps, given the home as it is now.
+    -> (remove, keep, warnings): remove = [(path, kind)], deepest first; keep = the entries inside a
+    removed one that stay ([(path, kind)]); paths relative to home."""
+    kinds = LEVELS[level]
+    warnings = []
+    entries = []
+    for path, kind in footprint:
+        if kind == "links" and _is_link_entry_real(home, path):
+            warnings.append(f"{emulator}: {path} should be a link to the shared layout but is a real "
+                            "file or folder: kept (it may hold the player's files)")
+            kind = "kept"
+        entries.append((path, kind))
+    entries += [(p, "retroforge") for p in own_files(emulator)]
+    remove = [(p, k) for p, k in entries if k in kinds]
+    keep = [(p, k) for p, k in entries if k not in kinds]
+    remove.sort(key=lambda e: (-e[0].count("/"), e[0]))
+    return remove, keep, warnings
+
+
+def _skips(path, entries):
+    """The footprint entries strictly inside `path`: removing `path` leaves them to their own kind."""
+    return [p for p, _ in entries if p != path and inside(p, path)]
+
+
+def walk_size(top, skip, seen):
+    """Bytes on disk under `top` (lstat, links not followed), leaving out the paths in `skip`."""
+    total = 0
+    try:
+        st = os.lstat(top)
+    except FileNotFoundError:
+        return 0
+    if top in skip:
+        return 0
+    if (st.st_dev, st.st_ino) not in seen:
+        seen.add((st.st_dev, st.st_ino))
+        total += st.st_blocks * 512
+    if stat.S_ISDIR(st.st_mode):
+        try:
+            names = os.listdir(top)
+        except OSError:
+            return total
+        for name in names:
+            total += walk_size(os.path.join(top, name), skip, seen)
+    return total
+
+
+def measure(home, emulator, footprint, level):
+    """--dry-run: [{"path", "kind", "bytes"}] for each entry the level removes that exists, plus the
+    warnings. Bytes are disk usage, each entry's own (the entries inside it are counted as their own,
+    or not at all when the level keeps them)."""
+    remove, keep, warnings = plan(home, emulator, footprint, level)
+    every = remove + keep
+    seen = set()
+    out = []
+    for path, kind in remove:
+        full = os.path.join(home, path)
+        if not os.path.lexists(full):
+            continue
+        skip = {os.path.join(home, p) for p in _skips(path, every)}
+        out.append({"path": path, "kind": kind, "bytes": walk_size(full, skip, seen)})
+    return out, warnings
+
+
+def _rm_except(top, skip):
+    """Remove `top` and everything under it except the paths in `skip` and the folders holding them.
+    Raises OSError."""
+    try:
+        st = os.lstat(top)
+    except FileNotFoundError:
+        return
+    if top in skip:
+        return
+    holds = [s for s in skip if s.startswith(top + "/")]
+    if not stat.S_ISDIR(st.st_mode):  # a file, or a symlink: unlinked, never followed
+        os.unlink(top)
+        return
+    if not holds:
+        shutil.rmtree(top)
+        return
+    for name in os.listdir(top):
+        _rm_except(os.path.join(top, name), holds)
+    try:
+        os.rmdir(top)  # empty when what it was kept for is not there
+    except OSError:
+        pass
+
+
+def _prune(home, path, root):
+    """Remove the empty folders from `path` up to `root` (exclusive), both relative to home."""
+    while inside(path, root) and path != root:
+        try:
+            os.rmdir(os.path.join(home, path))
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return
+        path = os.path.dirname(path)
+
+
+def remove(home, emulator, footprint, level, log):
+    """Remove what `level` removes (plan()). -> the number of paths that could not be removed."""
+    remove_entries, keep, warnings = plan(home, emulator, footprint, level)
+    for w in warnings:
+        log(f"warning: {w}")
+    every = remove_entries + keep
+    failed = 0
+    for path, kind in remove_entries:
+        full = os.path.join(home, path)
+        if not os.path.lexists(full):
+            continue
+        skip = {os.path.join(home, p) for p in _skips(path, every)}
+        try:
+            _rm_except(full, skip)
+            log(f"{emulator}: removed ~/{path} ({kind})")
+        except OSError as err:
+            log(f"warning: {emulator}: could not remove ~/{path}: {err}")
+            failed += 1
+            continue
+        if kind != "retroforge":  # RetroForge's own folders stay, empty or not
+            _prune(home, os.path.dirname(path), root_of(path, emulator))
+    return failed

@@ -450,6 +450,56 @@ for def in "$SEED_DIR"/*/emulator.json; do
     && ok "$emu: its gamepad profile carries OGUI's Guide (layer + unused ui_guide tap, Guide+A/X)" \
     || bad "$emu: $profile lacks Guide -> layer with on_deactivation ui_guide (only_when_unused) or the layer's South -> ui_quick / North -> ui_osk"; }
 done
+# Footprints (plan emulator-cleanup D1; emu_footprint): retroforge-emu remove --clean | --everything
+# removes what a definition's footprint lists, so it must not fall behind the definition. Every path
+# the definition or its catalog entry names under $HOME lies inside a footprint entry (or the
+# folder retroforge-emu unpacks the download into), and no emulator's entry lies inside another's:
+# one emulator's cleanup must never reach another's files.
+python3 - "$SEED_DIR" "$ROOT/rootfs/overlay/usr/share/retroforge/catalog.json" <<'PY' >"$T/footprint.out" 2>&1 \
+  && ok "every definition has a footprint holding every path it names, none inside another emulator's" \
+  || bad "footprints: $(cat "$T/footprint.out")"
+import glob, json, os, sys
+seed_dir, catalog = sys.argv[1], json.load(open(sys.argv[2]))["emulators"]
+inside = lambda p, d: p == d or p.startswith(d + "/")
+def head(p):  # the part of a path before its first "{system}" or "*" component
+    out = []
+    for c in p.split("/"):
+        if "{" in c or "*" in c:
+            break
+        out.append(c)
+    return "/".join(out)
+owners, errors = {}, []
+for def_path in sorted(glob.glob(os.path.join(seed_dir, "*", "emulator.json"))):
+    emu = os.path.basename(os.path.dirname(def_path))
+    d = json.load(open(def_path))
+    if "footprint" not in d:
+        errors.append(f"{emu}: no footprint")
+        continue
+    fp = d["footprint"]
+    entries = [e if isinstance(e, str) else e["path"] for e in fp.get("settings", []) + fp.get("cache", []) + fp.get("data", [])]
+    entries += [l["at"] for l in fp.get("links", [])]
+    roots = list(entries)
+    e = catalog.get(emu, {})
+    if "unpack" in e:
+        roots.append(e["unpack"]["to"])
+    named = [s["to"] for s in d.get("seed", []) + d.get("sync", [])] + d.get("reset", [])
+    named += [s["file"] for s in d.get("system_settings", []) + d.get("achievements", [])]
+    named += [i["unless"] for i in d.get("install", [])] + [x["to"] for x in e.get("data", [])]
+    opts = os.path.join(seed_dir, emu, "options.json")
+    if os.path.isfile(opts):
+        named += [f["path"] for f in json.load(open(opts)).get("files", {}).values()]
+    for p in named:
+        if not any(inside(head(p), r) for r in roots):
+            errors.append(f"{emu}: {p} is in no footprint entry")
+    for p in entries:
+        owners.setdefault(emu, []).append(p)
+for a, pa in owners.items():
+    for b, pb in owners.items():
+        if a != b:
+            errors += [f"{a}'s {x} lies inside {b}'s {y}" for x in pa for y in pb if inside(x, y)]
+print("\n".join(errors))
+sys.exit(1 if errors else 0)
+PY
 for emu in $(sed -n 's/^[a-z0-9_]*=\([a-z0-9_-]*\)$/\1/p' "$LAUNCH_CONF" | sort -u); do
   [ -f "$SEED_DIR/$emu/emulator.json" ] && ok "launch.conf's $emu has a definition" || bad "launch.conf names $emu, which has no emulator.json"
 done
@@ -795,6 +845,10 @@ bad_def "a reset path that is not a list" 'd["reset"] = ".config/x/y"'
 bad_def "a reset pattern that is \"*\" alone" 'd["reset"] = [".config/x/y/*"]'
 bad_def "a reset pattern in a parent folder" 'd["reset"] = [".config/*/y/z.ini"]'
 bad_def "a reset pattern with ? or [ ]" 'd["reset"] = [".config/x/y/a?.ini"]'
+bad_def "a footprint path that is a whole ~/.config" 'd["footprint"] = {"settings": [".config"]}'
+bad_def "a footprint path in the shared layout" 'd["footprint"] = {"data": ["saves/psx"]}'
+bad_def "a footprint path in RetroForge's own folder" 'd["footprint"] = {"settings": [".config/retroforge/x"]}'
+bad_def "a footprint with an unknown kind" 'd["footprint"] = {"junk": [".cache/x"]}'
 bad_def "a binary outside the download (..)" 'd["binary"] = "../../usr/bin/sh"'
 bad_def "an env value that is not a string" 'd["env"] = {"X": 1}'
 bad_def "a format that is not a string" 'd["format"] = ["appimage"]'

@@ -82,5 +82,13 @@
   ],
   "reset": [
     ".config/dsperate/games"
-  ]
+  ],
+  "footprint": {
+    "settings": [
+      ".config/dsperate"
+    ],
+    "cache": [
+      ".cache/dsperate"
+    ]
+  }
 }

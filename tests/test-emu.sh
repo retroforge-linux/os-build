@@ -810,6 +810,105 @@ run remove dummy
 [ -f "$D/other/keep" ] && ok "other emulators are left alone" || bad "touched another emulator"
 
 # =================================================================================================
+# Remove levels (plan emulator-cleanup D2): --clean and --everything follow the definition's
+# footprint (emu_footprint). The kinds nest (data inside settings, cache inside data: the deepest
+# entry decides), a login link is unlinked and never followed, a link that is a real folder is kept
+# at every level, empty vendor folders go, and ~/saves, ~/states, ~/bios are never touched.
+CASE="remove levels"
+H="$W/home"
+footprint() {  # footprint <json>: the dummy's definition, holding only a footprint
+  mkdir -p "$W/defs/dummy"
+  printf '{"format": "appimage", "binary": "usr/bin/dummy", "args": ["{rom}"], "footprint": %s}\n' "$1" > "$W/defs/dummy/emulator.json"
+}
+FP='{"settings": [".config/dummy", ".local/share/Vendor/Dummy"],
+     "cache": [".cache/dummy", {"path": "bios/Dummy/cache", "board": "gpu"}, ".local/share/Vendor/Dummy/hdd/cache"],
+     "data": [".config/dummy/savestates", ".local/share/Vendor/Dummy/hdd"],
+     "links": [{"at": ".config/dummy/SAVEDATA", "to": "saves/psx"}, {"at": ".config/dummy/STATES", "to": "states/psx"}]}'
+home_tree() {
+  reset; catalog v1; api v1; run install dummy
+  mkdir -p "$H/.config/dummy/savestates" "$H/.config/dummy/STATES" "$H/.cache/dummy" "$H/bios/Dummy/cache" \
+    "$H/.local/share/Vendor/Dummy/hdd/cache" "$H/saves/psx" "$H/states/psx" \
+    "$H/.config/retroforge/emulators" "$H/.local/state/retroforge/restore" "$H/.config/retroforge/seed-board" "$H/.cache/retroforge"
+  echo s > "$H/.config/dummy/x.ini"; echo st > "$H/.config/dummy/savestates/1.st"
+  echo real > "$H/.config/dummy/STATES/old.st"; ln -s "$H/saves/psx" "$H/.config/dummy/SAVEDATA"
+  echo c > "$H/.cache/dummy/c"; echo g > "$H/bios/Dummy/cache/g"; echo b > "$H/bios/scph1001.bin"
+  echo hc > "$H/.local/share/Vendor/Dummy/hdd/cache/x"; echo cdrive > "$H/.local/share/Vendor/Dummy/hdd/c.img"
+  echo log > "$H/.local/share/Vendor/Dummy/dummy.log"; echo save > "$H/saves/psx/game.srm"
+  echo CPUS=big > "$H/.config/retroforge/emulators/dummy.conf"; echo '{}' > "$H/.local/state/retroforge/restore/dummy.json"
+  echo single > "$H/.config/retroforge/seed-board/dummy"; echo other > "$H/.config/retroforge/emulators/other.conf"
+  echo '{"dummy": {"latest": "v9"}, "other": {"latest": "v1"}}' > "$H/.cache/retroforge/emu-check.json"
+}
+gone() { local p; for p; do [ -e "$H/$p" ] || [ -L "$H/$p" ] && { echo "$p"; return 1; }; done; return 0; }
+there() { local p; for p; do [ -e "$H/$p" ] || { echo "$p"; return 1; }; done; return 0; }
+SHARED=(saves/psx/game.srm states/psx bios/scph1001.bin .config/retroforge/emulators/other.conf)
+
+footprint "$FP"; home_tree
+before="$(cd "$H" && find . | sort)"
+run remove dummy --everything --dry-run
+[ "$RC" = 0 ] && [ "$(cd "$H" && find . | sort)" = "$before" ] && [ -e "$D/dummy/current" ] \
+  && ok "--dry-run changes nothing" || bad "rc=$RC err=$ERR"
+python3 - "$OUT" <<'PY' && ok "--dry-run: JSON with each entry's kind and size, the real STATES folder named in a warning" || bad "$OUT"
+import json, sys
+r = json.loads(sys.argv[1])
+kinds = {e["path"]: e["kind"] for e in r["entries"]}
+assert r["level"] == "everything" and r["bytes"] == sum(e["bytes"] for e in r["entries"]) > 0
+assert kinds[".config/dummy/savestates"] == "data" and kinds[".local/share/Vendor/Dummy/hdd/cache"] == "cache"
+assert kinds[".config/dummy/SAVEDATA"] == "links"
+assert ".config/dummy/STATES" not in kinds and any("STATES" in w for w in r["warnings"])
+assert ".config/retroforge/emulators/dummy.conf" in kinds and any(e["kind"] == "download" for e in r["entries"])
+assert not any(p.startswith(("saves", "states")) or p == "bios" for p in kinds)
+PY
+run remove dummy --clean --dry-run
+python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert not any(e["kind"] == "data" for e in r["entries"])' "$OUT" \
+  && ok "--clean --dry-run lists no data" || bad "$OUT"
+
+run remove dummy --clean
+miss="$(gone .config/dummy/x.ini .config/dummy/SAVEDATA .cache/dummy bios/Dummy/cache .local/share/Vendor/Dummy/hdd/cache \
+  .local/share/Vendor/Dummy/dummy.log .config/retroforge/emulators/dummy.conf .local/state/retroforge/restore/dummy.json \
+  .config/retroforge/seed-board/dummy)"
+[ "$RC" = 0 ] && [ -z "$miss" ] && [ ! -e "$D/dummy" ] && ok "--clean: the download, settings, caches (one inside the data), links, RetroForge's own files" || bad "rc=$RC left: $miss err=$ERR"
+kept="$(there .config/dummy/savestates/1.st .config/dummy/STATES/old.st .local/share/Vendor/Dummy/hdd/c.img "${SHARED[@]}")"
+[ -z "$kept" ] && ok "--clean keeps the data inside the settings folder, the real STATES folder and the shared layout" || bad "removed: $kept"
+grep -q STATES <<<"$ERR" && ok "--clean warns about the link that is a real folder" || bad "err=$ERR"
+python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); assert "dummy" not in c and "other" in c' "$H/.cache/retroforge/emu-check.json" \
+  && ok "--clean drops the emulator's check cache entry, keeps the others" || bad "$(cat "$H/.cache/retroforge/emu-check.json")"
+
+footprint "$FP"; home_tree
+run remove dummy --everything
+miss="$(gone .config/dummy/savestates .local/share/Vendor .cache/dummy bios/Dummy)"
+[ "$RC" = 0 ] && [ -z "$miss" ] && ok "--everything: the data too; empty vendor and bios/<emulator> folders go" || bad "rc=$RC left: $miss"
+kept="$(there .config/dummy/STATES/old.st .local/share .config bios "${SHARED[@]}")"
+[ -z "$kept" ] && ok "--everything still keeps the real STATES folder (and its parent), the XDG roots and the shared layout" || bad "removed: $kept"
+
+footprint "$FP"; home_tree; rm "$H/.config/dummy/SAVEDATA"; mkdir "$H/.config/dummy/SAVEDATA"; echo mine > "$H/.config/dummy/SAVEDATA/s.bin"
+run remove dummy --everything
+[ -f "$H/.config/dummy/SAVEDATA/s.bin" ] && ok "a SAVEDATA left as a real folder (the emulator ran before the link) is kept" || bad "removed"
+
+footprint "$FP"; home_tree; mkdir -p "$W/elsewhere/savestates"; echo x > "$W/elsewhere/savestates/a"; echo x > "$W/elsewhere/b"
+rm -rf "$H/.config/dummy"; ln -s "$W/elsewhere" "$H/.config/dummy"
+run remove dummy --clean
+[ "$RC" = 0 ] && [ ! -L "$H/.config/dummy" ] && [ -f "$W/elsewhere/b" ] && [ -f "$W/elsewhere/savestates/a" ] \
+  && ok "a footprint folder that is a symlink is unlinked, never followed" || bad "rc=$RC"
+rm -rf "$W/elsewhere"
+
+for b in '{"settings": [".config"]}' '{"settings": [".local/share"]}' '{"data": ["saves/psx"]}' '{"data": ["bios/Other/x"]}' \
+         '{"settings": [".config/retroforge/x"]}' '{"settings": [".config/../x"]}' '{"settings": [".config/x*"]}' \
+         '{"settings": ["/home/player/.config/x"]}' '{"settings": [".ssh/x"]}' '{"other": []}' \
+         '{"settings": [".config/x"], "data": [".config/x"]}' '{"cache": [{"path": ".cache/x", "board": "npu"}]}'; do
+  footprint "$b"; home_tree
+  run remove dummy --everything
+  [ "$RC" = 2 ] && [ -e "$D/dummy/current" ] && there "${SHARED[@]}" >/dev/null && ok "refused, nothing removed: $b" || bad "rc=$RC for $b"
+done
+rm -f "$W/defs/dummy/emulator.json"; home_tree
+run remove dummy --clean
+[ "$RC" = 2 ] && [ -e "$D/dummy/current" ] && ok "no definition: --clean refused (exit 2), the download stays" || bad "rc=$RC"
+for args in "--clean --everything" "--force" "--dry-run --dry-run x"; do
+  run remove dummy $args
+  [ "$RC" = 2 ] && ok "remove dummy $args: exit 2" || bad "rc=$RC"
+done
+rm -rf "$W/defs/dummy"
+
+# =================================================================================================
 # Steam Client: not a catalog entry. `list` adds it from steam-install status, and its install is
 # steam-install's (progress lines and exit status passed through). There is no Steam CLI any more:
 # an entry an older steam-install still reports (steam-cli) is not listed, and cannot be installed.

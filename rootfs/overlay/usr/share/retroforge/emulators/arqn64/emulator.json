@@ -79,5 +79,19 @@
   "reset": [
     ".config/arq_n64/arq_n64.cfg",
     ".config/arq_n64/games"
-  ]
+  ],
+  "footprint": {
+    "settings": [
+      ".config/arq_n64"
+    ],
+    "cache": [
+      {
+        "path": "bios/arqN64/cache",
+        "board": "gpu"
+      }
+    ],
+    "data": [
+      "bios/arqN64"
+    ]
+  }
 }

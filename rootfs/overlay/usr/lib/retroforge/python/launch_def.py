@@ -55,6 +55,9 @@
 #    "reset": [".config/x/per-game"],              more paths under $HOME (files or folders) that
 #                                                  --reset removes with the settings files the
 #                                                  definition names (the emu_reset module's header)
+#    "footprint": {"settings": [".config/x"], ...},   everything the emulator writes under $HOME, by
+#                                                  kind, for `retroforge-emu remove --clean |
+#                                                  --everything` (the emu_footprint module's header)
 #    "notes": ["..."]}                             why, for people; ignored here
 #
 # Anything else in it, or a format this script does not know, is refused (exit 2): a definition that
@@ -128,6 +131,7 @@ import re
 import shutil
 
 import achievements
+import emu_footprint
 import emu_reset
 import emuopts
 import window_size
@@ -141,7 +145,7 @@ DEFINITION_KEYS = {"format", "root", "binary", "args", "gui_args", "gui_requires
                    "system_settings", "env",
                    "seed", "sync", "install", "stub", "core_dumps", "exit_resend",
                    "gamepad_profile", "achievements", "secondary_window_title", "dual_screen_args",
-                   "window_size", "reset", "notes"}
+                   "window_size", "reset", "footprint", "notes"}
 EXIT_RESEND_MAX = 30  # s: an exit_resend longer than this is a typo, not a plan
 TITLE_MAX = 256  # characters of a secondary_window_title regex
 ROM = "{rom}"
@@ -322,6 +326,10 @@ def load_definition(emulator):
     if not (isinstance(reset, list) and all(emu_reset.reset_entry_ok(p, safe_relative) for p in reset)):
         raise bad(f"reset must be a list of paths under $HOME, relative, without '..' or braces, of at least "
                   f"{emu_reset.RESET_MIN_DEPTH} components (never a whole ~/.config or ~/.local/share)")
+    try:
+        footprint = emu_footprint.parse(d.get("footprint"), emulator)
+    except ValueError as err:
+        raise bad(str(err)) from None
     size = d.get("window_size")
     if isinstance(size, dict):
         why = window_size.check_display(size)
@@ -334,7 +342,7 @@ def load_definition(emulator):
             "sync": sync, "install": install, "stub": stub, "core_dumps": core_dumps,
             "exit_resend": exit_resend, "gamepad_profile": gamepad_profile, "achievements": cheevos,
             "secondary_window_title": title, "dual_screen_args": dual_screen_args, "window_size": size,
-            "reset": reset}
+            "reset": reset, "footprint": footprint}
 
 
 def regex_ok(pattern):

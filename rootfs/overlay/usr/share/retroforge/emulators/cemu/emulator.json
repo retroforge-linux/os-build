@@ -36,5 +36,19 @@
   ],
   "reset": [
     ".config/Cemu/gameProfiles"
-  ]
+  ],
+  "footprint": {
+    "settings": [
+      ".config/Cemu"
+    ],
+    "data": [
+      ".local/share/Cemu"
+    ],
+    "links": [
+      {
+        "at": ".local/share/Cemu/keys.txt",
+        "to": "bios/keys.txt"
+      }
+    ]
+  }
 }

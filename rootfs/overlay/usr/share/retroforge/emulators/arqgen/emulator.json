@@ -90,5 +90,10 @@
   "reset": [
     ".config/arq_gen/arq_gen.cfg",
     ".config/arq_gen/games"
-  ]
+  ],
+  "footprint": {
+    "settings": [
+      ".config/arq_gen"
+    ]
+  }
 }

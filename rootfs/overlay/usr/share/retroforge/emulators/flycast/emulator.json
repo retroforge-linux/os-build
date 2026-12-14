@@ -86,5 +86,13 @@
         }
       ]
     }
-  ]
+  ],
+  "footprint": {
+    "settings": [
+      ".config/flycast"
+    ],
+    "data": [
+      ".local/share/flycast"
+    ]
+  }
 }

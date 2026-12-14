@@ -79,5 +79,16 @@
   "reset": [
     ".config/arq_snes/arq_snes.cfg",
     ".config/arq_snes/games"
-  ]
+  ],
+  "footprint": {
+    "settings": [
+      ".config/arq_snes"
+    ],
+    "cache": [
+      {
+        "path": "bios/arqSNES/cache",
+        "board": "gpu"
+      }
+    ]
+  }
 }
