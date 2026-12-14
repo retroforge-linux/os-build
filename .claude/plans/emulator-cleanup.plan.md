@@ -11,7 +11,10 @@ Progress (2026-12-14): D1, D2, D3 and D4 are built. `emu_footprint.py` holds the
 deepest entry, links that are real folders kept, empty vendor parents pruned); `retroforge-emu remove`
 takes `--clean`, `--everything`, `--dry-run` (sizes and file counts per entry) under the install lock;
 launch_def accepts and checks `footprint`; every definition has one, written from its definition and
-notes (the table below) and NOT yet checked on a device; test-launch.sh checks that each named path
+notes (the table below), then checked against each emulator's source at its catalog pin
+(2026-12-14: every default location of player data is `data`, not `settings`, even where a seed
+moves it, since a seed never overwrites an existing file; uncovered caches added; no new `board`
+entries) and NOT yet checked on a device; test-launch.sh checks that each named path
 lies in the footprint and that no two emulators overlap, retired ones included. The Apps page's
 Delete asks step by step (`emu_cleanup.gd`), refused while a game runs. D3:
 `/usr/share/retroforge/emulators-retired.json` holds the ten retired footprints (rebuilt from git

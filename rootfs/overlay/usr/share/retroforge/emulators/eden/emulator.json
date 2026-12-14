@@ -44,6 +44,12 @@
     "settings": [
       ".config/eden"
     ],
+    "cache": [
+      ".cache/eden",
+      ".local/share/eden/log",
+      ".local/share/eden/crash_dumps",
+      ".local/share/eden/icons"
+    ],
     "data": [
       ".local/share/eden"
     ],

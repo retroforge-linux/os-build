@@ -88,6 +88,21 @@
   "footprint": {
     "settings": [
       ".config/ARMSX2"
+    ],
+    "cache": [
+      ".config/ARMSX2/cache",
+      ".config/ARMSX2/covers",
+      ".config/ARMSX2/logs"
+    ],
+    "data": [
+      ".config/ARMSX2/memcards",
+      ".config/ARMSX2/memcard-backups",
+      ".config/ARMSX2/sstates",
+      ".config/ARMSX2/bios",
+      ".config/ARMSX2/arcade",
+      ".config/ARMSX2/textures",
+      ".config/ARMSX2/snaps",
+      ".config/ARMSX2/hostfs"
     ]
   }
 }

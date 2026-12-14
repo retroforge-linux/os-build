@@ -88,11 +88,18 @@
         "path": ".cache/rpcs3/cache",
         "board": "cpu",
         "files": "*.obj"
-      }
+      },
+      ".config/rpcs3/dev_hdd1"
     ],
     "data": [
       ".config/rpcs3/savestates",
-      ".config/rpcs3/dev_flash"
+      ".config/rpcs3/dev_flash",
+      ".config/rpcs3/dev_hdd0",
+      ".config/rpcs3/dev_usb000",
+      ".config/rpcs3/data",
+      ".config/rpcs3/games",
+      ".config/rpcs3/screenshots",
+      ".config/rpcs3/recordings"
     ]
   }
 }

@@ -41,6 +41,9 @@
     "settings": [
       ".config/Cemu"
     ],
+    "cache": [
+      ".cache/Cemu"
+    ],
     "data": [
       ".local/share/Cemu"
     ],

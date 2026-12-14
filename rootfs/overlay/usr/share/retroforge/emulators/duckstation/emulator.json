@@ -80,6 +80,18 @@
   "footprint": {
     "settings": [
       ".local/share/duckstation"
+    ],
+    "cache": [
+      ".local/share/duckstation/cache"
+    ],
+    "data": [
+      ".local/share/duckstation/memcards",
+      ".local/share/duckstation/savestates",
+      ".local/share/duckstation/bios",
+      ".local/share/duckstation/subchannels",
+      ".local/share/duckstation/textures",
+      ".local/share/duckstation/screenshots",
+      ".local/share/duckstation/videos"
     ]
   }
 }

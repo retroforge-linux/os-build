@@ -91,6 +91,11 @@
     "settings": [
       ".config/flycast"
     ],
+    "cache": [
+      ".local/share/flycast/vulkan_pipeline.cache",
+      ".local/share/flycast/boxart",
+      ".local/share/flycast/achievements"
+    ],
     "data": [
       ".local/share/flycast"
     ]

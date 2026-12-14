@@ -36,6 +36,10 @@
     "settings": [
       ".config/azahar-emu"
     ],
+    "cache": [
+      ".local/share/azahar-emu/shaders/opengl",
+      ".local/share/azahar-emu/shaders/vulkan"
+    ],
     "data": [
       ".local/share/azahar-emu"
     ]

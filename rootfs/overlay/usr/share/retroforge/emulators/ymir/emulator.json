@@ -38,7 +38,18 @@
   ],
   "footprint": {
     "settings": [
-      ".local/share/StrikerX3/Ymir"
+      ".local/share/StrikerX3/Ymir",
+      ".local/share/StrikerX3/Ymir/state/updates",
+      ".local/share/StrikerX3/Ymir/state/imgui.ini",
+      ".local/share/StrikerX3/Ymir/state/window.txt",
+      ".local/share/StrikerX3/Ymir/state/recent_discs.txt"
+    ],
+    "data": [
+      ".local/share/StrikerX3/Ymir/state",
+      ".local/share/StrikerX3/Ymir/backup",
+      ".local/share/StrikerX3/Ymir/savestates",
+      ".local/share/StrikerX3/Ymir/roms",
+      ".local/share/StrikerX3/Ymir/screenshots"
     ]
   }
 }

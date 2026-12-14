@@ -91,6 +91,9 @@
     "settings": [
       ".config/dolphin-emu"
     ],
+    "cache": [
+      ".cache/dolphin-emu"
+    ],
     "data": [
       ".local/share/dolphin-emu"
     ]

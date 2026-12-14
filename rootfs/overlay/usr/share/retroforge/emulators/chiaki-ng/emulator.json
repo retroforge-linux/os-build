@@ -25,7 +25,13 @@
   "gamepad_profile": "guide-hotkeys.yaml",
   "footprint": {
     "settings": [
-      ".config/Chiaki"
+      ".config/Chiaki",
+      ".local/share/Chiaki"
+    ],
+    "cache": [
+      ".cache/Chiaki",
+      ".local/share/Chiaki/Chiaki/log",
+      ".local/share/Chiaki/Chiaki/pl_shader.cache"
     ]
   }
 }
