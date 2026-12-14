@@ -30,8 +30,8 @@ confirmed on hardware.
 ---
  drivers/input/joystick/Kconfig            |   14 +
  drivers/input/joystick/Makefile           |    1 +
- drivers/input/joystick/singleadc-joypad.c | 1345 +++++++++++++++++++++++++++++
- 3 files changed, 1360 insertions(+)
+ drivers/input/joystick/singleadc-joypad.c | 1350 +++++++++++++++++++++++++++++
+ 3 files changed, 1365 insertions(+)
 
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
 index 269bcd961..0653b54b6 100644
@@ -75,7 +75,7 @@ new file mode 100644
 index 000000000..d3e9924e9
 --- /dev/null
 +++ b/drivers/input/joystick/singleadc-joypad.c
-@@ -0,0 +1,1345 @@
+@@ -0,0 +1,1350 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +/*
 + * Anbernic single-ADC / MCU-SPI dual-joystick gamepad driver
@@ -995,7 +995,12 @@ index 000000000..d3e9924e9
 +	if (joypad->amux_count > ADC_CHANNEL_COUNT)
 +		return -EINVAL;
 +
-+	joypad->adcs = devm_kcalloc(dev, joypad->amux_count,
++	/*
++	 * Every MCU frame carries all six channels and joypad_spi_check() stores
++	 * all six; amux-count only limits the axes set up and reported (4 on the
++	 * RG 47G1, whose L2/R2 are buttons).
++	 */
++	joypad->adcs = devm_kcalloc(dev, ADC_CHANNEL_COUNT,
 +				    sizeof(*joypad->adcs), GFP_KERNEL);
 +	if (!joypad->adcs)
 +		return -ENOMEM;
