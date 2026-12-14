@@ -20,7 +20,7 @@
  * - Touch is the same FocalTech IC as the panel: edt-ft5x06's ft8201,
  *   1280x960 not inverted, on stock's L4E 3.3 V rail.
  * - Fan tach on gpio97 (gpio93 on the RG 55G1).
- * - X/Y and Back/F10 on swapped GPIOs; L2/R2 are buttons on gpio83/84, not
+ * - Back/F10 on swapped GPIOs; L2/R2 are buttons on gpio83/84, not
  *   analog triggers, so the MCU's trigger channels are not reported
  *   (amux-count = <4>; kernel patch 0762 sizes its channel array for six).
  * - Two more blue lamps on gpio66 and gpio71 (stock blue_se / blue_st). The
@@ -158,14 +158,10 @@
 	/* sticks only: L2/R2 are the buttons sw17/sw18 */
 	amux-count = <4>;
 
-	/* stock: X on gpio9, Y on gpio26 (the RG 55G1 has them the other way) */
-	sw5 {
-		gpios = <&tlmm 9 GPIO_ACTIVE_LOW>;
-	};
-
-	sw7 {
-		gpios = <&tlmm 26 GPIO_ACTIVE_LOW>;
-	};
+	/*
+	 * X/Y keep the RG 55G1's GPIOs (X gpio26, Y gpio9). Stock names them the
+	 * other way round, but on the device that swapped X and Y (2026-12-14).
+	 */
 
 	/* stock: Back on gpio34, F10 on gpio28 (swapped from the RG 55G1) */
 	sw15 {
