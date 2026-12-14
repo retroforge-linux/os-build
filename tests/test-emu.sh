@@ -886,6 +886,15 @@ footprint "$FP"; home_tree; rm "$H/.config/dummy/SAVEDATA"; mkdir "$H/.config/du
 run remove dummy --everything
 [ -f "$H/.config/dummy/SAVEDATA/s.bin" ] && ok "a SAVEDATA left as a real folder (the emulator ran before the link) is kept" || bad "removed"
 
+FPK="${FP%\}}, \"keep\": [\".local/share/Vendor/Dummy/hdd/eeprom.bin\"]}"
+footprint "$FPK"; home_tree; echo key > "$H/.local/share/Vendor/Dummy/hdd/eeprom.bin"
+run remove dummy --everything --dry-run
+python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert not any("eeprom" in e["path"] for e in r["entries"])' "$OUT" \
+  && ok "--dry-run does not list a keep entry" || bad "$OUT"
+run remove dummy --everything
+[ "$RC" = 0 ] && [ -f "$H/.local/share/Vendor/Dummy/hdd/eeprom.bin" ] && gone .local/share/Vendor/Dummy/hdd/c.img .config/dummy/savestates >/dev/null \
+  && ok "--everything: a keep entry stays inside the removed data folder, the rest goes" || bad "rc=$RC"
+
 footprint "$FP"; home_tree; mkdir -p "$W/elsewhere/savestates"; echo x > "$W/elsewhere/savestates/a"; echo x > "$W/elsewhere/b"
 rm -rf "$H/.config/dummy"; ln -s "$W/elsewhere" "$H/.config/dummy"
 run remove dummy --clean

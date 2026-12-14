@@ -13,10 +13,15 @@
 #     "data":     [".local/share/eden"],             the player's: save states, firmware, emulated
 #                                                    drives the emulator keeps in its own folders
 #     "links":    [{"at": ".local/share/eden/keys",  made at login (retroforge-home.conf) into the
-#                   "to": "bios/switch/keys"}]}      shared layout; `to` is never touched
+#                   "to": "bios/switch/keys"}],      shared layout; `to` is never touched
+#     "keep":     [".local/share/hakux/hdd/          never removed, at any level: what the player's
+#                  eeprom.bin"]}                     files outside the footprint depend on (hakuX's
+#                                                    saves in ~/saves/xbox are signed with keys from
+#                                                    its EEPROM)
 #
 # LEVELS. `remove` alone: the download (retroforge-emu, unchanged). --clean adds RetroForge's own files
-# for the emulator (OWN_FILES below), "settings", "cache" and "links". --everything adds "data".
+# for the emulator (OWN_FILES below), "settings", "cache" and "links". --everything adds "data". No
+# level removes "keep": the folders holding it stay, and a reinstall finds it.
 #
 # THE KINDS NEST: RPCS3's settings folder holds its save states and firmware, hakuX's data folder holds
 # its X/Y/Z caches. A path belongs to the DEEPEST footprint entry that contains it, and that entry's
@@ -53,7 +58,7 @@ import shutil
 import stat
 import sys
 
-KINDS = ("settings", "cache", "data", "links")
+KINDS = ("settings", "cache", "data", "links", "keep")
 LEVELS = {"download": (), "clean": ("retroforge", "settings", "cache", "links"),
           "everything": ("retroforge", "settings", "cache", "links", "data")}
 BOARDS = ("gpu", "cpu")
