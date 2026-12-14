@@ -829,14 +829,15 @@
 
 	multi-led {
 		color = <LED_COLOR_ID_RGB>;
-		function = LED_FUNCTION_STATUS;
+		function = LED_FUNCTION_CHARGING;
+		linux,default-trigger = "battery-charging-orange-full-green";
 
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		led@3 {
-			reg = <3>;
-			color = <LED_COLOR_ID_BLUE>;
+		led@5 {
+			reg = <5>;
+			color = <LED_COLOR_ID_RED>;
 		};
 
 		led@4 {
@@ -844,9 +845,9 @@
 			color = <LED_COLOR_ID_GREEN>;
 		};
 
-		led@5 {
-			reg = <5>;
-			color = <LED_COLOR_ID_RED>;
+		led@3 {
+			reg = <3>;
+			color = <LED_COLOR_ID_BLUE>;
 		};
 	};
 };
