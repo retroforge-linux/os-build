@@ -119,8 +119,10 @@ count moved into upstream's rewritten `tu6_emit_vs_params`, which now loads `num
 with software multiview). That function still built `tu_draw_state` positionally, which would have put
 the iova into the `payload_dwords` field 0019 adds first. It is designated now.
 - **0017** — the bandwidth algorithm predicts both modes in microseconds instead of comparing byte
-  counts. Costs come from a table per GPU (A610, A613, A650, A722, A740, A750, A830) built from probe
-  reports on retail devices, in cycles at the kernel's max clock and leaning cheap. The A650 row is
+  counts. Costs come from a table per GPU (A610, A613, A630, A650, A722, A740, A750, A830) built from
+  probe reports on retail devices, in cycles at the kernel's max clock and leaning cheap. The A630 row
+  takes the six of nine Odin probes whose fit landed at 38-40k B/us; the other three halved bandwidth
+  and every weight together, so their times agree but their figures must not be mixed. The A650 row is
   the exception for bandwidth: it takes the slower boards' 33.5k B/us (Mini V2 31.9k, Pocket Max
   33.5k) over the Flip 2's 52.5k, since too high a figure sends GMEM passes to sysmem. A GPU without a
   row borrows the closest-sized one of its generation, preferring a bigger one.
