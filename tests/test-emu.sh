@@ -968,6 +968,24 @@ rm -f "$W/retired.json"
 run leftovers
 [ "$RC" = 0 ] && [ "$OUT" = '{"leftovers": {}}' ] && ok "no retired list: no leftovers" || bad "rc=$RC out=$OUT"
 
+# Empty data: --clean also takes a data folder that holds only empty folders, and the settings folder
+# it was keeping; a data folder with a file or a symlink in it stays whole.
+CASE="empty data"
+footprint '{"settings": [".config/arq"], "data": [".config/arq/system", ".local/share/arq", ".local/share/full", ".local/share/linked"]}'
+reset
+mkdir -p "$H/.config/arq/system/a/b" "$H/.local/share/arq/x" "$H/.local/share/full/y" "$H/.local/share/linked"
+echo s > "$H/.config/arq/frontend.cfg"; echo k > "$H/.local/share/full/y/1.srm"; ln -s /nowhere "$H/.local/share/linked/l"
+run remove dummy --clean
+[ "$RC" = 0 ] && [ ! -e "$H/.config/arq" ] && [ ! -e "$H/.local/share/arq" ] && [ -d "$H/.local/share" ] \
+  && ok "empty data folders go, the settings folder holding one with them, never the root" || bad "rc=$RC err=$ERR $(cd "$H" && find . | sort | tr '\n' ' ')"
+[ -f "$H/.local/share/full/y/1.srm" ] && [ -L "$H/.local/share/linked/l" ] \
+  && ok "a data folder with a file or a symlink stays whole" || bad "$(cd "$H" && find . | sort | tr '\n' ' ')"
+grep -q 'removed ~/.config/arq/system (data, empty)' <<<"$ERR" && ok "it says so" || bad "err=$ERR"
+reset; mkdir -p "$H/.config/arq/system" "$H/.local/share/arq"
+run remove dummy
+[ -d "$H/.config/arq/system" ] && [ -d "$H/.local/share/arq" ] && ok "the download level leaves them" || bad "gone at download level"
+rm -rf "$W/defs/dummy"
+
 # Left behind: a catalog emulator with nothing installed whose footprint still holds files (a Delete
 # that kept its settings) is a leftover too, "in_catalog": true, until it is downloaded again.
 CASE="left behind"

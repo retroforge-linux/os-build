@@ -40,6 +40,10 @@
 # Symlinks are removed, never followed (the PPSSPP and hakuX links point into ~/saves and ~/states).
 # After a removal, folders left empty above an entry are removed up to its root, not the root itself
 # (Ymir's .local/share/StrikerX3). A path that cannot be removed is a warning; the others still go.
+# EMPTY DATA. A level that removes the settings but keeps the data (--clean) still removes a data
+# folder that holds nothing but empty folders, and the folders it leaves empty above it: the Apps page
+# asks about data only when it holds a file, so .config/arq_gba/system kept .config/arq_gba forever.
+# A file or a symlink anywhere inside keeps the folder whole.
 #
 # RETIRED EMULATORS (plan D3): /usr/share/retroforge/emulators-retired.json keeps the footprint of each
 # emulator dropped from the catalog (its definition is gone), so what it left can still be found and
@@ -353,6 +357,38 @@ def _prune(home, path, root):
         path = os.path.dirname(path)
 
 
+def _raise(err):
+    raise err
+
+
+def _holds_nothing(top):
+    """True when `top` is a real folder with nothing but folders under it (no file, no symlink)."""
+    if os.path.islink(top) or not os.path.isdir(top):
+        return False
+    for folder, dirs, files in os.walk(top, onerror=_raise):  # an unreadable folder: kept, a warning
+        if files or any(os.path.islink(os.path.join(folder, d)) for d in dirs):
+            return False
+    return True
+
+
+def _remove_empty_data(home, emulator, keep, log):
+    """EMPTY DATA: the kept data folders that hold nothing go. -> the number that could not."""
+    failed = 0
+    for path, kind in sorted(keep, key=lambda e: (-e[0].count("/"), e[0])):
+        full = os.path.join(home, path)
+        try:
+            if kind != "data" or not _holds_nothing(full):
+                continue
+            shutil.rmtree(full)
+        except OSError as err:
+            log(f"warning: {emulator}: could not remove the empty ~/{path}: {err}")
+            failed += 1
+            continue
+        log(f"{emulator}: removed ~/{path} (data, empty)")
+        _prune(home, os.path.dirname(path), root_of(path, emulator))
+    return failed
+
+
 def remove(home, emulator, footprint, level, log):
     """Remove what `level` removes (plan()). -> the number of paths that could not be removed."""
     remove_entries, keep, warnings = plan(home, emulator, footprint, level)
@@ -374,6 +410,8 @@ def remove(home, emulator, footprint, level, log):
             continue
         if kind != "retroforge":  # RetroForge's own folders stay, empty or not
             _prune(home, os.path.dirname(path), root_of(path, emulator))
+    if "settings" in LEVELS[level]:
+        failed += _remove_empty_data(home, emulator, keep, log)
     return failed
 
 
