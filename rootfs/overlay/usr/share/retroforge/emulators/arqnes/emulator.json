@@ -5,8 +5,8 @@
     "Exit: one SIGTERM (OpenGamepadUI's Exit) is SDL's quit event: the frontend leaves its loop through unloadGame, which writes the save (<rom>.srm) before it exits (Arqulators app/main.c SDL_QUIT, writeSaves). No SDL_NO_SIGNAL_HANDLERS.",
     "Plain AppImage (Arqulators package/appimage: Debian 11, SDL2 2.32.10 static, only glibc needed), mounted; its real binary is run, never AppRun. Video on Vulkan (the frontend's default, the image's Turnip), sound through PulseAudio (pipewire-pulse); achievements load the image's libcurl at run time.",
     "--fullscreen: a full-screen window, which gamescope fits to the panel; the frontend scales the picture itself (Sharp filter by default).",
-    "system_settings: save_folder / state_folder = ~/saves/<system>, ~/states/<system> before every game (the frontend has one save and one state folder, set only in frontend.cfg), and bios_folder = the flat ~/bios. bios_folder is seeded too; save_folder and state_folder are not, so an Open (no system) before any game keeps the frontend's own ~/.local/share/arq_nes/saves and states (footprint data).",
-    "Seed frontend.cfg: fullscreen, Quit Twice, the keyboard Quit hotkey on F4 (hotkey_12 = SDL scancode 61; Quit has no keyboard key by default), the Games folder ~/roms. The frontend writes the file back with the player's own changes; the seed is never copied over an existing one.",
+    "Folders: save_folder / state_folder = ~/saves/nes, ~/states/nes and bios_folder = the flat ~/bios, in the seed only (the frontend has one save and one state folder, set only in frontend.cfg). One system, so nothing is rewritten before a game: Open on a fresh home starts in the shared layout (not the frontend's own ~/.local/share/arq_nes), and a folder the player picks in the frontend's menu stays. A frontend.cfg written before the seed held them keeps the frontend's auto folders (footprint data).",
+    "Seed frontend.cfg: fullscreen, Quit Twice, the keyboard Quit hotkey on F4 (hotkey_12 = SDL scancode 61; Quit has no keyboard key by default), the Games folder ~/roms, the nes save and state folders and the flat ~/bios. The frontend writes the file back with the player's own changes; the seed is never copied over an existing one.",
     "gamepad_profile guide-hotkeys.yaml: hold Guide for L1 load state (F7), R1 save state (F5), R2 fast-forward (Tab, held), Start quit (F4, pressed twice), Select the frontend's menu (Esc): the frontend's own keyboard hotkeys. Its pad hotkeys are held with the pad's Home button (Hotkey Auto), which InputPlumber's Guide layer never passes on, so they never fire and a game's Select + Start stays the game's.",
     "achievements: the player's one RetroAchievements sign-in and Hardcore toggle written into frontend.cfg before every start (cheevos_user, cheevos_token, hardcore; plan standalone-cheevos). Signed out writes an empty name and token, which the frontend reads as signed out; Hardcore blocks loading states."
   ],
@@ -18,30 +18,6 @@
   ],
   "gui_args": [
     "--fullscreen"
-  ],
-  "system_settings": [
-    {
-      "file": ".config/arq_nes/frontend.cfg",
-      "format": "ini",
-      "separator": " = ",
-      "set": [
-        {
-          "section": "",
-          "key": "save_folder",
-          "value": "\"/home/player/saves/{system}\""
-        },
-        {
-          "section": "",
-          "key": "state_folder",
-          "value": "\"/home/player/states/{system}\""
-        },
-        {
-          "section": "",
-          "key": "bios_folder",
-          "value": "\"/home/player/bios\""
-        }
-      ]
-    }
   ],
   "env": {},
   "gamepad_profile": "guide-hotkeys.yaml",

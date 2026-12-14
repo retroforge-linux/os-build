@@ -545,14 +545,19 @@ lacks() { grep -qE -- "$2" "$SEED_DIR/$1" && bad "$1: $3" || ok "$1: no $3"; }
 # The Arqulation standalones (gb, gbc, gba: arqGBA; nes: arqNES; snes: arqSNES; n64: arqN64; md, segacd:
 # arqGEN):
 # one frontend (Arqulators' app), each with its own binary and settings folder. Full screen, the Quit hotkey on F4 for Guide+Start,
-# twice; the flat ~/bios; saves and states in ~/saves/<system>, ~/states/<system> before every game.
-for e in arqgba arqsnes arqn64 arqgen arqnes; do
+# twice; the flat ~/bios; saves and states in ~/saves/<system>, ~/states/<system>: seeded for the main
+# system, so Open on a fresh home starts there, and rewritten before every game only where the
+# frontend runs more than one system (arqGBA, arqGEN).
+for row in arqgba:gba arqsnes:snes arqn64:n64 arqgen:md arqnes:nes; do
+  e=${row%%:*} sys=${row#*:}
   has $e/frontend.cfg 'fullscreen = true' "seeded full screen"
   has $e/frontend.cfg 'quit_twice = true' "quit asks for a second press"
   has $e/frontend.cfg 'hotkey_12 = 61' "the keyboard Quit hotkey on F4 (Quit is action 12, F4 SDL scancode 61)"
   has $e/frontend.cfg 'bios_folder = "/home/player/bios"' "the flat ~/bios, for Open too"
+  has $e/frontend.cfg "save_folder = \"/home/player/saves/$sys\"" "saves in ~/saves/$sys, for Open too"
+  has $e/frontend.cfg "state_folder = \"/home/player/states/$sys\"" "states in ~/states/$sys, for Open too"
 done
-python3 - "$SEED_DIR" <<'PY' && ok "the arq definitions: their AppImage's own binary and folder, the system's save/state folders, the Mega CD BIOS" \
+python3 - "$SEED_DIR" <<'PY' && ok "the arq definitions: their AppImage's own binary and folder, save/state folders per game only for arqGBA and arqGEN, the Mega CD BIOS" \
   || bad "the arq definitions: binary, args, folders or requirements"
 import json, os, sys
 want = {"arqgba": ("arq_gba", "arq_gba"), "arqsnes": ("arq_snes", "arq_snes"), "arqn64": ("arq_n64", "arq_n64"),
@@ -563,9 +568,12 @@ for emu, (binary, folder) in want.items():
     assert d["format"] == "appimage" and d["binary"] == f"usr/bin/{binary}", emu
     assert d["args"] == ["--fullscreen", "{rom}"] and d["gui_args"] == ["--fullscreen"], emu
     assert d["seed"] == [{"file": "frontend.cfg", "to": cfg}], emu
-    keys = {(a["key"], a["value"]) for s in d["system_settings"] if s["file"] == cfg for a in s["set"]}
-    assert keys == {("save_folder", '"/home/player/saves/{system}"'), ("state_folder", '"/home/player/states/{system}"'),
-                    ("bios_folder", '"/home/player/bios"')}, emu
+    if emu in ("arqgba", "arqgen"):  # more than one system: the folders follow each game's
+        keys = {(a["key"], a["value"]) for s in d["system_settings"] if s["file"] == cfg for a in s["set"]}
+        assert keys == {("save_folder", '"/home/player/saves/{system}"'), ("state_folder", '"/home/player/states/{system}"'),
+                        ("bios_folder", '"/home/player/bios"')}, emu
+    else:  # one system: the seed alone, a folder the player picks stays
+        assert "system_settings" not in d, emu
     assert all(a["file"] == cfg for a in d["achievements"]), emu
     assert "SDL_NO_SIGNAL_HANDLERS" not in d["env"], emu
     assert set(d.get("system_requires", {})) == ({"segacd"} if emu == "arqgen" else set()), emu
