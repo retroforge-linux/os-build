@@ -1,0 +1,265 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 12 Dec 2026 21:13:35 -0800
+Subject: [PATCH] input: adc-joystick: calibrate sticks and triggers with
+ joypad-cal
+
+Sticks on ABS_X/Y/RX/RY and triggers on ABS_Z/RZ now report through
+joypad-cal, so they share the fixed output range and the calibration
+files of the other handheld pads. Their abs-range and abs-flat become
+the defaults (a trigger rests at the first abs-range value), abs-fuzz is
+scaled onto the output range, and the rest points are taken from the
+16th sample. Other axes keep the raw range.
+---
+ drivers/input/joystick/Kconfig        |   1 +
+ drivers/input/joystick/adc-joystick.c | 138 ++++++++++++++++++++++++--
+ 2 files changed, 129 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
+index 9c4472abd..f7e266615 100644
+--- a/drivers/input/joystick/Kconfig
++++ b/drivers/input/joystick/Kconfig
+@@ -55,6 +55,7 @@ config JOYSTICK_ADC
+ 	depends on IIO
+ 	select IIO_BUFFER
+ 	select IIO_BUFFER_CB
++	select JOYSTICK_PAD_CAL
+ 	help
+ 	  Say Y here if you have a simple joystick connected over ADC.
+ 
+diff --git a/drivers/input/joystick/adc-joystick.c b/drivers/input/joystick/adc-joystick.c
+index 65701395d..bd97dbefc 100644
+--- a/drivers/input/joystick/adc-joystick.c
++++ b/drivers/input/joystick/adc-joystick.c
+@@ -5,6 +5,7 @@
+  */
+ #include <linux/ctype.h>
+ #include <linux/input.h>
++#include <linux/input/joypad-cal.h>
+ #include <linux/iio/iio.h>
+ #include <linux/iio/consumer.h>
+ #include <linux/module.h>
+@@ -13,15 +14,23 @@
+ 
+ #include <linux/unaligned.h>
+ 
++/* Sticks and triggers take their rest point from this sample, once the ADC has settled */
++#define ADC_JOYSTICK_REST_SAMPLE	16
++
+ struct adc_joystick_axis {
+ 	u32 code;
+ 	bool inverted;
++	int cal_axis;
++	s32 range[2];
++	s32 fuzz;
+ };
+ 
+ struct adc_joystick {
+ 	struct input_dev *input;
+ 	struct iio_cb_buffer *buffer;
+ 	struct iio_channel *chans;
++	struct joypad_cal *cal;
++	unsigned int samples;
+ 	unsigned int num_chans;
+ 	struct adc_joystick_axis axes[] __counted_by(num_chans);
+ };
+@@ -35,6 +44,57 @@ static int adc_joystick_invert(struct input_dev *dev,
+ 	return (max + min) - val;
+ }
+ 
++static int adc_joystick_cal_axis(u32 code)
++{
++	switch (code) {
++	case ABS_X:
++		return JOYPAD_CAL_LEFT_X;
++	case ABS_Y:
++		return JOYPAD_CAL_LEFT_Y;
++	case ABS_RX:
++		return JOYPAD_CAL_RIGHT_X;
++	case ABS_RY:
++		return JOYPAD_CAL_RIGHT_Y;
++	case ABS_Z:
++		return JOYPAD_CAL_LEFT_TRIGGER;
++	case ABS_RZ:
++		return JOYPAD_CAL_RIGHT_TRIGGER;
++	default:
++		return -1;
++	}
++}
++
++static bool adc_joystick_is_trigger(int cal_axis)
++{
++	return cal_axis == JOYPAD_CAL_LEFT_TRIGGER || cal_axis == JOYPAD_CAL_RIGHT_TRIGGER;
++}
++
++static void adc_joystick_report(struct adc_joystick *joy, int i, int val)
++{
++	struct adc_joystick_axis *axis = &joy->axes[i];
++
++	if (axis->cal_axis < 0) {
++		if (axis->inverted)
++			val = adc_joystick_invert(joy->input, i, val);
++		input_report_abs(joy->input, axis->code, val);
++		return;
++	}
++
++	/* joypad-cal takes a stick the right way round and a trigger as read */
++	if (axis->inverted && !adc_joystick_is_trigger(axis->cal_axis))
++		val = axis->range[0] + axis->range[1] - val;
++	if (joy->samples == ADC_JOYSTICK_REST_SAMPLE)
++		joypad_cal_set_default_center(joy->cal, axis->cal_axis, val);
++	joypad_cal_report(joy->cal, joy->input, axis->cal_axis, val);
++}
++
++static void adc_joystick_sync(struct adc_joystick *joy)
++{
++	input_sync(joy->input);
++	if (joy->samples <= ADC_JOYSTICK_REST_SAMPLE)
++		joy->samples++;
++}
++
+ static void adc_joystick_poll(struct input_dev *input)
+ {
+ 	struct adc_joystick *joy = input_get_drvdata(input);
+@@ -50,11 +110,9 @@ static void adc_joystick_poll(struct input_dev *input)
+ 
+ 		if (ret < 0)
+ 			return;
+-		if (joy->axes[i].inverted)
+-			val = adc_joystick_invert(input, i, val);
+-		input_report_abs(input, joy->axes[i].code, val);
++		adc_joystick_report(joy, i, val);
+ 	}
+-	input_sync(input);
++	adc_joystick_sync(joy);
+ }
+ 
+ static int adc_joystick_handle(const void *data, void *private)
+@@ -100,12 +158,10 @@ static int adc_joystick_handle(const void *data, void *private)
+ 			val = sign_extend32(val, msb);
+ 		else
+ 			val &= GENMASK(msb, 0);
+-		if (joy->axes[i].inverted)
+-			val = adc_joystick_invert(joy->input, i, val);
+-		input_report_abs(joy->input, joy->axes[i].code, val);
++		adc_joystick_report(joy, i, val);
+ 	}
+ 
+-	input_sync(joy->input);
++	adc_joystick_sync(joy);
+ 
+ 	return 0;
+ }
+@@ -135,10 +191,12 @@ static void adc_joystick_cleanup(void *data)
+ 	iio_channel_release_all_cb(data);
+ }
+ 
+-static int adc_joystick_set_axes(struct device *dev, struct adc_joystick *joy)
++static int adc_joystick_set_axes(struct device *dev, struct adc_joystick *joy,
++				 struct joypad_cal_range *cal, unsigned long *cal_axes)
+ {
+ 	struct adc_joystick_axis *axes = joy->axes;
+ 	s32 range[2], fuzz, flat;
++	int c;
+ 	unsigned int num_axes;
+ 	int error, i;
+ 
+@@ -180,17 +238,39 @@ static int adc_joystick_set_axes(struct device *dev, struct adc_joystick *joy)
+ 			return error;
+ 		}
+ 
++		/* A trigger rests at the first value and is fully pulled at the second */
++		c = adc_joystick_cal_axis(axes[i].code);
++		if (c >= 0 && !(*cal_axes & BIT(c))) {
++			if (adc_joystick_is_trigger(c)) {
++				cal[c].center = range[0];
++				cal[c].max = range[1];
++			} else {
++				cal[c].min = min(range[0], range[1]);
++				cal[c].max = max(range[0], range[1]);
++				cal[c].center = (cal[c].min + cal[c].max) / 2;
++			}
++			*cal_axes |= BIT(c);
++		} else {
++			c = -1;
++		}
++		axes[i].cal_axis = c;
++
+ 		if (range[0] > range[1]) {
+ 			dev_dbg(dev, "abs-axis %d inverted\n", i);
+ 			axes[i].inverted = true;
+ 			swap(range[0], range[1]);
+ 		}
++		axes[i].range[0] = range[0];
++		axes[i].range[1] = range[1];
+ 
+ 		if (fwnode_property_read_u32(child, "abs-fuzz", &fuzz))
+ 			fuzz = 0;
++		axes[i].fuzz = fuzz;
+ 
+ 		if (fwnode_property_read_u32(child, "abs-flat", &flat))
+ 			flat = 0;
++		if (c >= 0)
++			cal[c].deadzone = flat;
+ 
+ 		input_set_abs_params(joy->input, axes[i].code,
+ 				     range[0], range[1], fuzz, flat);
+@@ -230,8 +310,37 @@ static int adc_joystick_count_channels(struct device *dev,
+ 	return 0;
+ }
+ 
++/*
++ * joypad-cal reports on a fixed range, so carry the DT fuzz over from raw units to it.
++ */
++static void adc_joystick_set_cal_fuzz(struct adc_joystick *joy,
++				      const struct joypad_cal_range *cal)
++{
++	unsigned int i;
++	s32 span, out;
++	int c;
++
++	for (i = 0; i < joy->num_chans; i++) {
++		c = joy->axes[i].cal_axis;
++		if (c < 0 || !joy->axes[i].fuzz)
++			continue;
++		if (adc_joystick_is_trigger(c)) {
++			span = abs(cal[c].max - cal[c].center);
++			out = JOYPAD_CAL_TRIGGER_MAX;
++		} else {
++			span = (cal[c].max - cal[c].min) / 2;
++			out = JOYPAD_CAL_STICK_MAX;
++		}
++		if (span > 0)
++			input_abs_set_fuzz(joy->input, joy->axes[i].code,
++					   div_s64((s64)joy->axes[i].fuzz * out, span));
++	}
++}
++
+ static int adc_joystick_probe(struct platform_device *pdev)
+ {
++	struct joypad_cal_range cal[JOYPAD_CAL_NR_AXES] = { };
++	unsigned long cal_axes = 0;
+ 	struct device *dev = &pdev->dev;
+ 	struct iio_channel *chans;
+ 	struct adc_joystick *joy;
+@@ -280,10 +389,19 @@ static int adc_joystick_probe(struct platform_device *pdev)
+ 	input->name = pdev->name;
+ 	input->id.bustype = BUS_HOST;
+ 
+-	error = adc_joystick_set_axes(dev, joy);
++	error = adc_joystick_set_axes(dev, joy, cal, &cal_axes);
+ 	if (error)
+ 		return error;
+ 
++	if (cal_axes) {
++		joy->cal = devm_joypad_cal_create(dev, cal_axes, cal);
++		if (IS_ERR(joy->cal))
++			return dev_err_probe(dev, PTR_ERR(joy->cal),
++					     "Unable to set up calibration\n");
++		joypad_cal_set_abs_params(joy->cal, input);
++		adc_joystick_set_cal_fuzz(joy, cal);
++	}
++
+ 	if (poll_interval != 0) {
+ 		input_setup_polling(input, adc_joystick_poll);
+ 		input_set_poll_interval(input, poll_interval);

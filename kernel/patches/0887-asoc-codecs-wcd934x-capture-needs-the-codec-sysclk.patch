@@ -1,0 +1,64 @@
+From 9c57b993ba3ee57198816c3783f222873de75e82 Mon Sep 17 00:00:00 2001
+From: "doloers@hotmail.com" <doloers@hotmail.com>
+Date: Wed, 18 Nov 2026 08:09:32 +0800
+Subject: [PATCH] ASoC: codecs: wcd934x: capture needs the codec sysclk
+
+MCLK is not just a bit clock: __wcd934x_cdc_mclk_enable() enables the
+external clock, the analog bias generator (ANA_BIAS) and MCLK_EN in one
+go, and the ADC/DMIC decimators only run once it is up.  In the DAPM
+graph, however, nothing on the capture side depends on it: the only
+route into MCLK comes from the board file as "RX_BIAS" -> "MCLK", which
+is the playback path.
+
+Boards whose playback does not go through the codec therefore record
+digital silence with every mixer in place - polaris (Xiaomi Mi MIX 2S,
+playback via QUAT_MI2S/TAS2559) is one: peak 0, ANA_BIAS 0x00, MCLK_EN
+0, and no error anywhere in the kernel.
+
+Make the capture front ends depend on MCLK so the codec is powered when
+a capture stream starts.  Boards keep their existing "RX_BIAS" -> "MCLK"
+route for playback; this only adds the other half of the graph.
+
+Signed-off-by: Shen Xiaopeng <doloers@hotmail.com>
+Link: https://patch.msgid.link/TYWP301MB008701733619289BE5A87111A37A2@TYWP301MB0087.JPNP301.PROD.OUTLOOK.COM
+Signed-off-by: Mark Brown <broonie@kernel.org>
+---
+ sound/soc/codecs/wcd934x.c | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/sound/soc/codecs/wcd934x.c b/sound/soc/codecs/wcd934x.c
+index f274b24c58a7..b4bdabd739e0 100644
+--- a/sound/soc/codecs/wcd934x.c
++++ b/sound/soc/codecs/wcd934x.c
+@@ -5625,6 +5625,28 @@ static const struct snd_soc_dapm_widget wcd934x_dapm_widgets[] = {
+ };
+ 
+ static const struct snd_soc_dapm_route wcd934x_audio_map[] = {
++	/*
++	 * The ADC/DMIC front ends cannot produce a single sample without the
++	 * codec sysclk: MCLK also gates the analog bias generator and the
++	 * decimator clocks (see __wcd934x_cdc_mclk_enable()).  Upstream only
++	 * ever wired MCLK into the graph from the board file, as
++	 * "RX_BIAS" -> "MCLK", i.e. from the playback side.  A board that can
++	 * only record (or that plays through another amp, like polaris) then
++	 * runs a capture stream with an unclocked codec and reads digital
++	 * silence.  Express the dependency where it belongs, on the capture
++	 * front ends, so no board has to remember it.
++	 */
++	{"ADC1", NULL, "MCLK"},
++	{"ADC2", NULL, "MCLK"},
++	{"ADC3", NULL, "MCLK"},
++	{"ADC4", NULL, "MCLK"},
++	{"DMIC0", NULL, "MCLK"},
++	{"DMIC1", NULL, "MCLK"},
++	{"DMIC2", NULL, "MCLK"},
++	{"DMIC3", NULL, "MCLK"},
++	{"DMIC4", NULL, "MCLK"},
++	{"DMIC5", NULL, "MCLK"},
++
+ 	/* RX0-RX7 */
+ 	WCD934X_SLIM_RX_AIF_PATH(0),
+ 	WCD934X_SLIM_RX_AIF_PATH(1),
+-- 
+2.56.1
+

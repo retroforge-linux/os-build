@@ -25,7 +25,9 @@ IFACE = "org.retroforge.Power1"
 # service OpenGamepadUI's performance menu drives. Its power profiles are governor pairs (CPU
 # schedutil/ondemand/performance, GPU simple_ondemand/performance), so powerd writes the governor
 # ONCE per boot and never again: a restart or a config reload re-applying it would silently undo
-# the profile the player picked.
+# the profile the player picked. The board's boost default (RETROFORGE_CPU_BOOST) goes in with it,
+# for the same reason: OpenGamepadUI saves PowerStation's boost state into each profile it makes and
+# writes it back on every apply.
 STATE_FILE = Path("/var/lib/retroforge/powerd.state")
 # On tmpfs, so it lasts exactly one boot: present once the boot governor is in, which is what keeps
 # a restarted powerd (Restart=always) off the governors PowerStation has set since.
@@ -69,6 +71,9 @@ EAS_SYSCTL = Path(os.environ.get("RETROFORGE_POWERD_EAS_SYSCTL", "/proc/sys/kern
 # device-env). The Air X profile allows only "none": scx_lavd placed one of two game threads on
 # the A53s and it missed 76-86% of its frames whatever the governor.
 DEVICE_ENV = Path(os.environ.get("RETROFORGE_POWERD_DEVICE_ENV", "/usr/lib/retroforge/device-env"))
+# cpufreq's boost switch. Mainline qcom-cpufreq-hw flags the top LUT step as a boost frequency and
+# leaves boost off; a board whose stock kernel runs that step sets RETROFORGE_CPU_BOOST=1.
+CPU_BOOST = Path(os.environ.get("RETROFORGE_POWERD_CPU_BOOST", "/sys/devices/system/cpu/cpufreq/boost"))
 FAN_SAFE_PWM = 128
 # Fallback only: the factory config carries curve_stops. It matters when an /etc file from an
 # older image is layered over a newer /usr, which is exactly the case an OTA produces.
@@ -262,6 +267,11 @@ def board_cpu_schedulers():
     return set(value) if value else None
 
 
+def board_cpu_boost():
+    """True when the board profile asks for cpufreq boost at boot (RETROFORGE_CPU_BOOST=1)."""
+    return board_profile().get("RETROFORGE_CPU_BOOST", "") == "1"
+
+
 # Profile fields that set [fan] keys for this board (what its fan needs, e.g. a duty it does not
 # stall at). They sit between the factory config and the operator's: /etc and drop-ins win.
 BOARD_FAN_KEYS = {"RETROFORGE_FAN_MIN_PWM": "min_pwm", "RETROFORGE_FAN_OFF_BELOW": "off_below",
@@ -452,25 +462,28 @@ def onoff_led_color(led):
     return ONOFF_LED_RGB.get(led.name.split(":", 1)[0] if ":" in led.name else "")
 
 
-def nearest_onoff_led(leds, color):
-    """The one on/off LED whose colour is nearest `color`, or None for black. They are separate
-    lamps, not channels of one: lighting two shows two colours side by side rather than a mix, and
-    scaling a component onto a 0-1 range rounds every ordinary colour to off."""
+def nearest_onoff_leds(leds, color):
+    """The on/off LEDs whose colour is nearest `color`, none for black. They are separate lamps,
+    not channels of one: lighting two colours shows them side by side rather than a mix, and
+    scaling a component onto a 0-1 range rounds every ordinary colour to off. Lamps of the same
+    colour light together (the AYN Odin's four blue stick and strip lamps)."""
     if not any(color) or not leds:
-        return None
-    return min(leds, key=lambda led: sum((a - b) ** 2 for a, b in zip(onoff_led_color(led), color)))
+        return []
+    dist = {led: sum((a - b) ** 2 for a, b in zip(onoff_led_color(led), color)) for led in leds}
+    best = min(dist.values())
+    return [led for led in leds if dist[led] == best]
 
 
 def apply_leds(leds, color, brightness):
     """Colour for multicolor LEDs, brightness for all. A red/green/blue channel LED takes its own
     component of the colour, so a ring of channels mixes it like a multicolor LED would. On/off
-    coloured LEDs light only the nearest one. Any other single-colour LED has no colour of its
-    own: it is lit at the brightness unless the colour is black."""
+    coloured LEDs light only those of the nearest colour. Any other single-colour LED has no colour
+    of its own: it is lit at the brightness unless the colour is black."""
     onoff = [led for led in leds if onoff_led_color(led) is not None]
-    lit = nearest_onoff_led(onoff, color) if brightness else None
+    lit = nearest_onoff_leds(onoff, color) if brightness else []
     for led in leds:
         if led in onoff:
-            write_text(led / "brightness", 1 if led == lit else 0)
+            write_text(led / "brightness", 1 if led in lit else 0)
             continue
         top = int(read_text(led / "max_brightness", "255") or 255)
         if (led / "multi_intensity").exists():
@@ -1037,8 +1050,19 @@ class RetroForgePower:
         if BOOT_GOVERNOR_MARKER.exists():
             return
         self.apply_cpu_governor()
+        self.apply_boot_cpu_boost()
         BOOT_GOVERNOR_MARKER.parent.mkdir(parents=True, exist_ok=True)
         BOOT_GOVERNOR_MARKER.touch()
+
+    def apply_boot_cpu_boost(self):
+        """The board's boost default, with the boot governor. The kernel raises each policy's max
+        with it, so nothing else is written. No boost file (no boost step) is not an error."""
+        if not board_cpu_boost() or not CPU_BOOST.exists() or read_text(CPU_BOOST) == "1":
+            return
+        if try_write(CPU_BOOST, "1"):
+            print("retroforge-powerd: cpufreq boost=1 (board default)", file=sys.stderr)
+        else:
+            print(f"retroforge-powerd: the kernel refused cpufreq boost ({CPU_BOOST})", file=sys.stderr)
 
     def set_leds(self, on):
         """Nothing else lights the RGB LEDs: InputPlumber 0.81 parses a fixed LED colour but never

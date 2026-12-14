@@ -1,0 +1,76 @@
+From 458ef70e29948047e0ebbd6cd9f2b1624747b97f Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 13 Dec 2026 13:51:41 -0800
+Subject: [PATCH] ASoC: codecs: wsa881x: optional compander (DRE) PA gain
+
+Downstream lets the codec's compander set the PA gain (DRE) whenever
+the COMP port is on, and uses the register gain only without it
+(techpack/audio/asoc/codecs/wsa881x.c:942-967). Mainline always selects
+the register gain.
+
+Add qcom,dre-with-compander for boards that want the downstream
+behaviour: with it and the COMP Switch on, the PA powers up in DRE
+mode.
+---
+ .../devicetree/bindings/sound/qcom,wsa881x.yaml       |  6 ++++++
+ sound/soc/codecs/wsa881x.c                            | 11 +++++++++++
+ 2 files changed, 17 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/sound/qcom,wsa881x.yaml b/Documentation/devicetree/bindings/sound/qcom,wsa881x.yaml
+index ac03672eb..dc8498ed9 100644
+--- a/Documentation/devicetree/bindings/sound/qcom,wsa881x.yaml
++++ b/Documentation/devicetree/bindings/sound/qcom,wsa881x.yaml
+@@ -32,6 +32,12 @@ properties:
+   '#thermal-sensor-cells':
+     const: 0
+ 
++  qcom,dre-with-compander:
++    type: boolean
++    description:
++      While the COMP port is on, the PA gain follows the codec's compander
++      (DRE) instead of the PA Volume setting.
++
+   '#sound-dai-cells':
+     const: 0
+ 
+diff --git a/sound/soc/codecs/wsa881x.c b/sound/soc/codecs/wsa881x.c
+index 4f3e6bc29..17d60f182 100644
+--- a/sound/soc/codecs/wsa881x.c
++++ b/sound/soc/codecs/wsa881x.c
+@@ -675,6 +675,7 @@ struct wsa881x_priv {
+ 	bool hw_init;
+ 	bool port_prepared[WSA881X_MAX_SWR_PORTS];
+ 	bool port_enable[WSA881X_MAX_SWR_PORTS];
++	bool dre_with_comp;
+ };
+ 
+ static void wsa881x_init(struct wsa881x_priv *wsa881x)
+@@ -923,8 +924,16 @@ static int wsa881x_spkr_pa_event(struct snd_soc_dapm_widget *w,
+ 		regmap_multi_reg_write(wsa881x->regmap, wsa881x_pre_pmu_pa_2_0,
+ 				       ARRAY_SIZE(wsa881x_pre_pmu_pa_2_0));
+ 
++		/*
++		 * With qcom,dre-with-compander and the COMP port on, the
++		 * codec's compander sets the PA gain, as downstream does;
++		 * otherwise the PA Volume register does.
++		 */
+ 		snd_soc_component_update_bits(comp, WSA881X_SPKR_DRV_GAIN,
+ 					      WSA881X_PA_GAIN_SEL_MASK,
++					      wsa881x->dre_with_comp &&
++					      wsa881x->port_enable[WSA881X_PORT_COMP] ?
++					      WSA881X_PA_GAIN_SEL_DRE :
+ 					      WSA881X_PA_GAIN_SEL_REG);
+ 		break;
+ 	case SND_SOC_DAPM_POST_PMU:
+@@ -1131,6 +1140,8 @@ static int wsa881x_probe(struct sdw_slave *pdev,
+ 	dev_set_drvdata(dev, wsa881x);
+ 	wsa881x->slave = pdev;
+ 	wsa881x->dev = dev;
++	wsa881x->dre_with_comp = device_property_read_bool(dev,
++						"qcom,dre-with-compander");
+ 	wsa881x->sconfig.ch_count = 1;
+ 	wsa881x->sconfig.bps = 1;
+ 	wsa881x->sconfig.frame_rate = 48000;
+-- 
+2.56.1
+

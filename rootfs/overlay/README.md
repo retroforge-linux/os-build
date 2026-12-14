@@ -62,7 +62,8 @@ plus wsa881x or AW88166 for speakers). One snippet is NOT in that package and sh
 Volume` control for the SM8250 profiles to bind to. The SM8250 boards also route through the legacy
 q6asm/ADM path rather than AudioReach, and the AYN Thor Lite additionally needs
 `usr/share/wireplumber/wireplumber.conf.d/51-ayn-thor-lite.conf` to pin its PCMs to S16LE — the ADM
-COPP is a bit-exact passthrough and UCM has no key for the sample format.
+COPP is a bit-exact passthrough and UCM has no key for the sample format. The AYN Odin (SDM845, the
+same q6asm/ADM path, SLIMbus back ends fixed to S16_LE) has the same pin in `51-ayn-odin.conf`.
 
 DisplayPort audio on SM8250 is its own UCM verb, `ucm2/Qualcomm/sm8250/DisplayPort.conf`, never a
 device in HiFi: with no display attached the ADSP refuses the DP port, and one PCM that cannot open

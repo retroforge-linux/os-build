@@ -185,7 +185,8 @@ done
 # prompts follow them. A board missed here shows the other letter set on its prompts.
 CASE="face-button labels"
 for m in "Anbernic RG 55G1" "AYANEO Pocket ACE" "AYANEO Pocket DMG" "AYANEO Pocket MICRO 2" "AYANEO Pocket S Mini" \
-         "AYN Odin 2" "AYN Odin 3" "AYN Thor" "AYN Thor Lite" "MANGMI Air X MQ65" "MANGMI Air X MQ66" \
+         "AYN Odin 2" "AYN Odin 3" "AYN Odin M0" "AYN Odin M2" "AYN Thor" "AYN Thor Lite" "MANGMI Air X MQ65" \
+         "MANGMI Air X MQ66" \
          "MANGMI Air X MQ66B" "MANGMI Air Y" "MANGMI Air Y Pro" "Retroid Pocket 5" "Retroid Pocket 5 Visionox" \
          "Retroid Pocket 6" "Retroid Pocket 6 TOP-DPAD" "Retroid Pocket Classic" "Retroid Pocket Classic Rev Q" \
          "Retroid Pocket Duo" "Retroid Pocket Duo Lite Plus" "Retroid Pocket Flip2" "Retroid Pocket Flip2 Visionox" \

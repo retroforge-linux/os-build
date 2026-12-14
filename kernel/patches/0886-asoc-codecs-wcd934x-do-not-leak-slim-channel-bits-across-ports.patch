@@ -1,0 +1,62 @@
+From 519d0ed450c9957899e2bb82ac5f2bd2cfc892e1 Mon Sep 17 00:00:00 2001
+From: "doloers@hotmail.com" <doloers@hotmail.com>
+Date: Wed, 18 Nov 2026 08:09:36 +0800
+Subject: [PATCH] ASoC: codecs: wcd934x: do not leak SLIM channel bits across
+ ports
+
+wcd934x_slim_set_hw_params() builds one payload from the whole channel
+list:
+
+	slim_ch_list: port 0 ch 128, port 3 ch 131
+	payload  = BIT(0) | BIT(3) = 0x09
+
+and then writes that same payload into *every* port's MULTI_CHNL
+register.  So port 3 is programmed with 0x09 instead of 0x08 and enables
+slot 0 as well, while the SLIMbus channel allocation only gave it one
+channel - the codec then overruns that port's FIFO and logs
+
+	wcd934x-codec ...: overflow error on TX port 3, value 5
+
+on every capture stream (measured on polaris after the capture path was
+made to work).  The playback direction has the same leak: every RX port
+gets the mask of all channels instead of its own.
+
+Compute the payload per port instead.
+
+Signed-off-by: Shen Xiaopeng <doloers@hotmail.com>
+Link: https://patch.msgid.link/TYWP301MB0087DFB6BDFBE4A427508BB2A37A2@TYWP301MB0087.JPNP301.PROD.OUTLOOK.COM
+Signed-off-by: Mark Brown <broonie@kernel.org>
+---
+ sound/soc/codecs/wcd934x.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/sound/soc/codecs/wcd934x.c b/sound/soc/codecs/wcd934x.c
+index b4bdabd739e0..99e198761a6c 100644
+--- a/sound/soc/codecs/wcd934x.c
++++ b/sound/soc/codecs/wcd934x.c
+@@ -1702,7 +1702,6 @@ static int wcd934x_slim_set_hw_params(struct wcd934x_codec *wcd,
+ 	/* Configure slave interface device */
+ 	list_for_each_entry(ch, slim_ch_list, list) {
+ 		cfg->ch_count++;
+-		payload |= 1 << ch->shift;
+ 		cfg->port_mask |= BIT(ch->port);
+ 	}
+ 
+@@ -1712,6 +1711,14 @@ static int wcd934x_slim_set_hw_params(struct wcd934x_codec *wcd,
+ 
+ 	i = 0;
+ 	list_for_each_entry(ch, slim_ch_list, list) {
++		/*
++		 * Each port carries its own channel mask.  Accumulating the bits
++		 * across the whole list and writing the sum into every port would
++		 * enable the other channels on a port that only gets one of them
++		 * allocated on the bus; the codec then overruns the port's TX FIFO
++		 * ("overflow error on TX port N").
++		 */
++		payload = BIT(ch->shift);
+ 		cfg->chs[i++] = ch->ch_num;
+ 		if (direction == SNDRV_PCM_STREAM_PLAYBACK) {
+ 			/* write to interface device */
+-- 
+2.56.1
+

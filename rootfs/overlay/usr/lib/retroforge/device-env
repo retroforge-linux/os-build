@@ -41,6 +41,8 @@ case "$model" in
     "AYN Odin 2 Portal Visionox") profile=ayn-odin-2-portal-visionox ;;
     "AYN Odin 3")                profile=ayn-odin-3 ;;
     "AYN Odin 3 Portal")         profile=ayn-odin-3-portal ;;
+    "AYN Odin M0")               profile=ayn-odin-m0 ;;
+    "AYN Odin M2")               profile=ayn-odin-m2 ;;
     "AYN Thor")                  profile=ayn-thor ;;
     "AYN Thor Lite")             profile=ayn-thor-lite ;;
     "KONKR Pocket FIT")          profile=konkr-pocket-fit ;;
@@ -123,6 +125,7 @@ vars=(
     RETROFORGE_HW_GPU_DEVFREQ
     RETROFORGE_HW_LED_GROUPS
     RETROFORGE_CPU_SCHEDULERS
+    RETROFORGE_CPU_BOOST
     RETROFORGE_FAN_MIN_PWM
     RETROFORGE_FAN_OFF_BELOW
     RETROFORGE_FAN_ON_ABOVE

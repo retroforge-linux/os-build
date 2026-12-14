@@ -1,0 +1,260 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 12 Dec 2026 21:08:58 -0800
+Subject: [PATCH] input: qcom-spmi-haptics: follow the vendor drivers per PMIC
+
+The brake pattern was read as bytes from u32 cells, so <3 3 2 1> became
+0xc0. The short circuit debounce wrote 32 into a 3-bit field, which
+turned it off, and the current limit was always 400 mA.
+
+Read the pattern as u32. On pmi8998, take qcom,ilim-ma and
+qcom,sc-dbc-cycles (default 8 cycles) and zero AUTO_RES_CFG for an ERM,
+as qpnp-haptics does. On pm8150b, do what kona's qti-haptics does: run
+at 1000 mA, leave the debounce alone and switch auto resonance in
+AUTO_RES_CTRL instead of TEST2.
+
+Also init play_lock, keep the module off once a short circuit
+persists, and defer when the boost GPIO is not ready.
+---
+ drivers/input/misc/Kconfig             |  1 +
+ drivers/input/misc/qcom-spmi-haptics.c | 88 +++++++++++++++++++++-----
+ 2 files changed, 73 insertions(+), 16 deletions(-)
+
+diff --git a/drivers/input/misc/Kconfig b/drivers/input/misc/Kconfig
+index 4619d30f6..de8b864c3 100644
+--- a/drivers/input/misc/Kconfig
++++ b/drivers/input/misc/Kconfig
+@@ -240,6 +240,7 @@ config INPUT_QCOM_SPMI_HAPTICS
+ 	tristate "Qualcomm SPMI HAPTICS"
+ 	depends on ARCH_QCOM
+ 	depends on SPMI
++	depends on MFD_SPMI_PMIC
+ 	select INPUT_FF_MEMLESS
+ 	help
+ 	  This option enables support for the haptics found in pmi8998 and
+diff --git a/drivers/input/misc/qcom-spmi-haptics.c b/drivers/input/misc/qcom-spmi-haptics.c
+index 772e493e6..105e7caf8 100644
+--- a/drivers/input/misc/qcom-spmi-haptics.c
++++ b/drivers/input/misc/qcom-spmi-haptics.c
+@@ -24,6 +24,7 @@
+ #include <linux/time.h>
+ #include <linux/types.h>
+ #include <linux/export.h>
++#include <soc/qcom/qcom-spmi-pmic.h>
+ 
+ #define HAP_STATUS_1_REG		0x0A
+ #define HAP_BUSY_BIT			BIT(1)
+@@ -72,6 +73,7 @@
+ #define HAP_ILIM_SEL_MASK		BIT(0)
+ #define HAP_ILIM_400_MA			0
+ #define HAP_ILIM_800_MA			1
++#define HAP_ILIM_SEL_1000MA		BIT(1)
+ 
+ #define HAP_SC_DEB_REG			0x53
+ #define HAP_SC_DEB_MASK			GENMASK(2, 0)
+@@ -156,12 +158,15 @@ enum hap_play_control {
+  * @sc_irq: Short circuit irq.
+  * @last_sc_time: Time since the short circuit IRQ last fired.
+  * @sc_count: Number of times the short circuit IRQ has fired in this interval.
++ * @perm_disable: A short circuit persisted; the module stays off.
++ * @pmic_subtype: The PMIC this block is in.
+  * @actuator_type: The type of actuator in use.
+  * @wave_shape: The shape of the waves to use (sine or square).
+  * @play_mode: The play mode to use (direct, buffer, pwm, audio).
+  * @magnitude: The strength we should be playing at.
+  * @vmax: Max voltage to use when playing.
+  * @current_limit: The current limit for this hardware (400mA or 800mA).
++ * @sc_deb_cycles: Short circuit debounce in clock cycles (0, 8, 16, 32).
+  * @play_wave_rate: The wave rate to use for this hardware.
+  * @wave_samp: The array of wave samples to write for buffer mode.
+  * @brake_pat: The pattern to apply when braking.
+@@ -181,6 +186,8 @@ struct spmi_haptics {
+ 	int sc_irq;
+ 	ktime_t last_sc_time;
+ 	u8 sc_count;
++	bool perm_disable;
++	unsigned int pmic_subtype;
+ 
+ 	u8 actuator_type;
+ 	u8 wave_shape;
+@@ -188,10 +195,11 @@ struct spmi_haptics {
+ 	int magnitude;
+ 	u32 vmax;
+ 	u32 current_limit;
++	u32 sc_deb_cycles;
+ 	u32 play_wave_rate;
+ 
+ 	u32 wave_samp[HAP_WAVE_SAMP_SET_LEN];
+-	u8 brake_pat[HAP_BRAKE_PAT_LEN];
++	u32 brake_pat[HAP_BRAKE_PAT_LEN];
+ 
+ 	struct mutex play_lock;
+ };
+@@ -320,6 +328,13 @@ static int spmi_haptics_write_vmax(struct spmi_haptics *haptics)
+ 
+ static int spmi_haptics_write_current_limit(struct spmi_haptics *haptics)
+ {
++	u8 val = HAP_ILIM_SEL_1000MA;
++
++	/* kona's qti-haptics runs pm8150b at 1000 mA */
++	if (haptics->pmic_subtype == PM8150B_SUBTYPE)
++		return spmi_haptics_write(haptics, haptics->base + HAP_ILIM_CFG_REG,
++					  &val, 1);
++
+ 	haptics->current_limit = clamp_t(u32, haptics->current_limit,
+ 					 HAP_ILIM_400_MA, HAP_ILIM_800_MA);
+ 
+@@ -329,6 +344,22 @@ static int spmi_haptics_write_current_limit(struct spmi_haptics *haptics)
+ 			HAP_ILIM_SEL_MASK, haptics->current_limit);
+ }
+ 
++static int spmi_haptics_write_sc_deb(struct spmi_haptics *haptics)
++{
++	u32 cycles = haptics->sc_deb_cycles;
++	u8 val = 0;
++
++	/* The field counts 0 (off), then 8, 16 or 32 cycles */
++	if (cycles) {
++		cycles = clamp_t(u32, cycles, HAP_DEF_SC_DEB_CYCLES,
++				 HAP_SC_DEB_CYCLES_MAX);
++		val = ilog2(cycles / HAP_DEF_SC_DEB_CYCLES) + 1;
++	}
++
++	return spmi_haptics_write_masked(haptics, haptics->base + HAP_SC_DEB_REG,
++					 HAP_SC_DEB_MASK, val);
++}
++
+ static int spmi_haptics_write_play_mode(struct spmi_haptics *haptics)
+ {
+ 	u8 val = 0;
+@@ -371,6 +402,12 @@ static int spmi_haptics_set_auto_res(struct spmi_haptics *haptics, bool enable)
+ 
+ 	val = enable ? AUTO_RES_EN_BIT : 0;
+ 
++	/* pm8150b has the enable in AUTO_RES_CTRL, pmi8998 in TEST2 */
++	if (haptics->pmic_subtype == PM8150B_SUBTYPE)
++		return spmi_haptics_write_masked(haptics,
++						 haptics->base + HAP_AUTO_RES_CTRL_REG,
++						 AUTO_RES_EN_BIT, val);
++
+ 	return spmi_haptics_write_masked(haptics, haptics->base + HAP_TEST2_REG,
+ 				       AUTO_RES_EN_BIT, val);
+ }
+@@ -507,6 +544,7 @@ static irqreturn_t spmi_haptics_sc_irq_handler(int irq, void *data)
+ 		ret = spmi_haptics_module_enable(haptics, false);
+ 		if (ret < 0)
+ 			dev_err(haptics->dev, "Error disabling module, rc=%d\n", ret);
++		haptics->perm_disable = true;
+ 	}
+ 
+ 	return IRQ_HANDLED;
+@@ -543,6 +581,10 @@ static int spmi_haptics_init(struct spmi_haptics *haptics)
+ 
+ 		ret = spmi_haptics_write_masked(haptics, haptics->base + HAP_LRA_AUTO_RES_REG,
+ 				mask, val);
++	} else if (haptics->pmic_subtype == PM8150B_SUBTYPE) {
++		ret = spmi_haptics_write_masked(haptics,
++						haptics->base + HAP_AUTO_RES_CTRL_REG,
++						AUTO_RES_EN_BIT, 0);
+ 	} else {
+ 		val = 0;
+ 		ret = spmi_haptics_write(haptics, haptics->base + HAP_LRA_AUTO_RES_REG,
+@@ -565,11 +607,12 @@ static int spmi_haptics_init(struct spmi_haptics *haptics)
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	// Configure the debounce for short-circuit detection.
+-	ret = spmi_haptics_write_masked(haptics, haptics->base + HAP_SC_DEB_REG,
+-			HAP_SC_DEB_MASK, HAP_SC_DEB_CYCLES_MAX);
+-	if (ret < 0)
+-		return ret;
++	/* kona's qti-haptics leaves the pm8150b debounce at its reset value */
++	if (haptics->pmic_subtype != PM8150B_SUBTYPE) {
++		ret = spmi_haptics_write_sc_deb(haptics);
++		if (ret < 0)
++			return ret;
++	}
+ 
+ 	// write the wave shape
+ 	ret = spmi_haptics_write_masked(haptics, haptics->base + HAP_CFG2_REG,
+@@ -646,7 +689,7 @@ static int spmi_haptics_enable(struct spmi_haptics *haptics)
+ 	int ret;
+ 
+ 	mutex_lock(&haptics->play_lock);
+-	if (haptics->sc_count > SC_MAX_COUNT) {
++	if (haptics->perm_disable) {
+ 		dev_err(haptics->dev, "Can't play while in short circuit");
+ 		ret = -1;
+ 		goto out;
+@@ -804,6 +847,7 @@ EXPORT_SYMBOL_GPL(qcom_spmi_haptics_rumble);
+ 
+ static int spmi_haptics_probe(struct platform_device *pdev)
+ {
++	const struct qcom_spmi_pmic *pmic;
+ 	struct spmi_haptics *haptics;
+ 	struct device_node *node;
+ 	struct input_dev *input_dev;
+@@ -819,6 +863,15 @@ static int spmi_haptics_probe(struct platform_device *pdev)
+ 	if (!haptics->regmap)
+ 		return -ENODEV;
+ 
++	pmic = qcom_pmic_get(&pdev->dev);
++	if (IS_ERR(pmic))
++		return dev_err_probe(&pdev->dev, PTR_ERR(pmic),
++				     "Unable to get the PMIC\n");
++	haptics->pmic_subtype = pmic->subtype;
++
++	mutex_init(&haptics->play_lock);
++	INIT_WORK(&haptics->work, spmi_haptics_work);
++
+ 	node = pdev->dev.of_node;
+ 
+ 	haptics->dev = &pdev->dev;
+@@ -885,12 +938,9 @@ static int spmi_haptics_probe(struct platform_device *pdev)
+ 		haptics->wave_shape = val;
+ 	}
+ 
+-	haptics->brake_pat[0] = 0x3;
+-	haptics->brake_pat[1] = 0x3;
+-	haptics->brake_pat[2] = 0x2;
+-	haptics->brake_pat[3] = 0x1;
+-
+-	ret = of_property_read_u8_array(node, "qcom,brake-pattern", haptics->brake_pat, 4);
++	/* Both vendor drivers brake with an all-zero pattern by default */
++	ret = of_property_read_u32_array(node, "qcom,brake-pattern",
++					 haptics->brake_pat, HAP_BRAKE_PAT_LEN);
+ 	if (ret < 0 && ret != -EINVAL) {
+ 		dev_err(&pdev->dev, "qcom,brake-pattern is invalid, ret = %d\n", ret);
+ 		goto register_fail;
+@@ -899,14 +949,21 @@ static int spmi_haptics_probe(struct platform_device *pdev)
+ 	haptics->boost =
+ 		devm_gpiod_get_optional(haptics->dev, "qcom,boost", GPIOD_OUT_HIGH);
+ 	if (IS_ERR(haptics->boost)) {
+-		ret = PTR_ERR(haptics->boost);
+-		dev_warn(haptics->dev, "Unable to get boost gpio: %d\n", ret);
++		ret = dev_err_probe(haptics->dev, PTR_ERR(haptics->boost),
++				    "Unable to get boost gpio\n");
++		goto register_fail;
+ 	}
+ 
+ 	if (haptics->boost)
+ 		gpiod_set_value_cansleep(haptics->boost, 1);
+ 
+ 	haptics->current_limit = HAP_ILIM_400_MA;
++	ret = of_property_read_u32(node, "qcom,ilim-ma", &val);
++	if (!ret && val >= 800)
++		haptics->current_limit = HAP_ILIM_800_MA;
++
++	haptics->sc_deb_cycles = HAP_DEF_SC_DEB_CYCLES;
++	of_property_read_u32(node, "qcom,sc-dbc-cycles", &haptics->sc_deb_cycles);
+ 
+ 	for (i = 0; i < HAP_WAVE_SAMP_LEN; i++)
+ 		haptics->wave_samp[i] = HAP_WF_SAMP_MAX;
+@@ -924,7 +981,6 @@ static int spmi_haptics_probe(struct platform_device *pdev)
+ 	if (!input_dev)
+ 		return -ENOMEM;
+ 
+-	INIT_WORK(&haptics->work, spmi_haptics_work);
+ 	haptics->haptics_input_dev = input_dev;
+ 
+ 	input_dev->name = "spmi_haptics";

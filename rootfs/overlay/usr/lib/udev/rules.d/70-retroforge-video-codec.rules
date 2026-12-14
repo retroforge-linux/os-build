@@ -1,8 +1,9 @@
 # retroforge video codec links — /dev/video-enc0 for the hardware encoder, /dev/video-dec0 for the decoder.
 #
 # The SoCs' video block is a stateful V4L2 mem2mem device, driven by qcom-iris on every SoC we ship
-# (SM6115 and SM4450 since 2026-11-23, kernel/patches/1280; venus before). Its nodes are
-# /dev/videoN with N in probe order.
+# (SM6115 and SM4450 since 2026-11-23, kernel/patches/1280; venus before) but SDM845, which is
+# venus's (AYN Odin, with 1285's drain and seek fixes; not tried in Chromium there yet). Its nodes
+# are /dev/videoN with N in probe order.
 #
 # The Steam UI's Chromium (libcef) decodes video through V4L2 only when /dev/video-dec0 exists when
 # its GPU process starts. Every SoC gets the link (user, 2026-11-28), with the kernel patches that
@@ -27,7 +28,9 @@
 # clips loop on the codec at the same CPU as software, as Chromium converts each decoded frame on the CPU.
 # Steam's Remote Play client (streaming_client, CV4L2Accel) probes /dev/video0..99 as well as
 # video-dec0..99, so it finds the decoder with or without a link.
-# The names are iris's video_device names (iris_probe.c); the nodes keep systemd's root:video 0660,
-# and the session user is in `video`.
+# The names are iris's and venus's video_device names (iris_probe.c, venus vdec.c/venc.c); no SoC
+# has both. The nodes keep systemd's root:video 0660, and the session user is in `video`.
 SUBSYSTEM=="video4linux", ATTR{name}=="qcom-iris-encoder", SYMLINK+="video-enc0"
 SUBSYSTEM=="video4linux", ATTR{name}=="qcom-iris-decoder", SYMLINK+="video-dec0"
+SUBSYSTEM=="video4linux", ATTR{name}=="qcom-venus-encoder", SYMLINK+="video-enc0"
+SUBSYSTEM=="video4linux", ATTR{name}=="qcom-venus-decoder", SYMLINK+="video-dec0"

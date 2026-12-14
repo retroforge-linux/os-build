@@ -420,6 +420,21 @@ pd.apply_leds(lamps, (200, 10, 0), 0)
 check("onoff: brightness 0 turns every lamp off", lamp_states(), ["0", "0", "0"])
 pd.apply_leds(lamps, (0, 0, 0), 255)
 check("onoff: black turns every lamp off", lamp_states(), ["0", "0", "0"])
+# The AYN Odin: four blue on/off gpio-leds, strip and stick lamps in two rings, light together
+odin = tmp / "hw-odin"
+for ring_name, nums in (("ring-left", (1, 3)), ("ring-right", (2, 4))):
+    (odin / "leds" / ring_name).mkdir(parents=True, exist_ok=True)
+    for i, n in enumerate(nums):
+        d = leds / f"blue:backlight-{n}"; d.mkdir(parents=True, exist_ok=True)
+        (d / "brightness").write_text("0\n"); (d / "max_brightness").write_text("1\n")
+        os.symlink(d, odin / "leds" / ring_name / f"{i + 1:02d}")
+odin_lamps = pd.discover_leds(leds, hw=odin)
+def odin_states():
+    return [(leds / f"blue:backlight-{n}" / "brightness").read_text().strip() for n in (1, 2, 3, 4)]
+pd.apply_leds(odin_lamps, (200, 10, 0), 255)
+check("onoff: lamps of one colour light together, whatever the colour", odin_states(), ["1", "1", "1", "1"])
+pd.apply_leds(odin_lamps, (0, 0, 0), 255)
+check("onoff: black turns the same-colour lamps off", odin_states(), ["0", "0", "0", "0"])
 empty = tmp / "hw-empty"; (empty / "leds").mkdir(parents=True, exist_ok=True)
 check("hw: a map with no LED groups falls back to the RGB scan",
       [p.name for p in pd.discover_leds(leds, hw=empty)], ["rgb:l1", "rgb:l2"])

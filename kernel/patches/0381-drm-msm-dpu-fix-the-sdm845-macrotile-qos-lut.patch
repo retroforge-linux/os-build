@@ -1,0 +1,27 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 13 Dec 2026 00:32:37 -0800
+Subject: [PATCH] drm/msm/dpu: fix the SDM845 macrotile QoS LUT
+
+The default entry of sdm845_qos_macrotile has one "3" too many,
+0x112233344556677 for 0x0011223344556677, so three of its sixteen
+fill bands asked one priority level higher. The vendor SDM845 and
+SDM670 trees have 0x0011223344556677 (sdm845-sde.dtsi,
+sdm670-sde.dtsi qcom,sde-qos-lut-macrotile), as do the AYN Odin's
+stock DT and sc7180_qos_macrotile. SDM670 shares the table.
+
+Fixes: 25fdd5933e4c ("drm/msm: Add SDM845 DPU support")
+Signed-off-by: sunshineinabox <aqemail@gmail.com>
+---
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
+index f7d2d8df5..6f5a82d60 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
+@@ -844,7 +844,7 @@ static const struct dpu_qos_lut_entry sdm845_qos_macrotile[] = {
+ 	{.fl = 12, .lut = 0x23344556677},
+ 	{.fl = 13, .lut = 0x223344556677},
+ 	{.fl = 14, .lut = 0x1223344556677},
+-	{.fl = 0, .lut = 0x112233344556677},
++	{.fl = 0, .lut = 0x0011223344556677},
+ };
+ 
+ static const struct dpu_qos_lut_entry sc7180_qos_macrotile[] = {

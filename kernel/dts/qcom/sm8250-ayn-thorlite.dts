@@ -1204,6 +1204,8 @@
 	qcom,boost-gpios = <&pm8150b_gpios 5 GPIO_ACTIVE_HIGH>;
 	qcom,wave-play-rate-us = <5882>;
 	qcom,actuator-type = <HAP_TYPE_ERM>;
+	/* qti-haptics brakes with zeros here; 1125 carries pmi8998 values */
+	qcom,brake-pattern = <0 0 0 0>;
 };
 
 /*

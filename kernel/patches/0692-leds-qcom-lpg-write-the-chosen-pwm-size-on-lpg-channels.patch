@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 13 Dec 2026 20:28:15 -0800
+Subject: [PATCH] leds: qcom-lpg: write the chosen PWM size on LPG and LPG_LITE
+ channels
+
+Since 7a3350495d9a ("leds: rgb: leds-qcom-lpg: Add support for 6-bit
+PWM resolution") lpg_calc_freq() can pick 6-bit on every channel that
+is not hi-res, but lpg_apply_freq() still programs 9-bit on LPG and
+LPG_LITE channels. The channel then runs eight times the period with a
+value capped at 63, so 12% duty at most: a 50 us fan request on PMI8998
+runs at 320 us and the fan barely turns.
+
+Write the size that was chosen, as the vendor drivers do (6-bit is 0 in
+the size field), and read it back from the same bit.
+
+Fixes: 7a3350495d9a ("leds: rgb: leds-qcom-lpg: Add support for 6-bit PWM resolution")
+---
+ drivers/leds/rgb/leds-qcom-lpg.c | 12 +++++++++---
+ 1 file changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/leds/rgb/leds-qcom-lpg.c b/drivers/leds/rgb/leds-qcom-lpg.c
+index cf92fb9..c29060a 100644
+--- a/drivers/leds/rgb/leds-qcom-lpg.c
++++ b/drivers/leds/rgb/leds-qcom-lpg.c
+@@ -25,6 +25,7 @@
+ #define LPG_SIZE_CLK_REG	0x41
+ #define  PWM_CLK_SELECT_MASK	GENMASK(1, 0)
+ #define  PWM_SIZE_SELECT_MASK	BIT(2)
++#define  PWM_SIZE_LPG_MASK	BIT(4)
+ #define  PWM_CLK_SELECT_HI_RES_MASK	GENMASK(2, 0)
+ #define  PWM_SIZE_HI_RES_MASK	GENMASK(6, 4)
+ #define LPG_PREDIV_CLK_REG	0x42
+@@ -562,7 +563,9 @@ static void lpg_apply_freq(struct lpg_channel *chan)
+ 	/* Specify resolution, based on the subtype of the channel */
+ 	switch (chan->subtype) {
+ 	case LPG_SUBTYPE_LPG:
+-		val |= GENMASK(5, 4);
++		/* Bits 5:4 hold size - 6: 0 for 6-bit, 3 for 9-bit */
++		if (chan->pwm_resolution_sel)
++			val |= GENMASK(5, 4);
+ 		break;
+ 	case LPG_SUBTYPE_PWM:
+ 		val |= FIELD_PREP(PWM_SIZE_SELECT_MASK, chan->pwm_resolution_sel);
+@@ -572,7 +575,7 @@ static void lpg_apply_freq(struct lpg_channel *chan)
+ 		break;
+ 	case LPG_SUBTYPE_LPG_LITE:
+ 	default:
+-		val |= BIT(4);
++		val |= FIELD_PREP(PWM_SIZE_LPG_MASK, chan->pwm_resolution_sel);
+ 		break;
+ 	}
+ 
+@@ -1296,7 +1299,10 @@ static int lpg_pwm_get_state(struct pwm_chip *chip, struct pwm_device *pwm,
+ 		resolution = lpg_pwm_resolution_hi_res[FIELD_GET(PWM_SIZE_HI_RES_MASK, val)];
+ 	} else {
+ 		refclk = lpg_clk_rates[FIELD_GET(PWM_CLK_SELECT_MASK, val)];
+-		resolution = lpg_pwm_resolution[FIELD_GET(PWM_SIZE_SELECT_MASK, val)];
++		if (chan->subtype == LPG_SUBTYPE_PWM)
++			resolution = lpg_pwm_resolution[FIELD_GET(PWM_SIZE_SELECT_MASK, val)];
++		else
++			resolution = lpg_pwm_resolution[FIELD_GET(PWM_SIZE_LPG_MASK, val)];
+ 	}
+ 
+ 	if (refclk) {

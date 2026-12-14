@@ -124,6 +124,8 @@ and recover path are in [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 | Retroid Pocket Classic 6 | SM4450 | `retroid-pocket-classic-6` |
 | Retroid Pocket Classic 6 Rev Q | SM4450 | `retroid-pocket-classic-6-revq` |
 | Retroid Pocket Classic Rev Q | SM4450 | `retroid-pocket-classic-revq` |
+| AYN Odin M0 | SDM845 | `ayn-odin-m0` |
+| AYN Odin M2 | SDM845 | `ayn-odin-m2` |
 
 <!-- END AUTO-GENERATED -->
 

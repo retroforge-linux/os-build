@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 12 Dec 2026 21:01:00 -0800
+Subject: [PATCH] power: supply: qcom_smbx: take the fast charge current from
+ the battery
+
+The fast charge current stays at the 1 A set at init on every board.
+Use the battery's constant-charge-current-max-microamp when the DT gives
+one, capped at the 4.5 A the vendor SMB2 driver allows. Boards without
+it keep 1 A.
+
+Based on Casey Connolly's "qcom_smbx: bump up the max current".
+---
+ drivers/power/supply/qcom_smbx.c | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/drivers/power/supply/qcom_smbx.c b/drivers/power/supply/qcom_smbx.c
+index 8c6b7c46b..be8dc384c 100644
+--- a/drivers/power/supply/qcom_smbx.c
++++ b/drivers/power/supply/qcom_smbx.c
+@@ -355,6 +355,7 @@
+ #define SMB2_FLOAT_VOLTAGE_MIN_UV			3487500
+ #define SMB2_FLOAT_VOLTAGE_MAX_UV			4920000
+ #define SMB2_FLOAT_VOLTAGE_STEP_UV			7500
++#define SMB2_FAST_CHARGE_CURRENT_MAX_UA			4500000
+ /* clang-format on */
+ 
+ enum charger_status {
+@@ -959,6 +960,7 @@ static int smb_probe(struct platform_device *pdev)
+ 	unsigned int charge_enable;
+ 	unsigned int float_voltage_sel;
+ 	int float_voltage_uv;
++	int fcc_ua;
+ 	int rc, irq;
+ 
+ 	chip = devm_kzalloc(&pdev->dev, sizeof(*chip), GFP_KERNEL);
+@@ -1064,6 +1066,24 @@ static int smb_probe(struct platform_device *pdev)
+ 		return dev_err_probe(chip->dev, rc, "Couldn't set vbat max\n");
+ 
+ skip_float_voltage:
++	/*
++	 * The fast charge current caps every other limit. smb_init_hw() set it
++	 * to 1 A; a battery that gives its own charge current replaces that,
++	 * up to the 4.5 A the vendor kernel allows.
++	 */
++	if (power_supply_battery_info_has_prop(chip->batt_info,
++					POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX)) {
++		fcc_ua = min(chip->batt_info->constant_charge_current_max_ua,
++			     SMB2_FAST_CHARGE_CURRENT_MAX_UA);
++		rc = regmap_update_bits(chip->regmap,
++					chip->base + FAST_CHARGE_CURRENT_CFG,
++					FAST_CHARGE_CURRENT_SETTING_MASK,
++					fcc_ua / CURRENT_SCALE_FACTOR);
++		if (rc < 0)
++			return dev_err_probe(chip->dev, rc,
++					     "Couldn't set fast charge current\n");
++	}
++
+ 	rc = smb_init_irq(chip, &irq, "bat-ov", smb_handle_batt_overvoltage);
+ 	if (rc < 0)
+ 		return rc;
