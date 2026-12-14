@@ -60,7 +60,7 @@ journal line above is how a wrong name will show.
 | SM8250 | `battery` / `pm8150b-charger` | `cpu7-top-thermal` / `gpu-top-thermal` | `skin-msm-thermal` | `pwmfan`, no tach | `3d00000.gpu` |
 | SM7750 | `qcom-battmgr-bat` / `qcom-battmgr-usb` | `cpu7-top-thermal` / `gpuss0-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
 | SM6115 | `battery` / `bq256xx-charger` | `cpu67-thermal` / `gpu-thermal` (+ `battery-thermal`) | — | `gpio_fan` (two-speed gpio-fan), no tach | `5900000.gpu` |
-| SDM845 | `battery` / `pmi8998_charger` | `cpu7-thermal` / `gpu-top-thermal` | — | `pwmfan`, no tach | `5000000.gpu` |
+| SDM845 | `battery` / `pmi8998-charger` | `cpu7-thermal` / `gpu-top-thermal` | — | `pwmfan`, no tach | `5000000.gpu` |
 | SM4450 | `qcom-battmgr-bat` / `qcom-battmgr-usb` | `cpu6-0-thermal` / `gpu-thermal` | — | `pwmfan`, tach | `3d00000.gpu` |
 
 - **Battery, charger.** SM8550/SM8650 report through pmic_glink's battmgr; its USB supply has

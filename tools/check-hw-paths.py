@@ -104,7 +104,7 @@ SUPPLIES = {
     "qcom,pmi8998-fg": [("battery", "battery")],
     "qcom,pmi8994-fg": [("battery", "battery")],
     "qcom,pm8150b-charger": [("pm8150b-charger", "charger")],  # 0910: "%s-charger" of the match data
-    "qcom,pmi8998-charger": [("pmi8998_charger", "charger")],  # qcom_smbx: one static name
+    "qcom,pmi8998-charger": [("pmi8998-charger", "charger")],  # qcom_pmi8998_charger: "%s-charger" too
     "cellwise,cw221x": [("battery", "battery")],          # 0925
     "halomicro,hl7139": [("hl7139-charger", "charger")],  # 0920 (a charge pump: online = pump on)
     "sgmicro,sgm41515": BQ256XX,                          # 0945
