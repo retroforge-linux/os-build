@@ -180,6 +180,28 @@ for conf in "$DEVICES"/*.conf; do
     || bad "$(basename "$conf" .conf): RETROFORGE_SECONDARY_PANEL_OLED=1 with no RETROFORGE_SECONDARY_CONNECTOR"
 done
 
+# =================================================================================================
+# Printed face-button letters (docs/face-button-labels.md, from product photos): the plugin's button
+# prompts follow them. A board missed here shows the other letter set on its prompts.
+CASE="face-button labels"
+for m in "Anbernic RG 55G1" "AYANEO Pocket ACE" "AYANEO Pocket DMG" "AYANEO Pocket MICRO 2" "AYANEO Pocket S Mini" \
+         "AYN Odin 2" "AYN Odin 3" "AYN Thor" "AYN Thor Lite" "MANGMI Air X MQ65" "MANGMI Air X MQ66" \
+         "MANGMI Air X MQ66B" "MANGMI Air Y" "MANGMI Air Y Pro" "Retroid Pocket 5" "Retroid Pocket 5 Visionox" \
+         "Retroid Pocket 6" "Retroid Pocket 6 TOP-DPAD" "Retroid Pocket Classic" "Retroid Pocket Classic Rev Q" \
+         "Retroid Pocket Duo" "Retroid Pocket Duo Lite Plus" "Retroid Pocket Flip2" "Retroid Pocket Flip2 Visionox" \
+         "Retroid Pocket Mini" "Retroid Pocket Mini V2" "Retroid Pocket Nova"; do
+  [ "$(value "$m" RETROFORGE_FACE_LABELS)" = nintendo ] && ok "$m: Nintendo-printed" \
+    || bad "$m: RETROFORGE_FACE_LABELS is '$(value "$m" RETROFORGE_FACE_LABELS)'"
+done
+for m in "AYANEO Pocket DS" "AYANEO Pocket EVO" "AYANEO Pocket S 1K" "AYANEO Pocket S 2K" "AYANEO Pocket S2" \
+         "AYN Odin 2 Mini" "AYN Odin 2 Portal" "AYN Odin 2 Portal Visionox" "AYN Odin 3 Portal" "KONKR Pocket FIT" \
+         "KONKR Pocket FIT Elite" "MANGMI Pocket Max" "Retroid Pocket Classic 6" "Retroid Pocket Classic 6 Rev Q" \
+         "some board nobody knows"; do
+  [ "$(value "$m" RETROFORGE_FACE_LABELS)" = xbox ] && ok "$m: Xbox-printed (or no ABXY)" \
+    || bad "$m: RETROFORGE_FACE_LABELS is '$(value "$m" RETROFORGE_FACE_LABELS)'"
+done
+
+
 echo
 echo "test-device-env.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

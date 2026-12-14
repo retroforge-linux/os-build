@@ -113,6 +113,9 @@ export RETROFORGE_UI_VIEWPORT_RENDER="${RETROFORGE_UI_VIEWPORT_RENDER:-0}"
 export RETROFORGE_UI_RENDERER="${RETROFORGE_UI_RENDERER:-}"
 # And the game display's default size, which Settings > Display > Game resolution calls "Default".
 export RETROFORGE_GAMESCOPE_NESTED_W="${RETROFORGE_GAMESCOPE_NESTED_W:-}" RETROFORGE_GAMESCOPE_NESTED_H="${RETROFORGE_GAMESCOPE_NESTED_H:-}"
+# The letters printed on the face buttons (device-env RETROFORGE_FACE_LABELS): the plugin's button
+# prompts follow them.
+export RETROFORGE_FACE_LABELS="${RETROFORGE_FACE_LABELS:-xbox}"
 
 # Composite rotation is UPSTREAM as of gamescope 3.16.28 (commit 38fb50fc, our PR #2228 merged
 # verbatim); we no longer carry a patch for it, so this needs nothing from the from-source overlay

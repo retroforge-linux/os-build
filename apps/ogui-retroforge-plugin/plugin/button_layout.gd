@@ -30,9 +30,12 @@ extends RefCounted
 ## POLL_SECS besides. The check is the device's profile name: an in-process property read;
 ## busctl runs only when the profile has to change.
 ##
-## The button prompts follow: OGUI's glyphs name a button by its position ("A" is the bottom
-## one), so with the layout on, every icon mapping OGUI has loaded draws B's glyph for A, A's for
-## B, Y's for X and X's for Y, and a prompt shows the button that does the job. Mappings are
+## The button prompts show the letter printed on the button that does the job. OGUI's glyphs name
+## a button by its position the Xbox way ("A" is the bottom one), right on a board printed that way
+## and wrong on one printed Nintendo-style (B bottom, A right; device-env RETROFORGE_FACE_LABELS).
+## So every icon mapping OGUI has loaded draws B's glyph for A, A's for B, Y's for X and X's for Y
+## when exactly one of the two holds: the layout is on, the board is printed Nintendo-style. On the
+## AYN Thor (Nintendo print) the layout on makes A confirm and the prompts say A. Mappings are
 ## swapped in place (OGUI keeps each one it loads), and one loaded later is caught by the check.
 ## Stored in OGUI's settings, section "retroforge", key "nintendo_layout".
 ##
@@ -51,7 +54,7 @@ const SWAP := {"South": "East", "East": "South", "West": "North", "North": "West
 const DBUS_SWAP := {
 	"ui_accept": "ui_back", "ui_back": "ui_accept", "ui_action": "ui_context", "ui_context": "ui_action",
 }
-## Icon mapping textures that trade places with the layout on, and the meta on a mapping that has them traded
+## Icon mapping textures that trade places (see the header), and the meta on a mapping that has them traded
 const ICON_SWAP := [["south", "east"], ["west", "north"]]
 const ICON_META := "retroforge_nintendo"
 const IP_BUS := "org.shadowblip.InputPlumber"
@@ -62,6 +65,8 @@ var launch_manager := load("res://core/global/launch_manager.tres") as LaunchMan
 var _unswappable := {}  # profile names that cannot be swapped: not retried every poll
 var input_plumber := load("res://core/systems/input/input_plumber.tres") as InputPlumberInstance
 var input_icons := load("res://core/systems/input/input_icon_manager.tres") as InputIconManager
+## The board's face buttons are printed Nintendo-style (B bottom, A right), see the header
+var _nintendo_print := OS.get_environment("RETROFORGE_FACE_LABELS") == "nintendo"
 var gamepad_settings_state := load("res://assets/state/states/gamepad_settings.tres") as State
 var toggle_scene := load("res://core/ui/components/toggle.tscn") as PackedScene
 var logger := Log.get_logger("RetroForgeButtons", Log.LEVEL.INFO)
@@ -223,22 +228,22 @@ func _filter_profile(path: String) -> String:
 	return out
 
 
-## Every icon mapping OGUI has loaded draws its face buttons for the layout (`on`, null: the
-## setting); the prompts are redrawn when one changed.
-func _sync_icons(on: Variant = null) -> void:
+## Every icon mapping OGUI has loaded draws its face buttons swapped or not (`swap`, null: as the
+## layout and the board's print want it, see the header); the prompts are redrawn when one changed.
+func _sync_icons(swap: Variant = null) -> void:
 	if not input_icons or not "_loaded" in input_icons:
 		return
-	if on == null:
-		on = enabled()
+	if swap == null:
+		swap = enabled() != _nintendo_print
 	var changed := false
 	for mapping in input_icons._loaded.values():
-		if not mapping is InputIconMapping or bool(mapping.get_meta(ICON_META, false)) == on:
+		if not mapping is InputIconMapping or bool(mapping.get_meta(ICON_META, false)) == swap:
 			continue
 		for pair in ICON_SWAP:
 			var texture = mapping.get(pair[0])
 			mapping.set(pair[0], mapping.get(pair[1]))
 			mapping.set(pair[1], texture)
-		mapping.set_meta(ICON_META, on)
+		mapping.set_meta(ICON_META, swap)
 		changed = true
 	if changed:
 		input_icons.refresh()
