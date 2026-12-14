@@ -118,7 +118,7 @@
 		axis@2 {
 			reg = <2>;
 			linux,code = <ABS_Z>;
-			abs-range = <1425000 825000>;
+			abs-range = <1425000 100000>;
 			abs-fuzz = <3000>;
 			abs-flat = <90000>;
 		};
@@ -142,7 +142,7 @@
 		axis@5 {
 			reg = <5>;
 			linux,code = <ABS_RZ>;
-			abs-range = <1425000 825000>;
+			abs-range = <1425000 100000>;
 			abs-fuzz = <3000>;
 			abs-flat = <90000>;
 		};
