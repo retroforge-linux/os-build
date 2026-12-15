@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 8 Dec 2026 18:53:23 -0800
+Subject: [PATCH] game page: an Update button beside Play while an update waits
+
+A library that has an update for the game (has_update) gets a small Update button next to Play; pressing it runs InstallManager.update. A library with check_updates is asked as the page opens.
+---
+ core/ui/card_ui/launch/game_launch_menu.gd | 56 +++++++++++++++++++++-
+ 1 file changed, 55 insertions(+), 1 deletion(-)
+
+diff --git a/core/ui/card_ui/launch/game_launch_menu.gd b/core/ui/card_ui/launch/game_launch_menu.gd
+index 0aeff10..b79b563 100644
+--- a/core/ui/card_ui/launch/game_launch_menu.gd
++++ b/core/ui/card_ui/launch/game_launch_menu.gd
+@@ -37,6 +37,11 @@ var _opened: LibraryItem
+ @onready var location_menu := $%InstallLocationDialog as InstallLocationDialog
+ @onready var options_menu := $%InstallOptionsDialog as InstallOptionDialog
+ 
++## A small button beside Play while the game's library says an update waits (has_update): it
++## updates the game through InstallManager. Asked twice a second, not every frame.
++var update_button: CardIconButton
++var _update_asked := 0.0
++
+ 
+ # Called when the node enters the scene tree for the first time.
+ func _ready() -> void:
+@@ -46,12 +51,23 @@ func _ready() -> void:
+ 	launcher_state.state_exited.connect(_on_state_exited)
+ 	launch_button.button_up.connect(_on_launch)
+ 	delete_button.button_up.connect(_on_uninstall)
++	update_button = (load("res://core/ui/components/card_icon_button.tscn") as PackedScene).instantiate()
++	update_button.name = "UpdateButton"
++	update_button.custom_minimum_size = Vector2(28, 28)
++	update_button.texture = load("res://assets/icons/download.svg")
++	update_button.tooltip_text = "Update"
++	update_button.visible = false
++	var bar := delete_container.get_parent()
++	bar.add_child(update_button)
++	bar.move_child(update_button, delete_container.get_index())
++	update_button.button_up.connect(_on_update)
+ 
+ 
+ # Ensure the launcher elements are up-to-date with any installs going on
+-func _process(_delta: float) -> void:
++func _process(delta: float) -> void:
+ 	_update_launch_button()
+ 	_update_uninstall_button()
++	_update_update_button(delta)
+ 	if not launch_item or not InstallManager.is_installing(launch_item):
+ 		launch_button.disabled = false
+ 		progress_container.visible = false
+@@ -140,6 +156,11 @@ func _show_game() -> void:
+ 			provider = p
+ 	launch_item = provider
+ 	logger.info("Configured launcher for game: " + library_item.name)
++	# A library that can ask its store for updates does so as the page opens (its own rate limit).
++	var library := LibraryManager.get_library_by_id(launch_item._provider_id)
++	if library and launch_item.installed and library.has_method("check_updates"):
++		library.check_updates()
++	_update_asked = 0.0
+ 	set_process(true)
+ 	
+ 	# Configure the game settings state with this game. A copy: game settings
+@@ -307,6 +328,39 @@ func _on_install() -> void:
+ 	install_req.completed.connect(on_installed, CONNECT_ONE_SHOT)
+ 
+ 
++func _update_update_button(delta: float) -> void:
++	_update_asked -= delta
++	if _update_asked > 0.0:
++		return
++	_update_asked = 0.5
++	var waiting := false
++	if launch_item and launch_item.installed and not InstallManager.is_queued_or_installing(launch_item):
++		var library := LibraryManager.get_library_by_id(launch_item._provider_id)
++		waiting = library != null and library.has_update(launch_item)
++	if update_button.visible == waiting:
++		return
++	if not waiting and update_button.has_focus():
++		launch_button.grab_focus.call_deferred()
++	update_button.visible = waiting
++
++
++func _on_update() -> void:
++	if not launch_item or InstallManager.is_queued_or_installing(launch_item):
++		return
++	var library := LibraryManager.get_library_by_id(launch_item._provider_id)
++	if not library:
++		return
++	var game := launch_item.name
++	var req := InstallManager.Request.new(library, launch_item)
++	req.completed.connect(func(success: bool):
++		NotificationManager.show(Notification.new("Update " + ("completed" if success else "failed") + " for " + game)),
++		CONNECT_ONE_SHOT)
++	NotificationManager.show(Notification.new("Updating " + game))
++	InstallManager.update(req)
++	update_button.visible = false
++	launch_button.grab_focus.call_deferred()
++
++
+ func _on_uninstall() -> void:
+ 	# Do nothing if we're already installing
+ 	if InstallManager.is_queued_or_installing(launch_item):
+-- 
+2.56.1
+

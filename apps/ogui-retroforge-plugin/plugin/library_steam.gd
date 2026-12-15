@@ -47,6 +47,7 @@ var _steps := {}  # provider_app_id -> the step an install through steamcli is a
 var updates_path := ""
 var _updates := {}  # app id (String) -> true, read again when the file changes
 var _updates_stamp := -1
+var _checking := false  # a check_updates run is going
 
 
 # Set in _ready, not _init: overriding _init skips Library._init, which is what registers the
@@ -181,6 +182,22 @@ func has_update(item: LibraryLaunchItem) -> bool:
 		return false
 	_read_updates()
 	return _updates.has(item.provider_app_id)
+
+
+## Ask Steam whether the installed games have updates (`store steam check`, its own 10-minute limit), on a
+## worker thread: OGUI's game page calls it as it opens; has_update reads the file it writes.
+func check_updates() -> void:
+	if _checking:
+		return
+	_checking = true
+	var tool := store_tool
+	var task := WorkerThreadPool.add_task(func() -> void:
+		OS.execute(tool, ["steam", "check", "--max-age", "600"], [], false))
+	var tree := Engine.get_main_loop() as SceneTree
+	while not WorkerThreadPool.is_task_completed(task):
+		await tree.process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	_checking = false
 
 
 ## The games with an update waiting, by app id: {app id: name}.
