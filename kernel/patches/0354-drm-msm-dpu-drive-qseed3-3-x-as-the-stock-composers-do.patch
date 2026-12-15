@@ -1,0 +1,384 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 15 Dec 2026 15:31:06 -0800
+Subject: [PATCH] drm/msm/dpu: drive QSEED3 3.x as the stock composers do
+
+Program the 3.x scalers (SM6115 to Eliza) with the rules the stock
+Android composers use, read on SM6115, SM4450, SM8250, SM8550, SM8650,
+SM8750 and Eliza. They are the same on all of them apart from what the
+hardware version adds.
+
+An upscale uses the 2D edge-directed filter over table 0 with the detail
+enhancer, plus 45 degree and corner detection from 3.3 on. A downscale
+uses the separable filter with stock's table for the ratio (cut points
+1.25, 1.5, 1.75, 2, 2.5, 3 and 3.5) and no enhancer. The table is the
+composer's lut_sep blob, byte-identical on every SoC read. Layers with
+alpha take alpha filter 3, opaque ones 1.
+
+Phase and preload go per axis: preload 6/2 up and 7/3 down from 3.2
+on, 4/2 and 5/3 before, one more past a 3x downscale, with stock's
+centred initial phase. This reproduces every stock read but the
+right-hand pipe of a split plane. A pipe behind the inline rotator
+keeps the phase 0 and preload 0341 measured, as stock has no reads
+there.
+
+The detail enhancer defaults become stock's profile, which is the same
+on every SoC read: 12/12, clip 4, limit 3, thresholds 0/1023/40/512,
+precision 4, curves a(102,0,-8) b(0,16,32) c(0,0,-2), blend 15,
+directional weight 217. SDM845's SDE driver has no blend field, so
+0353's path keeps it at 0.
+
+The low-pass blend is written as the SDE driver does it: from DPU 9
+(QSEED 3.2) on, whether or not the enhancer is on
+(sde_hw_util.c:659-670, sde_hw_catalog.c:2113).
+
+Split pipes keep msm's split: stock overlaps the right pipe by 3-5
+columns, this does not.
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.c   |  10 +-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.h   |   4 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c     | 143 +++++++++++++++---
+ .../drm/msm/disp/dpu1/dpu_qseed3_stock_luts.h |  78 ++++++++++
+ 4 files changed, 213 insertions(+), 22 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.c
+index 1ac1bb7f4..12f101d7f 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.c
+@@ -310,6 +310,8 @@ void dpu_hw_setup_scaler3(struct dpu_hw_blk_reg_map *c,
+ 
+ 	op_mode |= (scaler3_cfg->blend_cfg & 1) << 31;
+ 	op_mode |= (scaler3_cfg->dir_en) ? BIT(4) : 0;
++	op_mode |= (scaler3_cfg->dir_en && scaler3_cfg->cor_en) ? BIT(5) : 0;
++	op_mode |= (scaler3_cfg->dir_en && scaler3_cfg->dir45_en) ? BIT(6) : 0;
+ 
+ 	preload =
+ 		((scaler3_cfg->preload_x[0] & 0x7F) << 0) |
+@@ -329,11 +331,13 @@ void dpu_hw_setup_scaler3(struct dpu_hw_blk_reg_map *c,
+ 	if (scaler3_cfg->de.enable) {
+ 		_dpu_hw_setup_scaler3_de(c, &scaler3_cfg->de, scaler_offset);
+ 		op_mode |= BIT(8);
+-		if (scaler_version >= SSPP_SCALER_VER(3, 0))
+-			DPU_REG_WRITE(c, QSEED3_DE_LPF_BLEND + scaler_offset,
+-				      QSEED3_DEFAULT_DE_LPF_BLEND);
+ 	}
+ 
++	/* As the stock driver, from DPU 9 (QSEED 3.2) on, enhancer or not */
++	if (scaler_version >= SSPP_SCALER_VER(3, 2))
++		DPU_REG_WRITE(c, QSEED3_DE_LPF_BLEND + scaler_offset,
++			      QSEED3_DEFAULT_DE_LPF_BLEND);
++
+ 	if (scaler_version >= SSPP_SCALER_VER(2, 4))
+ 		DPU_REG_WRITE(c, QSEED3LITE_DIR_FILTER_WEIGHT + scaler_offset,
+ 			      scaler3_cfg->dir_weight & 0xFF);
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.h
+index 71e0debdf..de08e92b4 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_util.h
+@@ -121,10 +121,14 @@ struct dpu_hw_scaler3_de_cfg {
+  * @ sep_lut:      pointer to separable filter LUT
+  * @ de: detail enhancer configuration
+  * @ dir_weight:   Directional weight
++ * @ dir45_en:     also detect 45 degree edges (needs dir_en)
++ * @ cor_en:       also detect corners (needs dir_en)
+  */
+ struct dpu_hw_scaler3_cfg {
+ 	u32 enable;
+ 	u32 dir_en;
++	u32 dir45_en;
++	u32 cor_en;
+ 	int32_t init_phase_x[DPU_MAX_PLANES];
+ 	int32_t phase_step_x[DPU_MAX_PLANES];
+ 	int32_t init_phase_y[DPU_MAX_PLANES];
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+index 5039d4fbf..aa1c7cc25 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+@@ -448,40 +448,64 @@ static void _dpu_plane_set_qos_remap(struct drm_plane *plane,
+ 					       false, &forced_on);
+ }
+ 
++/*
++ * Detail enhancer and direction filter. The defaults are the profile the
++ * stock Android composers hand the SDE driver on every SoC read so far
++ * (SDM845, SM6115, SM4450, SM8250, SM8550, SM8650, SM8750, Eliza): the
++ * same values on all of them, on upscales only. The SDE driver itself has
++ * no defaults; it programs whatever the composer sends.
++ */
+ static bool dpu_de = true;
+ module_param(dpu_de, bool, 0644);
++MODULE_PARM_DESC(dpu_de, "Detail enhancer on scaled planes (default on)");
+ static bool dpu_de_unscaled;
+ module_param(dpu_de_unscaled, bool, 0644);
++MODULE_PARM_DESC(dpu_de_unscaled, "Also sharpen 1:1 planes (default off; stock never does)");
+ static bool dpu_de_dir = true;
+ module_param(dpu_de_dir, bool, 0644);
+-static int dpu_de_dir_weight = 32;
++MODULE_PARM_DESC(dpu_de_dir, "Edge-directed filter on upscales (default on, as stock)");
++static int dpu_de_dir_weight = 217;
+ module_param(dpu_de_dir_weight, int, 0644);
+-static int dpu_de_sharpen1 = 8;
++MODULE_PARM_DESC(dpu_de_dir_weight, "Directional weight, 0-255, QSEED 2.4 and later (stock 217)");
++static int dpu_de_sharpen1 = 12;
+ module_param(dpu_de_sharpen1, int, 0644);
+-static int dpu_de_sharpen2 = 8;
++MODULE_PARM_DESC(dpu_de_sharpen1, "Sharpening strength for noise, -256-255 (stock 12)");
++static int dpu_de_sharpen2 = 12;
+ module_param(dpu_de_sharpen2, int, 0644);
+-static int dpu_de_clip;
++MODULE_PARM_DESC(dpu_de_sharpen2, "Sharpening strength for context, -256-255 (stock 12)");
++static int dpu_de_clip = 4;
+ module_param(dpu_de_clip, int, 0644);
+-static int dpu_de_limit = 4;
++MODULE_PARM_DESC(dpu_de_clip, "Clip coefficient, 0-7 (stock 4)");
++static int dpu_de_limit = 3;
+ module_param(dpu_de_limit, int, 0644);
+-static int dpu_de_thr_quiet = 8;
++MODULE_PARM_DESC(dpu_de_limit, "Limit factor, 0-15 (stock 3)");
++static int dpu_de_thr_quiet;
+ module_param(dpu_de_thr_quiet, int, 0644);
+-static int dpu_de_thr_dieout = 256;
++MODULE_PARM_DESC(dpu_de_thr_quiet, "Quiet zone threshold, 0-255 (stock 0)");
++static int dpu_de_thr_dieout = 1023;
+ module_param(dpu_de_thr_dieout, int, 0644);
+-static int dpu_de_thr_low = 8;
++MODULE_PARM_DESC(dpu_de_thr_dieout, "Die-out zone threshold, 0-1023 (stock 1023)");
++static int dpu_de_thr_low = 40;
+ module_param(dpu_de_thr_low, int, 0644);
+-static int dpu_de_thr_high = 64;
++MODULE_PARM_DESC(dpu_de_thr_low, "Linear zone left threshold, 0-1023 (stock 40)");
++static int dpu_de_thr_high = 512;
+ module_param(dpu_de_thr_high, int, 0644);
+-static int dpu_de_prec_shift = 2;
++MODULE_PARM_DESC(dpu_de_thr_high, "Linear zone right threshold, 0-1023 (stock 512)");
++static int dpu_de_prec_shift = 4;
+ module_param(dpu_de_prec_shift, int, 0644);
+-static int dpu_de_blend;
++MODULE_PARM_DESC(dpu_de_prec_shift, "Precision, 0-7 (stock 4)");
++static int dpu_de_blend = 15;
+ module_param(dpu_de_blend, int, 0644);
+-static int dpu_de_adjust_a[DPU_MAX_DE_CURVES] = { 112, 112, 112 };
++MODULE_PARM_DESC(dpu_de_blend, "Ratio of the two unsharp mask filters, 0-15 (stock 15; not on SDM845)");
++static int dpu_de_adjust_a[DPU_MAX_DE_CURVES] = { 102, 0, -8 };
+ module_param_array(dpu_de_adjust_a, int, NULL, 0644);
+-static int dpu_de_adjust_b[DPU_MAX_DE_CURVES];
++MODULE_PARM_DESC(dpu_de_adjust_a, "Mapping curves A coefficients, 3 x -512-511 (stock 102,0,-8)");
++static int dpu_de_adjust_b[DPU_MAX_DE_CURVES] = { 0, 16, 32 };
+ module_param_array(dpu_de_adjust_b, int, NULL, 0644);
+-static int dpu_de_adjust_c[DPU_MAX_DE_CURVES];
++MODULE_PARM_DESC(dpu_de_adjust_b, "Mapping curves B coefficients, 3 x -512-511 (stock 0,16,32)");
++static int dpu_de_adjust_c[DPU_MAX_DE_CURVES] = { 0, 0, -2 };
+ module_param_array(dpu_de_adjust_c, int, NULL, 0644);
++MODULE_PARM_DESC(dpu_de_adjust_c, "Mapping curves C coefficients, 3 x -512-511 (stock 0,0,-2)");
+ 
+ 
+ static bool dpu_filter_lut = true;
+@@ -595,6 +619,8 @@ static void _dpu_plane_setup_qseed3_stock(struct dpu_hw_scaler3_cfg *cfg,
+ 	/* Two bits from 1.3 on; stock sends 3. */
+ 	cfg->alpha_filter_cfg = 3;
+ 	cfg->dir_en = up;
++	/* SDM845's SDE driver has no enhancer blend field and leaves it 0 */
++	cfg->de.blend = 0;
+ 
+ 	cfg->dir_lut = (u32 *)dpu_qseed3_dir_lut;
+ 	cfg->dir_len = sizeof(dpu_qseed3_dir_lut);
+@@ -626,6 +652,81 @@ static void _dpu_plane_setup_qseed3_stock(struct dpu_hw_scaler3_cfg *cfg,
+ 	}
+ }
+ 
++/*
++ * QSEED3 3.x, driven the way the stock Android composers drive it on SM6115,
++ * SM4450, SM8250, SM8550, SM8650, SM8750 and Eliza. An upscale (no axis
++ * shrinks) uses the 2D edge-directed filter over table 0 with the detail
++ * enhancer, and from 3.3 on 45 degree and corner detection too. A downscale
++ * uses stock's separable table for the ratio, stepping at 1.25, 1.5, 1.75,
++ * 2, 2.5, 3 and 3.5, with no enhancer. Layers with alpha take alpha filter
++ * 3. Stock's table is loaded on every scaled commit (stock loads it once
++ * per size change).
++ *
++ * Phase and preload go per axis. The phase centres the first output pixel
++ * plus 1/128; an axis that upscales preloads one pixel less and starts one
++ * later, past a 3x downscale it preloads one more and starts one earlier.
++ * Only the fraction reaches the register, so the whole pixel is the
++ * composer's bookkeeping for the preload. Preload is 6/2 up and 7/3 down
++ * from 3.2 on, 4/2 and 5/3 before. Stock has no reads behind the inline
++ * rotator, so a rotated pipe keeps the phase 0 and preload 0341 measured.
++ */
++static const u16 dpu_qseed3lite_sep_ratio[] = { 125, 150, 175, 200, 250, 300, 350 };
++
++static void _dpu_plane_qseed3lite_axis(s32 step, s32 *phase, u32 *preload,
++				       u32 up, u32 down)
++{
++	*phase = ((step - PHASE_STEP_UNIT_SCALE) >> 1) + (PHASE_STEP_UNIT_SCALE >> 7);
++	*preload = down;
++	if (step < PHASE_STEP_UNIT_SCALE) {
++		*phase += PHASE_STEP_UNIT_SCALE;
++		*preload = up;
++	} else if (step > 3 * PHASE_STEP_UNIT_SCALE) {
++		*phase -= PHASE_STEP_UNIT_SCALE;
++		*preload = down + 1;
++	}
++}
++
++static void _dpu_plane_setup_qseed3lite_stock(struct dpu_hw_scaler3_cfg *cfg,
++		u32 version, const struct msm_format *fmt, bool inline_rotation,
++		u32 src_w, u32 src_h, u32 dst_w, u32 dst_h)
++{
++	u32 ratio = max(src_w * 100 / dst_w, src_h * 100 / dst_h);
++	bool up = src_w <= dst_w && src_h <= dst_h;
++	bool v32 = version >= SSPP_SCALER_VER(3, 2);
++	unsigned int i, sep = 0;
++
++	if (!up) {
++		sep = 1;
++		for (i = 0; i < ARRAY_SIZE(dpu_qseed3lite_sep_ratio); i++)
++			if (ratio >= dpu_qseed3lite_sep_ratio[i])
++				sep = i + 2;
++		cfg->de.enable = 0;
++	}
++
++	cfg->y_rgb_filter_cfg = up ? DPU_SCALE_2D_4X4 : DPU_SCALE_1D_SEP;
++	cfg->uv_filter_cfg = cfg->y_rgb_filter_cfg;
++	cfg->alpha_filter_cfg = fmt->alpha_enable ? 3 : DPU_SCALE_ALPHA_BIL;
++	cfg->dir_en = up && dpu_de_dir;
++	cfg->dir45_en = up && version >= SSPP_SCALER_VER(3, 3);
++	cfg->cor_en = cfg->dir45_en;
++
++	cfg->sep_lut = (u32 *)dpu_qseed3lite_sep_lut;
++	cfg->sep_len = sizeof(dpu_qseed3lite_sep_lut);
++	cfg->y_rgb_sep_lut_idx = sep;
++	cfg->uv_sep_lut_idx = sep;
++	cfg->lut_flag = BIT(0) | BIT(4) | BIT(5);
++
++	if (inline_rotation)
++		return;
++
++	for (i = 0; i < DPU_MAX_PLANES; i++) {
++		_dpu_plane_qseed3lite_axis(cfg->phase_step_x[i], &cfg->init_phase_x[i],
++					   &cfg->preload_x[i], v32 ? 6 : 4, v32 ? 7 : 5);
++		_dpu_plane_qseed3lite_axis(cfg->phase_step_y[i], &cfg->init_phase_y[i],
++					   &cfg->preload_y[i], 2, 3);
++	}
++}
++
+ static unsigned int _dpu_plane_scaler_lut(u32 src_w, u32 src_h, u32 dst_w, u32 dst_h)
+ {
+ 
+@@ -726,11 +827,10 @@ static void _dpu_plane_setup_scaler3(struct dpu_hw_sspp *pipe_hw,
+ 	 * scaler on as a pass-through (see above) and is not sharpened unless
+ 	 * dpu_de_unscaled asks for it.
+ 	 *
+-	 * The curve defaults are the hardware's own default working point: the
+-	 * enhancer adds back the high-frequency detail a bilinear upscale
+-	 * loses, with thr_quiet/thr_dieout holding it off flat and noisy
+-	 * regions so it sharpens edges rather than grain. Every field is a
+-	 * module parameter, clamped to its register width.
++	 * The defaults are stock's profile (see the parameters). Every field
++	 * is a module parameter, clamped to its register width. QSEED 1.3
++	 * and 3.x turn the enhancer off again on downscales as stock does
++	 * (1.3 from 1.25x on).
+ 	 */
+ 	if (scaled) {
+ 		scale_cfg->dir_en = dpu_de_dir;
+@@ -773,6 +873,11 @@ static void _dpu_plane_setup_scaler3(struct dpu_hw_sspp *pipe_hw,
+ 	if (scaled && dpu_filter_lut &&
+ 	    pipe_hw->cap->sblk->scaler_blk.version == SSPP_SCALER_VER(1, 3))
+ 		_dpu_plane_setup_qseed3_stock(scale_cfg, src_w, src_h, dst_w, dst_h);
++
++	if (scaled && dpu_filter_lut && !dpu_nearest &&
++	    pipe_hw->cap->sblk->scaler_blk.version >= SSPP_SCALER_VER(3, 0))
++		_dpu_plane_setup_qseed3lite_stock(scale_cfg, pipe_hw->cap->sblk->scaler_blk.version,
++						  fmt, inline_rotation, src_w, src_h, dst_w, dst_h);
+ }
+ 
+ static void _dpu_plane_setup_pixel_ext(struct dpu_hw_scaler3_cfg *scale_cfg,
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_qseed3_stock_luts.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_qseed3_stock_luts.h
+index e6f1413cd..6c1a0684c 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_qseed3_stock_luts.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_qseed3_stock_luts.h
+@@ -261,4 +261,82 @@ static const u32 dpu_qseed3_sep_lut[600] = {
+ 	0x40201020, 0x04081020, 0x20202020, 0x40201020, 0x40201020, 0x04081020,
+ };
+ 
++/*
++ * The QSEED3 3.x separable table as the stock Android composers load it (the
++ * lut_sep plane blob): ten tables of 33 words, byte-identical on SM6115,
++ * SM4450, SM8250, SM8550, SM8650, SM8750 and Eliza.
++ */
++static const u32 dpu_qseed3lite_sep_lut[330] = {
++	/* separable 0 */
++	0x00000000, 0xfe000200, 0xfc000400, 0xfaff0700, 0xf9fe0aff, 0xf8fc0dff,
++	0xf6fb10ff, 0xf6f913fe, 0xf4f717fe, 0xf2f51bfe, 0xf2f21ffd, 0xf1ef23fd,
++	0xf1ec27fc, 0xf0e92cfb, 0xefe630fb, 0xefe235fa, 0xeede3afa, 0xeeda3ff9,
++	0xeed644f8, 0xedd249f8, 0xeecd4ef7, 0xedc953f7, 0xedc459f6, 0xeebf5ef5,
++	0xedbb64f4, 0xedb56af4, 0xeeb06ff3, 0xeeab74f3, 0xeea67af2, 0xeea180f1,
++	0xef9b85f1, 0xef968bf0, 0xf09090f0,
++	/* separable 1 */
++	0x00000000, 0x00fc0400, 0x00f80800, 0x00f40c00, 0x00f01000, 0x00ec1400,
++	0x00e81800, 0x00e41c00, 0x00e02000, 0x00dc2400, 0x00d82800, 0x00d42c00,
++	0x00d03000, 0x00cc3400, 0x00c83800, 0x00c43c00, 0x00c04000, 0x00bc4400,
++	0x00b84800, 0x00b44c00, 0x00b05000, 0x00ac5400, 0x00a85800, 0x00a45c00,
++	0x00a06000, 0x009c6400, 0x00986800, 0x00946c00, 0x00907000, 0x008c7400,
++	0x00887800, 0x00847c00, 0x00808000,
++	/* separable 2 */
++	0x1acd1900, 0x19ca1d00, 0x18c82000, 0x17c62300, 0x17c32600, 0x16c12900,
++	0x15be2d00, 0x14bc3000, 0x13ba3300, 0x13b73600, 0x12b53900, 0x11b23d00,
++	0x10b04000, 0x0fae4300, 0x0fab4600, 0x0ea94900, 0x0da64d00, 0x0ca45000,
++	0x0ba25300, 0x0b9f5600, 0x0a9d5900, 0x099a5d00, 0x08986000, 0x07966300,
++	0x06936700, 0x05916a00, 0x058e6d00, 0x048c7000, 0x038a7300, 0x02877700,
++	0x01857a00, 0x01827d00, 0x00808000,
++	/* separable 3 */
++	0x2bab2a00, 0x2aa92d00, 0x28a83000, 0x27a73200, 0x26a53500, 0x24a43800,
++	0x23a33a00, 0x22a13d00, 0x20a04000, 0x1f9f4200, 0x1e9d4500, 0x1c9c4800,
++	0x1b9b4a00, 0x1a994d00, 0x18985000, 0x17975200, 0x16955500, 0x14945800,
++	0x13935a00, 0x12915d00, 0x10906000, 0x0f8f6200, 0x0d8d6600, 0x0c8c6800,
++	0x0a8b6b00, 0x09896e00, 0x08887000, 0x06877300, 0x05857600, 0x04847800,
++	0x02837b00, 0x01817e00, 0x00808000,
++	/* separable 4 */
++	0x37923700, 0x35923900, 0x34913b00, 0x32913d00, 0x30904000, 0x2f8f4200,
++	0x2d8f4400, 0x2b8e4700, 0x298e4900, 0x288d4b00, 0x268d4d00, 0x248c5000,
++	0x238b5200, 0x218b5400, 0x1f8a5700, 0x1d8a5900, 0x1c895b00, 0x1a895d00,
++	0x18886000, 0x17876200, 0x14876500, 0x13866700, 0x11866900, 0x0f856c00,
++	0x0d856e00, 0x0c847000, 0x0a837300, 0x08837500, 0x07827700, 0x05827900,
++	0x03817c00, 0x01817e00, 0x00808000,
++	/* separable 5 */
++	0x40804000, 0x3e804200, 0x3c804400, 0x3a804600, 0x38804800, 0x36804a00,
++	0x34804c00, 0x32804e00, 0x30805000, 0x2e805200, 0x2c805400, 0x2a805600,
++	0x28805800, 0x26805a00, 0x24805c00, 0x22805e00, 0x20806000, 0x1e806200,
++	0x1c806400, 0x1a806600, 0x18806800, 0x16806a00, 0x14806c00, 0x12806e00,
++	0x10807000, 0x0e807200, 0x0c807400, 0x0a807600, 0x08807800, 0x06807a00,
++	0x04807c00, 0x02807e00, 0x00808000,
++	/* separable 6 */
++	0x4d664d00, 0x4c664d01, 0x4b664e01, 0x49664f02, 0x47665003, 0x45665104,
++	0x44665105, 0x42665305, 0x41665306, 0x3f665407, 0x3d665508, 0x3c665509,
++	0x3a665709, 0x3966570a, 0x3766580b, 0x3566590c, 0x3466590d, 0x32675a0d,
++	0x30675b0e, 0x2e675c0f, 0x2d675c10, 0x2b675e10, 0x2a675e11, 0x28675f12,
++	0x26676013, 0x25676014, 0x23676214, 0x22676215, 0x20676316, 0x1e676417,
++	0x1c676518, 0x1b676618, 0x19676719,
++	/* separable 7 */
++	0x56555500, 0x55555501, 0x53555503, 0x52555504, 0x51555505, 0x4f555507,
++	0x4e555508, 0x4d555509, 0x4b55550b, 0x4a55550c, 0x4955550d, 0x4755550f,
++	0x46555510, 0x45555511, 0x43555513, 0x42555514, 0x41555515, 0x3f555517,
++	0x3e555518, 0x3d555519, 0x3b55551b, 0x3a55551c, 0x3955551d, 0x3755551f,
++	0x36555520, 0x35555521, 0x33555523, 0x32555524, 0x31555525, 0x2f555527,
++	0x2e555528, 0x2d555529, 0x2b55552b,
++	/* separable 8 */
++	0x4a494924, 0x49494925, 0x49494925, 0x48494926, 0x47494927, 0x47494927,
++	0x46494928, 0x46494928, 0x45494929, 0x45494929, 0x4449492a, 0x4349492b,
++	0x4349492b, 0x4249492c, 0x4249492c, 0x4149492d, 0x4149492d, 0x4049492e,
++	0x3f49492f, 0x3f49492f, 0x3e494930, 0x3e494930, 0x3d494931, 0x3d494931,
++	0x3c494932, 0x3b494933, 0x3b494933, 0x3a494934, 0x3a494934, 0x39494935,
++	0x39494935, 0x38494936, 0x37494937,
++	/* separable 9 */
++	0x40404040, 0x40404040, 0x40404040, 0x40404040, 0x40404040, 0x40404040,
++	0x40404040, 0x40404040, 0x40404040, 0x40404040, 0x40404040, 0x40404040,
++	0x40404040, 0x40404040, 0x40404040, 0x40404040, 0x40404040, 0x40404040,
++	0x40404040, 0x40404040, 0x40404040, 0x40404040, 0x40404040, 0x40404040,
++	0x40404040, 0x40404040, 0x40404040, 0x40404040, 0x40404040, 0x40404040,
++	0x40404040, 0x40404040, 0x40404040,
++};
++
+ #endif
+-- 
+2.56.1
+

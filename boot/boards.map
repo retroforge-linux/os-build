@@ -37,10 +37,12 @@
 # per received Wi-Fi packet at ~7 us each, a quarter of that the TLB sync.
 # swiotlb=4096 shrinks the bounce pool from 64 MB to 8 MB: everything DMAs
 # through the SMMU, and the pool's high-water mark after a 7 h session was 4 KB.
-# The Air X rows set the DPU detail enhancer to 2/2 (kernel 0351's default is 8/8):
-# games reach the panel as a 720x1280 plane upscaled 1.5x, and 8/8 over-sharpened
-# them. Picked on the MQ66 by eye against enhancer off, bilinear, downstream's
-# all-off default and 4/4 (2026-12-09). The Air Y does not upscale games.
+# The Air X rows set the DPU detail enhancer's strength to 2/2: games reach the panel
+# as a 720x1280 plane upscaled 1.5x, and 8/8 over-sharpened them. Picked on the MQ66
+# by eye against enhancer off, bilinear, downstream's all-off default and 4/4
+# (2026-12-09). The rest of the profile is stock's: since kernel 0354 stock Android's
+# enhancer values are the driver defaults, so no other row sets them
+# (docs/display-scaler.md). The Air Y does not upscale games and keeps stock's 12/12.
 # SM8750 (Oryon 2+6) rows use irqaffinity=0-1 and nothing else: Oryon has no
 # 32-bit EL0 (so no allow_mismatched), and neither board has a USB gamepad
 # (so no 045e:028e). The Odin 3's stick range lives in its DT (joypad,axis-*,
@@ -51,10 +53,11 @@
 # and no allow_mismatched_32bit_el0: both clusters run 32-bit EL0.
 # SM7750 (Retroid Pocket Duo, and the Duo Lite Plus on the same board): irqaffinity=0-2, its little
 # cluster, as armada sets it.
-# SDM845 (AYN Odin M0 / M2: 4x A75 + 4x A55): the detail enhancer at stock Android's values, read
-# from its composer on the M0 (2026-12-13); with kernel 0353's stock filter tables they looked right
-# on the M0's 1.35x Steam window. Otherwise nothing beyond the common line: ROCKNIX's SDM845
-# EXTRA_CMDLINE adds none, both clusters run 32-bit EL0, and no irqaffinity until a tuning pass.
+# SDM845 (AYN Odin M0 / M2: 4x A75 + 4x A55): nothing beyond the common line. The detail enhancer
+# values stock Android's composer uses on the M0 (read 2026-12-13) are the driver defaults since
+# kernel 0354; with kernel 0353's stock filter tables they looked right on the M0's 1.35x Steam
+# window. ROCKNIX's SDM845 EXTRA_CMDLINE adds none, both clusters run 32-bit EL0, and no
+# irqaffinity until a tuning pass.
 anbernic-rg47g1	Anbernic RG 47G1	sm4450-anbernic-rg47g1	gpt
 anbernic-rg55g1	Anbernic RG 55G1	sm4450-anbernic-rg55g1	gpt
 ayaneo-pocket-ace	AYANEO Pocket ACE	qcs8550-ayaneo-pocketace	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2 usbcore.interrupt_interval_override=045e:028e:2
@@ -72,8 +75,8 @@ ayn-odin-2-portal	AYN Odin 2 Portal	qcs8550-ayn-odin2portal	allow_mismatched_32b
 ayn-odin-2-portal-visionox	AYN Odin 2 Portal Visionox	qcs8550-ayn-odin2portal-vtdr6130	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
 ayn-odin-3	AYN Odin 3	cq8725s-ayn-odin3	irqaffinity=0-1
 ayn-odin-3-portal	AYN Odin 3 Portal	cq8725s-ayn-odin3portal	irqaffinity=0-1
-ayn-odin-m0	AYN Odin M0	sdm845-ayn-odin-m0	msm.dpu_de_sharpen1=12 msm.dpu_de_sharpen2=12 msm.dpu_de_clip=4 msm.dpu_de_limit=3 msm.dpu_de_thr_quiet=0 msm.dpu_de_thr_dieout=1023 msm.dpu_de_thr_low=40 msm.dpu_de_thr_high=512 msm.dpu_de_prec_shift=4 msm.dpu_de_adjust_a=102,0,-8 msm.dpu_de_adjust_b=0,16,32 msm.dpu_de_adjust_c=0,0,-2
-ayn-odin-m2	AYN Odin M2	sdm845-ayn-odin-m2	msm.dpu_de_sharpen1=12 msm.dpu_de_sharpen2=12 msm.dpu_de_clip=4 msm.dpu_de_limit=3 msm.dpu_de_thr_quiet=0 msm.dpu_de_thr_dieout=1023 msm.dpu_de_thr_low=40 msm.dpu_de_thr_high=512 msm.dpu_de_prec_shift=4 msm.dpu_de_adjust_a=102,0,-8 msm.dpu_de_adjust_b=0,16,32 msm.dpu_de_adjust_c=0,0,-2
+ayn-odin-m0	AYN Odin M0	sdm845-ayn-odin-m0
+ayn-odin-m2	AYN Odin M2	sdm845-ayn-odin-m2
 ayn-thor	AYN Thor	qcs8550-ayn-thor	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2
 ayn-thor-lite	AYN Thor Lite	sm8250-ayn-thorlite
 konkr-pocket-fit	KONKR Pocket FIT	sm8650-konkr-pf	irqaffinity=0-1 usbcore.interrupt_interval_override=045e:028e:2
