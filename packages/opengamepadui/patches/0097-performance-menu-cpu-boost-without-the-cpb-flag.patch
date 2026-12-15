@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 15 Dec 2026 12:00:00 -0800
+Subject: [PATCH] fix(Performance Menu): CPU boost on CPUs without the cpb flag
+
+The CPU Boost toggle showed only when the CPU listed AMD's cpb flag, so it
+was hidden on every arm64 SoC, even where cpufreq has boost steps (e.g.
+Qualcomm's turbo frequencies). Show it when a cpufreq policy lists boost
+frequencies. The boost file alone says nothing: cpufreq creates it for any
+driver that can boost, steps or not.
+
+The power presets turned boost on whatever the device's default; they now
+take the board's default (RETROFORGE_CPU_BOOST=1 in its RetroForge device
+profile, which retroforge-powerd turns on at boot).
+
+PowerStation read boost as off on these CPUs until now, so saved profiles
+hold a value that means nothing there. A profile saved before this change
+takes the board's default when loaded; new ones are marked with
+cpu_boost_known.
+---
+diff --git a/core/systems/performance/performance_manager.gd b/core/systems/performance/performance_manager.gd
+index b550ad3..2f9dc0e 100644
+--- a/core/systems/performance/performance_manager.gd
++++ b/core/systems/performance/performance_manager.gd
+@@ -136,6 +136,7 @@ func create_profile(library_item: LibraryLaunchItem = null) -> PerformanceProfil
+ 	# Configure the CPU settings
+ 	if _power_station.cpu:
+ 		profile.cpu_boost_enabled = _power_station.cpu.boost_enabled
++		profile.cpu_boost_known = true
+ 		profile.cpu_core_count_current = _power_station.cpu.cores_enabled
+ 		profile.cpu_smt_enabled = _power_station.cpu.smt_enabled
+ 
+@@ -174,6 +175,9 @@ func load_profile(profile_path: String) -> PerformanceProfile:
+ 	var loaded_profile := load(profile_path) as PerformanceProfile
+ 	if not loaded_profile:
+ 		logger.warn("Unable to load profile at: " + profile_path)
++	elif not loaded_profile.cpu_boost_known:
++		loaded_profile.cpu_boost_enabled = PerformanceProfile.default_cpu_boost()
++		loaded_profile.cpu_boost_known = true
+ 	return loaded_profile
+ 
+ 
+diff --git a/core/systems/performance/performance_profile.gd b/core/systems/performance/performance_profile.gd
+index 76e80c7..f15bc2f 100644
+--- a/core/systems/performance/performance_profile.gd
++++ b/core/systems/performance/performance_profile.gd
+@@ -16,6 +16,16 @@ class_name PerformanceProfile
+ @export var tdp_current: float
+ @export var thermal_profile: int
+ @export var advanced_mode: bool = false
++## Whether cpu_boost_enabled is a real value. Profiles saved before PowerStation
++## could read boost on CPUs without AMD's cpb flag (every arm64 SoC) hold false
++## there whatever the kernel did, and take the board's default when loaded.
++@export var cpu_boost_known: bool = false
++
++
++## The board's CPU boost default: on when its RetroForge device profile sets
++## RETROFORGE_CPU_BOOST=1 (retroforge-powerd turns boost on at boot then).
++static func default_cpu_boost() -> bool:
++	return OS.get_environment("RETROFORGE_CPU_BOOST") == "1"
+ 
+ 
+ func _to_string() -> String:
+diff --git a/core/ui/common/quick_bar/performance_menu.gd b/core/ui/common/quick_bar/performance_menu.gd
+index 1bdddba..dcff053 100644
+--- a/core/ui/common/quick_bar/performance_menu.gd
++++ b/core/ui/common/quick_bar/performance_menu.gd
+@@ -28,6 +28,7 @@ var _profiles_available: PackedStringArray
+ var _power_station_running := false
+ var _profile_loading := false
+ var _current_profile: PerformanceProfile
++var _cpu_boost_steps := false
+ var logger := Log.get_logger("Performance", Log.LEVEL.INFO)
+ 
+ 
+@@ -258,7 +259,7 @@ func _setup_interface() -> void:
+ 	if _power_station.cpu:
+ 		var cpu := _power_station.cpu
+ 		cpu_label.visible = is_advanced
+-		cpu_boost_button.visible = cpu.has_feature("cpb") and is_advanced
++		cpu_boost_button.visible = (cpu.has_feature("cpb") or _cpu_has_boost_steps()) and is_advanced
+ 		smt_button.visible = cpu.has_feature("ht") and is_advanced
+ 		if cpu.smt_enabled:
+ 			cpu_cores_slider.max_value = cpu.cores_count
+@@ -312,6 +313,25 @@ func _setup_interface() -> void:
+ 
+ ## Returns true when the GPU has a TDP to set. Without one, a power profile
+ ## is independent of every other control in this menu.
++## True when a cpufreq policy has boost frequencies. Only AMD reports the cpb
++## flag, but cpufreq boosts other CPUs too, e.g. Qualcomm's turbo steps. The
++## boost file itself exists whenever the driver can boost, steps or not, so it
++## says nothing. A policy whose CPUs are all offline cannot be read, so a step
++## once found is kept.
++func _cpu_has_boost_steps() -> bool:
++	if _cpu_boost_steps:
++		return true
++	var cpufreq := "/sys/devices/system/cpu/cpufreq"
++	for policy in DirAccess.get_directories_at(cpufreq):
++		if not policy.begins_with("policy"):
++			continue
++		var file := FileAccess.open(cpufreq + "/" + policy + "/scaling_boost_frequencies", FileAccess.READ)
++		if file and not file.get_line().strip_edges().is_empty():
++			_cpu_boost_steps = true
++			break
++	return _cpu_boost_steps
++
++
+ func _gpu_has_tdp() -> bool:
+ 	var gpu_info := _hardware_manager.gpu
+ 	return gpu_info != null and gpu_info.tdp_capable
+@@ -351,7 +371,8 @@ func _create_performance_profile(is_advanced: bool) -> PerformanceProfile:
+ 	var new_profile := PerformanceProfile.new()
+ 
+ 	# CPU Settings
+-	new_profile.cpu_boost_enabled = true
++	new_profile.cpu_boost_enabled = PerformanceProfile.default_cpu_boost()
++	new_profile.cpu_boost_known = true
+ 	new_profile.cpu_core_count_current = cpu_cores_slider.max_value
+ 	new_profile.cpu_smt_enabled = true
+ 
+@@ -386,7 +407,8 @@ func _create_powersaving_profile() -> PerformanceProfile:
+ 	var new_profile := PerformanceProfile.new()
+ 
+ 	# CPU Settings
+-	new_profile.cpu_boost_enabled = true
++	new_profile.cpu_boost_enabled = PerformanceProfile.default_cpu_boost()
++	new_profile.cpu_boost_known = true
+ 	new_profile.cpu_core_count_current = cpu_cores_slider.max_value
+ 	new_profile.cpu_smt_enabled = true
+ 

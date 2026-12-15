@@ -15,7 +15,9 @@
 #   0003  CoresEnabled returned before the cores moved (tokio File::write_all without a flush), so
 #         back-to-back calls raced and an older "offline" could win, and 0002's governor copy ran
 #         while the core was still offline. Awaits the write. Upstream bug, worth sending.
+#   0005  BoostEnabled read false on any CPU without AMD's cpb flag (every arm64 SoC), so OGUI could
+#         turn boost on but never off. Reads cpufreq/boost whenever it exists. Worth sending.
 name: powerstation
 pkgbuild_local: PKGBUILD
-patches: 0001-fix-CPU-do-not-halve-the-cores-of-CPUs-without-SMT.patch 0002-feat-GPU-support-devfreq-scaled-GPUs-that-are-not-PC.patch 0003-fix-CPU-return-from-set_online_async-once-the-core-h.patch 0004-fix-CPU-keep-the-fastest-cores-online-first.patch
+patches: 0001-fix-CPU-do-not-halve-the-cores-of-CPUs-without-SMT.patch 0002-feat-GPU-support-devfreq-scaled-GPUs-that-are-not-PC.patch 0003-fix-CPU-return-from-set_online_async-once-the-core-h.patch 0004-fix-CPU-keep-the-fastest-cores-online-first.patch 0005-fix-CPU-read-boost-on-CPUs-without-the-cpb-flag.patch
 pkgrel_suffix: 1

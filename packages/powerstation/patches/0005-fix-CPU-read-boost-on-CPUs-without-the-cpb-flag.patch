@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 15 Dec 2026 12:00:00 -0800
+Subject: [PATCH] fix(CPU): read boost on CPUs without the cpb flag
+
+BoostEnabled read false unless /proc/cpuinfo listed AMD's cpb flag, so on
+every arm64 SoC it said boost was off even when cpufreq had turned it on.
+Setting it already worked there, so a client that compared the two (as
+OpenGamepadUI does before it applies a profile) could switch boost on but
+never off again.
+
+Read the cpufreq boost file whenever it exists; cpufreq creates it for
+any driver that can boost.
+---
+diff --git a/src/performance/cpu/cpu_features.rs b/src/performance/cpu/cpu_features.rs
+index 7146a9a..217d293 100644
+--- a/src/performance/cpu/cpu_features.rs
++++ b/src/performance/cpu/cpu_features.rs
+@@ -79,7 +79,9 @@ impl Cpu {
+     // Returns whether or not boost is enabled
+     #[zbus(property)]
+     pub async fn boost_enabled(&self) -> fdo::Result<bool> {
+-        if !has_feature("cpb".to_string()).await? {
++        // AMD reports the cpb flag. Other CPUs (every arm64 SoC) have no such flag,
++        // but cpufreq still offers boost when its driver has boost frequencies.
++        if !has_feature("cpb".to_string()).await? && !std::path::Path::new(BOOST_PATH).exists() {
+             return Ok(false);
+         }
+         let result = fs::read_to_string(BOOST_PATH);
