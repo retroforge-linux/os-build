@@ -1,0 +1,48 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Fri, 11 Dec 2026 09:30:00 +0000
+Subject: [PATCH] first boot: B on the network list goes to Next, not back a
+ step
+
+B anywhere on the network page went back to the language page, so
+backing out of the list lost the step. On the list it now moves the
+focus to Next; B on Next still goes back.
+---
+ core/ui/card_ui/ootbe/network_select.gd | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/core/ui/card_ui/ootbe/network_select.gd b/core/ui/card_ui/ootbe/network_select.gd
+index f5f4c7f..2268e0b 100644
+--- a/core/ui/card_ui/ootbe/network_select.gd
++++ b/core/ui/card_ui/ootbe/network_select.gd
+@@ -21,11 +21,31 @@ var _keyboard_on_show := false
+ @onready var wifi_pass_button := $%WifiPasswordButton
+ 
+ 
++## B on the network list goes to Next, not back to the last step: added as the page's last child, it
++## sees B before the page's InputWatcher does (_input runs last node first) and consumes it.
++class ListBack extends Node:
++	var list: Control
++	var next: Control
++
++	func _input(event: InputEvent) -> void:
++		if not event.is_action("ogui_east") or not list.has_focus():
++			return
++		get_viewport().set_input_as_handled()
++		if event.is_released():
++			next.grab_focus()
++
++
+ # Called when the node enters the scene tree for the first time.
+ func _ready() -> void:
+ 	next_button.button_up.connect(_on_next_button)
+ 	wifi_tree.challenge_required.connect(_on_challenge_required)
+ 
++	var list_back := ListBack.new()
++	list_back.name = "ListBack"
++	list_back.list = wifi_tree
++	list_back.next = next_button
++	add_child(list_back)
++
+ 	# The dots hid a mistyped password with no way to check it: a toggle shows what was typed.
+ 	var box := wifi_pass_box.get_parent() as Control
+ 	_show_password = toggle_scene.instantiate() as Toggle
