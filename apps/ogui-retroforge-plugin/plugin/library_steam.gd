@@ -21,6 +21,7 @@ extends Library
 
 const SteamApps := preload("steam_apps.gd")
 const Runner := preload("store_runner.gd")
+const InstallPause := preload("install_pause.gd")
 const RomNames := preload("rom_names.gd")
 const HELPER := "/usr/lib/retroforge/steam-library"
 ## s an install in the background may take for Steam to write the game's app manifest.
@@ -255,6 +256,7 @@ func uninstall(item: LibraryLaunchItem) -> void:
 func _through_steamcli(item: LibraryLaunchItem, verb: String) -> bool:
 	if _runs.has(item.provider_app_id):
 		return false
+	InstallPause.remove(library_id, item.provider_app_id)  # started again: no longer paused
 	var runner := Runner.new()
 	runner.tool = store_tool
 	_runs[item.provider_app_id] = runner
@@ -286,6 +288,28 @@ func cancel_install(item: LibraryLaunchItem) -> void:
 	if _runs.has(item.provider_app_id):
 		_cancelled[item.provider_app_id] = true
 		_runs[item.provider_app_id].cancel()
+
+
+## Pause (install_pause.gd): the download stopped as Cancel stops it, the game remembered; what it
+## downloaded stays for the next install or update (the game page's Resume, Main menu > Downloads).
+func can_pause(item: LibraryLaunchItem) -> bool:
+	return can_cancel(item)
+
+
+func is_paused(item: LibraryLaunchItem) -> bool:
+	return InstallPause.has(library_id, item.provider_app_id)
+
+
+func pause_install(item: LibraryLaunchItem) -> void:
+	if not can_cancel(item):
+		return
+	var installs := load("res://core/global/install_manager.tres") as InstallManager
+	var req := installs.get_installing()
+	var update: bool = req != null and req.item == item and req.get("_type") == InstallManager.REQUEST_TYPE.UPDATE
+	var percent := int(req.progress * 100.0) if req != null and req.item == item else 0
+	InstallPause.add(library_id, item.provider_app_id, item.name, update, percent)
+	logger.info("%s: paused at %d%%" % [item.name, percent])
+	cancel_install(item)
 
 
 ## Hand an install or an uninstall to Steam's UI, and follow the game's app manifest until it is done: true, or false once the client

@@ -5,8 +5,11 @@ extends ScrollContainer
 ##
 ## DOWNLOADING. What OGUI's InstallManager is installing (any library: Steam, GOG, Epic) with its
 ## progress and step (install_step: steamcli's preparing, checking, downloading, finishing, then setting
-## up what runs the game), and what waits behind it (it installs one at a time). Cancel when the library
-## can stop it (can_cancel / cancel_install: our store helper's runs, not an install Steam's client runs).
+## up what runs the game), and what waits behind it (it installs one at a time). Pause when the library
+## can stop it (can_pause / pause_install: our store helper's runs, not an install Steam's client runs):
+## the game goes to Paused (install_pause.gd) with how far it got and Resume, which queues its install
+## or update again and goes on from what is on disk. X cancels the focused row (named in OGUI's bottom
+## bar): the download (cancel_install), or a paused game off the list (its files stay for its Install).
 ## Each game's row has its cover beside it.
 ##
 ## UPDATES. The background update of Steam's, GOG's and Epic's games, all the same way (store update,
@@ -24,6 +27,7 @@ extends ScrollContainer
 ## changed (a focused button keeps its focus), otherwise their texts change in place.
 
 const Runner := preload("store_runner.gd")
+const InstallPause := preload("install_pause.gd")
 const POLL := 1.0
 const HISTORY := 30
 const SCHEDULE := "Steam, GOG and Epic games are checked for updates 15 minutes after the device starts, then every 6 hours, never while a game plays; with Install updates automatically on (Settings > Stores) they are installed too."
@@ -34,8 +38,9 @@ const STEPS := {"preparing": "Preparing", "checking": "Checking files", "downloa
 const STEAM_LIBRARY := "retroforge-steam"
 ## The libraries whose games update (Xbox Cloud Gaming installs nothing).
 const UPDATE_LIBRARIES := {"retroforge-steam": "Steam", "retroforge-gog": "GOG", "retroforge-epic": "Epic Games"}
-## The gamepad button for Clear all on Finished: X (OGUI gives Y to its search bar).
+## The gamepad button for Clear all on Finished and Cancel on Downloading: X (OGUI gives Y to its search bar).
 const CLEAR_ACTION := "ogui_west"
+const HINTS := {"now": "Cancel", "done": "Clear all"}
 var input_icon_script := load("res://core/ui/components/input_icon.gd") as GDScript
 
 signal activity_changed
@@ -257,11 +262,23 @@ func _view(id: String) -> Array:
 				var item = req.item
 				var step := str(provider.install_step(item)) if provider != null and provider.has_method("install_step") else ""
 				verb = STEPS.get(step, verb)
-				var can: bool = provider != null and provider.has_method("can_cancel") and provider.can_cancel(item)
+				var can: bool = provider != null and provider.has_method("can_pause") and provider.can_pause(item)
 				var said := "%s..." % verb if step == "setting_up" or step == "preparing" else "%s... %d%%" % [verb, int(req.progress * 100.0)]
 				rows.append({"key": "current", "kind": "row", "text": item.name, "art": item.name,
-					"description": said, "button": "Cancel",
-					"disabled": not can, "action": func() -> void: provider.cancel_install(item)})
+					"description": said, "button": "Pause",
+					"disabled": not can, "action": func() -> void: provider.pause_install(item),
+					"cancel": (func() -> void: provider.cancel_install(item)) if can else null})
+			var paused := _paused()
+			if not paused.is_empty():
+				rows.append({"key": "paused", "kind": "section", "text": "Paused"})
+				for p in paused:
+					var launch: LibraryLaunchItem = p["launch"]
+					rows.append({"key": "p%s:%s" % [p["library"], p["id"]], "kind": "row", "text": p["name"], "art": p["name"],
+						"description": ("Update paused at %d%%." if p["update"] else "Paused at %d%%.") % p["percent"]
+							+ ("" if launch != null else " Not in the library now."),
+						"button": "Resume", "disabled": launch == null,
+						"action": _resume.bind(p["library"], p["id"], p["name"]),
+						"cancel": _unpause.bind(p["library"], p["id"])})
 			var queue := _queue()
 			if not queue.is_empty():
 				rows.append({"key": "waiting", "kind": "section", "text": "Waiting"})
@@ -340,6 +357,7 @@ func _refresh() -> void:
 			node.description = r["description"]
 			node.disabled = r["disabled"]
 			node.set_meta("action", r["action"])
+			node.set_meta("cancel", r.get("cancel"))
 
 
 func _build(rows: Array) -> void:
@@ -362,6 +380,7 @@ func _build(rows: Array) -> void:
 				node.separator_visible = false
 				node.disabled = r["disabled"]
 				node.set_meta("action", r["action"])
+				node.set_meta("cancel", r.get("cancel"))
 				node.button_up.connect(_on_row_pressed.bind(node))
 			_:
 				var label := Label.new()
@@ -428,6 +447,53 @@ func _helper(args: Array) -> void:
 		notification_manager.show(Notification.new(said.left(1).to_upper() + said.substr(1) if said != "" else "Could not start the update."))
 	# The run's first status write comes a moment after its start.
 	await get_tree().create_timer(0.5).timeout
+	_refresh()
+	activity_changed.emit()
+
+
+# -- paused ------------------------------------------------------------------------------------------
+
+## The paused games (install_pause.gd) not downloading again, each with its launch item in OGUI's loaded
+## library (null when the library no longer lists it): [{library, id, name, update, percent, launch}].
+func _paused() -> Array:
+	var out: Array = []
+	for e in InstallPause.entries():
+		var launch := _launch_of(e["library"], e["id"], e["name"])
+		if launch != null and install_manager.is_queued_or_installing(launch):
+			continue
+		if launch != null and launch.installed and not e["update"]:
+			InstallPause.remove(e["library"], e["id"])  # installed some other way meanwhile
+			continue
+		e["launch"] = launch
+		out.append(e)
+	return out
+
+
+## Resume: the game's install or update queued again; the store's tool goes on from what is on disk.
+func _resume(lib_id: String, id: String, game: String) -> void:
+	var launch := _launch_of(lib_id, id, game)
+	var lib := library_manager.get_library_by_id(lib_id)
+	if launch == null or lib == null or install_manager.is_queued_or_installing(launch):
+		return
+	var update := false
+	for e in InstallPause.entries():
+		if e["library"] == lib_id and e["id"] == id:
+			update = e["update"]
+	logger.info("%s: resumed" % game)
+	var req := InstallManager.Request.new(lib, launch)
+	if update:
+		install_manager.update(req)
+	else:
+		install_manager.install(req)
+	activity_changed.emit()
+	_refresh()
+
+
+## X on a paused game: off the list (what it downloaded stays: its card's Install goes on from there).
+func _unpause(lib_id: String, id: String) -> void:
+	InstallPause.remove(lib_id, id)
+	if is_instance_valid(_focus_group):
+		_focus_group.current_focus = null
 	_refresh()
 	activity_changed.emit()
 
@@ -540,22 +606,32 @@ func clear_history() -> void:
 	activity_changed.emit()
 
 
-## X on Finished is Clear all: OGUI gives X nothing in its menus (only the on-screen keyboard's space).
+## X on Finished is Clear all; on Downloading it cancels the focused row (the download, or a paused
+## game off the list). OGUI gives X nothing in its menus (only the on-screen keyboard's space).
 func _input(event: InputEvent) -> void:
-	if emulator_id != "done" or not is_visible_in_tree() or not event.is_action(CLEAR_ACTION):
+	if not emulator_id in HINTS or not is_visible_in_tree() or not event.is_action(CLEAR_ACTION):
 		return
 	var osk := get_tree().get_first_node_in_group("osk")
 	if osk and osk.is_visible_in_tree():
 		return
 	get_viewport().set_input_as_handled()
-	if event.is_action_released(CLEAR_ACTION):
+	if not event.is_action_released(CLEAR_ACTION):
+		return
+	if emulator_id == "done":
 		clear_history()
+		return
+	var node: Node = get_viewport().gui_get_focus_owner()
+	while node != null and node != self and not node.has_meta("cancel"):
+		node = node.get_parent()
+	var cancel = node.get_meta("cancel", null) if node != null and node != self else null
+	if cancel is Callable and cancel.is_valid():
+		cancel.call()
 
 
-## "Clear all" with X's icon in OGUI's bottom bar (its context_bar group, beside Accept and Back) while
-## Finished shows.
+## X's icon in OGUI's bottom bar (its context_bar group, beside Accept and Back) with what X does on the
+## page shown: Clear all on Finished, Cancel on Downloading.
 func _show_hint() -> void:
-	var on := emulator_id == "done" and is_visible_in_tree()
+	var on: bool = emulator_id in HINTS and is_visible_in_tree()
 	if not on:
 		if is_instance_valid(_hint):
 			_hint.visible = false
@@ -569,8 +645,8 @@ func _show_hint() -> void:
 		_hint.set_script(input_icon_script)
 		_hint.name = "RetroForgeClearAll"
 		row.add_child(_hint)
-		_hint.set("text", "Clear all")
 		_hint.set("path", CLEAR_ACTION)
+	_hint.set("text", HINTS[emulator_id])
 	_hint.visible = true
 
 
@@ -587,6 +663,9 @@ func _remember(item_name: String, what: String, ok: bool) -> void:
 
 
 func _on_install_completed(req) -> void:
+	if not req.success and InstallPause.has(req.item._provider_id, req.item.provider_app_id):
+		activity_changed.emit()
+		return  # paused, not failed: it shows under Paused
 	var what := "Updated" if req.get("_type") == InstallManager.REQUEST_TYPE.UPDATE else "Installed"
 	_remember(req.item.name, what, req.success)
 

@@ -1,0 +1,94 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Wed, 9 Dec 2026 05:50:00 +0000
+Subject: [PATCH] game page: Pause on the button while a store download runs, Resume once paused
+
+A store download (RetroForge's libraries: pause_install) can be paused from the
+game page: its button says Pause instead of a greyed-out Installing. Once paused
+it says Resume, which installs again from what is already on disk.
+---
+ core/ui/card_ui/launch/game_launch_menu.gd | 37 ++++++++++++++++++++++++++----
+ 1 file changed, 33 insertions(+), 4 deletions(-)
+
+diff --git a/core/ui/card_ui/launch/game_launch_menu.gd b/core/ui/card_ui/launch/game_launch_menu.gd
+index b79b563..156be10 100644
+--- a/core/ui/card_ui/launch/game_launch_menu.gd
++++ b/core/ui/card_ui/launch/game_launch_menu.gd
+@@ -73,7 +73,7 @@ func _process(delta: float) -> void:
+ 		progress_container.visible = false
+ 		return
+ 	var req := InstallManager.get_installing()
+-	launch_button.disabled = true
++	launch_button.disabled = not _can_pause()
+ 	progress_container.visible = true
+ 	progress_bar.value = req.progress * 100
+ 
+@@ -226,13 +226,33 @@ func _update_launch_button() -> void:
+ 	if launch_item.installed:
+ 		launch_button.text = tr("Play Now")
+ 	else:
+-		launch_button.text = tr("Install")
++		launch_button.text = tr("Resume") if _is_paused() else tr("Install")
+ 	if LaunchManager.is_running(launch_item.name):
+ 		launch_button.text = tr("Resume")
+ 	if InstallManager.is_queued(launch_item):
+ 		launch_button.text = tr("Queued")
+ 	if InstallManager.is_installing(launch_item):
+-		launch_button.text = tr("Installing")
++		launch_button.text = tr("Pause") if _can_pause() else tr("Installing")
++
++
++## The game's library, when it can pause a download (RetroForge's store libraries: pause_install).
++func _pausing_library() -> Library:
++	if not launch_item:
++		return null
++	var library := LibraryManager.get_library_by_id(launch_item._provider_id)
++	return library if library != null and library.has_method("pause_install") else null
++
++
++## Whether the game's download can be paused now (one the store's tool runs).
++func _can_pause() -> bool:
++	var library := _pausing_library()
++	return library != null and InstallManager.is_installing(launch_item) and library.can_pause(launch_item)
++
++
++## Whether the game's download is paused: Install then says Resume, and goes on from what is on disk.
++func _is_paused() -> bool:
++	var library := _pausing_library()
++	return library != null and library.is_paused(launch_item)
+ 
+ 
+ func _update_uninstall_button() -> void:
+@@ -254,6 +274,12 @@ func _on_launch() -> void:
+ 		state_machine.set_state([in_game_state])
+ 		return
+ 
++	# Pause a download that can be paused
++	if InstallManager.is_installing(launch_item):
++		if _can_pause():
++			_pausing_library().pause_install(launch_item)
++		return
++
+ 	# If the app isn't installed, install it.
+ 	if not launch_item.installed:
+ 		_on_install()
+@@ -321,6 +347,8 @@ func _on_install() -> void:
+ 		if success:
+ 			verb = "completed"
+ 			install_req.item.installed = true
++		elif provider.has_method("is_paused") and provider.is_paused(install_req.item):
++			verb = "paused"
+ 		else:
+ 			verb = "failed"
+ 		var install_msg := Notification.new("Install " + verb + " for " + install_req.item.name)
+@@ -353,7 +381,8 @@ func _on_update() -> void:
+ 	var game := launch_item.name
+ 	var req := InstallManager.Request.new(library, launch_item)
+ 	req.completed.connect(func(success: bool):
+-		NotificationManager.show(Notification.new("Update " + ("completed" if success else "failed") + " for " + game)),
++		var paused: bool = library.has_method("is_paused") and library.is_paused(req.item)
++		NotificationManager.show(Notification.new("Update " + ("completed" if success else "paused" if paused else "failed") + " for " + game)),
+ 		CONNECT_ONE_SHOT)
+ 	NotificationManager.show(Notification.new("Updating " + game))
+ 	InstallManager.update(req)
+-- 
+2.47.0
