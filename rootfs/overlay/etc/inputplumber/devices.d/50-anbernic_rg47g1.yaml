@@ -3,8 +3,9 @@
 # Anbernic RG 47G1 (sm4450-anbernic-rg47g1.dts). The RG 55G1's pad (50-anbernic_rg55g1.yaml has the
 # argument): the singleadc-joypad (kernel/patches/0762-0764) as one "Anbernic RG 47G1 Gamepad"
 # device with standard codes, here with L2/R2 as BTN_TL2/BTN_TR2 buttons and no trigger axes. Its
-# DTS puts the stock GPIOs on the RG 55G1's codes, so F10 and Back are the same keys and
-# capability_maps.d/sm4450-rg55g1_keys.yaml claims them (F10 -> Guide, Back -> QuickAccess).
+# DTS puts the stock GPIOs on the RG 55G1's codes, so F10 and Back are the same keys.
+# capability_maps.d/sm4450-rg47g1_keys.yaml claims them (F10 -> Guide, Back -> QuickAccess) and
+# L2/R2 as the trigger axes, which the xbox-elite target needs to pass them on.
 version: 1
 kind: CompositeDevice
 name: Anbernic RG 47G1
@@ -25,7 +26,7 @@ matches:
 # through the same composite.
 source_devices:
     - group: gamepad
-      capability_map_id: sm4450_rg55g1_keys
+      capability_map_id: sm4450_rg47g1_keys
       evdev:
           name: Anbernic RG 47G1 Gamepad
           handler: event*

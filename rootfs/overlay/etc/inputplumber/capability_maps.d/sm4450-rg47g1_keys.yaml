@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
+#
+# The Anbernic RG 47G1's keys. The same two keys beside the screen as sm4450-rg55g1_keys.yaml (its
+# DTS puts the stock GPIOs on the RG 55G1's codes: F10 -> Guide, Back -> QuickAccess), plus L2/R2:
+# the RG 47G1 has no analog triggers, so its DTS reports them as BTN_TL2/BTN_TR2 buttons. The
+# xbox-elite target takes a LeftTrigger/RightTrigger button and writes BTN_TL2/BTN_TR2, which its
+# uinput pad never registers, so the kernel dropped them and L2/R2 were dead in every app (Dolphin's
+# GameCube L/R, 2026-12-15). These two rows claim the keys as the trigger axes instead, as
+# sm7750-rp_duo_lite_plus_mcu.yaml does: pressed is a full pull, released is none.
+version: 2
+kind: CapabilityMap
+name: Anbernic RG 47G1 Keys
+id: sm4450_rg47g1_keys
+
+mapping:
+  - name: Guide Button
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_F10
+          value_type: button
+    target_event:
+      gamepad:
+        button: Guide
+  - name: Back Key
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_BACK
+          value_type: button
+    target_event:
+      gamepad:
+        button: QuickAccess
+  - name: Left Trigger
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN_TL2
+          value_type: trigger
+    target_event:
+      gamepad:
+        trigger:
+          name: LeftTrigger
+  - name: Right Trigger
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN_TR2
+          value_type: trigger
+    target_event:
+      gamepad:
+        trigger:
+          name: RightTrigger
+filtered_events: []
