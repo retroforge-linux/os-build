@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 15 Dec 2026 15:00:22 -0800
+Subject: [PATCH] OPP: add back dev_pm_opp_set_bw()
+
+Lets a driver vote another OPP's interconnect bandwidth without changing
+the device's clock, regulators or current OPP. msm needs it to move the
+A610's DDR vote within a GPU level's range with its memory traffic, as
+kgsl does. The call is the one 5.10 had, on today's helpers.
+---
+ drivers/opp/core.c     | 25 +++++++++++++++++++++++++
+ include/linux/pm_opp.h |  6 ++++++
+ 2 files changed, 31 insertions(+)
+
+diff --git a/drivers/opp/core.c b/drivers/opp/core.c
+index 4ccce7b6a..20cf3720c 100644
+--- a/drivers/opp/core.c
++++ b/drivers/opp/core.c
+@@ -1491,6 +1491,31 @@ int dev_pm_opp_set_opp(struct device *dev, struct dev_pm_opp *opp)
+ }
+ EXPORT_SYMBOL_GPL(dev_pm_opp_set_opp);
+ 
++/**
++ * dev_pm_opp_set_bw() - Configure device for an OPP's bandwidth
++ * @dev: device for which we do this operation
++ * @opp: OPP whose bandwidth to vote, or NULL to remove the vote
++ *
++ * This votes the interconnect bandwidth of the OPP passed to this routine,
++ * and leaves the clock, regulators, performance state and current OPP of the
++ * device as they are.
++ *
++ * Return: 0 on success, a negative error number otherwise.
++ */
++int dev_pm_opp_set_bw(struct device *dev, struct dev_pm_opp *opp)
++{
++	struct opp_table *opp_table __free(put_opp_table) =
++		_find_opp_table(dev);
++
++	if (IS_ERR(opp_table)) {
++		dev_err(dev, "%s: device opp doesn't exist\n", __func__);
++		return PTR_ERR(opp_table);
++	}
++
++	return _set_opp_bw(opp_table, opp, dev);
++}
++EXPORT_SYMBOL_GPL(dev_pm_opp_set_bw);
++
+ /* OPP-dev Helpers */
+ static void _remove_opp_dev(struct opp_device *opp_dev,
+ 			    struct opp_table *opp_table)
+diff --git a/include/linux/pm_opp.h b/include/linux/pm_opp.h
+index 789406d95..da9860b83 100644
+--- a/include/linux/pm_opp.h
++++ b/include/linux/pm_opp.h
+@@ -215,6 +215,7 @@ struct dev_pm_opp *dev_pm_opp_xlate_required_opp(struct opp_table *src_table, st
+ int dev_pm_opp_xlate_performance_state(struct opp_table *src_table, struct opp_table *dst_table, unsigned int pstate);
+ int dev_pm_opp_set_rate(struct device *dev, unsigned long target_freq);
+ int dev_pm_opp_set_opp(struct device *dev, struct dev_pm_opp *opp);
++int dev_pm_opp_set_bw(struct device *dev, struct dev_pm_opp *opp);
+ int dev_pm_opp_set_sharing_cpus(struct device *cpu_dev, const struct cpumask *cpumask);
+ int dev_pm_opp_get_sharing_cpus(struct device *cpu_dev, struct cpumask *cpumask);
+ void dev_pm_opp_remove_table(struct device *dev);
+@@ -469,6 +470,11 @@ static inline int dev_pm_opp_set_opp(struct device *dev, struct dev_pm_opp *opp)
+ 	return -EOPNOTSUPP;
+ }
+ 
++static inline int dev_pm_opp_set_bw(struct device *dev, struct dev_pm_opp *opp)
++{
++	return -EOPNOTSUPP;
++}
++
+ static inline int dev_pm_opp_set_sharing_cpus(struct device *cpu_dev, const struct cpumask *cpumask)
+ {
+ 	return -EOPNOTSUPP;
+-- 
+2.56.1
+

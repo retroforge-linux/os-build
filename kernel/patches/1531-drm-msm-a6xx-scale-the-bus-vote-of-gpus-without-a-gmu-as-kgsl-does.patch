@@ -1,0 +1,283 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 15 Dec 2026 15:07:13 -0800
+Subject: [PATCH] drm/msm/a6xx: scale the bus vote of GPUs without a GMU as
+ kgsl does
+
+With qcom,opp-peak-kBps-range on its OPPs, a GPU behind a GMU wrapper
+(the A610) moves its DDR vote within each level's range on GBIF's beat
+and RAM-wait counters, as kgsl's bus DCVS does on it. It uses the A8xx
+bus monitor; without a GMU the vote goes through the OPP core with
+dev_pm_opp_set_bw() and has no AB part. As in kgsl, a raised vote stays
+when the GPU slows down, and starts over when it speeds up or suspends.
+---
+ drivers/gpu/drm/msm/adreno/a6xx_gmu.c | 75 +++++++++++++++++++++++++--
+ drivers/gpu/drm/msm/adreno/a6xx_gpu.c | 72 +++++++++++++++++++++++--
+ drivers/gpu/drm/msm/adreno/a6xx_gpu.h |  2 +
+ 3 files changed, 142 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+index 4c77bd234..76ba27f2c 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+@@ -185,6 +185,23 @@ static int a6xx_busmon_hint(struct a6xx_gmu *gmu, u32 bw_index, bool pinned)
+ 	return 0;
+ }
+ 
++/* Without a GMU, vote the bandwidth of the GPU OPP that has it */
++static void a6xx_gmu_wrapper_set_bw(struct msm_gpu *gpu, struct a6xx_gmu *gmu, u32 bw_index)
++{
++	struct device *dev = &gpu->pdev->dev;
++	unsigned int bw = gmu->gpu_bw_table[bw_index];
++	struct dev_pm_opp *opp;
++
++	opp = dev_pm_opp_find_bw_ceil(dev, &bw, 0);
++	if (IS_ERR(opp))
++		opp = dev_pm_opp_find_bw_floor(dev, &bw, 0);
++	if (IS_ERR(opp))
++		return;
++
++	dev_pm_opp_set_bw(dev, opp);
++	dev_pm_opp_put(opp);
++}
++
+ /* Must hold gmu->lock */
+ void a6xx_gmu_bus_update(struct msm_gpu *gpu, u64 busy_us, u64 total_us)
+ {
+@@ -198,7 +215,7 @@ void a6xx_gmu_bus_update(struct msm_gpu *gpu, u64 busy_us, u64 total_us)
+ 	u64 beats, starved;
+ 	bool pinned;
+ 
+-	if (!bm->ranged || !gmu->nr_gpu_freqs || gmu->legacy)
++	if (!bm->ranged || !gmu->nr_gpu_freqs)
+ 		return;
+ 
+ 	if (!READ_ONCE(gpu_bus_dcvs)) {
+@@ -206,7 +223,10 @@ void a6xx_gmu_bus_update(struct msm_gpu *gpu, u64 busy_us, u64 total_us)
+ 		bm->ab_kbps = 0;
+ 		bm->primed = false;
+ 	} else {
+-		a8xx_gpu_bus_stats(gpu, &beats, &starved);
++		if (gmu->legacy)
++			a6xx_gpu_bus_stats(gpu, &beats, &starved);
++		else
++			a8xx_gpu_bus_stats(gpu, &beats, &starved);
+ 
+ 		/* The counters restart when the GPU loses power */
+ 		if (!bm->primed || beats < bm->beats || starved < bm->starved) {
+@@ -238,11 +258,47 @@ void a6xx_gmu_bus_update(struct msm_gpu *gpu, u64 busy_us, u64 total_us)
+ 		a6xx_busmon_reset_window(bm);
+ 	}
+ 
+-	if (bm->mod == mod && bm->ab_kbps == ab_kbps)
++	/* Without a GMU there is no AB vote */
++	if (bm->mod == mod && (gmu->legacy || bm->ab_kbps == ab_kbps))
++		return;
++
++	bw_index = a6xx_gmu_bw_index(gmu, perf_index);
++	if (gmu->legacy)
++		a6xx_gmu_wrapper_set_bw(gpu, gmu, bw_index);
++	else
++		a6xx_hfi_set_freq(gmu, perf_index, bw_index | a6xx_gmu_ab_vote(gmu, bw_index));
++}
++
++/*
++ * Without a GMU the OPP core votes the level's own bandwidth, then this
++ * votes the one the bus monitor holds on top of it. Must hold gmu->lock.
++ */
++void a6xx_gmu_wrapper_set_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp)
++{
++	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(to_adreno_gpu(gpu));
++	struct a6xx_gmu *gmu = &a6xx_gpu->gmu;
++	unsigned long freq = dev_pm_opp_get_freq(opp);
++	int perf_index;
++	u32 bw_index;
++
++	dev_pm_opp_set_opp(&gpu->pdev->dev, opp);
++
++	if (!gmu->busmon.ranged)
+ 		return;
+ 
++	for (perf_index = 0; perf_index < gmu->nr_gpu_freqs - 1; perf_index++)
++		if (freq == gmu->gpu_freqs[perf_index])
++			break;
++
++	/* As kgsl, keep a raised bus while the GPU slows down */
++	if (gmu->busmon.mod < 0 || perf_index > gmu->current_perf_index)
++		gmu->busmon.mod = 0;
++
++	gmu->current_perf_index = perf_index;
++
+ 	bw_index = a6xx_gmu_bw_index(gmu, perf_index);
+-	a6xx_hfi_set_freq(gmu, perf_index, bw_index | a6xx_gmu_ab_vote(gmu, bw_index));
++	if (bw_index != gmu->gpu_bw_index[perf_index])
++		a6xx_gmu_wrapper_set_bw(gpu, gmu, bw_index);
+ }
+ 
+ 
+@@ -2532,6 +2588,17 @@ int a6xx_gmu_wrapper_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
+ 		goto err_mmio;
+ 	}
+ 
++	/*
++	 * With qcom,opp-peak-kBps-range, scale the bus vote with GBIF's
++	 * traffic counters as kgsl does
++	 */
++	if (a6xx_has_gbif(adreno_gpu)) {
++		gmu->nr_gpu_freqs = a6xx_gmu_build_freq_table(&gpu->pdev->dev,
++			gmu->gpu_freqs, ARRAY_SIZE(gmu->gpu_freqs));
++		gmu->current_perf_index = gmu->nr_gpu_freqs - 1;
++		a6xx_gmu_build_bw_table(gmu, &gpu->pdev->dev);
++	}
++
+ 	gmu->initialized = true;
+ 
+ 	return 0;
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+index e6a991afc..21456cb96 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -1246,6 +1246,52 @@ int a6xx_zap_shader_init(struct msm_gpu *gpu)
+ 			   A6XX_CP_APRIV_CNTL_CDREAD | \
+ 			   A6XX_CP_APRIV_CNTL_CDWRITE)
+ 
++/* GBIF countables: data beats on both AXI ports, as kgsl's bus DCVS */
++#define A6XX_GBIF_AXI0_READ_BEATS	34
++#define A6XX_GBIF_AXI1_READ_BEATS	35
++#define A6XX_GBIF_AXI0_WRITE_BEATS	46
++#define A6XX_GBIF_AXI1_WRITE_BEATS	47
++#define A6XX_GBIF_PERF_CNTS		GENMASK(3, 0)
++#define A6XX_GBIF_PWR_CNTS		GENMASK(17, 16)
++
++static void a6xx_gbif_counters_init(struct msm_gpu *gpu)
++{
++	u32 cnts = A6XX_GBIF_PERF_CNTS | A6XX_GBIF_PWR_CNTS;
++
++	gpu_rmw(gpu, REG_A6XX_GBIF_PERF_PWR_CNT_EN, cnts, 0);
++	gpu_rmw(gpu, REG_A6XX_GBIF_PERF_PWR_CNT_CLR, cnts, cnts);
++	gpu_rmw(gpu, REG_A6XX_GBIF_PERF_PWR_CNT_CLR, cnts, 0);
++	gpu_write(gpu, REG_A6XX_GBIF_PERF_CNT_SEL,
++		  A6XX_GBIF_AXI0_READ_BEATS | A6XX_GBIF_AXI1_READ_BEATS << 8 |
++		  A6XX_GBIF_AXI0_WRITE_BEATS << 16 | A6XX_GBIF_AXI1_WRITE_BEATS << 24);
++	/* RAM starvation of each AXI port is power countable 0 and 1 */
++	gpu_rmw(gpu, REG_A6XX_GBIF_PERF_PWR_CNT_SEL, GENMASK(15, 0), 0 | 1 << 8);
++	gpu_rmw(gpu, REG_A6XX_GBIF_PERF_PWR_CNT_EN, cnts, cnts);
++}
++
++/* The high half is a separate register: read it again if the low half wrapped */
++static u64 a6xx_gbif_read(struct msm_gpu *gpu, u32 lo, u32 hi)
++{
++	u32 h, l;
++
++	do {
++		h = gpu_read(gpu, hi);
++		l = gpu_read(gpu, lo);
++	} while (h != gpu_read(gpu, hi));
++
++	return (u64)h << 32 | l;
++}
++
++void a6xx_gpu_bus_stats(struct msm_gpu *gpu, u64 *beats, u64 *starved)
++{
++	*beats = a6xx_gbif_read(gpu, REG_A6XX_GBIF_PERF_CNT_LOW0, REG_A6XX_GBIF_PERF_CNT_HIGH0) +
++		 a6xx_gbif_read(gpu, REG_A6XX_GBIF_PERF_CNT_LOW1, REG_A6XX_GBIF_PERF_CNT_HIGH1) +
++		 a6xx_gbif_read(gpu, REG_A6XX_GBIF_PERF_CNT_LOW2, REG_A6XX_GBIF_PERF_CNT_HIGH2) +
++		 a6xx_gbif_read(gpu, REG_A6XX_GBIF_PERF_CNT_LOW3, REG_A6XX_GBIF_PERF_CNT_HIGH3);
++	*starved = a6xx_gbif_read(gpu, REG_A6XX_GBIF_PWR_CNT_LOW0, REG_A6XX_GBIF_PWR_CNT_HIGH0) +
++		   a6xx_gbif_read(gpu, REG_A6XX_GBIF_PWR_CNT_LOW1, REG_A6XX_GBIF_PWR_CNT_HIGH1);
++}
++
+ static int hw_init(struct msm_gpu *gpu)
+ {
+ 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
+@@ -1320,6 +1366,10 @@ static int hw_init(struct msm_gpu *gpu)
+ 			gpu_rmw(gpu, 0x3c00, GENMASK(18, 16), 0);
+ 	}
+ 
++	/* Without a GMU, msm scales the bus vote on these counters */
++	if (gmu->legacy && gmu->busmon.ranged)
++		a6xx_gbif_counters_init(gpu);
++
+ 	if (adreno_is_a690(adreno_gpu)) {
+ 		gpu_write(gpu, REG_A6XX_RBBM_GBIF_CLIENT_QOS_CNTL, 0x0);
+ 	} else if (adreno_is_a610_family(adreno_gpu) ||
+@@ -2338,7 +2388,7 @@ static int a6xx_pm_resume(struct msm_gpu *gpu)
+ 	}
+ 
+ 	/* Set the core clock and bus bw, having VDD scaling in mind */
+-	dev_pm_opp_set_opp(&gpu->pdev->dev, opp);
++	a6xx_gmu_wrapper_set_freq(gpu, opp);
+ 	dev_pm_opp_put(opp);
+ 
+ 	ret = pm_runtime_resume_and_get(gmu->dev);
+@@ -2435,6 +2485,10 @@ static int a6xx_pm_suspend(struct msm_gpu *gpu)
+ 	dev_pm_opp_set_opp(&gpu->pdev->dev, NULL);
+ 	pm_runtime_put_sync(gmu->dev);
+ 
++	/* As kgsl, the bus starts again from the level's own vote */
++	gmu->busmon.mod = 0;
++	gmu->busmon.primed = false;
++
+ 	mutex_unlock(&a6xx_gpu->gmu.lock);
+ 
+ 	if (a6xx_gpu->shadow_bo)
+@@ -2585,7 +2639,17 @@ static void a6xx_gpu_set_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp,
+ 	mutex_unlock(&a6xx_gpu->gmu.lock);
+ }
+ 
+-static void a8xx_gpu_bus_update(struct msm_gpu *gpu, u64 busy_us, u64 total_us)
++static void a6xx_gmu_wrapper_gpu_set_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp,
++					  bool suspended)
++{
++	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(to_adreno_gpu(gpu));
++
++	mutex_lock(&a6xx_gpu->gmu.lock);
++	a6xx_gmu_wrapper_set_freq(gpu, opp);
++	mutex_unlock(&a6xx_gpu->gmu.lock);
++}
++
++static void a6xx_gpu_bus_update(struct msm_gpu *gpu, u64 busy_us, u64 total_us)
+ {
+ 	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(to_adreno_gpu(gpu));
+ 
+@@ -3113,6 +3177,8 @@ const struct adreno_gpu_funcs a6xx_gmuwrapper_funcs = {
+ 		.show = a6xx_show,
+ #endif
+ 		.gpu_busy = a6xx_gpu_busy,
++		.gpu_set_freq = a6xx_gmu_wrapper_gpu_set_freq,
++		.gpu_bus_update = a6xx_gpu_bus_update,
+ #if defined(CONFIG_DRM_MSM_GPU_STATE)
+ 		.gpu_state_get = a6xx_gpu_state_get,
+ 		.gpu_state_put = a6xx_gpu_state_put,
+@@ -3185,7 +3251,7 @@ const struct adreno_gpu_funcs a8xx_gpu_funcs = {
+ 		.irq = a8xx_irq,
+ 		.destroy = a6xx_destroy,
+ 		.gpu_busy = a8xx_gpu_busy,
+-		.gpu_bus_update = a8xx_gpu_bus_update,
++		.gpu_bus_update = a6xx_gpu_bus_update,
+ 		.gpu_get_freq = a6xx_gmu_get_freq,
+ 		.gpu_set_freq = a6xx_gpu_set_freq,
+ #if defined(CONFIG_DEBUG_FS)
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.h b/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
+index 3072631fd..819155633 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
+@@ -352,6 +352,7 @@ static inline bool a6xx_in_preempt(struct a6xx_gpu *a6xx_gpu)
+ 
+ void a6xx_gmu_set_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp,
+ 		       bool suspended);
++void a6xx_gmu_wrapper_set_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp);
+ unsigned long a6xx_gmu_get_freq(struct msm_gpu *gpu);
+ 
+ void a6xx_show(struct msm_gpu *gpu, struct msm_gpu_state *state,
+@@ -372,6 +373,7 @@ int a8xx_fault_handler(void *arg, unsigned long iova, int flags, void *data);
+ void a8xx_flush(struct msm_gpu *gpu, struct msm_ringbuffer *ring);
+ u64 a8xx_gmu_get_timestamp(struct msm_gpu *gpu);
+ u64 a8xx_gpu_busy(struct msm_gpu *gpu, unsigned long *out_sample_rate);
++void a6xx_gpu_bus_stats(struct msm_gpu *gpu, u64 *beats, u64 *starved);
+ void a8xx_gpu_bus_stats(struct msm_gpu *gpu, u64 *beats, u64 *starved);
+ int a8xx_gpu_feature_probe(struct msm_gpu *gpu);
+ void a8xx_gpu_get_slice_info(struct msm_gpu *gpu);
+-- 
+2.56.1
+
