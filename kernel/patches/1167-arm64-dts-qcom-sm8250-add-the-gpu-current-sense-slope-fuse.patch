@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 15 Dec 2026 11:41:38 -0800
+Subject: [PATCH] arm64: dts: qcom: sm8250: add the GPU current-sense slope
+ fuse
+
+The A650's limits management needs the part's fused current-sense
+slope. Stock reads it from qfprom 0x7845c8 (kona gpu_lm_efuse). Add
+it as a second GPU nvmem cell, "isense_slope", and let the GPU
+binding take it after "speed_bin".
+---
+ Documentation/devicetree/bindings/display/msm/gpu.yaml | 10 ++++++++--
+ arch/arm64/boot/dts/qcom/sm8250.dtsi                   |  8 ++++++--
+ 2 files changed, 14 insertions(+), 4 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/display/msm/gpu.yaml b/Documentation/devicetree/bindings/display/msm/gpu.yaml
+index e5efe2d35..783fcfb19 100644
+--- a/Documentation/devicetree/bindings/display/msm/gpu.yaml
++++ b/Documentation/devicetree/bindings/display/msm/gpu.yaml
+@@ -117,11 +117,17 @@ properties:
+     const: 2
+ 
+   nvmem-cell-names:
+-    maxItems: 1
++    minItems: 1
++    items:
++      - const: speed_bin
++      - const: isense_slope
+ 
+   nvmem-cells:
+     description: efuse registers
+-    maxItems: 1
++    minItems: 1
++    items:
++      - description: GPU speed bin
++      - description: GPU current-sense slope, for limits management
+ 
+   qcom,gmu:
+     $ref: /schemas/types.yaml#/definitions/phandle
+diff --git a/arch/arm64/boot/dts/qcom/sm8250.dtsi b/arch/arm64/boot/dts/qcom/sm8250.dtsi
+index 585c891a1..810e5cf95 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8250.dtsi
+@@ -1002,6 +1002,10 @@ gpu_speed_bin: gpu-speed-bin@19b {
+ 				reg = <0x19b 0x1>;
+ 				bits = <5 3>;
+ 			};
++
++			gpu_isense_slope: gpu-isense-slope@5c8 {
++				reg = <0x5c8 0x4>;
++			};
+ 		};
+ 
+ 		rng: rng@793000 {
+@@ -2982,8 +2986,8 @@ gpu: gpu@3d00000 {
+ 
+ 			qcom,gmu = <&gmu>;
+ 
+-			nvmem-cells = <&gpu_speed_bin>;
+-			nvmem-cell-names = "speed_bin";
++			nvmem-cells = <&gpu_speed_bin>, <&gpu_isense_slope>;
++			nvmem-cell-names = "speed_bin", "isense_slope";
+ 			#cooling-cells = <2>;
+ 
+ 			status = "disabled";
+-- 
+2.56.1
+

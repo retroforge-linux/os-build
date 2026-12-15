@@ -1,0 +1,1557 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Date: Thu, 10 Dec 2026 17:45:22 +0000
+Subject: [PATCH] drm/msm/a6xx: IFPC support for A6xx (v2)
+
+Konrad Dybcio's "IFPC support for A6xx" v2, posted 2026-12-10
+<20261210-topic-a6xx_ifpc-v2-0-84b7f1c14eef@oss.qualcomm.com>, not
+merged; base 9506959bd8b3 (msm-next). All sixteen, in order:
+
+ 01/16 drm/msm/a6xx: Name CP_ME_INIT ordinals
+ 02/16 drm/msm/a6xx: Configure GMU WFI state
+ 03/16 drm/msm/adreno: Use chip IDs for model helpers
+ 04/16 drm/msm/a6xx: Protect GMU DTCM in the A660-family CP_PROTECT table
+ 05/16 drm/msm/a6xx: Program SP_DBG_ECO_CNTL ECO on A635
+ 06/16 drm/msm/a6xx: Fix up some magic writes for A690
+ 07/16 drm/msm/a6xx: Clear boot slumber before legacy GMU shutdown
+ 08/16 drm/msm/a6xx: Expose GMU IFPC entry count in debugfs
+ 09/16 drm/msm/a6xx: Add A6xx IFPC support
+ 10/16 drm/msm/a6xx: Restore perf selectors after IFPC
+ 11/16 drm/msm/a6xx: Add IFPC tables for Adreno 630
+ 12/16 drm/msm/a6xx: Add IFPC tables for Adreno 640/680
+ 13/16 drm/msm/a6xx: Add IFPC tables for Adreno 650 family
+ 14/16 drm/msm/a6xx: Wire up IFPC on A615-family GPUs
+ 15/16 drm/msm/a6xx: Wire up IFPC on A690
+ 16/16 drm/msm/a6xx: Wire up IFPC on A623
+
+IFPC powers the GX rail down between frames while the GMU stays up, and
+restores the CP state from the IFPC and power-up register lists. With
+it the A630 (SDM845) and the A650 (SM8250) reach IFPC like the A7xx.
+
+Rebased onto 7.3.8 and the RetroForge stack:
+ 01: a7xx_cp_init keeps 0296's A722 DMS-off bit, now
+     CP_ME_INIT_0_DMS_DISABLE.
+ 03: the A613 (0285) and X285 (0280) helpers move to chip IDs too;
+     adreno_is_a615() goes after adreno_is_a613(). Each is a single-ID
+     catalog entry, so they match the same GPUs.
+ 08: 7.3.8 has no A8XX variant of GMU_CX_GMU_POWER_COUNTER_XOCLK_4;
+     added at 0x1fca8/0x1fca9 (kgsl gen8_reg.h
+     GEN8_GMUCX_POWER_COUNTER_XOCLK_L_4).
+ 06, 08, 09, 11, 14, 15: context only (no thinmem HFI, no A8xx GPU
+     state, A690 last in the A6xx list, the A618 hunks placed by entry).
+
+Signed-off-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+---
+ drivers/gpu/drm/msm/Makefile                  |   2 +-
+ drivers/gpu/drm/msm/adreno/a6xx_catalog.c     | 293 +++++++++++++++++-
+ drivers/gpu/drm/msm/adreno/a6xx_gmu.c         |   3 +
+ drivers/gpu/drm/msm/adreno/a6xx_gpu.c         | 229 +++++++++++---
+ drivers/gpu/drm/msm/adreno/a6xx_gpu.h         |  12 +-
+ drivers/gpu/drm/msm/adreno/a6xx_hfi.c         |  11 +-
+ drivers/gpu/drm/msm/adreno/a8xx_gpu.c         |  31 +-
+ drivers/gpu/drm/msm/adreno/adreno_gpu.h       | 107 ++++---
+ .../gpu/drm/msm/registers/adreno/a6xx_gmu.xml |   3 +
+ .../drm/msm/registers/adreno/adreno_pm4.xml   |  28 ++
+ 10 files changed, 593 insertions(+), 126 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/Makefile b/drivers/gpu/drm/msm/Makefile
+index 3b95c57c6..2bd50c72f 100644
+--- a/drivers/gpu/drm/msm/Makefile
++++ b/drivers/gpu/drm/msm/Makefile
+@@ -27,7 +27,7 @@ adreno-y := \
+ 	adreno/a8xx_gpu.o \
+ 	adreno/a8xx_preempt.o \
+ 
+-adreno-$(CONFIG_DEBUG_FS) += adreno/a5xx_debugfs.o \
++adreno-$(CONFIG_DEBUG_FS) += adreno/a5xx_debugfs.o
+ 
+ adreno-$(CONFIG_DRM_MSM_GPU_STATE)	+= adreno/a6xx_gpu_state.o
+ 
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+index d35475144..57e3c6964 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+@@ -622,6 +622,7 @@ static const u32 a660_protect_regs[] = {
+ 	A6XX_PROTECT_RDONLY(0x0fc00, 0x1fff),
+ 	A6XX_PROTECT_NORDWR(0x18400, 0x1fff),
+ 	A6XX_PROTECT_NORDWR(0x1a400, 0x1fff),
++	A6XX_PROTECT_NORDWR(0x1c400, 0x1fff),
+ 	A6XX_PROTECT_NORDWR(0x1f400, 0x0443),
+ 	A6XX_PROTECT_RDONLY(0x1f844, 0x007b),
+ 	A6XX_PROTECT_NORDWR(0x1f860, 0x0000),
+@@ -678,6 +679,224 @@ static const struct adreno_reglist a640_gbif[] = {
+ 	{ },
+ };
+ 
++static const u32 a630_ifpc_reglist_regs[] = {
++	REG_A6XX_CP_CHICKEN_DBG,
++	REG_A6XX_CP_DBG_ECO_CNTL,
++	REG_A6XX_CP_PROTECT_CNTL,
++	REG_A6XX_CP_PROTECT(0),
++	REG_A6XX_CP_PROTECT(1),
++	REG_A6XX_CP_PROTECT(2),
++	REG_A6XX_CP_PROTECT(3),
++	REG_A6XX_CP_PROTECT(4),
++	REG_A6XX_CP_PROTECT(5),
++	REG_A6XX_CP_PROTECT(6),
++	REG_A6XX_CP_PROTECT(7),
++	REG_A6XX_CP_PROTECT(8),
++	REG_A6XX_CP_PROTECT(9),
++	REG_A6XX_CP_PROTECT(10),
++	REG_A6XX_CP_PROTECT(11),
++	REG_A6XX_CP_PROTECT(12),
++	REG_A6XX_CP_PROTECT(13),
++	REG_A6XX_CP_PROTECT(14),
++	REG_A6XX_CP_PROTECT(15),
++	REG_A6XX_CP_PROTECT(16),
++	REG_A6XX_CP_PROTECT(17),
++	REG_A6XX_CP_PROTECT(18),
++	REG_A6XX_CP_PROTECT(19),
++	REG_A6XX_CP_PROTECT(20),
++	REG_A6XX_CP_PROTECT(21),
++	REG_A6XX_CP_PROTECT(22),
++	REG_A6XX_CP_PROTECT(23),
++	REG_A6XX_CP_PROTECT(24),
++	REG_A6XX_CP_PROTECT(25),
++	REG_A6XX_CP_PROTECT(26),
++	REG_A6XX_CP_PROTECT(27),
++	REG_A6XX_CP_PROTECT(28),
++	REG_A6XX_CP_PROTECT(29),
++	REG_A6XX_CP_PROTECT(30),
++	REG_A6XX_CP_PROTECT(31),
++	REG_A6XX_CP_AHB_CNTL,
++};
++
++DECLARE_ADRENO_REGLIST_LIST(a630_ifpc_reglist);
++
++static const u32 a630_pwrup_reglist_regs[] = {
++	REG_A6XX_VSC_ADDR_MODE_CNTL,
++	REG_A6XX_GRAS_ADDR_MODE_CNTL,
++	REG_A6XX_RB_ADDR_MODE_CNTL,
++	REG_A6XX_PC_ADDR_MODE_CNTL,
++	REG_A6XX_HLSQ_ADDR_MODE_CNTL,
++	REG_A6XX_VFD_ADDR_MODE_CNTL,
++	REG_A6XX_VPC_ADDR_MODE_CNTL,
++	REG_A6XX_UCHE_ADDR_MODE_CNTL,
++	REG_A6XX_SP_ADDR_MODE_CNTL,
++	REG_A6XX_TPL1_ADDR_MODE_CNTL,
++	REG_A6XX_UCHE_WRITE_RANGE_MAX,
++	REG_A6XX_UCHE_WRITE_RANGE_MAX + 1,
++	REG_A6XX_UCHE_TRAP_BASE,
++	REG_A6XX_UCHE_TRAP_BASE + 1,
++	REG_A6XX_UCHE_WRITE_THRU_BASE,
++	REG_A6XX_UCHE_WRITE_THRU_BASE + 1,
++	REG_A6XX_UCHE_GMEM_RANGE_MIN,
++	REG_A6XX_UCHE_GMEM_RANGE_MIN + 1,
++	REG_A6XX_UCHE_GMEM_RANGE_MAX,
++	REG_A6XX_UCHE_GMEM_RANGE_MAX + 1,
++	REG_A6XX_UCHE_FILTER_CNTL,
++	REG_A6XX_UCHE_CACHE_WAYS,
++	REG_A6XX_UCHE_MODE_CNTL,
++	REG_A6XX_RB_NC_MODE_CNTL,
++	REG_A6XX_TPL1_NC_MODE_CNTL,
++	REG_A6XX_SP_NC_MODE_CNTL,
++	REG_A6XX_PC_DBG_ECO_CNTL,
++	REG_A6XX_RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE_ENABLE,
++	REG_A6XX_UCHE_GBIF_GX_CONFIG,
++	REG_A6XX_UCHE_CLIENT_PF,
++	REG_A6XX_RBBM_VBIF_CLIENT_QOS_CNTL,
++	REG_A6XX_RBBM_PERFCTR_CNTL,
++};
++
++DECLARE_ADRENO_REGLIST_LIST(a630_pwrup_reglist);
++
++static const u32 a640_pwrup_reglist_regs[] = {
++	REG_A6XX_VSC_ADDR_MODE_CNTL,
++	REG_A6XX_GRAS_ADDR_MODE_CNTL,
++	REG_A6XX_RB_ADDR_MODE_CNTL,
++	REG_A6XX_PC_ADDR_MODE_CNTL,
++	REG_A6XX_HLSQ_ADDR_MODE_CNTL,
++	REG_A6XX_VFD_ADDR_MODE_CNTL,
++	REG_A6XX_VPC_ADDR_MODE_CNTL,
++	REG_A6XX_UCHE_ADDR_MODE_CNTL,
++	REG_A6XX_SP_ADDR_MODE_CNTL,
++	REG_A6XX_TPL1_ADDR_MODE_CNTL,
++	REG_A6XX_UCHE_WRITE_RANGE_MAX,
++	REG_A6XX_UCHE_WRITE_RANGE_MAX + 1,
++	REG_A6XX_UCHE_TRAP_BASE,
++	REG_A6XX_UCHE_TRAP_BASE + 1,
++	REG_A6XX_UCHE_WRITE_THRU_BASE,
++	REG_A6XX_UCHE_WRITE_THRU_BASE + 1,
++	REG_A6XX_UCHE_GMEM_RANGE_MIN,
++	REG_A6XX_UCHE_GMEM_RANGE_MIN + 1,
++	REG_A6XX_UCHE_GMEM_RANGE_MAX,
++	REG_A6XX_UCHE_GMEM_RANGE_MAX + 1,
++	REG_A6XX_UCHE_FILTER_CNTL,
++	REG_A6XX_UCHE_CACHE_WAYS,
++	REG_A6XX_UCHE_MODE_CNTL,
++	REG_A6XX_RB_NC_MODE_CNTL,
++	REG_A6XX_TPL1_NC_MODE_CNTL,
++	REG_A6XX_SP_NC_MODE_CNTL,
++	REG_A6XX_PC_DBG_ECO_CNTL,
++	REG_A6XX_RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE_ENABLE,
++	REG_A6XX_UCHE_GBIF_GX_CONFIG,
++	REG_A6XX_UCHE_CLIENT_PF,
++	REG_A6XX_RBBM_GBIF_CLIENT_QOS_CNTL,
++	REG_A6XX_RBBM_PERFCTR_CNTL,
++};
++
++DECLARE_ADRENO_REGLIST_LIST(a640_pwrup_reglist);
++
++/* A650-family IFPC state also includes CP_PROTECT registers 32-47. */
++static const u32 a650_ifpc_reglist_regs[] = {
++	REG_A6XX_CP_CHICKEN_DBG,
++	REG_A6XX_CP_DBG_ECO_CNTL,
++	REG_A6XX_CP_PROTECT_CNTL,
++	REG_A6XX_CP_PROTECT(0),
++	REG_A6XX_CP_PROTECT(1),
++	REG_A6XX_CP_PROTECT(2),
++	REG_A6XX_CP_PROTECT(3),
++	REG_A6XX_CP_PROTECT(4),
++	REG_A6XX_CP_PROTECT(5),
++	REG_A6XX_CP_PROTECT(6),
++	REG_A6XX_CP_PROTECT(7),
++	REG_A6XX_CP_PROTECT(8),
++	REG_A6XX_CP_PROTECT(9),
++	REG_A6XX_CP_PROTECT(10),
++	REG_A6XX_CP_PROTECT(11),
++	REG_A6XX_CP_PROTECT(12),
++	REG_A6XX_CP_PROTECT(13),
++	REG_A6XX_CP_PROTECT(14),
++	REG_A6XX_CP_PROTECT(15),
++	REG_A6XX_CP_PROTECT(16),
++	REG_A6XX_CP_PROTECT(17),
++	REG_A6XX_CP_PROTECT(18),
++	REG_A6XX_CP_PROTECT(19),
++	REG_A6XX_CP_PROTECT(20),
++	REG_A6XX_CP_PROTECT(21),
++	REG_A6XX_CP_PROTECT(22),
++	REG_A6XX_CP_PROTECT(23),
++	REG_A6XX_CP_PROTECT(24),
++	REG_A6XX_CP_PROTECT(25),
++	REG_A6XX_CP_PROTECT(26),
++	REG_A6XX_CP_PROTECT(27),
++	REG_A6XX_CP_PROTECT(28),
++	REG_A6XX_CP_PROTECT(29),
++	REG_A6XX_CP_PROTECT(30),
++	REG_A6XX_CP_PROTECT(31),
++	REG_A6XX_CP_AHB_CNTL,
++	REG_A6XX_CP_PROTECT(32),
++	REG_A6XX_CP_PROTECT(33),
++	REG_A6XX_CP_PROTECT(34),
++	REG_A6XX_CP_PROTECT(35),
++	REG_A6XX_CP_PROTECT(36),
++	REG_A6XX_CP_PROTECT(37),
++	REG_A6XX_CP_PROTECT(38),
++	REG_A6XX_CP_PROTECT(39),
++	REG_A6XX_CP_PROTECT(40),
++	REG_A6XX_CP_PROTECT(41),
++	REG_A6XX_CP_PROTECT(42),
++	REG_A6XX_CP_PROTECT(43),
++	REG_A6XX_CP_PROTECT(44),
++	REG_A6XX_CP_PROTECT(45),
++	REG_A6XX_CP_PROTECT(46),
++	REG_A6XX_CP_PROTECT(47),
++};
++
++DECLARE_ADRENO_REGLIST_LIST(a650_ifpc_reglist);
++
++/* A650-family restore state adds bicubic weights and UCHE_CMDQ_CONFIG. */
++static const u32 a650_pwrup_reglist_regs[] = {
++	REG_A6XX_VSC_ADDR_MODE_CNTL,
++	REG_A6XX_GRAS_ADDR_MODE_CNTL,
++	REG_A6XX_RB_ADDR_MODE_CNTL,
++	REG_A6XX_PC_ADDR_MODE_CNTL,
++	REG_A6XX_HLSQ_ADDR_MODE_CNTL,
++	REG_A6XX_VFD_ADDR_MODE_CNTL,
++	REG_A6XX_VPC_ADDR_MODE_CNTL,
++	REG_A6XX_UCHE_ADDR_MODE_CNTL,
++	REG_A6XX_SP_ADDR_MODE_CNTL,
++	REG_A6XX_TPL1_ADDR_MODE_CNTL,
++	REG_A6XX_UCHE_WRITE_RANGE_MAX,
++	REG_A6XX_UCHE_WRITE_RANGE_MAX + 1,
++	REG_A6XX_UCHE_TRAP_BASE,
++	REG_A6XX_UCHE_TRAP_BASE + 1,
++	REG_A6XX_UCHE_WRITE_THRU_BASE,
++	REG_A6XX_UCHE_WRITE_THRU_BASE + 1,
++	REG_A6XX_UCHE_GMEM_RANGE_MIN,
++	REG_A6XX_UCHE_GMEM_RANGE_MIN + 1,
++	REG_A6XX_UCHE_GMEM_RANGE_MAX,
++	REG_A6XX_UCHE_GMEM_RANGE_MAX + 1,
++	REG_A6XX_UCHE_FILTER_CNTL,
++	REG_A6XX_UCHE_CACHE_WAYS,
++	REG_A6XX_UCHE_MODE_CNTL,
++	REG_A6XX_RB_NC_MODE_CNTL,
++	REG_A6XX_TPL1_NC_MODE_CNTL,
++	REG_A6XX_SP_NC_MODE_CNTL,
++	REG_A6XX_PC_DBG_ECO_CNTL,
++	REG_A6XX_RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE_ENABLE,
++	REG_A6XX_UCHE_GBIF_GX_CONFIG,
++	REG_A6XX_UCHE_CLIENT_PF,
++	REG_A6XX_RBBM_GBIF_CLIENT_QOS_CNTL,
++	REG_A6XX_RBBM_PERFCTR_CNTL,
++	REG_A6XX_TPL1_BICUBIC_WEIGHTS_TABLE(0),
++	REG_A6XX_TPL1_BICUBIC_WEIGHTS_TABLE(1),
++	REG_A6XX_TPL1_BICUBIC_WEIGHTS_TABLE(2),
++	REG_A6XX_TPL1_BICUBIC_WEIGHTS_TABLE(3),
++	REG_A6XX_TPL1_BICUBIC_WEIGHTS_TABLE(4),
++	REG_A6XX_UCHE_CMDQ_CONFIG,
++	REG_A6XX_SP_DBG_ECO_CNTL,
++};
++
++DECLARE_ADRENO_REGLIST_LIST(a650_pwrup_reglist);
++
+ static const struct adreno_info a6xx_gpus[] = {
+ 	{
+ 		.chip_ids = ADRENO_CHIP_IDS(0x06010000),
+@@ -762,7 +981,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			[ADRENO_FW_GMU] = "a630_gmu.bin",
+ 		},
+ 		.gmem = SZ_512K,
+-		.quirks = ADRENO_QUIRK_4GB_VA,
++		.quirks = ADRENO_QUIRK_4GB_VA |
++			  ADRENO_QUIRK_IFPC,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.zapfw = "a615_zap.mdt",
+@@ -771,6 +991,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.protect = &a630_protect,
+ 			.gmu_cgc_mode = 0x00000222,
+ 			.prim_fifo_threshold = 0x0018000,
++			.ifpc_reglist = &a630_ifpc_reglist,
++			.pwrup_reglist = &a640_pwrup_reglist,
+ 		},
+ 		.speedbins = ADRENO_SPEEDBINS(
+ 			/*
+@@ -794,7 +1016,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 		.gmem = SZ_512K,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+-			  ADRENO_QUIRK_4GB_VA,
++			  ADRENO_QUIRK_4GB_VA |
++			  ADRENO_QUIRK_IFPC,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.zapfw = "a615_zap.mbn",
+ 		.a6xx = &(const struct a6xx_info) {
+@@ -802,6 +1025,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.protect = &a630_protect,
+ 			.gmu_cgc_mode = 0x00000222,
+ 			.prim_fifo_threshold = 0x00180000,
++			.ifpc_reglist = &a630_ifpc_reglist,
++			.pwrup_reglist = &a640_pwrup_reglist,
+ 		},
+ 		.speedbins = ADRENO_SPEEDBINS(
+ 			{ 0,   0 },
+@@ -821,12 +1046,15 @@ static const struct adreno_info a6xx_gpus[] = {
+ 		.gmem = SZ_512K,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+-			  ADRENO_QUIRK_4GB_VA,
++			  ADRENO_QUIRK_4GB_VA |
++			  ADRENO_QUIRK_IFPC,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.a6xx = &(const struct a6xx_info) {
+ 			.protect = &a630_protect,
+ 			.gmu_cgc_mode = 0x00000222,
+ 			.prim_fifo_threshold = 0x00180000,
++			.ifpc_reglist = &a630_ifpc_reglist,
++			.pwrup_reglist = &a640_pwrup_reglist,
+ 		},
+ 		.speedbins = ADRENO_SPEEDBINS(
+ 			{ 0,   0 },
+@@ -852,6 +1080,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.protect = &a630_protect,
+ 			.gmu_cgc_mode = 0x00000222,
+ 			.prim_fifo_threshold = 0x00018000,
++			.ifpc_reglist = &a630_ifpc_reglist,
++			.pwrup_reglist = &a640_pwrup_reglist,
+ 		},
+ 		.speedbins = ADRENO_SPEEDBINS(
+ 			{ 0,   0 },
+@@ -877,6 +1107,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.protect = &a630_protect,
+ 			.gmu_cgc_mode = 0x00000222,
+ 			.prim_fifo_threshold = 0x00018000,
++			.ifpc_reglist = &a630_ifpc_reglist,
++			.pwrup_reglist = &a640_pwrup_reglist,
+ 		},
+ 		.speedbins = ADRENO_SPEEDBINS(
+ 			{ 0,   0 },
+@@ -893,7 +1125,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 		},
+ 		.gmem = SZ_512K,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+-			  ADRENO_QUIRK_4GB_VA,
++			  ADRENO_QUIRK_4GB_VA |
++			  ADRENO_QUIRK_IFPC,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.zapfw = "a615_zap.mdt",
+@@ -902,6 +1135,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.protect = &a630_protect,
+ 			.gmu_cgc_mode = 0x00000222,
+ 			.prim_fifo_threshold = 0x00018000,
++			.ifpc_reglist = &a630_ifpc_reglist,
++			.pwrup_reglist = &a640_pwrup_reglist,
+ 		},
+ 		.speedbins = ADRENO_SPEEDBINS(
+ 			{ 0,   0 },
+@@ -920,7 +1155,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 		.gmem = SZ_512K,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+-			  ADRENO_QUIRK_HAS_HW_APRIV,
++			  ADRENO_QUIRK_HAS_HW_APRIV |
++			  ADRENO_QUIRK_IFPC,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.zapfw = "a620_zap.mbn",
+ 		.a6xx = &(const struct a6xx_info) {
+@@ -929,6 +1165,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.gbif_cx = a640_gbif,
+ 			.gmu_cgc_mode = 0x00020200,
+ 			.prim_fifo_threshold = 0x00010000,
++			.ifpc_reglist = &a650_ifpc_reglist,
++			.pwrup_reglist = &a650_pwrup_reglist,
+ 		},
+ 		.speedbins = ADRENO_SPEEDBINS(
+ 			{ 0, 0 },
+@@ -944,7 +1182,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 		.gmem = SZ_512K,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+-			ADRENO_QUIRK_HAS_HW_APRIV,
++			ADRENO_QUIRK_HAS_HW_APRIV |
++			ADRENO_QUIRK_IFPC,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.a6xx = &(const struct a6xx_info) {
+ 			.hwcg = a690_hwcg,
+@@ -952,6 +1191,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.gbif_cx = a640_gbif,
+ 			.gmu_cgc_mode = 0x00020200,
+ 			.prim_fifo_threshold = 0x00010000,
++			.ifpc_reglist = &a650_ifpc_reglist,
++			.pwrup_reglist = &a650_pwrup_reglist,
+ 			.bcms = (const struct a6xx_bcm[]) {
+ 				{ .name = "SH0", .buswidth = 16 },
+ 				{ .name = "MC0", .buswidth = 4 },
+@@ -981,7 +1222,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 		},
+ 		.gmem = SZ_1M,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+-			  ADRENO_QUIRK_4GB_VA,
++			  ADRENO_QUIRK_4GB_VA |
++			  ADRENO_QUIRK_IFPC,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.zapfw = "a630_zap.mdt",
+@@ -990,6 +1232,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.protect = &a630_protect,
+ 			.gmu_cgc_mode = 0x00020202,
+ 			.prim_fifo_threshold = 0x00180000,
++			.ifpc_reglist = &a630_ifpc_reglist,
++			.pwrup_reglist = &a630_pwrup_reglist,
+ 		},
+ 	}, {
+ 		.chip_ids = ADRENO_CHIP_IDS(0x06040001),
+@@ -1001,7 +1245,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 		},
+ 		.gmem = SZ_1M,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+-			  ADRENO_QUIRK_4GB_VA,
++			  ADRENO_QUIRK_4GB_VA |
++			  ADRENO_QUIRK_IFPC,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.zapfw = "a640_zap.mdt",
+@@ -1010,6 +1255,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.protect = &a630_protect,
+ 			.gmu_cgc_mode = 0x00020202,
+ 			.prim_fifo_threshold = 0x00180000,
++			.ifpc_reglist = &a630_ifpc_reglist,
++			.pwrup_reglist = &a640_pwrup_reglist,
+ 		},
+ 		.speedbins = ADRENO_SPEEDBINS(
+ 			{ 0, 0 },
+@@ -1026,7 +1273,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 		.gmem = SZ_1M + SZ_128K,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+-			ADRENO_QUIRK_HAS_HW_APRIV,
++			ADRENO_QUIRK_HAS_HW_APRIV |
++			ADRENO_QUIRK_IFPC,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.zapfw = "a650_zap.mdt",
+ 		.a6xx = &(const struct a6xx_info) {
+@@ -1035,6 +1283,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.gbif_cx = a640_gbif,
+ 			.gmu_cgc_mode = 0x00020202,
+ 			.prim_fifo_threshold = 0x00300200,
++			.ifpc_reglist = &a650_ifpc_reglist,
++			.pwrup_reglist = &a650_pwrup_reglist,
+ 		},
+ 		.speedbins = ADRENO_SPEEDBINS(
+ 			{ 0, 0 },
+@@ -1053,7 +1303,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 		.gmem = SZ_1M + SZ_512K,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+-			ADRENO_QUIRK_HAS_HW_APRIV,
++			ADRENO_QUIRK_HAS_HW_APRIV |
++			ADRENO_QUIRK_IFPC,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.zapfw = "a660_zap.mdt",
+ 		.a6xx = &(const struct a6xx_info) {
+@@ -1062,6 +1313,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.gbif_cx = a640_gbif,
+ 			.gmu_cgc_mode = 0x00020000,
+ 			.prim_fifo_threshold = 0x00300200,
++			.ifpc_reglist = &a650_ifpc_reglist,
++			.pwrup_reglist = &a650_pwrup_reglist,
+ 		},
+ 	}, {
+ 		.chip_ids = ADRENO_CHIP_IDS(0x06060300),
+@@ -1073,7 +1326,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 		.gmem = SZ_1M + SZ_512K,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+-			ADRENO_QUIRK_HAS_HW_APRIV,
++			ADRENO_QUIRK_HAS_HW_APRIV |
++			ADRENO_QUIRK_IFPC,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.a6xx = &(const struct a6xx_info) {
+ 			.hwcg = a690_hwcg,
+@@ -1081,6 +1335,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.gbif_cx = a640_gbif,
+ 			.gmu_cgc_mode = 0x00020200,
+ 			.prim_fifo_threshold = 0x00300200,
++			.ifpc_reglist = &a650_ifpc_reglist,
++			.pwrup_reglist = &a650_pwrup_reglist,
+ 		},
+ 		.speedbins = ADRENO_SPEEDBINS(
+ 			{ 0,   0 },
+@@ -1097,7 +1353,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 		.gmem = SZ_512K,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+-			ADRENO_QUIRK_HAS_HW_APRIV,
++			ADRENO_QUIRK_HAS_HW_APRIV |
++			ADRENO_QUIRK_IFPC,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.zapfw = "a660_zap.mbn",
+ 		.a6xx = &(const struct a6xx_info) {
+@@ -1106,6 +1363,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.gbif_cx = a640_gbif,
+ 			.gmu_cgc_mode = 0x00020202,
+ 			.prim_fifo_threshold = 0x00200200,
++			.ifpc_reglist = &a650_ifpc_reglist,
++			.pwrup_reglist = &a650_pwrup_reglist,
+ 		},
+ 		.speedbins = ADRENO_SPEEDBINS(
+ 			{ 0,   0 },
+@@ -1124,7 +1383,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 		},
+ 		.gmem = SZ_2M,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+-			  ADRENO_QUIRK_4GB_VA,
++			  ADRENO_QUIRK_4GB_VA |
++			  ADRENO_QUIRK_IFPC,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.zapfw = "a640_zap.mdt",
+@@ -1133,6 +1393,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.protect = &a630_protect,
+ 			.gmu_cgc_mode = 0x00020202,
+ 			.prim_fifo_threshold = 0x00200200,
++			.ifpc_reglist = &a630_ifpc_reglist,
++			.pwrup_reglist = &a640_pwrup_reglist,
+ 		},
+ 	}, {
+ 		.chip_ids = ADRENO_CHIP_IDS(0x06090000),
+@@ -1144,7 +1406,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 		.gmem = SZ_4M,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+-			ADRENO_QUIRK_HAS_HW_APRIV,
++			ADRENO_QUIRK_HAS_HW_APRIV |
++			ADRENO_QUIRK_IFPC,
+ 		.funcs = &a6xx_gpu_funcs,
+ 		.zapfw = "a690_zap.mdt",
+ 		.a6xx = &(const struct a6xx_info) {
+@@ -1153,6 +1416,8 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.gbif_cx = a640_gbif,
+ 			.gmu_cgc_mode = 0x00020200,
+ 			.prim_fifo_threshold = 0x00800200,
++			.ifpc_reglist = &a650_ifpc_reglist,
++			.pwrup_reglist = &a650_pwrup_reglist,
+ 		},
+ 	}
+ };
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+index 3b16c2c3e..c03a437bf 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+@@ -1601,6 +1601,9 @@ static void a6xx_gmu_shutdown(struct a6xx_gmu *gmu)
+ 			goto force_off;
+ 
+ 		a6xx_gmu_clear_oob(&a6xx_gpu->gmu, GMU_OOB_GPU_SET);
++
++		if (gmu->legacy)
++			a6xx_gmu_clear_oob(gmu, GMU_OOB_BOOT_SLUMBER);
+ 	}
+ 
+ 	if (test_and_clear_bit(GMU_STATUS_OOB_PERF_SET, &gmu->status))
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+index 42e82b331..3cfe79869 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -10,10 +10,13 @@
+ #include "a6xx_gmu.xml.h"
+ 
+ #include <linux/bitfield.h>
++#include <linux/debugfs.h>
+ #include <linux/devfreq.h>
+ #include <linux/pm_domain.h>
+ #include <linux/soc/qcom/llcc-qcom.h>
+ 
++#include <drm/drm_file.h>
++
+ #define GPU_PAS_ID 13
+ 
+ static u64 a6xx_gmu_get_timestamp(struct msm_gpu *gpu)
+@@ -387,6 +390,9 @@ static void a6xx_submit(struct msm_gpu *gpu, struct msm_gem_submit *submit)
+ 	OUT_PKT7(ring, CP_EVENT_WRITE, 1);
+ 	OUT_RING(ring, CP_EVENT_WRITE_0_EVENT(PC_CCU_INVALIDATE_COLOR));
+ 
++	OUT_PKT7(ring, CP_SET_MARKER, 1);
++	OUT_RING(ring, 0x101); /* IFPC disable */
++
+ 	/* Submit the commands */
+ 	for (i = 0; i < submit->nr_cmds; i++) {
+ 		switch (submit->cmd[i].type) {
+@@ -436,6 +442,9 @@ static void a6xx_submit(struct msm_gpu *gpu, struct msm_gem_submit *submit)
+ 	OUT_RING(ring, upper_32_bits(rbmemptr(ring, fence)));
+ 	OUT_RING(ring, submit->seqno);
+ 
++	OUT_PKT7(ring, CP_SET_MARKER, 1);
++	OUT_RING(ring, 0x100); /* IFPC enable */
++
+ 	trace_msm_gpu_submit_flush(submit, adreno_gpu->funcs->get_timestamp(gpu));
+ 
+ 	a6xx_flush(gpu, ring);
+@@ -647,6 +656,7 @@ static void a6xx_set_hwcg(struct msm_gpu *gpu, bool state)
+ 	unsigned int i;
+ 	u32 cgc_delay, cgc_hyst;
+ 	u32 val, clock_cntl_on;
++	u32 gmu_wfi_config;
+ 
+ 	if (!(adreno_gpu->info->a6xx->hwcg || adreno_is_a7xx(adreno_gpu)))
+ 		return;
+@@ -675,12 +685,22 @@ static void a6xx_set_hwcg(struct msm_gpu *gpu, bool state)
+ 	else
+ 		cgc_hyst = 0x5555;
+ 
++	/* TODO: Also A620 */
++	if (adreno_is_a640(adreno_gpu) || adreno_is_a650(adreno_gpu) ||
++	    adreno_is_a680(adreno_gpu))
++		gmu_wfi_config = 0x2;
++	else
++		gmu_wfi_config = 0;
++
+ 	gmu_write(&a6xx_gpu->gmu, REG_A6XX_GPU_GMU_AO_GMU_CGC_MODE_CNTL,
+ 			state ? adreno_gpu->info->a6xx->gmu_cgc_mode : 0);
+ 	gmu_write(&a6xx_gpu->gmu, REG_A6XX_GPU_GMU_AO_GMU_CGC_DELAY_CNTL,
+ 			state ? cgc_delay : 0);
+ 	gmu_write(&a6xx_gpu->gmu, REG_A6XX_GPU_GMU_AO_GMU_CGC_HYST_CNTL,
+ 			state ? cgc_hyst : 0);
++	if (adreno_is_a6xx(adreno_gpu))
++		gmu_write(&a6xx_gpu->gmu, REG_A6XX_GMU_CX_GMU_WFI_CONFIG,
++			  state ? gmu_wfi_config : 0);
+ 
+ 	if (!adreno_gpu->info->a6xx->hwcg) {
+ 		gpu_write(gpu, REG_A7XX_RBBM_CLOCK_CNTL_GLOBAL, 1);
+@@ -883,6 +903,45 @@ static void a7xx_patch_pwrup_reglist(struct msm_gpu *gpu)
+ 	a6xx_gpu->dynamic_sel_reglist_offset = dyn_pwrup_reglist_count;
+ }
+ 
++static void a6xx_patch_pwrup_reglist(struct msm_gpu *gpu)
++{
++	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
++	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(adreno_gpu);
++	const struct adreno_reglist_list *reglist;
++	void *ptr = a6xx_gpu->pwrup_reglist_ptr;
++	struct cpu_gpu_lock *lock = ptr;
++	u32 *dest = (u32 *)&lock->regs[0];
++	int i;
++
++	lock->gpu_req = lock->cpu_req = lock->turn = 0;
++	lock->list_length = 0;
++
++	/* Static IFPC-only registers */
++	reglist = adreno_gpu->info->a6xx->ifpc_reglist;
++	if (reglist) {
++		for (i = 0; i < reglist->count; i++) {
++			*dest++ = reglist->regs[i];
++			*dest++ = gpu_read(gpu, reglist->regs[i]);
++		}
++		lock->list_length += reglist->count * 2;
++	}
++
++	/* The CP sees IFPC-only and IFPC + preemption as one list from list_offset */
++	lock->list_offset = lock->list_length;
++
++	/* Static IFPC + preemption registers */
++	reglist = adreno_gpu->info->a6xx->pwrup_reglist;
++	if (reglist) {
++		for (i = 0; i < reglist->count; i++) {
++			*dest++ = reglist->regs[i];
++			*dest++ = gpu_read(gpu, reglist->regs[i]);
++		}
++		lock->list_length += reglist->count * 2;
++	}
++
++	a6xx_gpu->dynamic_sel_reglist_offset = lock->list_length;
++}
++
+ static int a7xx_preempt_start(struct msm_gpu *gpu)
+ {
+ 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
+@@ -905,11 +964,19 @@ static int a7xx_preempt_start(struct msm_gpu *gpu)
+ 
+ static int a6xx_cp_init(struct msm_gpu *gpu)
+ {
++	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
++	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(adreno_gpu);
+ 	struct msm_ringbuffer *ring = gpu->rb[0];
+ 
+-	OUT_PKT7(ring, CP_ME_INIT, 8);
++	OUT_PKT7(ring, CP_ME_INIT, 10);
+ 
+-	OUT_RING(ring, 0x0000002f);
++	OUT_RING(ring, CP_ME_INIT_0_MAX_CONTEXT |
++		       CP_ME_INIT_0_ERROR_DETECTION_CONTROL |
++		       CP_ME_INIT_0_HEADER_DUMP |
++		       CP_ME_INIT_0_DEFAULT_RESET_STATE |
++		       CP_ME_INIT_0_UCODE_WORKAROUND_MASK |
++		       CP_ME_INIT_0_OPERATION_MODE_MASK |
++		       CP_ME_INIT_0_REGISTER_INIT_LIST_WITH_SPINLOCK);
+ 
+ 	/* Enable multiple hardware contexts */
+ 	OUT_RING(ring, 0x00000003);
+@@ -924,9 +991,12 @@ static int a6xx_cp_init(struct msm_gpu *gpu)
+ 	/* No workarounds enabled */
+ 	OUT_RING(ring, 0x00000000);
+ 
+-	/* Pad rest of the cmds with 0's */
+-	OUT_RING(ring, 0x00000000);
+-	OUT_RING(ring, 0x00000000);
++	/* Operation mode mask */
++	OUT_RING(ring, 0x00000002);
++
++	OUT_RING(ring, lower_32_bits(a6xx_gpu->pwrup_reglist_iova));
++	OUT_RING(ring, upper_32_bits(a6xx_gpu->pwrup_reglist_iova));
++	OUT_RING(ring, 0);
+ 
+ 	a6xx_flush(gpu, ring);
+ 	return a6xx_idle(gpu, ring) ? 0 : -EINVAL;
+@@ -945,24 +1015,15 @@ static int a7xx_cp_init(struct msm_gpu *gpu)
+ 
+ 	OUT_PKT7(ring, CP_ME_INIT, 7);
+ 
+-	/* Use multiple HW contexts */
+-	mask = BIT(0);
+-
+-	/* Enable error detection */
+-	mask |= BIT(1);
+-
+-	/* Set default reset state */
+-	mask |= BIT(3);
+-
+-	/* Disable save/restore of performance counters across preemption */
+-	mask |= BIT(6);
+-
+-	/* Enable the register init list with the spinlock */
+-	mask |= BIT(8);
++	mask = CP_ME_INIT_0_MAX_CONTEXT |
++	       CP_ME_INIT_0_ERROR_DETECTION_CONTROL |
++	       CP_ME_INIT_0_DEFAULT_RESET_STATE |
++	       CP_ME_INIT_0_OPERATION_MODE_MASK |
++	       CP_ME_INIT_0_REGISTER_INIT_LIST_WITH_SPINLOCK;
+ 
+ 	/* No DMS on the A722, which has no BV pipe: KGSL turns it off too */
+ 	if (adreno_is_a722(adreno_gpu))
+-		mask |= BIT(11);
++		mask |= CP_ME_INIT_0_DMS_DISABLE;
+ 
+ 	OUT_RING(ring, mask);
+ 
+@@ -1259,9 +1320,11 @@ static int hw_init(struct msm_gpu *gpu)
+ 			gpu_rmw(gpu, 0x3c00, GENMASK(18, 16), 0);
+ 	}
+ 
+-	if (adreno_is_a610_family(adreno_gpu) ||
+-	    adreno_is_a640_family(adreno_gpu) ||
+-	    adreno_is_a650_family(adreno_gpu)) {
++	if (adreno_is_a690(adreno_gpu)) {
++		gpu_write(gpu, REG_A6XX_RBBM_GBIF_CLIENT_QOS_CNTL, 0x0);
++	} else if (adreno_is_a610_family(adreno_gpu) ||
++		   adreno_is_a640_family(adreno_gpu) ||
++		   adreno_is_a650_family(adreno_gpu)) {
+ 		gpu_write(gpu, REG_A6XX_RBBM_GBIF_CLIENT_QOS_CNTL, 0x3);
+ 	} else if (adreno_is_a7xx(adreno_gpu)) {
+ 		gpu_write(gpu, REG_A6XX_RBBM_GBIF_CLIENT_QOS_CNTL, 0x2120212);
+@@ -1319,9 +1382,12 @@ static int hw_init(struct msm_gpu *gpu)
+ 		gpu_write(gpu, REG_A6XX_CP_ROQ_THRESHOLDS_1, 0x8040362c);
+ 	}
+ 
+-	if (adreno_is_a660_family(adreno_gpu))
++	if (adreno_is_a660_family(adreno_gpu) || adreno_is_a690(adreno_gpu))
+ 		gpu_write(gpu, REG_A7XX_CP_LPAC_PROG_FIFO_SIZE, 0x00000020);
+ 
++	if (adreno_is_a690(adreno_gpu))
++		gpu_write(gpu, REG_A6XX_RBBM_LPAC_GBIF_CLIENT_QOS_CNTL, 0x0);
++
+ 	/* Setting the mem pool size */
+ 	if (adreno_is_a610(adreno_gpu) || adreno_is_a612(adreno_gpu) ||
+ 	    adreno_is_a613(adreno_gpu)) {
+@@ -1339,6 +1405,11 @@ static int hw_init(struct msm_gpu *gpu)
+ 		gpu_write(gpu, REG_A6XX_PC_DBG_ECO_CNTL,
+ 			  adreno_gpu->info->a6xx->prim_fifo_threshold);
+ 
++	/* Fixup for SP instruction fetching */
++	if (adreno_is_7c3(adreno_gpu))
++		gpu_rmw(gpu, REG_A6XX_SP_DBG_ECO_CNTL, GENMASK(2, 1),
++			FIELD_PREP(GENMASK(2, 1), 0x3));
++
+ 	/* Set the AHB default slave response to "ERROR" */
+ 	gpu_write(gpu, REG_A6XX_CP_AHB_CNTL, 0x1);
+ 
+@@ -1351,6 +1422,11 @@ static int hw_init(struct msm_gpu *gpu)
+ 			  FIELD_PREP(GENMASK(7, 0), 0x4));
+ 	}
+ 
++	if (adreno_gpu->info->quirks & ADRENO_QUIRK_IFPC)
++		a6xx_gpu->ifpc_counter_last =
++			gmu_read(&a6xx_gpu->gmu,
++				 REG_A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_4_L);
++
+ 	/* Select CP0 to always count cycles */
+ 	gpu_write(gpu, REG_A6XX_CP_PERFCTR_CP_SEL(0), PERF_CP_ALWAYS_COUNT);
+ 
+@@ -1496,8 +1572,12 @@ static int hw_init(struct msm_gpu *gpu)
+ 	/* Enable the SQE_to start the CP engine */
+ 	gpu_write(gpu, REG_A6XX_CP_SQE_CNTL, 1);
+ 
+-	if (adreno_is_a7xx(adreno_gpu) && !a6xx_gpu->pwrup_reglist_emitted) {
+-		a7xx_patch_pwrup_reglist(gpu);
++	if (!a6xx_gpu->pwrup_reglist_emitted) {
++		if (adreno_is_a7xx(adreno_gpu))
++			a7xx_patch_pwrup_reglist(gpu);
++		else
++			a6xx_patch_pwrup_reglist(gpu);
++
+ 		a6xx_gpu->pwrup_reglist_emitted = true;
+ 	}
+ 
+@@ -2039,7 +2119,7 @@ static void a6xx_llc_activate(struct a6xx_gpu *a6xx_gpu)
+ 		/* On A660, the SCID programming for UCHE traffic is done in
+ 		 * A6XX_GBIF_SCACHE_CNTL0[14:10]
+ 		 */
+-		if (adreno_is_a660_family(adreno_gpu))
++		if (adreno_is_a660_family(adreno_gpu) || adreno_is_a690(adreno_gpu))
+ 			gpu_rmw(gpu, REG_A6XX_GBIF_SCACHE_CNTL0, (0x1f << 10) |
+ 				(1 << 8), (gpu_scid << 10) | (1 << 8));
+ 	}
+@@ -2390,6 +2470,34 @@ static void a6xx_destroy(struct msm_gpu *gpu)
+ 	kfree(a6xx_gpu);
+ }
+ 
++void a6xx_ifpc_count_update(struct a6xx_gpu *a6xx_gpu, u32 cur)
++{
++	/* A counter below the last sample means the GMU restarted it */
++	if (cur >= a6xx_gpu->ifpc_counter_last)
++		a6xx_gpu->ifpc_count += cur - a6xx_gpu->ifpc_counter_last;
++	else
++		a6xx_gpu->ifpc_count += cur;
++
++	a6xx_gpu->ifpc_counter_last = cur;
++}
++
++#if defined(CONFIG_DEBUG_FS)
++static void a6xx_debugfs_init(struct msm_gpu *gpu, struct drm_minor *minor)
++{
++	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
++	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(adreno_gpu);
++
++	if (!minor)
++		return;
++
++	if (!(adreno_gpu->info->quirks & ADRENO_QUIRK_IFPC))
++		return;
++
++	debugfs_create_u32("ifpc_count", 0444, minor->debugfs_root,
++			   &a6xx_gpu->ifpc_count);
++}
++#endif
++
+ static u64 a6xx_gpu_busy(struct msm_gpu *gpu, unsigned long *out_sample_rate)
+ {
+ 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
+@@ -2403,6 +2511,11 @@ static u64 a6xx_gpu_busy(struct msm_gpu *gpu, unsigned long *out_sample_rate)
+ 			REG_A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_0_L,
+ 			REG_A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_0_H);
+ 
++	if (adreno_gpu->info->quirks & ADRENO_QUIRK_IFPC)
++		a6xx_ifpc_count_update(a6xx_gpu,
++			gmu_read(&a6xx_gpu->gmu,
++				 REG_A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_4_L));
++
+ 	return busy_cycles;
+ }
+ 
+@@ -2525,6 +2638,8 @@ perfcntr_select(struct msm_ringbuffer *ring, enum adreno_pipe pipe,
+ 		uint32_t regidx, uint32_t *countables, uint32_t nr,
+ 		uint32_t **reglist)
+ {
++	struct adreno_gpu *adreno_gpu = to_adreno_gpu(ring->gpu);
++
+ 	OUT_PKT4(ring, regidx, nr);
+ 	for (unsigned i = 0; i < nr; i++)
+ 		OUT_RING(ring, countables[i]);
+@@ -2533,13 +2648,18 @@ perfcntr_select(struct msm_ringbuffer *ring, enum adreno_pipe pipe,
+ 		return;
+ 
+ 	for (unsigned i = 0; i < nr; i++) {
+-		/*
+-		 * Bitfield is in same position on a7xx, but only 2 bits..
+-		 * which is sufficient for NONE/BR/BV:
+-		 */
+-		*(*reglist)++ = A8XX_CP_APERTURE_CNTL_HOST_PIPEID(pipe);
+-		*(*reglist)++ = regidx + i;
+-		*(*reglist)++ = countables[i];
++		if (adreno_is_a7xx(adreno_gpu) || adreno_is_a8xx(adreno_gpu)) {
++			/*
++			 * Bitfield is in same position on a7xx, but only 2 bits..
++			 * which is sufficient for NONE/BR/BV:
++			 */
++			*(*reglist)++ = A8XX_CP_APERTURE_CNTL_HOST_PIPEID(pipe);
++			*(*reglist)++ = regidx + i;
++			*(*reglist)++ = countables[i];
++		} else {
++			*(*reglist)++ = regidx + i;
++			*(*reglist)++ = countables[i];
++		}
+ 	}
+ }
+ 
+@@ -2550,10 +2670,10 @@ a6xx_perfcntr_configure(struct msm_gpu *gpu, struct msm_ringbuffer *ring,
+ 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
+ 	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(adreno_gpu);
+ 	enum adreno_pipe pipe = PIPE_NONE;
+-	uint32_t *reglist = NULL;
+-	uint32_t *reglist_sel_start;
++	u32 *reglist_sel_start = NULL;
++	u32 *reglist = NULL;
+ 
+-	if (to_adreno_gpu(gpu)->info->family >= ADRENO_7XX_GEN1) {
++	if (adreno_is_a7xx(adreno_gpu) || adreno_is_a8xx(adreno_gpu)) {
+ 		WARN_ON(!a6xx_gpu->pwrup_reglist_emitted);
+ 
+ 		struct cpu_gpu_lock *lock = a6xx_gpu->pwrup_reglist_ptr;
+@@ -2573,6 +2693,18 @@ a6xx_perfcntr_configure(struct msm_gpu *gpu, struct msm_ringbuffer *ring,
+ 		 * start modifying the SEL entries:
+ 		 */
+ 		dma_wmb();
++	} else if (adreno_gpu->info->quirks & ADRENO_QUIRK_IFPC) {
++		WARN_ON(!a6xx_gpu->pwrup_reglist_emitted);
++
++		struct cpu_gpu_lock *lock = a6xx_gpu->pwrup_reglist_ptr;
++
++		reglist = (uint32_t *)&lock->regs[0] +
++			a6xx_gpu->dynamic_sel_reglist_offset;
++		reglist_sel_start = reglist;
++
++		/* Remove any previous SEL entries before updating the list. */
++		lock->list_length = a6xx_gpu->dynamic_sel_reglist_offset;
++		dma_wmb();
+ 	}
+ 
+ 	for (unsigned i = 0; i < stream->nr_groups; i++) {
+@@ -2633,7 +2765,12 @@ a6xx_perfcntr_configure(struct msm_gpu *gpu, struct msm_ringbuffer *ring,
+ 	 */
+ 	if (reglist) {
+ 		struct cpu_gpu_lock *lock = a6xx_gpu->pwrup_reglist_ptr;
+-		unsigned nr_regs = (reglist - reglist_sel_start) / 3;
++		unsigned int nr_regs = (reglist - reglist_sel_start);
++
++		if (adreno_is_a7xx(adreno_gpu) || adreno_is_a8xx(adreno_gpu))
++			nr_regs /= 3;
++		else
++			nr_regs /= 2;
+ 
+ 		/*
+ 		 * Ensure CP sees updates to the pwrup_reglist before it
+@@ -2641,8 +2778,11 @@ a6xx_perfcntr_configure(struct msm_gpu *gpu, struct msm_ringbuffer *ring,
+ 		 */
+ 		dma_wmb();
+ 
+-		/* Update dynamic reglist len to include new SEL reg programming: */
+-		lock->dynamic_list_len = a6xx_gpu->dynamic_sel_reglist_offset + nr_regs;
++		/* Include the new SEL register entries in the restore list. */
++		if (adreno_is_a7xx(adreno_gpu) || adreno_is_a8xx(adreno_gpu))
++			lock->dynamic_list_len = a6xx_gpu->dynamic_sel_reglist_offset + nr_regs;
++		else
++			lock->list_length = a6xx_gpu->dynamic_sel_reglist_offset + 2 * nr_regs;
+ 
+ 		WARN_ON_ONCE(reglist > (uint32_t *)((uint8_t *)lock + PWRUP_REGLIST_SIZE));
+ 	}
+@@ -2883,6 +3023,9 @@ const struct adreno_gpu_funcs a6xx_gpu_funcs = {
+ #if defined(CONFIG_DRM_MSM_GPU_STATE)
+ 		.gpu_state_get = a6xx_gpu_state_get,
+ 		.gpu_state_put = a6xx_gpu_state_put,
++#endif
++#if defined(CONFIG_DEBUG_FS)
++		.debugfs_init = a6xx_debugfs_init,
+ #endif
+ 		.create_vm = a6xx_create_vm,
+ 		.create_private_vm = a6xx_create_private_vm,
+@@ -2954,6 +3097,9 @@ const struct adreno_gpu_funcs a7xx_gpu_funcs = {
+ #if defined(CONFIG_DRM_MSM_GPU_STATE)
+ 		.gpu_state_get = a6xx_gpu_state_get,
+ 		.gpu_state_put = a6xx_gpu_state_put,
++#endif
++#if defined(CONFIG_DEBUG_FS)
++		.debugfs_init = a6xx_debugfs_init,
+ #endif
+ 		.create_vm = a6xx_create_vm,
+ 		.create_private_vm = a6xx_create_private_vm,
+@@ -2987,6 +3133,9 @@ const struct adreno_gpu_funcs a8xx_gpu_funcs = {
+ 		.gpu_bus_update = a8xx_gpu_bus_update,
+ 		.gpu_get_freq = a6xx_gmu_get_freq,
+ 		.gpu_set_freq = a6xx_gpu_set_freq,
++#if defined(CONFIG_DEBUG_FS)
++		.debugfs_init = a6xx_debugfs_init,
++#endif
+ 		.create_vm = a6xx_create_vm,
+ 		.create_private_vm = a6xx_create_private_vm,
+ 		.get_rptr = a6xx_get_rptr,
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.h b/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
+index 468c205c1..020d1f15b 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
+@@ -119,9 +119,9 @@ struct a6xx_gpu {
+ 	bool pwrup_reglist_emitted;
+ 
+ 	/*
+-	 * Offset of start of SEL regs appended to pwrup_reglist.  This
+-	 * is equal to lock->dynamic_list_len if no SEL regs are appended
+-	 * to the end of the dynamic reglist.
++	 * Offset of SEL registers appended to pwrup_reglist. This is measured
++	 * in u32 words on A6xx and triplets on A7xx. For A7xx, it is equal to
++	 * lock->dynamic_list_len when no SEL regs are appended.
+ 	 */
+ 	uint16_t dynamic_sel_reglist_offset;
+ 
+@@ -137,6 +137,10 @@ struct a6xx_gpu {
+ 	spinlock_t aperture_lock;
+ 
+ 	u32 slice_mask;
++
++	/* Total GMU IFPC entries, accumulated from the XOCLK_4 counter */
++	u32 ifpc_count;
++	u32 ifpc_counter_last;
+ };
+ 
+ #define to_a6xx_gpu(x) container_of(x, struct a6xx_gpu, base)
+@@ -252,6 +256,8 @@ struct a7xx_cp_smmu_info {
+ #define A6XX_PROTECT_RDONLY(_reg, _len) \
+ 	((((_len) & 0x3FFF) << 18) | ((_reg) & 0x3FFFF))
+ 
++void a6xx_ifpc_count_update(struct a6xx_gpu *a6xx_gpu, u32 cur);
++
+ extern const struct adreno_gpu_funcs a6xx_gpu_funcs;
+ extern const struct adreno_gpu_funcs a6xx_gmuwrapper_funcs;
+ extern const struct adreno_gpu_funcs a7xx_gpu_funcs;
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_hfi.c b/drivers/gpu/drm/msm/adreno/a6xx_hfi.c
+index 80434b5d3..87ee266cc 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_hfi.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_hfi.c
+@@ -859,7 +859,7 @@ static int a6xx_hfi_feature_ctrl_msg(struct a6xx_gmu *gmu, u32 feature, u32 enab
+ 
+ #define IFPC_LONG_HYST 0x1680
+ 
+-static int a6xx_hfi_enable_ifpc(struct a6xx_gmu *gmu)
++static int a7xx_hfi_enable_ifpc(struct a6xx_gmu *gmu)
+ {
+ 	if (gmu->idle_level != GMU_IDLE_STATE_IFPC)
+ 		return 0;
+@@ -1058,6 +1058,7 @@ static int a6xx_hfi_start_v1(struct a6xx_gmu *gmu, int boot_state)
+ 
+ int a6xx_hfi_start(struct a6xx_gmu *gmu, int boot_state)
+ {
++	struct a6xx_gpu *a6xx_gpu = container_of(gmu, struct a6xx_gpu, gmu);
+ 	int ret;
+ 
+ 	if (gmu->legacy)
+@@ -1080,9 +1081,11 @@ int a6xx_hfi_start(struct a6xx_gmu *gmu, int boot_state)
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = a6xx_hfi_enable_ifpc(gmu);
+-	if (ret)
+-		return ret;
++	if (!adreno_is_a6xx(&a6xx_gpu->base)) {
++		ret = a7xx_hfi_enable_ifpc(gmu);
++		if (ret)
++			return ret;
++	}
+ 
+ 	ret = a6xx_hfi_send_core_fw_start(gmu);
+ 	if (ret)
+diff --git a/drivers/gpu/drm/msm/adreno/a8xx_gpu.c b/drivers/gpu/drm/msm/adreno/a8xx_gpu.c
+index 6c3908a22..a2cd84dec 100644
+--- a/drivers/gpu/drm/msm/adreno/a8xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a8xx_gpu.c
+@@ -505,7 +505,6 @@ static int a8xx_cp_init(struct msm_gpu *gpu)
+ 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
+ 	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(adreno_gpu);
+ 	struct msm_ringbuffer *ring = gpu->rb[0];
+-	u32 mask;
+ 
+ 	/* Disable concurrent binning before sending CP init */
+ 	OUT_PKT7(ring, CP_THREAD_CONTROL, 1);
+@@ -513,22 +512,11 @@ static int a8xx_cp_init(struct msm_gpu *gpu)
+ 
+ 	OUT_PKT7(ring, CP_ME_INIT, 7);
+ 
+-	/* Use multiple HW contexts */
+-	mask = BIT(0);
+-
+-	/* Enable error detection */
+-	mask |= BIT(1);
+-
+-	/* Set default reset state */
+-	mask |= BIT(3);
+-
+-	/* Disable save/restore of performance counters across preemption */
+-	mask |= BIT(6);
+-
+-	/* Enable the register init list with the spinlock */
+-	mask |= BIT(8);
+-
+-	OUT_RING(ring, mask);
++	OUT_RING(ring, CP_ME_INIT_0_MAX_CONTEXT |
++		       CP_ME_INIT_0_ERROR_DETECTION_CONTROL |
++		       CP_ME_INIT_0_DEFAULT_RESET_STATE |
++		       CP_ME_INIT_0_OPERATION_MODE_MASK |
++		       CP_ME_INIT_0_REGISTER_INIT_LIST_WITH_SPINLOCK);
+ 
+ 	/* Enable multiple hardware contexts */
+ 	OUT_RING(ring, 0x00000003);
+@@ -723,6 +711,10 @@ static int hw_init(struct msm_gpu *gpu)
+ 	gmu_write(&a6xx_gpu->gmu, REG_A8XX_GMU_CX_GMU_POWER_COUNTER_SELECT_XOCLK_1,
+ 		  FIELD_PREP(GENMASK(7, 0), 0x4));
+ 
++	if (adreno_gpu->info->quirks & ADRENO_QUIRK_IFPC)
++		a6xx_gpu->ifpc_counter_last =
++			gmu_read(gmu, REG_A8XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_4_L);
++
+ 	/* Select CP0 to always count cycles */
+ 	gpu_write(gpu, REG_A8XX_CP_PERFCTR_CP_SEL(0), 1);
+ 
+@@ -1390,6 +1382,11 @@ u64 a8xx_gpu_busy(struct msm_gpu *gpu, unsigned long *out_sample_rate)
+ 			REG_A8XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_0_L,
+ 			REG_A8XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_0_H);
+ 
++	if (adreno_gpu->info->quirks & ADRENO_QUIRK_IFPC)
++		a6xx_ifpc_count_update(a6xx_gpu,
++			gmu_read(&a6xx_gpu->gmu,
++				 REG_A8XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_4_L));
++
+ 	return busy_cycles;
+ }
+ 
+diff --git a/drivers/gpu/drm/msm/adreno/adreno_gpu.h b/drivers/gpu/drm/msm/adreno/adreno_gpu.h
+index 7b23eae53..b75b7158b 100644
+--- a/drivers/gpu/drm/msm/adreno/adreno_gpu.h
++++ b/drivers/gpu/drm/msm/adreno/adreno_gpu.h
+@@ -290,11 +290,12 @@ static inline uint8_t adreno_patchid(const struct adreno_gpu *gpu)
+ 	return gpu->chip_id & 0xff;
+ }
+ 
+-static inline bool adreno_is_revn(const struct adreno_gpu *gpu, uint32_t revn)
++static inline bool adreno_is_chip_id(const struct adreno_gpu *gpu,
++				     uint32_t chip_id)
+ {
+ 	if (WARN_ON_ONCE(!gpu->info))
+ 		return false;
+-	return gpu->info->revn == revn;
++	return gpu->chip_id == chip_id;
+ }
+ 
+ static inline bool adreno_has_gmu_wrapper(const struct adreno_gpu *gpu)
+@@ -318,39 +319,43 @@ static inline bool adreno_is_a20x(const struct adreno_gpu *gpu)
+ 
+ static inline bool adreno_is_a225(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 225);
++	return adreno_is_chip_id(gpu, 0x02020506);
+ }
+ 
+ static inline bool adreno_is_a305(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 305);
++	return adreno_is_chip_id(gpu, 0x03000520);
+ }
+ 
+ static inline bool adreno_is_a305b(const struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x03000512;
++	return adreno_is_chip_id(gpu, 0x03000512);
+ }
+ 
+ static inline bool adreno_is_a306(const struct adreno_gpu *gpu)
+ {
+ 	/* yes, 307, because a305c is 306 */
+-	return adreno_is_revn(gpu, 307);
++	return adreno_is_chip_id(gpu, 0x03000600);
+ }
+ 
+ static inline bool adreno_is_a306a(const struct adreno_gpu *gpu)
+ {
+ 	/* a306a (marketing name is a308) */
+-	return adreno_is_revn(gpu, 308);
++	return adreno_is_chip_id(gpu, 0x03000620);
+ }
+ 
+ static inline bool adreno_is_a320(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 320);
++	return adreno_is_chip_id(gpu, 0x03020000) ||
++	       adreno_is_chip_id(gpu, 0x03020001) ||
++	       adreno_is_chip_id(gpu, 0x03020002);
+ }
+ 
+ static inline bool adreno_is_a330(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 330);
++	return adreno_is_chip_id(gpu, 0x03030000) ||
++	       adreno_is_chip_id(gpu, 0x03030001) ||
++	       adreno_is_chip_id(gpu, 0x03030002);
+ }
+ 
+ static inline bool adreno_is_a330v2(const struct adreno_gpu *gpu)
+@@ -360,72 +365,78 @@ static inline bool adreno_is_a330v2(const struct adreno_gpu *gpu)
+ 
+ static inline int adreno_is_a405(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 405);
++	return adreno_is_chip_id(gpu, 0x04000500);
+ }
+ 
+ static inline int adreno_is_a420(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 420);
++	return adreno_is_chip_id(gpu, 0x04020000);
+ }
+ 
+ static inline int adreno_is_a430(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 430);
++	return adreno_is_chip_id(gpu, 0x04030002);
+ }
+ 
+ static inline int adreno_is_a505(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 505);
++	return adreno_is_chip_id(gpu, 0x05000500);
+ }
+ 
+ static inline int adreno_is_a506(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 506);
++	return adreno_is_chip_id(gpu, 0x05000600);
+ }
+ 
+ static inline int adreno_is_a508(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 508);
++	return adreno_is_chip_id(gpu, 0x05000800);
+ }
+ 
+ static inline int adreno_is_a509(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 509);
++	return adreno_is_chip_id(gpu, 0x05000900);
+ }
+ 
+ static inline int adreno_is_a510(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 510);
++	return adreno_is_chip_id(gpu, 0x05010000);
+ }
+ 
+ static inline int adreno_is_a512(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 512);
++	return adreno_is_chip_id(gpu, 0x05010200);
+ }
+ 
+ static inline int adreno_is_a530(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 530);
++	return adreno_is_chip_id(gpu, 0x05030002) ||
++	       adreno_is_chip_id(gpu, 0x05030004);
+ }
+ 
+ static inline int adreno_is_a540(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 540);
++	return adreno_is_chip_id(gpu, 0x05040001);
+ }
+ 
+ static inline int adreno_is_a610(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 610);
++	return adreno_is_chip_id(gpu, 0x06010000);
+ }
+ 
+ static inline int adreno_is_a612(const struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x06010200;
++	return adreno_is_chip_id(gpu, 0x06010200);
+ }
+ 
+ static inline int adreno_is_a613(const struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x06010300;
++	return adreno_is_chip_id(gpu, 0x06010300);
++}
++
++static inline int adreno_is_a615(const struct adreno_gpu *gpu)
++{
++	return adreno_is_chip_id(gpu, 0x06010500);
+ }
+ 
+ static inline bool adreno_has_rgmu(const struct adreno_gpu *gpu)
+@@ -435,12 +446,13 @@ static inline bool adreno_has_rgmu(const struct adreno_gpu *gpu)
+ 
+ static inline int adreno_is_a618(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 618);
++	return adreno_is_chip_id(gpu, 0x06010800);
+ }
+ 
+ static inline int adreno_is_a619(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 619);
++	return adreno_is_chip_id(gpu, 0x06010900) ||
++	       adreno_is_chip_id(gpu, 0x06010901);
+ }
+ 
+ static inline int adreno_is_a619_holi(const struct adreno_gpu *gpu)
+@@ -450,57 +462,58 @@ static inline int adreno_is_a619_holi(const struct adreno_gpu *gpu)
+ 
+ static inline int adreno_is_a621(const struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x06020100;
++	return adreno_is_chip_id(gpu, 0x06020100);
+ }
+ 
+ static inline int adreno_is_a623(const struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x06020300;
++	return adreno_is_chip_id(gpu, 0x06020300);
+ }
+ 
+ static inline int adreno_is_a630(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 630);
++	return adreno_is_chip_id(gpu, 0x06030001) ||
++	       adreno_is_chip_id(gpu, 0x06030002);
+ }
+ 
+ static inline int adreno_is_a640(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 640);
++	return adreno_is_chip_id(gpu, 0x06040001);
+ }
+ 
+ static inline int adreno_is_a650(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 650);
++	return adreno_is_chip_id(gpu, 0x06050002);
+ }
+ 
+ static inline int adreno_is_7c3(const struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x06030500;
++	return adreno_is_chip_id(gpu, 0x06030500);
+ }
+ 
+ static inline int adreno_is_a660(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 660);
++	return adreno_is_chip_id(gpu, 0x06060001);
+ }
+ 
+ static inline int adreno_is_a680(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_revn(gpu, 680);
++	return adreno_is_chip_id(gpu, 0x06080001);
+ }
+ 
+ static inline int adreno_is_a663(const struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x06060300;
++	return adreno_is_chip_id(gpu, 0x06060300);
+ }
+ 
+ static inline int adreno_is_a690(const struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x06090000;
++	return adreno_is_chip_id(gpu, 0x06090000);
+ }
+ 
+ static inline int adreno_is_a702(const struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x07000200;
++	return adreno_is_chip_id(gpu, 0x07000200);
+ }
+ 
+ static inline int adreno_is_a610_family(const struct adreno_gpu *gpu)
+@@ -513,10 +526,10 @@ static inline int adreno_is_a610_family(const struct adreno_gpu *gpu)
+ 	       adreno_is_a702(gpu);
+ }
+ 
+-/* TODO: 615/616 */
+ static inline int adreno_is_a615_family(const struct adreno_gpu *gpu)
+ {
+-	return adreno_is_a618(gpu) ||
++	return adreno_is_a615(gpu) ||
++	       adreno_is_a618(gpu) ||
+ 	       adreno_is_a619(gpu);
+ }
+ 
+@@ -552,27 +565,27 @@ static inline int adreno_is_a640_family(const struct adreno_gpu *gpu)
+ 
+ static inline int adreno_is_a730(struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x07030001;
++	return adreno_is_chip_id(gpu, 0x07030001);
+ }
+ 
+ static inline int adreno_is_a740(struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x43050a01;
++	return adreno_is_chip_id(gpu, 0x43050a01);
+ }
+ 
+ static inline int adreno_is_a750(struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x43051401;
++	return adreno_is_chip_id(gpu, 0x43051401);
+ }
+ 
+ static inline int adreno_is_x185(struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x43050c01;
++	return adreno_is_chip_id(gpu, 0x43050c01);
+ }
+ 
+ static inline int adreno_is_a722(struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x43020100;
++	return adreno_is_chip_id(gpu, 0x43020100);
+ }
+ 
+ static inline int adreno_is_a740_family(struct adreno_gpu *gpu)
+@@ -607,22 +620,22 @@ static inline int adreno_is_a8xx(struct adreno_gpu *gpu)
+ 
+ static inline int adreno_is_a810(struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x44010000;
++	return adreno_is_chip_id(gpu, 0x44010000);
+ }
+ 
+ static inline int adreno_is_x285(struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x44070001;
++	return adreno_is_chip_id(gpu, 0x44070001);
+ }
+ 
+ static inline int adreno_is_a830(struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x44050001;
++	return adreno_is_chip_id(gpu, 0x44050001);
+ }
+ 
+ static inline int adreno_is_a840(struct adreno_gpu *gpu)
+ {
+-	return gpu->info->chip_ids[0] == 0x44050a01;
++	return adreno_is_chip_id(gpu, 0x44050a01);
+ }
+ 
+ /* Put vm_start above 32b to catch issues with not setting xyz_BASE_HI */
+diff --git a/drivers/gpu/drm/msm/registers/adreno/a6xx_gmu.xml b/drivers/gpu/drm/msm/registers/adreno/a6xx_gmu.xml
+index b3082738c..e8e43538d 100644
+--- a/drivers/gpu/drm/msm/registers/adreno/a6xx_gmu.xml
++++ b/drivers/gpu/drm/msm/registers/adreno/a6xx_gmu.xml
+@@ -68,6 +68,7 @@ xsi:schemaLocation="https://gitlab.freedesktop.org/freedreno/ rules-fd.xsd">
+ 	<reg32 offset="0x1f82d" name="GMU_CM3_CFG"/>
+ 	<reg32 offset="0x1f840" name="GMU_CX_GMU_POWER_COUNTER_ENABLE"/>
+ 	<reg32 offset="0x1fc10" name="GMU_CX_GMU_POWER_COUNTER_ENABLE" variants="A8XX"/>
++	<reg32 offset="0x1f802" name="GMU_CX_GMU_WFI_CONFIG"/>
+ 	<reg32 offset="0x1f841" name="GMU_CX_GMU_POWER_COUNTER_SELECT_0"/>
+ 	<reg32 offset="0x1f842" name="GMU_CX_GMU_POWER_COUNTER_SELECT_1"/>
+ 	<reg32 offset="0x1fc40" name="GMU_CX_GMU_POWER_COUNTER_SELECT_XOCLK_0" variants="A8XX-"/>
+@@ -83,7 +84,9 @@ xsi:schemaLocation="https://gitlab.freedesktop.org/freedreno/ rules-fd.xsd">
+ 	<reg32 offset="0x1f84a" name="GMU_CX_GMU_POWER_COUNTER_XOCLK_3_L"/>
+ 	<reg32 offset="0x1f84b" name="GMU_CX_GMU_POWER_COUNTER_XOCLK_3_H"/>
+ 	<reg32 offset="0x1f84c" name="GMU_CX_GMU_POWER_COUNTER_XOCLK_4_L"/>
++	<reg32 offset="0x1fca8" name="GMU_CX_GMU_POWER_COUNTER_XOCLK_4_L" variants="A8XX-"/>
+ 	<reg32 offset="0x1f84d" name="GMU_CX_GMU_POWER_COUNTER_XOCLK_4_H"/>
++	<reg32 offset="0x1fca9" name="GMU_CX_GMU_POWER_COUNTER_XOCLK_4_H" variants="A8XX-"/>
+ 	<reg32 offset="0x1f84e" name="GMU_CX_GMU_POWER_COUNTER_XOCLK_5_L"/>
+ 	<reg32 offset="0x1f84f" name="GMU_CX_GMU_POWER_COUNTER_XOCLK_5_H"/>
+ 	<reg32 offset="0x1f8c0" name="GMU_PWR_COL_INTER_FRAME_CTRL">
+diff --git a/drivers/gpu/drm/msm/registers/adreno/adreno_pm4.xml b/drivers/gpu/drm/msm/registers/adreno/adreno_pm4.xml
+index f185b541a..c0511443c 100644
+--- a/drivers/gpu/drm/msm/registers/adreno/adreno_pm4.xml
++++ b/drivers/gpu/drm/msm/registers/adreno/adreno_pm4.xml
+@@ -2443,5 +2443,33 @@ opcode: CP_LOAD_STATE4 (30) (4 dwords)
+ 	</reg64>
+ </domain>
+ 
++<domain name="CP_ME_INIT" width="32">
++	<doc>
++		Feature/ordinal 1 of CP_ME_INIT.
++	</doc>
++	<reg32 offset="0" name="0">
++		<doc>Select whether multiple hardware contexts can run at once or are serialized</doc>
++		<bitfield name="MAX_CONTEXT" pos="0" type="boolean"/>
++		<doc>Enable register protection mode</doc>
++		<bitfield name="ERROR_DETECTION_CONTROL" pos="1" type="boolean"/>
++		<doc>Header dump information, reserved</doc>
++		<bitfield name="HEADER_DUMP" pos="2" type="boolean"/>
++		<doc>Default Reset states enabled for PFP and ME</doc>
++		<bitfield name="DEFAULT_RESET_STATE" pos="3" type="boolean"/>
++		<doc>Drawcall filter range</doc>
++		<bitfield name="DRAWCALL_FILTER_RANGE" pos="4" type="boolean"/>
++		<doc>Ucode workaround masks</doc>
++		<bitfield name="UCODE_WORKAROUND_MASK" pos="5" type="boolean"/>
++		<doc>Disable the save/restore of performance counters across preemption.</doc>
++		<bitfield name="OPERATION_MODE_MASK" pos="6" type="boolean"/>
++		<doc>Register initialization list</doc>
++		<bitfield name="REGISTER_INIT_LIST" pos="7" type="boolean"/>
++		<doc>Register initialization list with spinlock</doc>
++		<bitfield name="REGISTER_INIT_LIST_WITH_SPINLOCK" pos="8" type="boolean"/>
++		<doc>Disable DMS</doc>
++		<bitfield name="DMS_DISABLE" pos="11" type="boolean"/>
++	</reg32>
++</domain>
++
+ </database>
+ 
+-- 
+2.56.1
+

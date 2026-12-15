@@ -37,6 +37,7 @@ BANDS = [
     (1000, 1099, "net/usb/pci/crypto"),
     (1100, 1199, "dts"),
     (1200, 1499, "media"),
+    (1500, 1599, "gpu-overflow"),
 ]
 
 

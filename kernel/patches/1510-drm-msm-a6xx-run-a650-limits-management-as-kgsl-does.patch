@@ -1,0 +1,359 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 15 Dec 2026 11:36:28 -0800
+Subject: [PATCH] drm/msm/a6xx: run A650 limits management as kgsl does
+
+kgsl runs LM (current-sense throttling) on the A650: it sends the
+GMU the levels LM is armed at and the part's fused current-sense
+slope, arms the GMU's throttle counters at start-up and disarms LM
+when the GPU RSC powers off, and takes the throttled cycles out of
+the busy count it gives devfreq. msm does none of it.
+
+Do the same. The armed levels are kgsl's per speed bin
+(qcom,throttle-pwrlevel: 670 MHz on bin 0, 587 MHz up on bins 1, 2
+and 4, none on bin 3), given as a frequency so that levels above
+stock's table are armed too. The slope comes from the
+"isense_slope" nvmem cell; without it, or with msm.disable_lm=1,
+LM stays off.
+---
+ drivers/gpu/drm/msm/adreno/a6xx_catalog.c  | 14 ++++++
+ drivers/gpu/drm/msm/adreno/a6xx_gmu.c      | 53 ++++++++++++++++++++++
+ drivers/gpu/drm/msm/adreno/a6xx_gmu.h      |  4 ++
+ drivers/gpu/drm/msm/adreno/a6xx_gpu.c      | 46 +++++++++++++++++++
+ drivers/gpu/drm/msm/adreno/a6xx_gpu.h      | 15 ++++++
+ drivers/gpu/drm/msm/adreno/a6xx_hfi.c      | 30 ++++++++++++
+ drivers/gpu/drm/msm/adreno/a6xx_hfi.h      | 11 +++++
+ drivers/gpu/drm/msm/adreno/adreno_device.c |  4 ++
+ 8 files changed, 177 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+index 57e3c6964..90a959731 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+@@ -584,6 +584,19 @@ static const u32 a650_protect_regs[] = {
+ };
+ DECLARE_ADRENO_PROTECT(a650_protect, 48);
+ 
++/*
++ * kgsl's qcom,throttle-pwrlevel per speed bin on the A650 (Retroid Pocket 5
++ * stock device tree, as kona-gpu.dtsi): LM on the top level (670 MHz) on fuse 0,
++ * on the top two (587 MHz up) on fuses 1, 2 and 4, off on fuse 3.
++ */
++static const struct a6xx_lm_bin a650_lm_bins[] = {
++	{ .fuse = 0, .min_freq = 670000000 },
++	{ .fuse = 1, .min_freq = 587000000 },
++	{ .fuse = 2, .min_freq = 587000000 },
++	{ .fuse = 4, .min_freq = 587000000 },
++	{ }
++};
++
+ /* These are for a635 and a660 */
+ static const u32 a660_protect_regs[] = {
+ 	A6XX_PROTECT_RDONLY(0x00000, 0x04ff),
+@@ -1285,6 +1298,7 @@ static const struct adreno_info a6xx_gpus[] = {
+ 			.prim_fifo_threshold = 0x00300200,
+ 			.ifpc_reglist = &a650_ifpc_reglist,
+ 			.pwrup_reglist = &a650_pwrup_reglist,
++			.lm_bins = a650_lm_bins,
+ 		},
+ 		.speedbins = ADRENO_SPEEDBINS(
+ 			{ 0, 0 },
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+index c03a437bf..9ba610a4f 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+@@ -6,6 +6,7 @@
+ #include <linux/devfreq-governor.h>
+ #include <linux/firmware/qcom/qcom_scm.h>
+ #include <linux/interconnect.h>
++#include <linux/nvmem-consumer.h>
+ #include <linux/of_platform.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_domain.h>
+@@ -823,6 +824,10 @@ static void a6xx_rpmh_stop(struct a6xx_gmu *gmu)
+ 
+ 	gmu_write(gmu, REG_A6XX_GMU_RSCC_CONTROL_REQ, 0);
+ 
++	/* kgsl disarms LM here (msm-4.19 a6xx_rpmh_power_off_gpu()) */
++	if (gmu->lm_mask)
++		gmu_write(gmu, REG_A6XX_GMU_AO_SPARE_CNTL, 0);
++
+ 	set_bit(GMU_STATUS_PDC_SLEEP, &gmu->status);
+ }
+ 
+@@ -2270,6 +2275,52 @@ static int a6xx_gmu_acd_probe(struct a6xx_gmu *gmu)
+ 	return 0;
+ }
+ 
++/*
++ * LM as kgsl sets it up from the device tree (msm-4.19 adreno_of_get_limits()):
++ * armed at the top levels of the speed bin's table and given the part's fused
++ * current-sense slope. The armed levels come from the catalog here, as a
++ * frequency, so the levels added above stock's table are armed too.
++ */
++static void a6xx_gmu_lm_probe(struct a6xx_gmu *gmu)
++{
++	struct a6xx_gpu *a6xx_gpu = container_of(gmu, struct a6xx_gpu, gmu);
++	struct adreno_gpu *adreno_gpu = &a6xx_gpu->base;
++	const struct a6xx_lm_bin *bin = adreno_gpu->info->a6xx->lm_bins;
++	struct device *dev = &adreno_gpu->base.pdev->dev;
++	extern bool disable_lm;
++	u32 fuse, slope, mask = 0;
++	int i;
++
++	gmu->lm_mask = 0;
++
++	if (!bin || disable_lm)
++		return;
++
++	/* kgsl takes a part without a speed-bin fuse as bin 0 */
++	if (adreno_read_speedbin(dev, &fuse))
++		fuse = 0;
++
++	for (; bin->min_freq; bin++)
++		if (bin->fuse == fuse)
++			break;
++
++	if (!bin->min_freq)
++		return;
++
++	if (nvmem_cell_read_u32(dev, "isense_slope", &slope)) {
++		DRM_DEV_INFO(gmu->dev, "No GPU current-sense slope fuse, LM stays off\n");
++		return;
++	}
++
++	/* Level 0 is the GPU off */
++	for (i = 1; i < gmu->nr_gpu_freqs; i++)
++		if (gmu->gpu_freqs[i] >= bin->min_freq)
++			mask |= BIT(i);
++
++	gmu->lm_mask = mask;
++	gmu->lm_slope = slope;
++}
++
+ static int a6xx_gmu_clocks_probe(struct a6xx_gmu *gmu)
+ {
+ 	int ret = devm_clk_bulk_get_all(gmu->dev, &gmu->clocks);
+@@ -2683,6 +2734,8 @@ int a6xx_gmu_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
+ 	if (ret)
+ 		goto detach_gxpd;
+ 
++	a6xx_gmu_lm_probe(gmu);
++
+ 	/* Set up the HFI queues */
+ 	a6xx_hfi_init(gmu);
+ 
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.h b/drivers/gpu/drm/msm/adreno/a6xx_gmu.h
+index 9943705f0..46e06ab90 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.h
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.h
+@@ -119,6 +119,10 @@ struct a6xx_gmu {
+ 	u32 dep_arc_votes[GMU_MAX_GX_FREQS];
+ 	struct a6xx_hfi_acd_table acd_table;
+ 
++	/* LM: the GPU levels it is armed at (0 = off) and the fused current-sense slope */
++	u32 lm_mask;
++	u32 lm_slope;
++
+ 	int nr_gpu_bws;
+ 	unsigned long gpu_bw_table[GMU_MAX_GX_FREQS];
+ 	u32 gpu_ib_votes[GMU_MAX_GX_FREQS][GMU_MAX_BCMS];
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+index 3cfe79869..a151450b9 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -1469,6 +1469,16 @@ static int hw_init(struct msm_gpu *gpu)
+ 	gmu_rmw(gmu, REG_A6XX_GMU_CX_GMU_POWER_COUNTER_SELECT_0, 0xff, BIT(5));
+ 	gmu_write(gmu, REG_A6XX_GMU_CX_GMU_POWER_COUNTER_ENABLE, 1);
+ 
++	/*
++	 * Arm LM as kgsl does on the A620/A650 (msm-4.19 a6xx_gmu_enable_lm()):
++	 * XOCLK1-3 count the cycles it throttles (countables 0x10, 0x16, 0x0f)
++	 */
++	if (gmu->lm_mask) {
++		gmu_rmw(gmu, REG_A6XX_GMU_CX_GMU_POWER_COUNTER_SELECT_0, 0xffffff00,
++			(0x10 << 8) | (0x16 << 16) | (0x0f << 24));
++		gmu_write(gmu, REG_A6XX_GMU_AO_SPARE_CNTL, 1);
++	}
++
+ 	/* Protect registers from the CP */
+ 	a6xx_set_cp_protect(gpu);
+ 
+@@ -2498,6 +2508,39 @@ static void a6xx_debugfs_init(struct msm_gpu *gpu, struct drm_minor *minor)
+ }
+ #endif
+ 
++/*
++ * With LM on, the busy count includes the cycles LM throttled. kgsl takes them
++ * out so devfreq does not read throttling as load (msm-4.19
++ * a6xx_read_throttling_counters(), A620/A650 weights). Keep a busy count that
++ * grows only by the unthrottled cycles. Callers hold the devfreq lock.
++ */
++static u64 a6xx_lm_unthrottled_busy(struct a6xx_gpu *a6xx_gpu, u64 busy)
++{
++	struct a6xx_gmu *gmu = &a6xx_gpu->gmu;
++	u64 now[4] = {
++		busy,
++		gmu_read64(gmu, REG_A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_1_L,
++			   REG_A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_1_H),
++		gmu_read64(gmu, REG_A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_2_L,
++			   REG_A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_2_H),
++		gmu_read64(gmu, REG_A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_3_L,
++			   REG_A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_3_H),
++	};
++	s64 d[4], adj;
++	int i;
++
++	for (i = 0; i < 4; i++) {
++		/* The counters start again from zero when the GPU powers up */
++		d[i] = now[i] >= a6xx_gpu->lm_xoclk[i] ? now[i] - a6xx_gpu->lm_xoclk[i] : now[i];
++		a6xx_gpu->lm_xoclk[i] = now[i];
++	}
++
++	adj = div_s64(d[1] * 42 + d[2] * 500 + div_s64(d[3] - d[1] - d[2] * 12, 22) * 917, 1000);
++	a6xx_gpu->lm_busy += d[0] - clamp_t(s64, adj, 0, d[0]);
++
++	return a6xx_gpu->lm_busy;
++}
++
+ static u64 a6xx_gpu_busy(struct msm_gpu *gpu, unsigned long *out_sample_rate)
+ {
+ 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
+@@ -2516,6 +2559,9 @@ static u64 a6xx_gpu_busy(struct msm_gpu *gpu, unsigned long *out_sample_rate)
+ 			gmu_read(&a6xx_gpu->gmu,
+ 				 REG_A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_4_L));
+ 
++	if (a6xx_gpu->gmu.lm_mask)
++		return a6xx_lm_unthrottled_busy(a6xx_gpu, busy_cycles);
++
+ 	return busy_cycles;
+ }
+ 
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.h b/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
+index 020d1f15b..3072631fd 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
+@@ -49,6 +49,15 @@ static const struct a6xx_limits_tbl name = {	\
+ 	.count = ARRAY_SIZE(name ## _tbl),	\
+ }
+ 
++/*
++ * LM (limits management) for one speed-bin fuse value: the GMU throttles on
++ * current sense at every GPU level from @min_freq up.
++ */
++struct a6xx_lm_bin {
++	u32 fuse;
++	unsigned long min_freq;
++};
++
+ /**
+  * struct a6xx_info - a6xx specific information from device table
+  *
+@@ -71,6 +80,8 @@ struct a6xx_info {
+ 	const struct a6xx_bcm *bcms;
+ 	const struct a6xx_hfi_clx_table_v2_cmd *clx_tbl;
+ 	const struct a6xx_limits_tbl *limits_tbl;
++	/* LM per speed bin, ended by an entry with no min_freq */
++	const struct a6xx_lm_bin *lm_bins;
+ };
+ 
+ struct a6xx_gpu {
+@@ -108,6 +119,10 @@ struct a6xx_gpu {
+ 
+ 	struct a6xx_gmu gmu;
+ 
++	/* LM: last XOCLK0-3 readings and the busy count with throttled cycles taken out */
++	u64 lm_xoclk[4];
++	u64 lm_busy;
++
+ 	struct drm_gem_object *shadow_bo;
+ 	uint64_t shadow_iova;
+ 	uint32_t *shadow;
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_hfi.c b/drivers/gpu/drm/msm/adreno/a6xx_hfi.c
+index 87ee266cc..fa7c57bed 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_hfi.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_hfi.c
+@@ -908,6 +908,32 @@ static int a6xx_hfi_enable_acd(struct a6xx_gmu *gmu)
+ 	return 0;
+ }
+ 
++/* LM as kgsl (msm-4.19 hfi_send_lm_feature_ctrl()): the armed levels, then the fused slope */
++static int a6xx_hfi_enable_lm(struct a6xx_gmu *gmu)
++{
++	struct a6xx_hfi_msg_set_value msg = {
++		.type = HFI_VALUE_LM_CS0,
++		.subtype = 0,
++		.data = gmu->lm_slope,
++	};
++	int ret;
++
++	if (!gmu->lm_mask)
++		return 0;
++
++	ret = a6xx_hfi_feature_ctrl_msg(gmu, HFI_FEATURE_LM, 1, gmu->lm_mask);
++	if (ret) {
++		DRM_DEV_ERROR(gmu->dev, "Unable to enable LM (%d)\n", ret);
++		return ret;
++	}
++
++	ret = a6xx_hfi_send_msg(gmu, HFI_H2F_MSG_SET_VALUE, &msg, sizeof(msg), NULL, 0);
++	if (ret)
++		DRM_DEV_ERROR(gmu->dev, "Unable to send the LM slope (%d)\n", ret);
++
++	return ret;
++}
++
+ static int a6xx_hfi_enable_iff_pclx(struct a6xx_gmu *gmu, const struct a6xx_limits_tbl *limits)
+ {
+ 	struct a6xx_hfi_table_entry *entry;
+@@ -1077,6 +1103,10 @@ int a6xx_hfi_start(struct a6xx_gmu *gmu, int boot_state)
+ 	if (ret)
+ 		return ret;
+ 
++	ret = a6xx_hfi_enable_lm(gmu);
++	if (ret)
++		return ret;
++
+ 	ret = a6xx_hfi_enable_clx(gmu);
+ 	if (ret)
+ 		return ret;
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_hfi.h b/drivers/gpu/drm/msm/adreno/a6xx_hfi.h
+index e10d32ce9..616c47f6a 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_hfi.h
++++ b/drivers/gpu/drm/msm/adreno/a6xx_hfi.h
+@@ -251,6 +251,17 @@ struct a6xx_hfi_msg_feature_ctrl {
+ 	u32 data;
+ } __packed;
+ 
++#define HFI_H2F_MSG_SET_VALUE 13
++
++struct a6xx_hfi_msg_set_value {
++	u32 header;
++	u32 type;
++	u32 subtype;
++	u32 data;
++} __packed;
++
++#define HFI_VALUE_LM_CS0 115
++
+ #define HFI_H2F_MSG_CORE_FW_START 14
+ 
+ struct a6xx_hfi_msg_core_fw_start {
+diff --git a/drivers/gpu/drm/msm/adreno/adreno_device.c b/drivers/gpu/drm/msm/adreno/adreno_device.c
+index 05c77fe27..43bce7218 100644
+--- a/drivers/gpu/drm/msm/adreno/adreno_device.c
++++ b/drivers/gpu/drm/msm/adreno/adreno_device.c
+@@ -24,6 +24,10 @@ bool disable_acd;
+ MODULE_PARM_DESC(disable_acd, "Forcefully disable GPU ACD");
+ module_param_unsafe(disable_acd, bool, 0400);
+ 
++bool disable_lm;
++MODULE_PARM_DESC(disable_lm, "Forcefully disable GPU limits management (LM)");
++module_param_unsafe(disable_lm, bool, 0400);
++
+ static bool skip_gpu;
+ MODULE_PARM_DESC(skip_gpu, "Disable GPU driver register (0=enable GPU driver register (default), 1=skip GPU driver register");
+ module_param(skip_gpu, bool, 0400);
+-- 
+2.56.1
+
