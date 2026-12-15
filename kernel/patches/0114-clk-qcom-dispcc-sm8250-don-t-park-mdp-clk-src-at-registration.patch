@@ -1,0 +1,52 @@
+From da435413e63682318f38651c436d2e95eb39008e Mon Sep 17 00:00:00 2001
+From: Roman Linev <admin@mswin.me>
+Date: Sun, 22 Nov 2026 05:40:01 +0300
+Subject: [PATCH] clk: qcom: dispcc-sm8250: Don't park mdp_clk_src at
+ registration
+
+Parking disp_cc_mdss_mdp_clk_src at registration time breaks the EFI
+GOP framebuffer on the HUAWEI MateBook E Go 2022 (gaokun2, SC8180X):
+the panel goes dark as soon as dispcc-sm8250 probes and stays dark,
+while simpledrm keeps rendering into the framebuffer.
+
+Use clk_rcg2_shared_no_init_park_ops for disp_cc_mdss_mdp_clk_src, as
+was done for sc8280xp and x1e80100, so registering the clock no longer
+reconfigures it. The firmware framebuffer then keeps working until the
+display driver takes over, as long as its other resources (MDSS_GDSC,
+the MDP branch and the display PLL) stay enabled.
+
+Tested on gaokun2 with an out-of-tree DT whose simple-framebuffer node
+holds MDSS_GDSC, dispcc-sm8250 built as a module, and clk_ignore_unused
+pd_ignore_unused on the command line. With the patch the panel stays
+lit; without the patch the panel goes dark (v7.4-rc3 and v7.3-rc2
+based kernels). Built-in dispcc-sm8250 and the unused-clock sweep were
+not tested. This driver also serves sm8150, sm8250 and sm8350; only
+sc8180x was tested.
+
+The cause was localized and the change tested with the help of an AI
+coding assistant (Anthropic Claude).
+
+Fixes: 01a0a6cc8cfd ("clk: qcom: Park shared RCGs upon registration")
+Signed-off-by: Roman Linev <admin@mswin.me>
+Link: https://patch.msgid.link/20261122024001.375239-1-admin@mswin.me
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+---
+ drivers/clk/qcom/dispcc-sm8250.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/clk/qcom/dispcc-sm8250.c b/drivers/clk/qcom/dispcc-sm8250.c
+index fdc07323f..9d1e40512 100644
+--- a/drivers/clk/qcom/dispcc-sm8250.c
++++ b/drivers/clk/qcom/dispcc-sm8250.c
+@@ -564,7 +564,7 @@ static struct clk_rcg2 disp_cc_mdss_mdp_clk_src = {
+ 		.parent_data = disp_cc_parent_data_5,
+ 		.num_parents = ARRAY_SIZE(disp_cc_parent_data_5),
+ 		.flags = CLK_SET_RATE_PARENT,
+-		.ops = &clk_rcg2_shared_ops,
++		.ops = &clk_rcg2_shared_no_init_park_ops,
+ 	},
+ };
+ 
+-- 
+2.56.1
+
