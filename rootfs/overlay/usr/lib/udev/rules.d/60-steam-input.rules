@@ -8,7 +8,7 @@
 # Valve and Sony hidraw only. Every rule here is TAG+="uaccess": logind grants the ACL to the active
 # seat0 session, which retroforge-session.service is (PAMName + TTYPath=/dev/tty1), so nothing here
 # needs a group. Its uinput line overlaps 70-retroforge-uinput.rules (group input, 0660); both apply.
-# The handhelds' own controls are untouched: InputPlumber presents them as one virtual Xbox Elite 2
+# The handhelds' own controls are untouched: InputPlumber presents them as one virtual Xbox 360
 # pad (uinput evdev, no hidraw), which Steam reads like any other.
 #
 # TO BUMP: replace everything below the license block with the new upstream file and update the commit

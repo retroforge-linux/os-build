@@ -4,7 +4,7 @@
 # + 0797) with `digital-triggers` in both DTS. Upstream's rsinput1 (the Odin 2's map) plus the two
 # trigger rows: with digital-triggers the driver reports L2/R2 as BTN_TL2/BTN_TR2 keys instead of
 # ABS_Z/ABS_RZ, and InputPlumber's default translation turns those into trigger BUTTONS, which the
-# xbox-elite target has no slot for. Claimed here as triggers, as ROCKNIX's ayn_mcu does.
+# Xbox target has no slot for. Claimed here as triggers, as ROCKNIX's ayn_mcu does.
 #
 # The North/West swap is rsinput1's and ROCKNIX's: this MCU reports the face buttons the AYN way.
 # ROCKNIX's ayn_mcu also maps BTN_BACK to keyboard F1; here it is QuickAccess, as in rsinput1,

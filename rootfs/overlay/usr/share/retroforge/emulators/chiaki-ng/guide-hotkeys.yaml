@@ -19,7 +19,7 @@ kind: DeviceProfile
 name: RetroForge Guide hotkeys (chiaki-ng)
 description: Hold Guide for the PS button and the shell's combos; plain pad otherwise
 target_devices:
-  - xbox-elite
+  - xb360
   - keyboard
   - mouse
 

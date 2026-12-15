@@ -1500,8 +1500,9 @@ def client_dlls(appid):
 
 # A LINUX BUILD'S PADS. Steam gives a game SDL mappings for the pads connected (SDL_GAMECONTROLLERCONFIG);
 # without them an SDL older than the pad knows it only as a joystick, and a game using SDL's game
-# controller API sees none: Braid's SDL (2015) maps Xbox 360 pads only, and InputPlumber's pad is an
-# Xbox One Elite 2 (045e:0b00), so Braid took no input (Air X, 2026-12-10). So a Linux build gets a
+# controller API sees none: Braid's SDL (2015) maps Xbox 360 pads only, and InputPlumber's pad was an
+# Xbox One Elite 2 (045e:0b00), so Braid took no input (Air X, 2026-12-10). It is an Xbox 360 pad now
+# (045e:028e), which every SDL knows; the mappings stay for any other pad (a guest's, a Bluetooth one). So a Linux build gets a
 # mapping per gamepad, made from its evdev buttons and axes in the order SDL numbers them (buttons
 # BTN_JOYSTICK..KEY_MAX, then BTN_MISC..BTN_JOYSTICK; axes in code order, the hats apart), under SDL's
 # GUID for it (bus, vendor, product, version, little-endian 16-bit each). A newer SDL that knows the
