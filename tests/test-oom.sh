@@ -49,6 +49,8 @@ while IFS= read -r line; do
   case "$name:$rhs" in
     *:LAUNCHER) launcher=/usr/bin/retroforge-launch; suite=test-launch.sh
                 grep -q "^const LAUNCHER := \"$launcher\"" "$file" || launcher="" ;;
+    plugin.gd:EMU_LAUNCHER) launcher=/usr/bin/retroforge-launch; suite=test-launch.sh  # Main menu > Steam Link, --gui
+                grep -q "^const EMU_LAUNCHER := \"$launcher\"" "$file" || launcher="" ;;
     library_steam.gd:SteamApps.LAUNCHER) launcher=/usr/bin/retroforge-steam-direct; suite=test-steam-direct.sh
                 grep -q "^const LAUNCHER := \"$launcher\"" "$PLUGIN/steam_apps.gd" || launcher="" ;;
     library_store.gd:tool_path) launcher=/usr/lib/retroforge/store; suite=test-store.sh

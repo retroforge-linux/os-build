@@ -206,7 +206,7 @@ def load_retired(path):
         raise ValueError(f"{path}: not a schema 1 list of retired emulators")
     out = {}
     for emu, e in doc["emulators"].items():
-        def bad(why):
+        def bad(why, emu=emu):
             return ValueError(f"{path}: {emu}: {why}")
         if not (isinstance(emu, str) and emu and all(c.islower() or c.isdigit() or c in "_-" for c in emu)):
             raise ValueError(f"{path}: bad emulator id {emu!r}")

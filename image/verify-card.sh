@@ -176,6 +176,7 @@ check_slot_entries() {  # <A|B> <offset> <root-uuid> <var-uuid>
   mtype -i "$IMG@@$off" "::/loader/entries/$e" >"$T/e-$s" 2>/dev/null || true
   grep -qx "title RetroForge ($S)" "$T/e-$s" && ok "$e: titled RetroForge ($S)" \
                                                   || bad "$e: $(grep '^title' "$T/e-$s")"
+  # shellcheck disable=SC2066  # one entry per slot: the loop only names it $f
   for f in "$T/e-$s"; do
     for want in "root=PARTUUID=$3" "retroforge.var=PARTUUID=$4" "retroforge.slot=$S" "rauc.slot=$S"; do
       grep -q "^options .*$want" "$f" || bad "boot-$s ${f##*/}: no $want"

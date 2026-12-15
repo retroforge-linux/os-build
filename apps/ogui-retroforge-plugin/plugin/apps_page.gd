@@ -436,7 +436,7 @@ func _install(id: String, name_text: String, args: Array, emu: Dictionary, row: 
 	var poll := Timer.new()
 	poll.wait_time = PROGRESS_POLL
 	add_child(poll)
-	# An entry with "progress" (none since Steam Client and RetroArch's folders went): the percentage is written to a file.
+	# An entry with "progress" (none now: Valve's client and RetroArch's folders are gone): the percentage is written to a file.
 	if emu.get("progress") != null:
 		poll.timeout.connect(_show_progress_file.bind(str(emu.get("progress")), id))
 	else:
