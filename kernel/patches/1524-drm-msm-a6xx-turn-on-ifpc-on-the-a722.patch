@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 15 Dec 2026 14:19:36 -0800
+Subject: [PATCH] drm/msm/a6xx: turn on IFPC on the A722
+
+The RP Duo runs IFPC on stock (its kgsl module's features include it,
+with the same 0x1680 hysteresis msm sends). msm's A722 entry has no
+IFPC restore list, so the GPU never power-collapses between frames.
+Give it kgsl's gen7_0_0 list, which the module uses for the A722:
+TPL1_NC_MODE_CNTL, CP_DBG_ECO_CNTL, CP_PROTECT_CNTL,
+CP_LPAC_PROTECT_CNTL and the 48 CP_PROTECT registers.
+---
+ drivers/gpu/drm/msm/adreno/a6xx_catalog.c | 62 ++++++++++++++++++++++-
+ 1 file changed, 61 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+index 9d4acadf1..92b7c2970 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+@@ -1772,6 +1772,64 @@ static const uint32_t a722_pwrup_reglist_regs[] = {
+ 
+ DECLARE_ADRENO_REGLIST_LIST(a722_pwrup_reglist);
+ 
++/* kgsl gen7_0_0_ifpc_pwrup_reglist, as the A722 module uses */
++static const u32 a722_ifpc_reglist_regs[] = {
++	REG_A6XX_TPL1_NC_MODE_CNTL,
++	REG_A6XX_CP_DBG_ECO_CNTL,
++	REG_A6XX_CP_PROTECT_CNTL,
++	REG_A7XX_CP_LPAC_PROTECT_CNTL,
++	REG_A6XX_CP_PROTECT(0),
++	REG_A6XX_CP_PROTECT(1),
++	REG_A6XX_CP_PROTECT(2),
++	REG_A6XX_CP_PROTECT(3),
++	REG_A6XX_CP_PROTECT(4),
++	REG_A6XX_CP_PROTECT(5),
++	REG_A6XX_CP_PROTECT(6),
++	REG_A6XX_CP_PROTECT(7),
++	REG_A6XX_CP_PROTECT(8),
++	REG_A6XX_CP_PROTECT(9),
++	REG_A6XX_CP_PROTECT(10),
++	REG_A6XX_CP_PROTECT(11),
++	REG_A6XX_CP_PROTECT(12),
++	REG_A6XX_CP_PROTECT(13),
++	REG_A6XX_CP_PROTECT(14),
++	REG_A6XX_CP_PROTECT(15),
++	REG_A6XX_CP_PROTECT(16),
++	REG_A6XX_CP_PROTECT(17),
++	REG_A6XX_CP_PROTECT(18),
++	REG_A6XX_CP_PROTECT(19),
++	REG_A6XX_CP_PROTECT(20),
++	REG_A6XX_CP_PROTECT(21),
++	REG_A6XX_CP_PROTECT(22),
++	REG_A6XX_CP_PROTECT(23),
++	REG_A6XX_CP_PROTECT(24),
++	REG_A6XX_CP_PROTECT(25),
++	REG_A6XX_CP_PROTECT(26),
++	REG_A6XX_CP_PROTECT(27),
++	REG_A6XX_CP_PROTECT(28),
++	REG_A6XX_CP_PROTECT(29),
++	REG_A6XX_CP_PROTECT(30),
++	REG_A6XX_CP_PROTECT(31),
++	REG_A6XX_CP_PROTECT(32),
++	REG_A6XX_CP_PROTECT(33),
++	REG_A6XX_CP_PROTECT(34),
++	REG_A6XX_CP_PROTECT(35),
++	REG_A6XX_CP_PROTECT(36),
++	REG_A6XX_CP_PROTECT(37),
++	REG_A6XX_CP_PROTECT(38),
++	REG_A6XX_CP_PROTECT(39),
++	REG_A6XX_CP_PROTECT(40),
++	REG_A6XX_CP_PROTECT(41),
++	REG_A6XX_CP_PROTECT(42),
++	REG_A6XX_CP_PROTECT(43),
++	REG_A6XX_CP_PROTECT(44),
++	REG_A6XX_CP_PROTECT(45),
++	REG_A6XX_CP_PROTECT(46),
++	REG_A6XX_CP_PROTECT(47),
++};
++
++DECLARE_ADRENO_REGLIST_LIST(a722_ifpc_reglist);
++
+ /* Applicable for X185, A750 */
+ static const u32 a750_ifpc_reglist_regs[] = {
+ 	REG_A6XX_TPL1_BICUBIC_WEIGHTS_TABLE(0),
+@@ -1903,12 +1961,14 @@ static const struct adreno_info a7xx_gpus[] = {
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+ 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+ 			  ADRENO_QUIRK_HAS_HW_APRIV |
+-			  ADRENO_QUIRK_PREEMPTION,
++			  ADRENO_QUIRK_PREEMPTION |
++			  ADRENO_QUIRK_IFPC,
+ 		.funcs = &a7xx_gpu_funcs,
+ 		.a6xx = &(const struct a6xx_info) {
+ 			.hwcg = a722_hwcg,
+ 			.protect = &a730_protect,
+ 			.pwrup_reglist = &a722_pwrup_reglist,
++			.ifpc_reglist = &a722_ifpc_reglist,
+ 			.gbif_cx = a640_gbif,
+ 			.gmu_chipid = 0x07110000,
+ 			.gmu_cgc_mode = 0x00020000,
+-- 
+2.56.1
+

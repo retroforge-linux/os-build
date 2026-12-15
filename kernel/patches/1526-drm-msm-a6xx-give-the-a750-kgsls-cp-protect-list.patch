@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 15 Dec 2026 14:22:30 -0800
+Subject: [PATCH] drm/msm/a6xx: give the A750 kgsl's CP protect list
+
+kgsl gives the A750 (gen7_9_x) its own list. Against msm's a730_protect
+it blocks the VBIF block (0x2840-0x3bff), TPL1_DBG_ECO_CNTL1 and
+0x8e79-0x8e7f, which the kernel programs and Mesa does not write on
+the A750, makes 0x9b0b-0x9dff read-only, and lets user space read the
+perfcounter, debug-bus and RSCC status ranges.
+
+Take it with two changes. The perfetto holes and 0x8de need two more
+slots than the hardware has, and kgsl's last three entries open
+0x218b8-0x277ff (GMU AO, GPU_CC) to user space, so start the last span
+at 0x1f8b8 as the A740 list does.
+---
+ drivers/gpu/drm/msm/adreno/a6xx_catalog.c | 62 ++++++++++++++++++++++-
+ 1 file changed, 61 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+index 2455ff6da..632bbc2ae 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+@@ -1833,6 +1833,65 @@ static const u32 a740_protect_regs[] = {
+ };
+ DECLARE_ADRENO_PROTECT(a740_protect, 48);
+ 
++/*
++ * kgsl gen7_9_0_protected_regs, but with the last span from 0x1f8b8 as on
++ * the A740: kgsl opens 0x218b8-0x277ff (GMU AO, GPU_CC) to user space and
++ * makes 0x27880-0x27c01 read-only, and the perfetto holes need the slots.
++ */
++static const u32 a750_protect_regs[] = {
++	A6XX_PROTECT_RDONLY(0x00000, 0x04ff),
++	A6XX_PROTECT_RDONLY(0x0050b, 0x0058),
++	A6XX_PROTECT_RDONLY(0x00584, 0x013d),
++	A6XX_PROTECT_RDONLY(0x00706, 0x0000),
++	A6XX_PROTECT_RDONLY(0x00720, 0x001f),
++	A6XX_PROTECT_RDONLY(0x00760, 0x009f),
++	A6XX_PROTECT_NORDWR(0x00800, 0x0082),
++	A6XX_PROTECT_NORDWR(0x008a0, 0x0008),
++	A6XX_PROTECT_RDONLY(0x008ab, 0x0024),
++	/* 0x008d0-0x008dd and 0x008e0-0x008e6 are unprotected on purpose for tools like perfetto */
++	A6XX_PROTECT_NORDWR(0x008de, 0x0001),
++	A6XX_PROTECT_RDONLY(0x008e7, 0x0159),
++	A6XX_PROTECT_NORDWR(0x00900, 0x004d),
++	A6XX_PROTECT_NORDWR(0x0098d, 0x00b2),
++	A6XX_PROTECT_NORDWR(0x00a41, 0x01be),
++	A6XX_PROTECT_NORDWR(0x00df0, 0x0001),
++	A6XX_PROTECT_NORDWR(0x00e01, 0x0000),
++	A6XX_PROTECT_NORDWR(0x00e07, 0x0008),
++	A6XX_PROTECT_NORDWR(0x02840, 0x1483),
++	A6XX_PROTECT_RDONLY(0x03cc4, 0x1fff),
++	A6XX_PROTECT_NORDWR(0x08630, 0x01cf),
++	A6XX_PROTECT_NORDWR(0x08e00, 0x0000),
++	A6XX_PROTECT_NORDWR(0x08e08, 0x0000),
++	A6XX_PROTECT_NORDWR(0x08e50, 0x001f),
++	A6XX_PROTECT_NORDWR(0x08e79, 0x0287),
++	A6XX_PROTECT_NORDWR(0x09624, 0x01db),
++	A6XX_PROTECT_RDONLY(0x09b0b, 0x02f4),
++	A6XX_PROTECT_NORDWR(0x09e1a, 0x0001),
++	A6XX_PROTECT_NORDWR(0x09e40, 0x0000),
++	A6XX_PROTECT_NORDWR(0x09e64, 0x0000),
++	A6XX_PROTECT_NORDWR(0x09e70, 0x0001),
++	A6XX_PROTECT_NORDWR(0x09e78, 0x0187),
++	A6XX_PROTECT_NORDWR(0x0a630, 0x01cf),
++	A6XX_PROTECT_NORDWR(0x0ae02, 0x0000),
++	A6XX_PROTECT_NORDWR(0x0ae50, 0x000f),
++	A6XX_PROTECT_NORDWR(0x0ae66, 0x0003),
++	A6XX_PROTECT_NORDWR(0x0ae6f, 0x0003),
++	A6XX_PROTECT_NORDWR(0x0b602, 0x0005),
++	A6XX_PROTECT_NORDWR(0x0ec00, 0x0fff),
++	A6XX_PROTECT_RDONLY(0x0fc00, 0x1fff),
++	A6XX_PROTECT_RDONLY(0x18400, 0x017f),
++	A6XX_PROTECT_NORDWR(0x18580, 0x1fff),
++	A6XX_PROTECT_NORDWR(0x1a580, 0x1fff),
++	A6XX_PROTECT_NORDWR(0x1c580, 0x1fff),
++	A6XX_PROTECT_NORDWR(0x1f400, 0x0443),
++	A6XX_PROTECT_RDONLY(0x1f844, 0x0073),
++	A6XX_PROTECT_NORDWR(0x1f87f, 0x0023),
++	/* CP_PROTECT_REG[46] is left untouched! */
++	0,
++	A6XX_PROTECT_NORDWR(0x1f8b8, 0x0000),
++};
++DECLARE_ADRENO_PROTECT(a750_protect, 48);
++
+ static const uint32_t a7xx_pwrup_reglist_regs[] = {
+ 	REG_A6XX_UCHE_TRAP_BASE,
+ 	REG_A6XX_UCHE_TRAP_BASE + 1,
+@@ -2191,7 +2250,7 @@ static const struct adreno_info a7xx_gpus[] = {
+ 		.funcs = &a7xx_gpu_funcs,
+ 		.zapfw = "gen70900_zap.mbn",
+ 		.a6xx = &(const struct a6xx_info) {
+-			.protect = &a730_protect,
++			.protect = &a750_protect,
+ 			.pwrup_reglist = &a7xx_pwrup_reglist,
+ 			.dyn_pwrup_reglist = &a7xx_dyn_pwrup_reglist,
+ 			.ifpc_reglist = &a750_ifpc_reglist,
+@@ -3460,6 +3519,7 @@ static inline __always_unused void __build_asserts(void)
+ 	BUILD_BUG_ON(a730_protect.count > a730_protect.count_max);
+ 	BUILD_BUG_ON(a722_protect.count > a722_protect.count_max);
+ 	BUILD_BUG_ON(a740_protect.count > a740_protect.count_max);
++	BUILD_BUG_ON(a750_protect.count > a750_protect.count_max);
+ 	BUILD_BUG_ON(a810_protect.count > a810_protect.count_max);
+ 	BUILD_BUG_ON(a830_protect.count > a830_protect.count_max);
+ }
+-- 
+2.56.1
+

@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 15 Dec 2026 14:19:06 -0800
+Subject: [PATCH] drm/msm/a6xx: restore CP_AHB_CNTL and CP_LPAC_PROTECT_CNTL
+ after IFPC on A7xx
+
+kgsl's gen7 IFPC lists restore CP_AHB_CNTL and CP_LPAC_PROTECT_CNTL.
+msm writes CP_AHB_CNTL (AHB errors on unmapped slaves) once at
+start-up but does not restore it, so the A740 and A750 lose it on the
+first IFPC. Add both to the list those GPUs share, and name
+CP_LPAC_PROTECT_CNTL in the register file.
+---
+ drivers/gpu/drm/msm/adreno/a6xx_catalog.c     | 2 ++
+ drivers/gpu/drm/msm/registers/adreno/a6xx.xml | 1 +
+ 2 files changed, 3 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+index 0f46b5a9e..063b57f78 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+@@ -1774,6 +1774,8 @@ static const u32 a750_ifpc_reglist_regs[] = {
+ 	REG_A6XX_CP_PROTECT(45),
+ 	REG_A6XX_CP_PROTECT(46),
+ 	REG_A6XX_CP_PROTECT(47),
++	REG_A7XX_CP_LPAC_PROTECT_CNTL,
++	REG_A6XX_CP_AHB_CNTL,
+ };
+ 
+ DECLARE_ADRENO_REGLIST_LIST(a750_ifpc_reglist);
+diff --git a/drivers/gpu/drm/msm/registers/adreno/a6xx.xml b/drivers/gpu/drm/msm/registers/adreno/a6xx.xml
+index 69dd0446f..b97fbf0b7 100644
+--- a/drivers/gpu/drm/msm/registers/adreno/a6xx.xml
++++ b/drivers/gpu/drm/msm/registers/adreno/a6xx.xml
+@@ -513,6 +513,7 @@ by a particular renderpass/blit.
+ 	<reg32 offset="0x0ad0" name="CP_BV_APRIV_CNTL" variants="A7XX"/>
+ 	<reg32 offset="0x0ada" name="CP_BV_CHICKEN_DBG" variants="A7XX"/>
+ 
++	<reg32 offset="0x0b09" name="CP_LPAC_PROTECT_CNTL" type="a6xx_cp_protect_cntl" variants="A7XX"/>
+ 	<reg32 offset="0x0b0a" name="CP_LPAC_DRAW_STATE_ADDR" variants="A7XX"/>
+ 	<reg32 offset="0x0b0b" name="CP_LPAC_DRAW_STATE_DATA" variants="A7XX"/>
+ 	<reg32 offset="0x0b0c" name="CP_LPAC_ROQ_DBG_ADDR" variants="A7XX"/>
+-- 
+2.56.1
+

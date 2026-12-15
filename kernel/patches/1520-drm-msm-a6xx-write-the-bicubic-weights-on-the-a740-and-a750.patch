@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 15 Dec 2026 14:18:23 -0800
+Subject: [PATCH] drm/msm/a6xx: write the bicubic weights on the A740 and A750
+
+kgsl writes the TP bicubic weight table at start-up on the A740
+(gen7_2_x: the Odin 2 Portal's module and the SM8550 tree) and the
+A750 (gen7_9_x, every tree). msm restores the table after IFPC on
+both but never wrote it, so it restored the reset values.
+---
+ drivers/gpu/drm/msm/adreno/a6xx_gpu.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+index a151450b9..1833bae66 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -1450,7 +1450,8 @@ static int hw_init(struct msm_gpu *gpu)
+ 	gpu_write(gpu, REG_A6XX_UCHE_CLIENT_PF, BIT(7) | 0x1);
+ 
+ 	/* Set weights for bicubic filtering */
+-	if (adreno_is_a650_family(adreno_gpu) || adreno_is_x185(adreno_gpu)) {
++	if (adreno_is_a650_family(adreno_gpu) || adreno_is_x185(adreno_gpu) ||
++	    adreno_is_a740(adreno_gpu) || adreno_is_a750(adreno_gpu)) {
+ 		gpu_write(gpu, REG_A6XX_TPL1_BICUBIC_WEIGHTS_TABLE(0), 0);
+ 		gpu_write(gpu, REG_A6XX_TPL1_BICUBIC_WEIGHTS_TABLE(1),
+ 			0x3fe05ff4);
+-- 
+2.56.1
+

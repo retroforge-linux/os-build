@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 15 Dec 2026 14:18:52 -0800
+Subject: [PATCH] drm/msm/a6xx: set the A740's CP and TP debug bits as kgsl
+ does
+
+The Odin 2 Portal's kgsl module (and the SM8550 tree) turns off CP
+icache prefetch on the A740 (CP_CHICKEN_DBG and CP_BV_CHICKEN_DBG = 1,
+"brings no benefit" at its granularity) and sets TPL1_DBG_ECO_CNTL1 to
+0xc0700, as msm does on the A750. Newer kgsl trees keep the chicken
+bits but set TPL1_DBG_ECO_CNTL1 on the A750 only; follow the device's
+module. Mesa writes its own TPL1_DBG_ECO_CNTL1 from the command stream,
+so this sets the value everything else runs with.
+---
+ drivers/gpu/drm/msm/adreno/a6xx_gpu.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+index 1833bae66..e6a991afc 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -1492,6 +1492,10 @@ static int hw_init(struct msm_gpu *gpu)
+ 	} else if (adreno_is_a702(adreno_gpu)) {
+ 		/* Something to do with the HLSQ cluster */
+ 		gpu_write(gpu, REG_A6XX_CP_CHICKEN_DBG, BIT(24));
++	} else if (adreno_is_a740(adreno_gpu)) {
++		/* CP icache prefetch brings no benefit here, as kgsl says */
++		gpu_write(gpu, REG_A6XX_CP_CHICKEN_DBG, 0x1);
++		gpu_write(gpu, REG_A7XX_CP_BV_CHICKEN_DBG, 0x1);
+ 	}
+ 
+ 	if (adreno_is_a690(adreno_gpu))
+@@ -1533,6 +1537,10 @@ static int hw_init(struct msm_gpu *gpu)
+ 	} else if (adreno_is_a7xx(adreno_gpu)) {
+ 		/* Disable non-ubwc read reqs from passing write reqs */
+ 		gpu_rmw(gpu, REG_A6XX_RB_CMP_DBG_ECO_CNTL, BIT(11), BIT(11));
++
++		/* Enable TP flaghint and other performance settings */
++		if (adreno_is_a740(adreno_gpu))
++			gpu_write(gpu, REG_A6XX_TPL1_DBG_ECO_CNTL1, 0xc0700);
+ 	}
+ 
+ 	/* Enable interrupts */
+-- 
+2.56.1
+
