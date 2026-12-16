@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Wed, 16 Dec 2026 12:00:00 -0800
+Subject: [PATCH] drm/msm/a6xx: do not pulse the RBBM software reset on the
+ A613
+
+Recovering a hung A613 freezes the whole SM4450 SoC: no further kernel
+message, USB and the display gone, and only a forced restart brings it
+back. The freeze is the write to RBBM_SW_RESET_CMD that a6xx_recover()
+does on GMU-wrapper GPUs after halting GBIF. msm already skips that
+write on the A610 for a hardware problem with the reset line.
+
+Qualcomm's kgsl does not use the software reset to recover a GPU
+without a GMU, the A613 among them: it halts GBIF, powers the GPU off
+and starts it again. msm's recovery power-cycles the GPU after the
+reset anyway, so skip the reset on the A613 as on the A610. A hung GPU
+then recovers and the system stays up.
+---
+ drivers/gpu/drm/msm/adreno/a6xx_gpu.c | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+index 42e82b3..4a5a1ba 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -2175,8 +2175,16 @@ void a6xx_bus_clear_pending_transactions(struct adreno_gpu *adreno_gpu, bool gx_
+ 
+ void a6xx_gpu_sw_reset(struct msm_gpu *gpu, bool assert)
+ {
+-	/* 11nm chips (e.g. ones with A610) have hw issues with the reset line! */
+-	if (adreno_is_a610(to_adreno_gpu(gpu)) || adreno_is_a8xx(to_adreno_gpu(gpu)))
++	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
++
++	/*
++	 * 11nm chips (e.g. ones with A610) have hw issues with the reset line!
++	 * On the A613 it freezes the whole SoC. Qualcomm's driver does not
++	 * use it to recover there either: it halts GBIF and power-cycles the
++	 * GPU, as recovery does after this anyway.
++	 */
++	if (adreno_is_a610(adreno_gpu) || adreno_is_a613(adreno_gpu) ||
++	    adreno_is_a8xx(adreno_gpu))
+ 		return;
+ 
+ 	gpu_write(gpu, REG_A6XX_RBBM_SW_RESET_CMD, assert);
