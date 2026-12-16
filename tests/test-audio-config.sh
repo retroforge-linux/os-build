@@ -75,5 +75,38 @@ for f in "$WPD/51-ayn-thor-lite.conf" "$WPD/51-ayn-odin.conf" "$WPD/51-mangmi-ai
   done <<<"$names"
 done
 
+# Our copy of WirePlumber's ALSA monitor script, read before the package's because /usr/local/share
+# comes first in XDG_DATA_DIRS. It is 0.5.16's file plus marked changes: with the markers taken out it
+# has to be that file byte for byte, and the image has to still ship 0.5.16. A WirePlumber bump fails
+# here: put the changes onto the new alsa.lua, or delete the copy if upstream destroys the node itself.
+CASE="wireplumber alsa.lua"
+WP_ALSA="$OV/usr/local/share/wireplumber/scripts/monitors/alsa.lua"
+WP_ALSA_0516=3ebe12ff62064ea740893fe46bf8a182ad9d92187a419cb6dd26c797df8c20a2
+if [ -f "$WP_ALSA" ]; then
+  grep -q '^wireplumber 0\.5\.16-' "$ROOT/rootfs/manifest.lock" \
+    && ok "the image ships WirePlumber 0.5.16, the version the copy is made from" \
+    || bad "rootfs/manifest.lock no longer has wireplumber 0.5.16: rebase or drop the alsa.lua copy"
+  base="$(awk '
+    /^[ \t]*-- retroforge begin$/ { skip = 1; next }
+    /^[ \t]*-- retroforge end$/   { skip = 0; next }
+    skip { next }
+    match($0, / -- retroforge was: /) {
+      ind = $0; sub(/[^ \t].*$/, "", ind)
+      print ind substr($0, RSTART + RLENGTH); next
+    }
+    { print }' "$WP_ALSA" | sha256sum | cut -d' ' -f1)"
+  [ "$base" = "$WP_ALSA_0516" ] \
+    && ok "without the marked changes it is 0.5.16's alsa.lua byte for byte" \
+    || bad "without the marked changes it is not 0.5.16's alsa.lua ($base): an unmarked edit?"
+  awk '/^function removeNode/,/^end/' "$WP_ALSA" | grep -q 'obj:request_destroy()' \
+    && ok "removeNode destroys the node, so a card profile off releases the PCM" \
+    || bad "removeNode no longer calls request_destroy()"
+  sed 's/--.*$//' "$WP_ALSA" | grep -q 'store_managed_pending' \
+    && bad "a store_managed_pending call is left (0.5.16's Lua API has no such method)" \
+    || ok "no call to store_managed_pending, which 0.5.16's Lua API lacks"
+else
+  bad "missing $WP_ALSA"
+fi
+
 printf '\ntest-audio-config.sh: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

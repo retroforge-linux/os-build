@@ -178,12 +178,15 @@ wait_panel() {  # $1 = enabled|disabled
 # restored -> the shell's stream back on the speaker sink at its old volume.
 AUDIO_STATE=/run/retroforge/audio-profiles
 # The default sink and each playback stream's sink before the park, as pulse indices: a first line
-# "default<TAB>sink", then "stream<TAB>sink". The card's old sinks survive the park and the restore
-# adds a second copy of each, so after the wake WirePlumber can make the Headphones sink the default.
-# A client that drops its stream while the card is off (an emulator does) then opens its new one on
-# Headphones, silent with nothing in the jack. HW 2026-12-13, Retroid Pocket Duo Lite Plus: the
-# emulator's stream 119 on Speaker 65 came back as 146 on Headphones 64; moving it to 65 by index
-# brought the sound back.
+# "default<TAB>sink", then "stream<TAB>sink". Before our copy of WirePlumber's alsa.lua
+# (/usr/local/share/wireplumber/scripts/monitors/alsa.lua) the card's old sinks survived the park,
+# still holding their PCMs, so the restore's new Speaker sink failed with EBUSY and only a second
+# Headphones sink appeared, which WirePlumber could make the default. A client that drops its stream
+# while the card is off (an emulator does) then opened its new one on Headphones, silent with nothing
+# in the jack. HW 2026-12-13, Retroid Pocket Duo Lite Plus: the emulator's stream 119 on Speaker 65
+# came back as 146 on Headphones 64; moving it to 65 by index brought the sound back. With the old
+# sinks destroyed their indices are gone after the wake, the moves below are skipped, and WirePlumber
+# places the streams on the new sinks (MANGMI Pocket Max, 2026-12-16).
 AUDIO_STREAMS=/run/retroforge/audio-streams
 pa() {  # pactl as the session user; non-zero when there is no sound server
   for d in /run/user/*; do

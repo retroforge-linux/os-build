@@ -72,6 +72,13 @@ enable it (probing it undocked used to delay sound by ~16 s at every boot on the
 kernel 0805 refused an unplugged DP open before it reaches the DSP). The Pocket Max's
 `52-pocket-max-dp.conf` (S16LE, fixed periods, no mmap on `hw:PocketMax,3`) applies to its sink.
 
+`usr/local/share/wireplumber/scripts/monitors/alsa.lua` is WirePlumber 0.5.16's ALSA monitor with
+two marked changes, loaded in place of the package's because `/usr/local/share` comes first in
+`XDG_DATA_DIRS`. In 0.5.16 removing a node only dropped the monitor's reference, which no longer
+destroyed it, so after a card profile off and on (the suspend park does one) the old sink kept its
+PCM open and its soft volume stopped following the slider. `tests/test-audio-config.sh` checks that
+the copy is still 0.5.16's file apart from the marked changes.
+
 **System hygiene — identity, memory, and the `/var` shape**
 Files that are not a subsystem but are load-bearing for the immutable A/B model, because on
 this image `/etc/passwd` and `/var` are *build products* rather than device state:
