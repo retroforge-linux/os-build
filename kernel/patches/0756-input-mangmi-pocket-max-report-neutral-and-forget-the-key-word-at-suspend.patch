@@ -1,0 +1,35 @@
+From: sunshineinabox <aqemail@gmail.com>
+Subject: [PATCH] input: mangmi-pocket-max: report neutral and forget the key word at suspend
+
+The key handler reports the MCU's key word only when it differs from
+the last one it saw, and suspend kept that word. The input core
+releases every key when the device suspends, but not the hat axes the
+D-pad is reported on. So a button held from before suspend until after
+resume stayed released for userspace until it was let go and pressed
+again (the MCU's word had not changed), and a D-pad direction held into
+suspend and let go while asleep stayed reported after resume, unless the
+MCU sends its key word unprompted after power-up, which no source shows.
+
+Report a neutral key word and forget the last one in suspend, with both
+MCU interrupts disabled, as the Air X driver (mangmi.c) does. The first
+word the MCU sends after resume is then reported whole.
+---
+ drivers/input/joystick/mangmi-pocket-max.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+--- a/drivers/input/joystick/mangmi-pocket-max.c
++++ b/drivers/input/joystick/mangmi-pocket-max.c
+@@ -689,6 +689,13 @@ static int pmax_suspend(struct device *dev)
+ 	disable_irq(jp->key_irq);
+ 	disable_irq(jp->adc_irq);
+ 	mcu_power_off(jp);
++	/*
++	 * The input core releases the keys at suspend but not the hat, and the
++	 * key handler ignores a word equal to the last one. Report neutral and
++	 * forget that word, so what is held at resume is reported again.
++	 */
++	mcu_report_keys(jp, 0);
++	jp->prev_keys = 0;
+ 	return 0;
+ }
+ 

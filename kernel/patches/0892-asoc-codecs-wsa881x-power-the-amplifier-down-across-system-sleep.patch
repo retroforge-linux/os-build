@@ -1,0 +1,35 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 17 Nov 2026 12:00:00 -0800
+Subject: [PATCH] ASoC: codecs: wsa881x: power the amplifier down across system sleep
+
+The amplifier only has runtime PM callbacks, with a three second
+autosuspend. A system suspend inside that window, which is every suspend
+that follows playback, left it runtime active: out of powerdown for the
+whole sleep, and still attached to a bus that its controller cannot
+clock-stop (clk_stop_mode1). The controller's system-sleep path gates the
+bus clock under it and resets the bus on resume, while the SoundWire core
+still holds the amplifier as attached, so it is not initialised again
+after the reset.
+
+Use pm_runtime_force_suspend() and pm_runtime_force_resume() as the
+system sleep callbacks. The amplifier is a child of the bus, so it is
+powered down before the controller stops and, if it was in use, powered
+up, enumerated and synced again after the controller has reset the bus,
+which is the order runtime PM already uses.
+
+The vendor driver does the same for a master without clock stop: its
+suspend takes every device down, and the WSA881x callback for that drops
+the powerdown line (audio-kernel soc/swr-mstr-ctrl.c, swr_device_down()
+after swrm_clk_pause(), and swr_device_up() before the reset on resume;
+asoc/codecs/wsa881x.c, wsa881x_swr_down() and wsa881x_swr_up()).
+---
+--- a/sound/soc/codecs/wsa881x.c
++++ b/sound/soc/codecs/wsa881x.c
+@@ -1198,6 +1198,7 @@ static int wsa881x_runtime_resume(struct device *dev)
+ }
+ 
+ static const struct dev_pm_ops wsa881x_pm_ops = {
++	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+ 	RUNTIME_PM_OPS(wsa881x_runtime_suspend, wsa881x_runtime_resume, NULL)
+ };
+ 

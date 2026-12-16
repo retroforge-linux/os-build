@@ -1,0 +1,38 @@
+From: sunshineinabox <aqemail@gmail.com>
+Subject: [PATCH] Input: retroid: drop a status report shorter than the 14 bytes it is read as
+
+The status handler reads 14 data bytes from every command 0x02 frame.
+The frame is copied into a zeroed buffer, so a report that is shorter
+and still passes the checksum reads its missing bytes as zeros: sticks
+centred, keys up, and both triggers fully pulled, since a trigger is
+reported as its maximum minus the raw value.
+
+Drop such a report. The check is the one in Kettle Linux 40-kettle/1441
+(gennro), taken alone; the rest of that patch (holding the MCU off across
+sleep, the init retry) is not taken here.
+---
+ drivers/input/joystick/retroid.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+--- a/drivers/input/joystick/retroid.c
++++ b/drivers/input/joystick/retroid.c
+@@ -28,6 +28,8 @@
+ #define MAX_DATA_LEN 64
+ /* header (4), frame number, command, length (2), data, checksum */
+ #define FRAME_MIN_LEN 9
++/* a status report: keys (2), triggers (2 x 2), stick axes (4 x 2) */
++#define STATUS_DATA_LEN 14
+ #define RX_BUF_LEN 512
+ 
+ #define gamepad_serdev_write_seq(serdev, seq...)                      \
+@@ -296,7 +298,9 @@ static void gamepad_data_handler(struct serdev_device 
+ 
+ 	switch (data->command) {
+ 	case 0x2:
+-		gamepad_input_handler(dev, data);
++		/* A shorter one would read its missing bytes as zeros. */
++		if (data->data_len >= STATUS_DATA_LEN)
++			gamepad_input_handler(dev, data);
+ 		break;
+ 	default:
+ 		break;

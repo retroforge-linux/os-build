@@ -1,0 +1,41 @@
+From: sunshineinabox <aqemail@gmail.com>
+Subject: [PATCH] Input: retroid: take a UART batch only as far as it fits
+
+gamepad_mcu_uart_rx_bytes() dropped any serdev callback larger than its
+512-byte buffer, and dropped the buffered partial frame whenever the new
+bytes would not fit beside it, yet returned count both times, telling
+serdev every byte had been consumed. A large batch, or a partial frame
+meeting a big one, lost reports.
+
+Accept only the space left and return that. The parser drains complete
+frames and keeps the incomplete tail (at most 72 bytes, a frame being at
+most 73), and the tty layer passes the unconsumed bytes back straight
+away, so each call takes at least one byte.
+
+The same change as Nova-Deck 0792 (armada-tb 0515a) for rsinput.
+---
+diff --git a/drivers/input/joystick/retroid.c b/drivers/input/joystick/retroid.c
+index 148655ec5..2cde6d8f4 100644
+--- a/drivers/input/joystick/retroid.c
++++ b/drivers/input/joystick/retroid.c
+@@ -332,14 +332,12 @@ static size_t gamepad_mcu_uart_rx_bytes(struct serdev_device *serdev,
+ 	if (!dev || !data || !count)
+ 		return count;
+ 
+-	if (count > sizeof(dev->rx_buf)) {
+-		dev_warn_ratelimited(&serdev->dev, "RX burst too long: %zu\n", count);
+-		dev->rx_len = 0;
+-		return count;
+-	}
+-
+-	if (dev->rx_len + count > sizeof(dev->rx_buf))
+-		dev->rx_len = 0;
++	/*
++	 * Take only what fits and report that; serdev hands back the rest
++	 * once the frames below have drained the buffer. The parser always
++	 * leaves rx_len below the buffer size, so at least a byte fits.
++	 */
++	count = min(count, sizeof(dev->rx_buf) - dev->rx_len);
+ 
+ 	memcpy(dev->rx_buf + dev->rx_len, data, count);
+ 	dev->rx_len += count;
