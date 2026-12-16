@@ -172,11 +172,11 @@
         "n64"
       ],
       "github": "Arqulation/arqN64",
-      "tag": "v1.8",
+      "tag": "v1.8.1",
       "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
       "asset": "^arqN64-[0-9][0-9.]*-aarch64\\.AppImage$",
-      "sha256": "65d9312b111d3f3170db309062498c4d7fadcbb5c485a2d3090676c082e0c0b2",
-      "size": 3471880,
+      "sha256": "27aff48c410dad875062cde031fd15a598369b0f5046bc0ea3f92f76e289de3b",
+      "size": 3459592,
       "homepage": "https://github.com/Arqulation/arqN64",
       "licence": {
         "name": "GPL-2.0-or-later",
