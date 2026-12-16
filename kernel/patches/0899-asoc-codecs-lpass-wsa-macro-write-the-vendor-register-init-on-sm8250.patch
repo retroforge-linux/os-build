@@ -1,0 +1,84 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Wed, 16 Dec 2026 15:30:00 -0800
+Subject: [PATCH] ASoC: codecs: lpass-wsa-macro: write the vendor register init
+ on SM8250
+
+Downstream's WSA macro writes a register table at init on SM8250 (bolero
+wsa-macro.c wsa_macro_reg_init[], applied in wsa_macro_init() before the
+speaker mode is set); mainline writes none of it. Without it the speaker
+boost tracking (BOOST_CFG1/2) stays at its reset values, and quiet voices
+on the Pocket Max speakers buzzed. Write the same table at component probe
+on codec version 1.0 (SM8250), ahead of the speaker mode, as downstream
+does. The SM8550 and SM8650 vendor drivers write the same table; they are
+left alone until heard.
+---
+ sound/soc/codecs/lpass-wsa-macro.c | 44 +++++++++++++++++++++++++++++-
+ 1 file changed, 43 insertions(+), 1 deletion(-)
+
+diff --git a/sound/soc/codecs/lpass-wsa-macro.c b/sound/soc/codecs/lpass-wsa-macro.c
+index 264263b..c5a9223 100644
+--- a/sound/soc/codecs/lpass-wsa-macro.c
++++ b/sound/soc/codecs/lpass-wsa-macro.c
+@@ -2567,12 +2567,47 @@ static int wsa_swrm_clock(struct wsa_macro *wsa, bool enable)
+ 	return 0;
+ }
+ 
++/*
++ * The register init downstream's WSA macro does on SM8250 (bolero
++ * wsa-macro.c wsa_macro_reg_init[]), before it sets the speaker mode.
++ * Without it the boost tracking (BOOST_CFG1/2) stays at its reset values,
++ * and quiet voices on the speakers buzz.
++ */
++static const struct {
++	u16 reg;
++	u8 mask;
++	u8 val;
++} wsa_macro_v1_0_reg_init[] = {
++	{ CDC_WSA_BOOST0_BOOST_CFG1, 0x3F, 0x12 },
++	{ CDC_WSA_BOOST0_BOOST_CFG2, 0x1C, 0x08 },
++	{ CDC_WSA_COMPANDER0_CTL7, 0x1E, 0x0C },
++	{ CDC_WSA_BOOST1_BOOST_CFG1, 0x3F, 0x12 },
++	{ CDC_WSA_BOOST1_BOOST_CFG2, 0x1C, 0x08 },
++	{ CDC_WSA_COMPANDER1_CTL7, 0x1E, 0x0C },
++	{ CDC_WSA_BOOST0_BOOST_CTL, 0x70, 0x58 },
++	{ CDC_WSA_BOOST1_BOOST_CTL, 0x70, 0x58 },
++	{ CDC_WSA_RX0_RX_PATH_CFG1, 0x08, 0x08 },
++	{ CDC_WSA_RX1_RX_PATH_CFG1, 0x08, 0x08 },
++	{ CDC_WSA_TOP_TOP_CFG1, 0x02, 0x02 },
++	{ CDC_WSA_TOP_TOP_CFG1, 0x01, 0x01 },
++	{ CDC_WSA_TX0_SPKR_PROT_PATH_CFG0, 0x01, 0x01 },
++	{ CDC_WSA_TX1_SPKR_PROT_PATH_CFG0, 0x01, 0x01 },
++	{ CDC_WSA_TX2_SPKR_PROT_PATH_CFG0, 0x01, 0x01 },
++	{ CDC_WSA_TX3_SPKR_PROT_PATH_CFG0, 0x01, 0x01 },
++	{ CDC_WSA_COMPANDER0_CTL7, 0x01, 0x01 },
++	{ CDC_WSA_COMPANDER1_CTL7, 0x01, 0x01 },
++	{ CDC_WSA_RX0_RX_PATH_CFG0, 0x01, 0x01 },
++	{ CDC_WSA_RX1_RX_PATH_CFG0, 0x01, 0x01 },
++	{ CDC_WSA_RX0_RX_PATH_MIX_CFG, 0x01, 0x01 },
++	{ CDC_WSA_RX1_RX_PATH_MIX_CFG, 0x01, 0x01 },
++};
++
+ static int wsa_macro_component_probe(struct snd_soc_component *comp)
+ {
+ 	struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(comp);
+ 	struct wsa_macro *wsa = snd_soc_component_get_drvdata(comp);
+ 	const struct snd_soc_dapm_widget *widgets;
+-	unsigned int num_widgets;
++	unsigned int num_widgets, i;
+ 
+ 	snd_soc_component_init_regmap(comp, wsa->regmap);
+ 
+@@ -2587,6 +2622,13 @@ static int wsa_macro_component_probe(struct snd_soc_component *comp)
+ 				CDC_WSA_RX_PATH_SPKR_RATE_MASK,
+ 				CDC_WSA_RX_PATH_SPKR_RATE_FS_2P4_3P072);
+ 
++	if (wsa->codec_version == LPASS_CODEC_VERSION_1_0)
++		for (i = 0; i < ARRAY_SIZE(wsa_macro_v1_0_reg_init); i++)
++			snd_soc_component_update_bits(comp,
++						      wsa_macro_v1_0_reg_init[i].reg,
++						      wsa_macro_v1_0_reg_init[i].mask,
++						      wsa_macro_v1_0_reg_init[i].val);
++
+ 	wsa_macro_set_spkr_mode(comp, WSA_MACRO_SPKR_MODE_1);
+ 
+ 	switch (wsa->codec_version) {
