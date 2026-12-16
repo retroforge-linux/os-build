@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Wed, 16 Dec 2026 12:00:00 -0800
+Subject: [PATCH] ir3: keep a shader's registers within one wave's register
+ file
+
+With merged registers RA's limit was RA_FULL_SIZE (48 vec4) whatever
+the GPU. The A613's register file holds 32 vec4 for one wave
+(reg_size_vec4), so a compute shader with a 47-register footprint
+left room for no wave: the SP never started it and the submit hung.
+The A610 (48) runs the same shader.
+
+Cap the limit at reg_size_vec4, as the split-register path already
+does, so such a shader spills instead.
+---
+ src/freedreno/ir3/ir3_ra.c | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/ir3/ir3_ra.c b/src/freedreno/ir3/ir3_ra.c
+index 34e4bc4..c6d5e06 100644
+--- a/src/freedreno/ir3/ir3_ra.c
++++ b/src/freedreno/ir3/ir3_ra.c
+@@ -2779,6 +2779,14 @@ ir3_ra_get_reg_file_limits(struct ir3_shader_variant *v)
+          MIN2(limit_pressure.full, v->compiler->reg_size_vec4 / 2 * 16);
+    }
+ 
++   /* One wave of the base threadsize must fit in the register file: a
++    * footprint past reg_size_vec4 leaves no room for any wave, and the SP
++    * never starts the shader. That is below RA_FULL_SIZE on the
++    * A608/A612/A613 (32 vec4).
++    */
++   limit_pressure.full =
++      MIN2(limit_pressure.full, v->compiler->reg_size_vec4 * 4 * 2);
++
+    assert(limit_pressure.full <= RA_FULL_SIZE);
+ 
+    return limit_pressure;
+@@ -2905,7 +2913,8 @@ ir3_ra(struct ir3_shader_variant *v)
+       rzalloc_array(ctx, struct ra_interval, live->definitions_count);
+    ctx->blocks = rzalloc_array(ctx, struct ra_block_state, live->block_count);
+ 
+-   unsigned full_limit = v->mergedregs ? RA_FULL_SIZE : limit_pressure.full;
++   unsigned full_limit =
++      v->mergedregs ? MIN2(RA_FULL_SIZE, phys_file_size) : limit_pressure.full;
+ 
+    ctx->full.size = calc_target_full_pressure(v, max_pressure.full, full_limit);
+    assert(ctx->full.size <= full_limit);

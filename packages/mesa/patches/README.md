@@ -617,3 +617,17 @@ Drop either when mesa takes an equivalent change.
   CTS 1.4.6.2, that test failed as A650, A610 and A630 (8,388,608 storage buffers refused) and passes
   with 0052 (limit 5,592,405); the A740 keeps 8,388,608 and passes. The shim has no A613 entry, which
   takes the same path as the A610. Drop together with 0026, 0028 and 0051.
+
+## One wave's register file on the A613 (0053), added 2026-12-16
+
+- **0053-ir3-keep-a-shader-s-registers-within-one-wave-s-register-file.patch** — ours (2026-12-11),
+  not posted upstream. With merged registers (every a6xx and later) ir3's RA limit was RA_FULL_SIZE
+  (48 vec4) on every GPU, but the A608/A612/A613 register file holds 32 vec4 for one wave
+  (`reg_size_vec4`, freedreno_devices.py; 0028 keeps it): a compute shader with a 47-register
+  footprint left room for no wave, the SP never started it and the submit hung (RG 55G1, SP and
+  HLSQ busy, no SMMU fault; before kernel `0298` the recovery froze the SoC). The limit is now
+  capped at `reg_size_vec4`, as the split-register path already is, so such a shader spills.
+  Shaders whose pressure fits 32 vec4 compile as before: RA's target size already stopped there.
+  Only GPUs with `reg_size_vec4` below 48 change, which here is the A613 of every SM4450 board.
+  Mesa main (2026-12-16) still has the old limit. KGSL does not describe the register file; the
+  size is Mesa's. Applies at fuzz 0 on top of 0003-0052. Not run under GL or Turnip yet.
