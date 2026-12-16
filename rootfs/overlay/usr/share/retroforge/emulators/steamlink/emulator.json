@@ -4,6 +4,7 @@
     "binary bin/shell: what Valve's steamlink.sh execs, without its Raspberry Pi checks (dpkg architecture, board revision), its sudo udev steps (the image has Valve's Steam Input rules) and its dependency installer.",
     "LD_LIBRARY_PATH: /usr/lib/retroforge/steamlink/lib first (packages/steamlink-libs: FFmpeg 7.1 with the V4L2 decoders' DRM_PRIME output, so the stream decodes on iris, and libjpeg.so.62 for Qt's JPEG plugin), then Steam Link's own lib/ (SDL3) and Qt 5.14.1, as steamlink.sh sets them.",
     "QT_QPA_PLATFORM=xcb: gamescope's Xwayland; QTDIR, QT_PLUGIN_PATH and SDL_GAMECONTROLLERCONFIG_FILE as steamlink.sh sets them.",
+    "PATH: Steam Link's bin/ first, as steamlink.sh puts it: the shell runs its usb_sharing.sh by name when a stream ends, and crashed (SIGSEGV) when the script was not found (MANGMI Pocket Max, 2026-12-16).",
     "footprint: Steam Link keeps its pairing (device_id.txt), streaming settings and controller map in ~/.local/share/Valve Corporation/SteamLink (settings: Delete's clean removes it, and the PC asks for the PIN again). The program itself is the unpacked folder, the download."
   ],
   "format": "scripts",
@@ -11,6 +12,7 @@
   "binary": "bin/shell",
   "gui_args": [],
   "env": {
+    "PATH": "/home/player/.local/share/retroforge/steamlink/bin:/usr/local/sbin:/usr/local/bin:/usr/bin",
     "LD_LIBRARY_PATH": "/usr/lib/retroforge/steamlink/lib:/home/player/.local/share/retroforge/steamlink/lib:/home/player/.local/share/retroforge/steamlink/Qt-5.14.1/lib",
     "QTDIR": "/home/player/.local/share/retroforge/steamlink/Qt-5.14.1",
     "QT_PLUGIN_PATH": "/home/player/.local/share/retroforge/steamlink/Qt-5.14.1/plugins",
