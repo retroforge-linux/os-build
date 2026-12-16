@@ -496,16 +496,17 @@ def beta_key(sl, appid):
 def launch_entries(app, beta="", every=False, build="windows"):
     """The launch entries Steam's dialog offers here (64-bit, of build, as a Steam Deck, on branch beta;
     all of them with every), in Steam's order: key, description, executable and workingdir (relative),
-    arguments."""
+    arguments. Entries of `type none` only for a game that has no other: Hades has one that is no launch,
+    Mega Man Legacy Collection 2 only that type, which Steam starts."""
     launch = app.get("appinfo", app).get("config", {}).get("launch", {})
-    entries = []
+    entries, untyped = [], []
     order = lambda kv: (0, int(kv[0]), "") if str(kv[0]).isdigit() else (1, 0, str(kv[0]))
     for key, entry in sorted(launch.items(), key=order) if isinstance(launch, dict) else ():
         if not isinstance(entry, dict) or not entry.get("executable"):
             continue
         config = entry.get("config") if isinstance(entry.get("config"), dict) else {}
         config = {str(k).lower(): str(v) for k, v in config.items()}
-        if not every and (entry.get("type") == "none" or (config.get("oslist") and build not in config["oslist"])
+        if not every and ((config.get("oslist") and build not in config["oslist"])
                           or config.get("osarch", "64") != "64" or config.get("betakey", beta) != beta
                           or config.get("steamdeck") == "0"):
             continue
@@ -513,10 +514,11 @@ def launch_entries(app, beta="", every=False, build="windows"):
         path = path[2:] if path.startswith("./") else path.lstrip("/")
         loc = entry.get("description_loc") if isinstance(entry.get("description_loc"), dict) else {}
         text = loc.get("english") or entry.get("description") or path
-        entries.append({"key": str(key), "description": str(text), "executable": path,
-                        "workingdir": str(entry.get("workingdir") or "").replace("\\", "/").strip("/"),
-                        "arguments": str(entry.get("arguments") or "")})
-    return entries
+        (untyped if not every and entry.get("type") == "none" else entries).append(
+            {"key": str(key), "description": str(text), "executable": path,
+             "workingdir": str(entry.get("workingdir") or "").replace("\\", "/").strip("/"),
+             "arguments": str(entry.get("arguments") or "")})
+    return entries or untyped
 
 
 def steam_words(arguments):

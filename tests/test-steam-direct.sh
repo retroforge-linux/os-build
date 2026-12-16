@@ -73,6 +73,10 @@ apps = {
             "13": {"executable": "Desk\\Hades.exe", "config": {"steamdeck": "0"}},
             "15": {"executable": "Deck\\Hades.exe", "description": "Deck", "description_loc": {"english": "Hades (Steam Deck)"},
                    "config": {"oslist": "windows", "osarch": "64", "steamdeck": "1"}}}}}},
+    495050: {"appinfo": {"appid": 495050, "common": {"name": "Mega Man Legacy Collection 2", "type": "Game", "oslist": "windows"},
+                         "config": {"installdir": "MegaMan2", "launch": {
+                             "0": {"executable": "MMLC2.exe", "type": "none", "description": "Release",
+                                   "config": {"oslist": "windows", "osarch": "64"}}}}}},
     3405340: {"appinfo": {"appid": 3405340, "common": {"name": "Megabonk", "type": "Game",
                                                        "steam_frame_compatibility": {"configuration": {"tso_enable": 1}}}}},
     891390: {"appinfo": {"appid": 891390, "common": {"name": "SteamPlay 2.0 Manifests", "type": "Config"}, "extended": {
@@ -133,6 +137,9 @@ direct -- game 1145360
 [ "$RC" = 0 ] && grep -q "Steam's app cache: .*appinfo.vdf" <<<"$ERR" && python3 -c 'import json, sys; assert json.loads(sys.argv[1])["launch"] == []' "$OUT" \
   && ok "game: no app info at all: no launch entries, and says so" || bad "rc=$RC out=$OUT err=$ERR"
 mkappinfo
+direct -- game 495050
+[ "$RC" = 0 ] && python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert [(e["key"], e["description"]) for e in d["launch"]] == [("0", "Release")], d' "$OUT" \
+  && ok "game: a game whose only launch entry is type none starts with it, as with Steam (Mega Man Legacy Collection 2)" || bad "rc=$RC out=$OUT err=$ERR"
 direct -- game 1145360 set launch 0
 [ "$RC" = 0 ] && python3 -c 'import json, sys; assert json.load(open(sys.argv[1])) == {"1145360": {"launch": "0"}}' "$GAMES" \
   && ok "set: saved in steam-games.json" || bad "rc=$RC $(cat "$GAMES" 2>&1)"
