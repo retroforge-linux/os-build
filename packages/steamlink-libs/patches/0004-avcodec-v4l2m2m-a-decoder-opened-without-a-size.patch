@@ -1,0 +1,54 @@
+From: sunshineinabox <aqemail@gmail.com>
+Subject: [PATCH] avcodec/v4l2m2m: a decoder opened without a size
+
+Steam Link opens the H.264 decoder with no coded size (0x0) and leaves the size to the
+stream. With LibreELEC's DRM_PRIME output (0002) that never decoded on iris (MANGMI Pocket
+Max, 2026-12-16): the compressed side's buffers got a 0x0 DRM frames context, which
+av_hwframe_ctx_init refuses ("Picture size 0x0 is invalid"), and so did the capture side,
+set up at once after the first packet, before the driver had read the stream's headers.
+
+The compressed side gets no DRM frames context (it never makes frames), and a capture side
+with no size waits for V4L2_EVENT_SOURCE_CHANGE, as the stateful decoder interface says;
+the event's size is taken even when it equals the format negotiated at open.
+---
+--- a/libavcodec/v4l2_buffers.c
++++ b/libavcodec/v4l2_buffers.c
+@@ -769,7 +769,9 @@
+     avbuf->buf.type = ctx->type;
+     avbuf->buf.index = index;
+ 
+-    if (buf_to_m2mctx(avbuf)->output_drm) {
++    /* Only the decoded side hands out DRM frames: the compressed side's size is the coded size,
++     * 0x0 when the caller gave none, and av_hwframe_ctx_init refuses a context of that size. */
++    if (buf_to_m2mctx(avbuf)->output_drm && !V4L2_TYPE_IS_OUTPUT(ctx->type)) {
+         AVHWFramesContext *hwframes;
+ 
+         av_buffer_unref(&ctx->frames_ref);
+--- a/libavcodec/v4l2_context.c
++++ b/libavcodec/v4l2_context.c
+@@ -201,7 +201,9 @@
+         return 0;
+     }
+ 
+-    if (v4l2_resolution_changed(&s->capture, &cap_fmt)) {
++    /* A capture side with no size yet takes the first one reported, even when it equals the
++     * format negotiated at open: v4l2_try_start waits for it. */
++    if (v4l2_resolution_changed(&s->capture, &cap_fmt) || !s->capture.width || !s->capture.height) {
+         s->capture.height = v4l2_get_height(&cap_fmt);
+         s->capture.width = v4l2_get_width(&cap_fmt);
+         s->capture.sample_aspect_ratio = v4l2_get_sar(&s->capture);
+--- a/libavcodec/v4l2_m2m_dec.c
++++ b/libavcodec/v4l2_m2m_dec.c
+@@ -59,6 +59,12 @@
+     }
+ 
+     if (capture->streamon)
++        return 0;
++
++    /* No size yet (the caller gave no coded size): the capture side is set up once the driver
++     * has parsed the stream's headers and reported its size with V4L2_EVENT_SOURCE_CHANGE
++     * (v4l2_handle_event), as the stateful decoder interface says, not at 0x0. */
++    if (!capture->width || !capture->height)
+         return 0;
+ 
+     /* 2. get the capture format */

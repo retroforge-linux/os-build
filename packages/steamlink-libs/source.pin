@@ -9,6 +9,12 @@
 #   0002  LibreELEC's v4l2-drmprime (tree c4af961996), squashed: DRM_PRIME frames from the V4L2
 #         decoders, the hw config Steam Link asks for (HW-tested on the Air X 2026-12-09).
 #   0003  a NULL DRM device opens /dev/dri/renderD128 (Steam Link names none), never card0.
+#   0004  a decoder opened without a size (Steam Link's) waits for the driver's source-change
+#         event instead of failing on 0x0 DRM frames contexts.
+#   0005  the visible size from VIDIOC_G_SELECTION (iris has no S_SELECTION for decoders).
+#   0006  a resolution change mid-stream: the capture side is set up again after the LAST
+#         buffer, without waiting for the frames the caller holds.
+#         0004-0006 HW-tested on the MANGMI Pocket Max (SM8250 iris) 2026-12-16.
 #
 # Fields (see packages/README.md):
 #   name           pkgname (must match the PKGBUILD); also the work/ build-dir + repo entry
@@ -18,4 +24,4 @@
 name: steamlink-libs
 pkgbuild_local: PKGBUILD
 pkgrel_suffix: 1
-patches: 0001-avcodec-v4l2-our-ffmpeg-fixes-on-7.1.2.patch 0002-avcodec-v4l2m2m-drm-prime-output-libreelec.patch 0003-hwcontext_drm-default-to-the-render-node.patch
+patches: 0001-avcodec-v4l2-our-ffmpeg-fixes-on-7.1.2.patch 0002-avcodec-v4l2m2m-drm-prime-output-libreelec.patch 0003-hwcontext_drm-default-to-the-render-node.patch 0004-avcodec-v4l2m2m-a-decoder-opened-without-a-size.patch 0005-avcodec-v4l2m2m-the-visible-size-from-g_selection.patch 0006-avcodec-v4l2m2m-a-resolution-change-mid-stream.patch

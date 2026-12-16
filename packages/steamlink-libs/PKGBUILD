@@ -3,8 +3,9 @@
 # (usr/share/retroforge/emulators/steamlink/emulator.json). See source.pin.
 #
 #   FFmpeg 7.1.2 (libavcodec.so.61, libavutil.so.59): the image's ffmpeg is 9.x. Only the V4L2 M2M
-#     H.264/HEVC decoders, with LibreELEC's DRM_PRIME output (patches 0002-0003), so Steam Link
-#     decodes on iris; no software decoders, or avcodec_find_decoder() would hand it those first.
+#     H.264/HEVC decoders, with LibreELEC's DRM_PRIME output (patches 0002-0003) and our fixes for
+#     how Steam Link drives them (0004-0006), so Steam Link decodes on iris; no software decoders,
+#     or avcodec_find_decoder() would hand it those first.
 #   libjpeg-turbo 3.1.2 built with the jpeg62 ABI (libjpeg.so.62): Steam Link's Qt JPEG plugin. The
 #     image's libjpeg-turbo is the jpeg8 ABI (libjpeg.so.8).
 #

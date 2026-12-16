@@ -1,0 +1,387 @@
+From: sunshineinabox <aqemail@gmail.com>
+Subject: [PATCH] avcodec/v4l2m2m: a resolution change mid-stream
+
+Steam Link's stream froze when the host changed its capture size. iris does what the
+stateful decoder interface says: a source-change event, the old size's frames, the last
+flagged LAST together with an EOS event, then EPIPE from VIDIOC_DQBUF. FFmpeg took the EOS
+event and the EPIPE for the end of the stream and returned AVERROR_EOF for good.
+
+The capture side is now set up again after that last buffer, and only a drain ends the
+stream. It no longer waits for the caller to give back its DRM frames (a player keeps the
+one on screen until the next arrives): a held frame keeps its buffer and fds until released.
+---
+--- a/libavcodec/v4l2_buffers.c
++++ b/libavcodec/v4l2_buffers.c
+@@ -32,6 +32,7 @@
+ #include "libavcodec/avcodec.h"
+ #include "libavutil/hwcontext.h"
+ #include "libavutil/imgutils.h"
++#include "libavutil/mem.h"
+ #include "libavutil/pixdesc.h"
+ #include "refstruct.h"
+ #include "v4l2_context.h"
+@@ -286,13 +287,37 @@
+     return (uint8_t *) drm_desc;
+ }
+ 
+-static void v4l2_free_buffer(void *opaque, uint8_t *data)
++void ff_v4l2_orphan_set_unref(V4L2OrphanSet *set)
+ {
+-    V4L2Buffer* avbuf = opaque;
++    if (set && atomic_fetch_sub(&set->held, 1) == 1) {
++        av_free(set->buffers);
++        av_free(set);
++    }
++}
++
++void ff_v4l2_buffer_unref(V4L2Buffer *avbuf)
++{
+     V4L2m2mContext *s = buf_to_m2mctx(avbuf);
+ 
+     if (atomic_fetch_sub(&avbuf->context_refcount, 1) == 1) {
+         atomic_fetch_sub_explicit(&s->refcount, 1, memory_order_acq_rel);
++
++        if (avbuf->orphan_set) {
++            /* its capture side was set up again meanwhile: nothing goes back to the driver;
++             * close its fds, and free the old array with its last buffer */
++            const V4L2m2mContext *ref = avbuf->context_ref;
++            int i;
++
++            avbuf->context_ref = NULL;
++            for (i = 0; i < avbuf->num_planes; i++) {
++                if (avbuf->drm_frame.objects[i].fd >= 0)
++                    close(avbuf->drm_frame.objects[i].fd);
++                avbuf->drm_frame.objects[i].fd = -1;
++            }
++            ff_v4l2_orphan_set_unref(avbuf->orphan_set);
++            ff_refstruct_unref(&ref);
++            return;
++        }
+ 
+         if (s->reinit) {
+             if (!atomic_load(&s->refcount))
+@@ -310,6 +335,11 @@
+     }
+ }
+ 
++static void v4l2_free_buffer(void *opaque, uint8_t *data)
++{
++    ff_v4l2_buffer_unref(opaque);
++}
++
+ static int v4l2_buffer_export_drm(V4L2Buffer* avbuf)
+ {
+     struct v4l2_exportbuffer expbuf;
+--- a/libavcodec/v4l2_buffers.h
++++ b/libavcodec/v4l2_buffers.h
+@@ -38,6 +38,8 @@
+     V4L2BUF_RET_USER,
+ };
+ 
++struct V4L2OrphanSet;
++
+ /**
+  * V4L2Buffer (wrapper for v4l2_buffer management)
+  */
+@@ -70,9 +72,32 @@
+     int flags;
+     enum V4L2Buffer_status status;
+ 
++    /* set when the capture side was set up again while the caller still held this buffer:
++     * the buffer, its DRM fds and its array then live until the caller releases it */
++    struct V4L2OrphanSet *orphan_set;
++
+ } V4L2Buffer;
+ 
+ /**
++ * The buffer array of a capture side set up again while the caller held some of its
++ * buffers, with a count of those (plus one while the array is handed over).
++ */
++typedef struct V4L2OrphanSet {
++    V4L2Buffer *buffers;
++    atomic_int held;
++} V4L2OrphanSet;
++
++/**
++ * Drops a reference the caller holds on a buffer (an AVBufferRef's free callback).
++ */
++void ff_v4l2_buffer_unref(V4L2Buffer *avbuf);
++
++/**
++ * Drops a reference on an orphan set, freeing it and its buffer array with the last.
++ */
++void ff_v4l2_orphan_set_unref(V4L2OrphanSet *set);
++
++/**
+  * Extracts the data from a V4L2Buffer to an AVFrame
+  *
+  * @param[in] frame The AVFRame to push the information to
+--- a/libavcodec/v4l2_context.c
++++ b/libavcodec/v4l2_context.c
+@@ -170,40 +170,27 @@
+ }
+ 
+ /**
+- * handle resolution change event and end of stream event
++ * set the capture side up for the driver's current format; always: even when its size did not
++ * change (after the last buffer of a resolution change, the capture side is set up again)
+  * returns 1 if reinit was successful, negative if it failed
+  * returns 0 if reinit was not executed
+  */
+-static int v4l2_handle_event(V4L2Context *ctx)
++static int v4l2_capture_reconfigure(V4L2Context *ctx, int always)
+ {
+     V4L2m2mContext *s = ctx_to_m2mctx(ctx);
+     struct v4l2_format cap_fmt = s->capture.format;
+-    struct v4l2_event evt = { 0 };
+     int ret;
+ 
+-    ret = ioctl(s->fd, VIDIOC_DQEVENT, &evt);
+-    if (ret < 0) {
+-        av_log(logger(ctx), AV_LOG_ERROR, "%s VIDIOC_DQEVENT\n", ctx->name);
+-        return 0;
+-    }
+-
+-    if (evt.type == V4L2_EVENT_EOS) {
+-        ctx->done = 1;
+-        return 0;
+-    }
+-
+-    if (evt.type != V4L2_EVENT_SOURCE_CHANGE)
+-        return 0;
+-
+     ret = ioctl(s->fd, VIDIOC_G_FMT, &cap_fmt);
+     if (ret) {
+         av_log(logger(ctx), AV_LOG_ERROR, "%s VIDIOC_G_FMT\n", s->capture.name);
+-        return 0;
++        return always ? AVERROR(errno) : 0;
+     }
+ 
+     /* A capture side with no size yet takes the first one reported, even when it equals the
+      * format negotiated at open: v4l2_try_start waits for it. */
+-    if (v4l2_resolution_changed(&s->capture, &cap_fmt) || !s->capture.width || !s->capture.height) {
++    if (always || v4l2_resolution_changed(&s->capture, &cap_fmt) ||
++        !s->capture.width || !s->capture.height) {
+         s->capture.height = v4l2_get_height(&cap_fmt);
+         s->capture.width = v4l2_get_width(&cap_fmt);
+         s->capture.sample_aspect_ratio = v4l2_get_sar(&s->capture);
+@@ -229,6 +216,44 @@
+     return 1;
+ }
+ 
++/**
++ * handle resolution change event and end of stream event
++ * returns 1 if reinit was successful, negative if it failed
++ * returns 0 if reinit was not executed
++ */
++static int v4l2_handle_event(V4L2Context *ctx)
++{
++    V4L2m2mContext *s = ctx_to_m2mctx(ctx);
++    struct v4l2_event evt = { 0 };
++    int ret;
++
++    ret = ioctl(s->fd, VIDIOC_DQEVENT, &evt);
++    if (ret < 0) {
++        av_log(logger(ctx), AV_LOG_ERROR, "%s VIDIOC_DQEVENT\n", ctx->name);
++        return 0;
++    }
++
++    /* iris also sends one with the last buffer before a resolution change: only a drain ends
++     * the stream */
++    if (evt.type == V4L2_EVENT_EOS) {
++        if (s->draining)
++            ctx->done = 1;
++        return 0;
++    }
++
++    if (evt.type != V4L2_EVENT_SOURCE_CHANGE)
++        return 0;
++
++    /* While the capture side runs, the decoder still returns the frames decoded at the old
++     * size, the last one flagged V4L2_BUF_FLAG_LAST, after which VIDIOC_DQBUF fails with
++     * EPIPE: the capture side is set up again then (v4l2_dequeue_v4l2buf), as the stateful
++     * decoder interface says. iris resumes decoding only after that last buffer. */
++    if (s->capture.streamon)
++        return 0;
++
++    return v4l2_capture_reconfigure(ctx, 0);
++}
++
+ static int v4l2_stop_decode(V4L2Context *ctx)
+ {
+     struct v4l2_decoder_cmd cmd = {
+@@ -389,11 +414,20 @@
+ 
+         ret = ioctl(ctx_to_m2mctx(ctx)->fd, VIDIOC_DQBUF, &buf);
+         if (ret) {
+-            if (errno != EAGAIN) {
+-                ctx->done = 1;
+-                if (errno != EPIPE)
++            int err = errno;
++
++            /* past the last buffer before a resolution change */
++            if (err == EPIPE && !V4L2_TYPE_IS_OUTPUT(ctx->type) &&
++                !ctx_to_m2mctx(ctx)->draining) {
++                if (v4l2_capture_reconfigure(ctx, 1) < 0)
++                    ctx->done = 1;
++                return NULL;
++            }
++            if (err != EAGAIN) {
++                ctx->done = 1;
++                if (err != EPIPE)
+                     av_log(logger(ctx), AV_LOG_DEBUG, "%s VIDIOC_DQBUF, errno (%s)\n",
+-                        ctx->name, av_err2str(AVERROR(errno)));
++                        ctx->name, av_err2str(AVERROR(err)));
+             }
+             return NULL;
+         }
+@@ -409,7 +443,23 @@
+             if (buf.flags & V4L2_BUF_FLAG_LAST)
+                 ctx->done = 1;
+ #endif
++        }
++
++#ifdef V4L2_BUF_FLAG_LAST
++        /* the last buffer before a resolution change: an empty one is no frame, and the
++         * capture side is set up again now; one with a picture is returned, and EPIPE follows */
++        if (!ctx_to_m2mctx(ctx)->draining && !V4L2_TYPE_IS_OUTPUT(ctx->type) &&
++            (buf.flags & V4L2_BUF_FLAG_LAST)) {
++            int bytesused = V4L2_TYPE_IS_MULTIPLANAR(buf.type) ?
++                            buf.m.planes[0].bytesused : buf.bytesused;
++            if (!bytesused) {
++                ctx->buffers[buf.index].status = V4L2BUF_AVAILABLE;
++                if (v4l2_capture_reconfigure(ctx, 1) < 0)
++                    ctx->done = 1;
++                return NULL;
++            }
+         }
++#endif
+ 
+         avbuf = &ctx->buffers[buf.index];
+         avbuf->status = V4L2BUF_AVAILABLE;
+@@ -455,6 +505,10 @@
+     for (i = 0; i < ctx->num_buffers; i++) {
+         V4L2Buffer *buffer = &ctx->buffers[i];
+ 
++        /* still held by the caller, which closes its fds when it releases it */
++        if (buffer->orphan_set)
++            continue;
++
+         for (j = 0; j < buffer->num_planes; j++) {
+             struct V4L2Plane_info *p = &buffer->plane_info[j];
+ 
+@@ -741,7 +795,7 @@
+ 
+ void ff_v4l2_context_release(V4L2Context* ctx)
+ {
+-    int ret;
++    int ret, i;
+ 
+     if (!ctx->buffers)
+         return;
+@@ -750,9 +804,52 @@
+     if (ret)
+         av_log(logger(ctx), AV_LOG_WARNING, "V4L2 failed to unmap the %s buffers\n", ctx->name);
+ 
+-    av_freep(&ctx->buffers);
++    for (i = 0; i < ctx->num_buffers; i++)
++        if (ctx->buffers[i].orphan_set)
++            break;
++    if (i < ctx->num_buffers)
++        ctx->buffers = NULL; /* its orphan set frees it */
++    else
++        av_freep(&ctx->buffers);
+ }
+ 
++V4L2OrphanSet *ff_v4l2_context_orphan_held(V4L2Context *ctx)
++{
++    V4L2OrphanSet *set;
++    int i, held = 0;
++
++    if (!ctx->buffers)
++        return NULL;
++
++    set = av_mallocz(sizeof(*set));
++    if (!set)
++        return NULL;
++    set->buffers = ctx->buffers;
++    atomic_init(&set->held, 1);
++
++    for (i = 0; i < ctx->num_buffers; i++) {
++        V4L2Buffer *avbuf = &ctx->buffers[i];
++
++        /* a reference of ours while the buffer changes hands, so that the caller's release
++         * cannot finish in between; a buffer nobody holds stays with the context */
++        if (!atomic_fetch_add(&avbuf->context_refcount, 1)) {
++            atomic_fetch_sub(&avbuf->context_refcount, 1);
++            continue;
++        }
++        atomic_fetch_add(&set->held, 1);
++        avbuf->orphan_set = set;
++        held++;
++        ff_v4l2_buffer_unref(avbuf);
++    }
++
++    if (!held) {
++        av_free(set);
++        return NULL;
++    }
++    av_log(logger(ctx), AV_LOG_VERBOSE, "%s: %d buffers stay with the caller\n", ctx->name, held);
++    return set;
++}
++
+ int ff_v4l2_context_init(V4L2Context* ctx)
+ {
+     V4L2m2mContext *s = ctx_to_m2mctx(ctx);
+--- a/libavcodec/v4l2_context.h
++++ b/libavcodec/v4l2_context.h
+@@ -132,6 +132,16 @@
+ void ff_v4l2_context_release(V4L2Context* ctx);
+ 
+ /**
++ * Hands the capture buffers the caller still holds to an orphan set, so that the context
++ * can be released without waiting for them.
++ *
++ * @param[in] ctx The V4L2Context, before ff_v4l2_context_release.
++ * @return The set, to pass to ff_v4l2_orphan_set_unref after ff_v4l2_context_release,
++ *         or NULL when no buffer is held.
++ */
++V4L2OrphanSet *ff_v4l2_context_orphan_held(V4L2Context *ctx);
++
++/**
+  * Sets the status of a V4L2Context.
+  *
+  * @param[in] ctx A pointer to a V4L2Context.
+--- a/libavcodec/v4l2_m2m.c
++++ b/libavcodec/v4l2_m2m.c
+@@ -208,6 +208,7 @@
+ int ff_v4l2_m2m_codec_reinit(V4L2m2mContext *s)
+ {
+     void *log_ctx = s->avctx;
++    V4L2OrphanSet *orphans = NULL;
+     int ret;
+ 
+     av_log(log_ctx, AV_LOG_DEBUG, "reinit context\n");
+@@ -221,11 +222,19 @@
+      *    we must wait for all references to be released before being allowed
+      *    to queue new buffers.
+      */
+-    av_log(log_ctx, AV_LOG_DEBUG, "waiting for user to release AVBufferRefs\n");
+-    if (atomic_load(&s->refcount))
+-        while(sem_wait(&s->refsync) == -1 && errno == EINTR);
++    /* DRM frames the caller still holds (a player keeps the one on screen until the next
++     * arrives) keep their buffers until released, so this does not wait for them; other
++     * frames point into the mmapped buffers, so for those, wait */
++    if (s->output_drm) {
++        orphans = ff_v4l2_context_orphan_held(&s->capture);
++    } else {
++        av_log(log_ctx, AV_LOG_DEBUG, "waiting for user to release AVBufferRefs\n");
++        if (atomic_load(&s->refcount))
++            while(sem_wait(&s->refsync) == -1 && errno == EINTR);
++    }
+ 
+     ff_v4l2_context_release(&s->capture);
++    ff_v4l2_orphan_set_unref(orphans);
+ 
+     /* 3. get the new capture format */
+     ret = ff_v4l2_context_get_format(&s->capture, 0);
