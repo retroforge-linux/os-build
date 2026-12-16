@@ -1,0 +1,102 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Wed, 16 Dec 2026 12:00:00 -0800
+Subject: [PATCH] ASoC: codecs: wsa881x: keep the PA driver off while the
+ speaker path is down
+
+The PA driver enable is set on unmute and cleared on mute, so it follows
+the stream and not the speaker path. When a mixer change powers the path
+down under a running stream, the DAC and the codec's interpolator go
+down with the driver still on, and the speaker plays static. A UCM
+disable sequence does exactly that when a card profile is switched off
+before the PCM is closed.
+
+Turn the driver on only while the SPKR PGA is powered and the stream is
+unmuted, as downstream does: it clears the enable in the PGA's POST_PMD
+and sets it after unmute only when the DAC is on (techpack/audio/asoc/
+codecs/wsa881x.c:1123-1126 and 1448-1455).
+---
+diff --git a/sound/soc/codecs/wsa881x.c b/sound/soc/codecs/wsa881x.c
+index 724d347..5a5ebfb 100644
+--- a/sound/soc/codecs/wsa881x.c
++++ b/sound/soc/codecs/wsa881x.c
+@@ -5,6 +5,7 @@
+ #include <linux/bitops.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/regmap.h>
+ #include <linux/slab.h>
+ #include <linux/pm_runtime.h>
+@@ -676,6 +677,10 @@ struct wsa881x_priv {
+ 	bool port_prepared[WSA881X_MAX_SWR_PORTS];
+ 	bool port_enable[WSA881X_MAX_SWR_PORTS];
+ 	bool dre_with_comp;
++	/* SPKR_DRV_EN is on only while the PA is powered and unmuted */
++	struct mutex pa_lock;
++	bool pa_powered;
++	bool unmuted;
+ };
+ 
+ static void wsa881x_init(struct wsa881x_priv *wsa881x)
+@@ -910,6 +915,21 @@ static int wsa881x_visense_adc_ctrl(struct snd_soc_component *comp,
+ 	return 0;
+ }
+ 
++/*
++ * The PA driver follows both the speaker path and the stream: on only while
++ * the SPKR PGA is powered and the stream is unmuted. A mixer change that
++ * powers the path down under a running stream then turns the driver off
++ * before the DAC and the codec's interpolator go down.
++ */
++static void wsa881x_set_pa(struct wsa881x_priv *wsa881x, bool *state, bool on)
++{
++	mutex_lock(&wsa881x->pa_lock);
++	*state = on;
++	regmap_update_bits(wsa881x->regmap, WSA881X_SPKR_DRV_EN, 0x80,
++			   wsa881x->pa_powered && wsa881x->unmuted ? 0x80 : 0x00);
++	mutex_unlock(&wsa881x->pa_lock);
++}
++
+ static int wsa881x_spkr_pa_event(struct snd_soc_dapm_widget *w,
+ 				 struct snd_kcontrol *kcontrol, int event)
+ {
+@@ -937,6 +957,8 @@ static int wsa881x_spkr_pa_event(struct snd_soc_dapm_widget *w,
+ 					      WSA881X_PA_GAIN_SEL_REG);
+ 		break;
+ 	case SND_SOC_DAPM_POST_PMU:
++		wsa881x_set_pa(wsa881x, &wsa881x->pa_powered, true);
++
+ 		if (wsa881x->port_prepared[WSA881X_PORT_VISENSE]) {
+ 			wsa881x_visense_txfe_ctrl(comp, true);
+ 			snd_soc_component_update_bits(comp,
+@@ -947,6 +969,8 @@ static int wsa881x_spkr_pa_event(struct snd_soc_dapm_widget *w,
+ 
+ 		break;
+ 	case SND_SOC_DAPM_POST_PMD:
++		wsa881x_set_pa(wsa881x, &wsa881x->pa_powered, false);
++
+ 		if (wsa881x->port_prepared[WSA881X_PORT_VISENSE]) {
+ 			wsa881x_visense_adc_ctrl(comp, false);
+ 			wsa881x_visense_txfe_ctrl(comp, false);
+@@ -1025,12 +1049,7 @@ static int wsa881x_digital_mute(struct snd_soc_dai *dai, int mute, int stream)
+ {
+ 	struct wsa881x_priv *wsa881x = dev_get_drvdata(dai->dev);
+ 
+-	if (mute)
+-		regmap_update_bits(wsa881x->regmap, WSA881X_SPKR_DRV_EN, 0x80,
+-				   0x00);
+-	else
+-		regmap_update_bits(wsa881x->regmap, WSA881X_SPKR_DRV_EN, 0x80,
+-				   0x80);
++	wsa881x_set_pa(wsa881x, &wsa881x->unmuted, !mute);
+ 
+ 	return 0;
+ }
+@@ -1138,6 +1157,7 @@ static int wsa881x_probe(struct sdw_slave *pdev,
+ 	gpiod_set_value_cansleep(wsa881x->sd_n, 0);
+ 
+ 	dev_set_drvdata(dev, wsa881x);
++	mutex_init(&wsa881x->pa_lock);
+ 	wsa881x->slave = pdev;
+ 	wsa881x->dev = dev;
+ 	wsa881x->dre_with_comp = device_property_read_bool(dev,
