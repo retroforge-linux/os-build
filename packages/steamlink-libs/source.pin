@@ -14,7 +14,9 @@
 #   0005  the visible size from VIDIOC_G_SELECTION (iris has no S_SELECTION for decoders).
 #   0006  a resolution change mid-stream: the capture side is set up again after the LAST
 #         buffer, without waiting for the frames the caller holds.
-#         0004-0006 HW-tested on the MANGMI Pocket Max (SM8250 iris) 2026-12-16.
+#   0007  the visible size from the stream's SPS when the driver reports the coded one (iris
+#         on HFI gen1: 1728x1088 for 1722x1080), exported as the frame's crop.
+#         0004-0007 HW-tested on the MANGMI Pocket Max (SM8250 iris) 2026-12-16.
 #
 # Fields (see packages/README.md):
 #   name           pkgname (must match the PKGBUILD); also the work/ build-dir + repo entry
@@ -24,4 +26,4 @@
 name: steamlink-libs
 pkgbuild_local: PKGBUILD
 pkgrel_suffix: 1
-patches: 0001-avcodec-v4l2-our-ffmpeg-fixes-on-7.1.2.patch 0002-avcodec-v4l2m2m-drm-prime-output-libreelec.patch 0003-hwcontext_drm-default-to-the-render-node.patch 0004-avcodec-v4l2m2m-a-decoder-opened-without-a-size.patch 0005-avcodec-v4l2m2m-the-visible-size-from-g_selection.patch 0006-avcodec-v4l2m2m-a-resolution-change-mid-stream.patch
+patches: 0001-avcodec-v4l2-our-ffmpeg-fixes-on-7.1.2.patch 0002-avcodec-v4l2m2m-drm-prime-output-libreelec.patch 0003-hwcontext_drm-default-to-the-render-node.patch 0004-avcodec-v4l2m2m-a-decoder-opened-without-a-size.patch 0005-avcodec-v4l2m2m-the-visible-size-from-g_selection.patch 0006-avcodec-v4l2m2m-a-resolution-change-mid-stream.patch 0007-avcodec-v4l2m2m-the-visible-size-from-the-stream-headers.patch
