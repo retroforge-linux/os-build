@@ -26,9 +26,16 @@ shown a level set elsewhere no longer writes it back; moving a slider
 writes once, as before. On the same device after: 0.52, 0.55, 0.60, 0.65
 up and 0.60, 0.55 down; 0.30 set elsewhere, then 0.35; five quick
 presses took 0.35 to 0.60 with one read and five writes.
+
+The keys stop at 100, the top of both sliders (VolumeStep.LIMIT), not at
+AudioManager's own limit of 200. Above 100 the gain is software only, and
+on the MANGMI Pocket Max, whose amplifiers are at full at 100, presses
+up to 155 and back down changed nothing that could be heard while the
+sliders stayed at 100 (2026-12-16). A level set above 100 elsewhere is
+not raised by a press, and the first press down brings it to 100.
 ---
 diff --git a/core/global/audio_manager.gd b/core/global/audio_manager.gd
-index 6d4d4b3..11d6eb8 100644
+index 6d4d4b3..aaa868a 100644
 --- a/core/global/audio_manager.gd
 +++ b/core/global/audio_manager.gd
 @@ -8,6 +8,7 @@ class_name AudioManager
@@ -55,9 +62,10 @@ index 6d4d4b3..11d6eb8 100644
  
  
 +## One press of a volume key: up (direction > 0) or down to the next multiple of VolumeStep.STEP
-+## percent, from the level the system has now, written once. The level is read first because it can
-+## have changed elsewhere (another client, a WirePlumber restart): a press then started from the last
-+## level set here (the speaker went from 0.30 to 0.97 on one press, MANGMI Air X, 2026-11-27).
++## percent, up to VolumeStep.LIMIT, from the level the system has now, written once. The level is
++## read first because it can have changed elsewhere (another client, a WirePlumber restart): a
++## press then started from the last level set here (the speaker went from 0.30 to 0.97 on one
++## press, MANGMI Air X, 2026-11-27).
 +## Presses that come while one is being written are written after it, each from the one before.
 +func step_volume(direction: int) -> void:
 +	_steps_due += signi(direction)
@@ -68,11 +76,10 @@ index 6d4d4b3..11d6eb8 100644
 +	if level >= 0:
 +		current_volume = level
 +	var percent := roundi(current_volume * 100)
-+	var limit := roundi(volume_limit.to_float() * 100)
 +	while _steps_due != 0:
 +		var step := signi(_steps_due)
 +		_steps_due -= step
-+		percent = VolumeStep.next(percent, step, limit)
++		percent = VolumeStep.next(percent, step)
 +		await set_volume(percent / 100.0)
 +	_stepping = false
 +
@@ -82,26 +89,34 @@ index 6d4d4b3..11d6eb8 100644
  	_muted = !_muted
 diff --git a/core/global/volume_step.gd b/core/global/volume_step.gd
 new file mode 100644
-index 0000000..492955f
+index 0000000..5282b63
 --- /dev/null
 +++ b/core/global/volume_step.gd
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,25 @@
 +extends RefCounted
 +
 +## What one press of a volume key does to the volume.
 +
 +## The keys' step, in percent of full volume
 +const STEP := 5
++## Where the keys stop: 100, the top of both volume sliders. Above it the gain is software only
++## (AudioManager's own limit is 200), and a speaker whose amplifier is already at full only clips:
++## on the MANGMI Pocket Max presses past 100 changed nothing that could be heard, up or down, while
++## the sliders stayed at 100.
++const LIMIT := 100
 +
 +
 +## The level a key press moves `percent` to: the next multiple of STEP above it (direction > 0) or
 +## below it (direction < 0), within 0..limit. A level off that grid (one set elsewhere) lands on it
-+## at the first press.
-+static func next(percent: int, direction: int, limit: int = 100) -> int:
++## at the first press. A level above the limit (set elsewhere) is not raised, and the first press
++## down brings it to the limit.
++static func next(percent: int, direction: int, limit: int = LIMIT) -> int:
 +	if direction > 0:
++		if percent >= limit:
++			return percent
 +		return mini((floori(float(percent) / STEP) + 1) * STEP, limit)
 +	if direction < 0:
-+		return maxi((ceili(float(percent) / STEP) - 1) * STEP, 0)
++		return clampi((ceili(float(percent) / STEP) - 1) * STEP, 0, limit)
 +	return clampi(percent, 0, limit)
 diff --git a/core/systems/input/input_manager.gd b/core/systems/input/input_manager.gd
 index 1362684..6a28f01 100644

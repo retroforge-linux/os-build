@@ -27,7 +27,8 @@
 #     16 times too small.
 #   - 0061 VolumeStep: what one press of a volume key does to the level. Off the 5 grid it must land
 #     on it, in the key's direction; a press wrote nine racing levels before, and the speaker moved by
-#     0 to 10 (Air X).
+#     0 to 10 (Air X). The keys stop at 100, where the sliders do: past it a press only clipped
+#     (Pocket Max).
 #   - 0062 DeclaredProfile: whose game a launcher's declared gamepad profile is for. Given to any
 #     focused app, a game started beside an emulator got the emulator's hotkeys (Air X); given to
 #     none, an emulator loses them.
@@ -638,6 +639,11 @@ else
     && ok "both input managers' volume keys call step_volume()" || bad "a volume key still makes a relative change"
   [ "$(grep -c '^+	if _showing_volume:$' "$P0061" | tr -d ' ')" -eq 2 ] \
     && ok "neither menu writes back a level it is shown" || bad "a volume slider still writes back the level it is shown"
+  # The keys stop where the sliders do, not at AudioManager's 200: above 100 a press only clipped
+  # (MANGMI Pocket Max, 2026-12-16).
+  grep -q '^+		percent = VolumeStep.next(percent, step)$' "$P0061" \
+    && ! grep -q '^+.*VolumeStep.next(.*limit' "$P0061" \
+    && ok "step_volume() stops at VolumeStep.LIMIT" || bad "step_volume() passes its own limit (AudioManager's 200?)"
   printf 'config_version=5\n[application]\nconfig/name="ogui-patches-test"\n' > "$P61/project.godot"
   cat > "$P61/volume_step_test.gd" <<GD
 extends SceneTree
@@ -665,6 +671,12 @@ func _init() -> void:
 	check("3 down is silence, not -5", VolumeStep.next(3, -1), 0)
 	check("never above the limit", VolumeStep.next(100, 1), 100)
 	check("98 up stops at the limit", VolumeStep.next(98, 1), 100)
+	check("the keys' limit is the sliders' top", VolumeStep.LIMIT, 100)
+	check("above the limit (set elsewhere), up: not raised", VolumeStep.next(140, 1), 140)
+	check("above the limit, up: never lowered either", VolumeStep.next(103, 1), 103)
+	check("above the limit, down: to the limit", VolumeStep.next(155, -1), 100)
+	check("just above the limit, down: to the limit", VolumeStep.next(102, -1), 100)
+	check("from the limit, down: one step", VolumeStep.next(100, -1), 95)
 	check("a higher limit is reached in steps", VolumeStep.next(100, 1, 200), 105)
 	var level := 52
 	var seen := []
