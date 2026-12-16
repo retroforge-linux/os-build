@@ -108,5 +108,42 @@ else
   bad "missing $WP_ALSA"
 fi
 
+# Pocket Max speakers: a fixed 19 dB codec gain with the compander off, and the multiband compressor
+# and ceiling of tools/speaker-graph.py run inside the speaker sink with the volume as its first
+# stage. The halves only work together: the ceilings were measured at that gain, and the compander
+# pumps the amps' gain under them, which popped and crackled (HW 2026-12-16).
+CASE="pocket max speakers"
+PM_UCM="$OV/usr/share/alsa/ucm2/Qualcomm/sm8250/PocketMax/HiFi.conf"
+PM_DTS="$ROOT/kernel/dts/qcom/sm8250-mangmi-pocket-max.dts"
+PM_WP="$WPD/52-pocket-max-speakers.conf"
+spk="$(awk '/^SectionDevice\."Speaker"/,/^}/' "$PM_UCM" | sed 's/#.*$//')"
+for c in "WSA_COMP1 Switch' 0" "WSA_COMP2 Switch' 0" "SpkrLeft COMP Switch' 0" "SpkrRight COMP Switch' 0" \
+         "WSA_Softclip0 Enable' 0" "WSA_Softclip1 Enable' 0" "WSA_RX0 Digital Volume' 91" \
+         "WSA_RX1 Digital Volume' 91" "SpkrLeft PA Volume' 8" "SpkrRight PA Volume' 8"; do
+  grep -q "$c" <<<"$spk" && ok "Speaker sets $c" || bad "Speaker does not set $c"
+done
+grep -q 'PlaybackMixerElem' <<<"$spk" \
+  && bad "the Speaker device binds a mixer element: the volume belongs to the filter's first stage" \
+  || ok "the Speaker device has no mixer element: its volume is the filter's first stage"
+grep -q 'qcom,dre-with-compander' "$PM_DTS" \
+  && bad "a Pocket Max amp node has qcom,dre-with-compander: the compander would set the amps' gain" \
+  || ok "no Pocket Max amp takes its gain from the compander"
+if [ -f "$PM_WP" ]; then
+  if command -v python3 >/dev/null; then
+    diff -q <(python3 "$ROOT/tools/speaker-graph.py" mangmi-pocket-max) "$PM_WP" >/dev/null \
+      && ok "52-pocket-max-speakers.conf is what tools/speaker-graph.py writes" \
+      || bad "52-pocket-max-speakers.conf differs from tools/speaker-graph.py's output: regenerate it"
+  fi
+  w="$(body "$PM_WP")"
+  grep -q 'api.alsa.path = "hw:PocketMax,1"' <<<"$w" \
+    && ok "the filter matches the speaker PCM only (hw:PocketMax,1)" \
+    || bad "the filter does not match hw:PocketMax,1"
+  grep -q 'audioconvert.filter-graph.0 = {' <<<"$w" && grep -q 'capture.volumes = \[ { control = "vol:Mult"' <<<"$w" \
+    && ok "the graph runs in the sink and takes its volume at the first stage" \
+    || bad "the graph is not an in-sink filter-graph with the volume on vol:Mult"
+else
+  bad "missing $PM_WP"
+fi
+
 printf '\ntest-audio-config.sh: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

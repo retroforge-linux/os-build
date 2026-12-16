@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Write the WirePlumber rule that runs a board's speaker filter inside its speaker sink.
+
+The filter is a PipeWire filter-graph of builtins only (no LADSPA/LV2 on the image), run by the
+sink's own converter (audioconvert.filter-graph.0, PipeWire 1.4+). Per channel:
+
+  volume -> 4th-order highpass -> 4th-order crossovers into bands -> per band:
+      2:1 compressor from `knee` dB below the ceiling -> limiter at the ceiling -> makeup gain
+  -> bands summed
+
+The first stage takes the sink's volume (capture.volumes), so the slider acts before the
+compressors: a quiet sound is never squeezed, only a loud one reaches the ceilings.
+
+Each band's detector is RMS: x*x -> lowpass at `env` Hz -> sqrt. Limiter gain is
+min(1, T/rms), the compressor's the square root of that from its own lower threshold (2:1). The
+band is delayed `la` seconds so the gain lands with the peak it was computed for.
+
+`lim` is each band's output ceiling in dBFS of a sine, at the sink: where the speaker distorts at
+the board's fixed codec and amp gain (measured with a microphone, burst map per third octave).
+
+  usage: speaker-graph.py <board>  > rootfs/overlay/usr/share/wireplumber/wireplumber.conf.d/<file>
+"""
+import json
+import sys
+
+BOARDS = {
+    # MANGMI Pocket Max: two WSA881x on SM8250 at 19 dB (digital +7, amps 12 dB), compander off.
+    # Tuned 2026-12-16 against Hades and the burst map: compressor + ceiling preferred over the
+    # ceiling alone, with 3 dB more makeup than measured clean, judged by ear on the device.
+    "mangmi-pocket-max": {
+        "alsa_path": "hw:PocketMax,1",
+        "hp": 600,
+        "x": [1000, 1400, 2800, 4500, 5600],
+        "lim": [-34, -37, -38, -33, -26, -32],
+        "mk": [9, 9, 9, 6, 5, 5],
+        "knee": 10,
+        "env": 12.0,
+        "la": 0.003,
+    },
+}
+
+
+def db(d):
+    return 10 ** (d / 20)
+
+
+def graph(p):
+    nodes, links = [], []
+
+    def node(name, label, **c):
+        ctl = " ".join(f'"{k}" = {v}' for k, v in c.items())
+        s = f"{{ type = builtin name = {name} label = {label}"
+        if c:
+            s += f" control = {{ {ctl} }}"
+        if label == "delay":
+            s += ' config = { "max-delay" = 0.05 }'
+        nodes.append(s + " }")
+
+    def link(a, b):
+        links.append(f'{{ output = "{a}" input = "{b}" }}')
+
+    def lr4(pre, kind, f, src):
+        node(pre + "a", "bq_" + kind, Freq=float(f), Q=0.7071)
+        node(pre + "b", "bq_" + kind, Freq=float(f), Q=0.7071)
+        link(src, pre + "a:In")
+        link(pre + "a:Out", pre + "b:In")
+        return pre + "b:Out"
+
+    def gain_stage(tag, src, thr_db, half):
+        """src delayed and scaled by min(1, thr/rms), or its square root (2:1) when half."""
+        node(f"sq{tag}", "mult")
+        link(src, f"sq{tag}:In 1")
+        link(src, f"sq{tag}:In 2")
+        node(f"ev{tag}", "bq_lowpass", Freq=float(p["env"]), Q=0.5)
+        link(f"sq{tag}:Out", f"ev{tag}:In")
+        node(f"fl{tag}", "clamp", Min=1e-12, Max=100.0)
+        link(f"ev{tag}:Out", f"fl{tag}:In")
+        node(f"rt{tag}", "sqrt")
+        link(f"fl{tag}:Out", f"rt{tag}:In")
+        node(f"iv{tag}", "recip")
+        link(f"rt{tag}:Out", f"iv{tag}:In")
+        node(f"th{tag}", "linear", Mult=round(db(thr_db), 7), Add=0.0)
+        link(f"iv{tag}:Out", f"th{tag}:In")
+        last = f"th{tag}:Out"
+        if half:
+            node(f"hf{tag}", "sqrt")
+            link(last, f"hf{tag}:In")
+            last = f"hf{tag}:Out"
+        node(f"gn{tag}", "clamp", Min=0.0, Max=1.0)
+        link(last, f"gn{tag}:In")
+        node(f"dl{tag}", "delay", **{"Delay (s)": p["la"]})
+        link(src, f"dl{tag}:In")
+        node(f"ap{tag}", "mult")
+        link(f"dl{tag}:Out", f"ap{tag}:In 1")
+        link(f"gn{tag}:Out", f"ap{tag}:In 2")
+        return f"ap{tag}:Out"
+
+    node("vol", "linear", Mult=1.0, Add=0.0)
+    rest = lr4("hp", "highpass", p["hp"], "vol:Out")
+    bands = []
+    for j, f in enumerate(p["x"]):
+        bands.append(lr4(f"lo{j}", "lowpass", f, rest))
+        rest = lr4(f"hi{j}", "highpass", f, rest)
+    bands.append(rest)
+    assert len(bands) == len(p["lim"]) == len(p["mk"])
+
+    node("mix", "mixer", **{f"Gain {i}": round(db(m), 4) for i, m in enumerate(p["mk"], 1)})
+    for i, (b, lim, mk) in enumerate(zip(bands, p["lim"], p["mk"]), 1):
+        ceiling = lim - 3 - mk  # band RMS at the input where the output reaches the ceiling
+        out = gain_stage(f"{i}c", b, ceiling - p["knee"], True)
+        out = gain_stage(f"{i}", out, ceiling, False)
+        link(out, f"mix:In {i}")
+    return nodes, links
+
+
+def main():
+    board = sys.argv[1] if len(sys.argv) > 1 else ""
+    if board not in BOARDS:
+        sys.exit(f"usage: {sys.argv[0]} <{'|'.join(BOARDS)}>")
+    p = BOARDS[board]
+    nodes, links = graph(p)
+    ind = "\n" + " " * 12
+    params = {k: v for k, v in p.items() if k != "alsa_path"}
+    print(f"""# Generated by tools/speaker-graph.py {board}; edit the tool, not this file.
+# {json.dumps(params)}
+#
+# The {board} speakers' filter, run inside their ALSA sink by its converter
+# (audioconvert.filter-graph.0): highpass at {p['hp']} Hz, a 2:1 compressor and a ceiling per band,
+# makeup gain. The sink's volume is the graph's first stage, so the slider acts before the
+# compressors. Only this sink: headphones and DisplayPort are not filtered. See the tool for how
+# the ceilings were measured.
+
+monitor.alsa.rules = [
+  {{
+    matches = [
+      {{
+        media.class = "Audio/Sink"
+        api.alsa.path = "{p['alsa_path']}"
+      }}
+    ]
+    actions = {{
+      update-props = {{
+        audioconvert.filter-graph.0 = {{
+          nodes = [
+            {ind.join(nodes)}
+          ]
+          links = [
+            {ind.join(links)}
+          ]
+          inputs = [ "vol:In" ]
+          outputs = [ "mix:Out" ]
+          capture.volumes = [
+            {{ control = "vol:Mult" min = 0.0 max = 1.0 scale = linear }}
+          ]
+        }}
+      }}
+    }}
+  }}
+]""")
+
+
+if __name__ == "__main__":
+    main()
