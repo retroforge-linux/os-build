@@ -21,16 +21,16 @@
     },
     "azahar": {
       "name": "Azahar",
-      "author": "The Azahar team (based on Citra); AppImage by pkgforge-dev, OpenGL build by RetroForge",
+      "author": "The Azahar team (based on Citra); AppImage by pkgforge-dev",
       "systems": [
         "3ds"
       ],
-      "github": "retroforge-linux/Azahar-AppImage-Enhanced",
-      "tag": "2127.1@2026-12-07_1796657499",
+      "github": "pkgforge-dev/Azahar-AppImage-Enhanced",
+      "tag": "2127.1@2026-12-08_1796714890",
       "tag_pattern": "^[0-9][0-9.]*(-[0-9]+)?@[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]+$",
       "asset": "^Azahar-[0-9][0-9.]*(-[0-9]+)?-anylinux-aarch64\\.AppImage$",
-      "sha256": "dd5f02059893114de8418d8b9cae84e6c51c2961d9cd2fef58c38d7ac8eba51b",
-      "size": 85554142,
+      "sha256": "4d333564d0e442e750d36630e62987d23d457805f5d470fb51716532ad02e5bf",
+      "size": 85527523,
       "homepage": "https://azahar-emu.org/",
       "licence": {
         "name": "GPL-3.0",
