@@ -303,7 +303,7 @@ def main():
 
     report = []
     try:
-        archs = load_provider(a.root)
+        load_provider(a.root)  # refuses a root that is not a graphics provider
         before = sha256(os.path.join(a.root, "graphics_provider.json"))
         overlay(a.root, a.payload, a.epoch, a.add, report)
         if sha256(os.path.join(a.root, "graphics_provider.json")) != before:

@@ -19,11 +19,14 @@
 # /etc/inputplumber/devices.d wins on directory priority. Under an `sm8250-` name an upstream file
 # for this board would sort first and win silently.
 #
-# TARGET CHANGED to xbox-elite, from the xbox-series this file used to emit. That is a fix, not a
-# style choice: src/input/target/xpad.rs adds LeftPaddle1/RightPaddle1 capabilities to the Elite
-# model ONLY, so on the Series pad the M1/M2 back buttons this board actually has -- mapped off
-# BTN_TRIGGER_HAPPY1/2 by our capability map -- were being dropped by the target. Every other
-# board in this directory already emits an Elite.
+# THE TARGET IS THE XBOX 360 PAD (xb360), on every board we ship, and upstream's shipped configs are
+# rewritten to it too (packages/inputplumber/PKGBUILD). It was the Elite (xbox-elite), the one model
+# src/input/target/xpad.rs gives LeftPaddle1/RightPaddle1, so the M1/M2 back buttons reached
+# games. But a game reads the pad by its model, and the Elite 2 is the one Xbox pad libraries do
+# not all know: Megabonk's Rewired (Linux) has no definition for it, so the D-pad was dead and a
+# stick inverted (Air X, RP5, 2026-12-11). The 360 pad is the one every library knows (Steam's own
+# virtual pad poses as one). The back buttons still reach profiles (Guide hotkeys and the like),
+# not games, until the DualSense target replaces this one.
 #
 # THE KEYBOARD TARGET IS GONE, and that follows from the `...` button moving to gamepad QuickAccess
 # (2026-09-06, settled by a press on an AYN Thor Lite running upstream's ret1). It was here for
@@ -31,7 +34,7 @@
 # retargeted, nothing in this composite produces a keyboard capability at all. The joypad's whole
 # key set is BTN_* plus that single KEY_BACK (kernel/patches/0037), and the pwm-vibrator is
 # force-feedback only, so the target had nothing left to carry. 50-ayn_thor_lite.yaml and upstream's
-# Retroid configs emit xbox-elite alone for the same reason; the rp6 and nova configs keep a
+# Retroid configs emit one pad alone for the same reason; the rp6 and nova configs keep a
 # keyboard target only because their gpio-keys volume-up node is a source, which it is not here.
 version: 1
 kind: CompositeDevice
@@ -66,4 +69,4 @@ source_devices:
           handler: event*
 
 target_devices:
-    - xbox-elite
+    - xb360

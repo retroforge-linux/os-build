@@ -17,7 +17,7 @@ extends BoxArtProvider
 ## drawing. Our tabs do not await a card's art (plugin.gd _build_card), so their cards load in
 ## parallel; OGUI's own grids await each card, one frame or so apiece, but never freeze.
 ##
-## Steam games (library_steam.gd) get the art the Steam client cached for its own library
+## Steam games (library_steam.gd) get the art a Steam client left cached in the home
 ## (steam_apps.gd art_path), else the same file from Valve's CDN, kept in ~/.cache/retroforge/steam-art
 ## (fetch_art: an owned game the client never showed has none cached). Fetched and decoded on a
 ## worker thread, as above. A Steam card is a card image too (cards/steam/<appid>.jpg): Steam's
@@ -89,19 +89,38 @@ static func playstation_art(kind: int) -> String:
 ## A Steam game's art, or null: any card that launches a Steam game, ours or another library's.
 func _steam_art(item: LibraryItem, kind: LAYOUT) -> Texture2D:
 	var appid := 0
+	var meta := {}
 	for launch in item.launch_items:
 		appid = SteamApps.appid_of(launch.args)
 		if appid > 0:
+			meta = launch.metadata
 			break
 	if appid <= 0:
 		return null
-	# What the client cached, else fetched from Valve's CDN (worker thread: it may download).
-	var path := SteamApps.art_path(SteamApps.steam_root(), appid, kind)
-	if path == "":
-		path = await _art.run(SteamApps.fetch_art.bind(SteamApps.art_cache_dir(), appid, kind))
+	var path := await _steam_path(appid, kind, SteamApps.art_url(meta, kind))
+	# No cover anywhere: the game's header, which the card crops to a cover, rather than a blank card.
+	if path == "" and kind == LAYOUT.GRID_PORTRAIT:
+		path = await _steam_path(appid, LAYOUT.GRID_LANDSCAPE, SteamApps.art_url(meta, LAYOUT.GRID_LANDSCAPE))
 	if path == "":
 		return null
-	return await _texture(path, kind, ArtPaths.steam_card_cache_path(ArtPaths.cards_dir(), appid))
+	var texture := await _texture(path, kind, ArtPaths.steam_card_cache_path(ArtPaths.cards_dir(), appid))
+	if not texture:
+		logger.warn("Unreadable art: " + path)
+		if path.begins_with(SteamApps.art_cache_dir() + "/"):
+			DirAccess.remove_absolute(path)  # ours: fetched again at the next ask
+	return texture
+
+
+## A Steam game's art file for a layout, or "": what the client cached, else fetched from Valve's CDN,
+## from the game's own art URL (steamcli's), else under the layout's fixed name (worker thread: it may
+## download).
+func _steam_path(appid: int, kind: LAYOUT, url: String) -> String:
+	var path := SteamApps.art_path(SteamApps.steam_root(), appid, kind)
+	if path == "" and url != "":
+		path = await _art.run(SteamApps.fetch_art.bind(SteamApps.art_cache_dir(), appid, kind, url))
+	if path == "":
+		path = await _art.run(SteamApps.fetch_art.bind(SteamApps.art_cache_dir(), appid, kind))
+	return path
 
 
 ## A GOG or Epic game's art, or null.

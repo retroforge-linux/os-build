@@ -1,0 +1,166 @@
+From: sunshineinabox <aqemail@gmail.com>
+Subject: [PATCH] avcodec/v4l2m2m: the visible size from the stream's headers
+
+iris on HFI gen1 reports the macroblock-aligned size as the visible one: its firmware sends
+no crop. Steam Link drew the encoder's padding along the right and bottom (1728x1088 for a
+1722x1080 stream). The decoder now parses each packet's SPS and, for frames the driver sized
+to a coded size the stream crops, exports the stream's crop. A few recent sizes are kept, as
+packets are parsed ahead of the frames they become.
+---
+--- a/libavcodec/v4l2_m2m.h
++++ b/libavcodec/v4l2_m2m.h
+@@ -82,6 +82,15 @@
+     int num_output_buffers;
+     int num_capture_buffers;
+     enum AVPixelFormat pix_fmt;
++
++    /* decoder: the sizes in the stream's own headers, newest first (v4l2_m2m_dec.c) */
++    AVCodecParserContext *parser;
++    AVCodecContext *parser_avctx;
++    int parser_failed;
++    struct V4L2StreamSize {
++        int coded_width, coded_height;
++        int width, height;
++    } stream_sizes[4];
+ } V4L2m2mPriv;
+ 
+ /**
+--- a/libavcodec/v4l2_m2m_dec.c
++++ b/libavcodec/v4l2_m2m_dec.c
+@@ -26,6 +26,7 @@
+ 
+ #include "libavutil/hwcontext.h"
+ #include "libavutil/hwcontext_drm.h"
++#include "libavutil/mem.h"
+ #include "libavutil/pixfmt.h"
+ #include "libavutil/pixdesc.h"
+ #include "libavutil/opt.h"
+@@ -155,8 +156,88 @@
+     return 0;
+ }
+ 
+-static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
++/* The visible size in the stream's own headers. A driver that reports the coded size as the
++ * visible one (iris on HFI gen1: the firmware sends no crop) leaves the encoder's padding on
++ * the right and bottom of every frame: up to 15 lines of it. The SPS has the real size. */
++static void v4l2_parse_stream_size(AVCodecContext *avctx, const AVPacket *pkt)
+ {
++    V4L2m2mPriv *priv = avctx->priv_data;
++    struct V4L2StreamSize size;
++    uint8_t *out;
++    int out_size, i;
++
++    if (!priv->parser) {
++        AVCodecContext *pctx;
++
++        if (priv->parser_failed)
++            return;
++        priv->parser = av_parser_init(avctx->codec_id);
++        /* its own context: a parser fills in the size, profile and level of the one it gets */
++        priv->parser_avctx = pctx = avcodec_alloc_context3(NULL);
++        if (!priv->parser || !pctx) {
++            av_parser_close(priv->parser);
++            priv->parser = NULL;
++            avcodec_free_context(&priv->parser_avctx);
++            priv->parser_failed = 1;
++            return;
++        }
++        priv->parser->flags |= PARSER_FLAG_COMPLETE_FRAMES;
++        pctx->codec_type = AVMEDIA_TYPE_VIDEO;
++        pctx->codec_id = avctx->codec_id;
++        if (avctx->extradata_size > 0) {
++            pctx->extradata = av_mallocz(avctx->extradata_size + AV_INPUT_BUFFER_PADDING_SIZE);
++            if (pctx->extradata) {
++                memcpy(pctx->extradata, avctx->extradata, avctx->extradata_size);
++                pctx->extradata_size = avctx->extradata_size;
++            }
++        }
++    }
++
++    av_parser_parse2(priv->parser, priv->parser_avctx, &out, &out_size, pkt->data, pkt->size,
++                     AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
++
++    size.coded_width  = priv->parser->coded_width;
++    size.coded_height = priv->parser->coded_height;
++    size.width        = priv->parser->width;
++    size.height       = priv->parser->height;
++    if (size.coded_width <= 0 || size.coded_height <= 0 || size.width <= 0 || size.height <= 0 ||
++        size.width > size.coded_width || size.height > size.coded_height)
++        return;
++    if (!memcmp(&size, &priv->stream_sizes[0], sizeof(size)))
++        return;
++
++    /* newest first; a new crop of a coded size replaces the old one */
++    for (i = 0; i < FF_ARRAY_ELEMS(priv->stream_sizes) - 1; i++)
++        if (priv->stream_sizes[i].coded_width == size.coded_width &&
++            priv->stream_sizes[i].coded_height == size.coded_height)
++            break;
++    memmove(&priv->stream_sizes[1], &priv->stream_sizes[0], i * sizeof(size));
++    priv->stream_sizes[0] = size;
++    av_log(avctx, AV_LOG_VERBOSE, "stream size %dx%d in %dx%d\n",
++           size.width, size.height, size.coded_width, size.coded_height);
++}
++
++/* Frames the driver sized to a coded size the stream crops: export the stream's crop. Packets
++ * are parsed as they are queued, ahead of the frames, so a few are kept: frames still coming
++ * out at the old size find theirs. */
++static void v4l2_crop_to_stream_size(AVCodecContext *avctx, AVFrame *frame)
++{
++    V4L2m2mPriv *priv = avctx->priv_data;
++    int i;
++
++    for (i = 0; i < FF_ARRAY_ELEMS(priv->stream_sizes); i++) {
++        const struct V4L2StreamSize *size = &priv->stream_sizes[i];
++
++        if (size->coded_width == frame->width && size->coded_height == frame->height) {
++            frame->crop_right  = size->coded_width  - size->width;
++            frame->crop_bottom = size->coded_height - size->height;
++            return;
++        }
++    }
++}
++
++static int v4l2_receive_frame_internal(AVCodecContext *avctx, AVFrame *frame)
++{
+     V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
+     V4L2Context *const capture = &s->capture;
+     V4L2Context *const output = &s->output;
+@@ -170,6 +251,8 @@
+                 return ff_v4l2_context_dequeue_frame(capture, frame, 0);
+             else if (ret != AVERROR_EOF)
+                 return ret;
++        } else {
++            v4l2_parse_stream_size(avctx, &s->buf_pkt);
+         }
+     }
+ 
+@@ -222,6 +305,15 @@
+     return ret;
+ }
+ 
++static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
++{
++    int ret = v4l2_receive_frame_internal(avctx, frame);
++
++    if (!ret)
++        v4l2_crop_to_stream_size(avctx, frame);
++    return ret;
++}
++
+ static av_cold int v4l2_decode_init(AVCodecContext *avctx)
+ {
+     V4L2Context *capture, *output;
+@@ -288,7 +380,12 @@
+ 
+ static av_cold int v4l2_decode_close(AVCodecContext *avctx)
+ {
+-    return ff_v4l2_m2m_codec_end(avctx->priv_data);
++    V4L2m2mPriv *priv = avctx->priv_data;
++
++    av_parser_close(priv->parser);
++    priv->parser = NULL;
++    avcodec_free_context(&priv->parser_avctx);
++    return ff_v4l2_m2m_codec_end(priv);
+ }
+ 
+ static void v4l2_decode_flush(AVCodecContext *avctx)

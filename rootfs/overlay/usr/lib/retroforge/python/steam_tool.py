@@ -1,8 +1,8 @@
 # steam_tool — a Steam game's compatibility tool (Game settings > RetroForge > Compatibility tool): the
-# choice Steam's own Properties > Compatibility page makes. retroforge-steam-direct lists the tools and
-# makes the choice (`game APPID [set tool NAME]`), and its launches without the client follow it
-# (follow_tool there); retroforge-steam-proton uses the config.vdf editor below, and asks here which
-# board gets our build as Steam's tool and for which games (our_proton, proton_game).
+# choice Steam's own Properties > Compatibility page made. retroforge-steam-direct lists the tools and
+# makes the choice (`game APPID [set tool NAME]`), and its launches read it (proton_dir there: the
+# game's own tool when it is a Proton with umu-protonfixes); our_proton and proton_game say which board
+# gets our build as its tool and for which games.
 #
 # WHERE STEAM KEEPS IT. <Steam>/config/config.vdf, CompatToolMapping: the game's own entry (priority
 # 250, the player's) and "0", the default (75). A game with no entry gets Valve's recommendation for it
@@ -29,8 +29,10 @@
 #
 # VALVE'S RECOMMENDATION comes from two places in the app cache, and the first that names a tool counts:
 # `extended/app_mappings` of Steam's lists (priority 100; Hollow Knight: "proton-stable") and the game's
-# own Deck test result, `common/steam_deck_compatibility/configuration/recommended_runtime` (85:
-# "native", or a Proton; SuperTux: "proton-10.0-3RC"). The arm64 client runs any Proton named there as
+# own test results, `common/<test>/configuration/recommended_runtime` ("native", or a Proton): the Steam
+# Frame's (steam_frame_compatibility; arm64 like us, so it counts first; Hades: "proton-stable"), else the
+# Deck's (steam_deck_compatibility, priority 85; SuperTux: "proton-10.0-3RC"). Megabonk had only a Deck
+# result on 2026-12-08: most games are not Frame-tested yet. The arm64 client runs any Proton named there as
 # Proton 11.0-3 (ARM64) (both games, MANGMI Air X, 2026-11-28). So a game with a Linux build can be one
 # Steam starts with a Proton all the same (proton_game).
 #
@@ -46,31 +48,17 @@
 # Default sets that entry instead of removing it. Removed, the game would run with Valve's Proton until
 # the client's next start put ours back, and each switch redoes Wine's prefix set-up.
 #
-# HOW A CHANGE IS MADE (choose):
-#   - a client runs (the kept one, as a rule): through the client's own call, in its SharedJSContext
-#     page over the DevTools port (steam-install-app's client): SteamClient.Apps.SpecifyCompatTool(appid,
-#     name), an empty name for no entry. It applies at once, and the client writes config.vdf in the same
-#     second, which is how this knows it took (Among Us, Air X, 2026-11-27). A frozen web helper is
-#     woken for it (retroforge-steam-keep full: ~5 s, no window) and frozen again. With no DevTools
-#     page, a kept client nothing uses is stopped and the file edited; any other client: Failed;
-#   - no client: the entry is written to config.vdf, the rest of the text kept byte for byte. Never under
-#     a running client: it writes its own copy over the file when it exits;
-#   - while Steam runs a game: Busy. Waking the client's UI takes memory the game may need (Air X).
+# HOW A CHANGE IS MADE (choose): the entry is written to config.vdf, the rest of the text kept byte for
+# byte. There is no Steam client to write its own copy over it.
 #
-# TEST SEAMS (tests/test-steam-tool.sh): RETROFORGE_CPUINFO, RETROFORGE_PROC, RETROFORGE_STEAM_KEEP_CLI,
-# RETROFORGE_STEAM_DEVTOOLS_LIB (steam-install-app, whose own seams name the port and its wait),
-# RETROFORGE_STEAM_TOOL_WAIT (s to see the client's write, 5), XDG_RUNTIME_DIR (the lock),
-# RETROFORGE_DEVICE_ENV and RETROFORGE_STEAM_SAREK (needs_sarek).
+# TEST SEAMS (tests/test-steam-tool.sh): RETROFORGE_CPUINFO, RETROFORGE_PROC, XDG_RUNTIME_DIR (the
+# lock), RETROFORGE_DEVICE_ENV and RETROFORGE_STEAM_SAREK (needs_sarek).
 import contextlib
 import fcntl
 import functools
-import importlib.machinery
-import importlib.util
-import json
 import os
 import shlex
 import subprocess
-import time
 
 MAPPING = ["InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping"]
 EMPTY_VDF = '"InstallConfigStore"\n{\n}\n'  # what an edit starts from before the client wrote one
@@ -87,21 +75,6 @@ SAREK_SOCS = ("SM6115", "SM4450")  # Adreno 610 and 613: steam-compat-tools' WHI
 # through its DXGI. A game can still pick DXVK-Sarek (steam-compat-tools' DXVK PER GAME).
 SAREK_DEFAULT_SOCS = ()
 PROC = os.environ.get("RETROFORGE_PROC", "/proc")
-KEEP = os.environ.get("RETROFORGE_STEAM_KEEP_CLI", "/usr/bin/retroforge-steam-keep")
-DEVTOOLS_LIB = os.environ.get("RETROFORGE_STEAM_DEVTOOLS_LIB", "/usr/lib/retroforge/steam-install-app")
-SET_WAIT = float(os.environ.get("RETROFORGE_STEAM_TOOL_WAIT", "5"))
-
-SET_JS = """(async () => {
-  if (!window.SteamClient || !SteamClient.Apps || typeof SteamClient.Apps.SpecifyCompatTool !== "function") return "nofn";
-  try { await Promise.race([Promise.resolve(SteamClient.Apps.SpecifyCompatTool(%d, %s)), new Promise(r => setTimeout(r, 3000))]); }
-  catch (e) { return "error"; }
-  return "ok";
-})()"""
-
-
-class Busy(Exception):
-    """Steam runs a game: its tools are not changed now."""
-
 
 class Failed(Exception):
     """The choice could not be made; the message says why."""
@@ -357,9 +330,12 @@ def valve_tool(appid, app, mapped):
     name = mapped.get(str(appid), "")
     if not name:
         common = app.get("appinfo", app).get("common", {})
-        deck = common.get("steam_deck_compatibility", {}) if isinstance(common, dict) else {}
-        conf = deck.get("configuration", {}) if isinstance(deck, dict) else {}
-        name = str(conf.get("recommended_runtime", "")) if isinstance(conf, dict) else ""
+        for test in ("steam_frame_compatibility", "steam_deck_compatibility"):
+            result = common.get(test, {}) if isinstance(common, dict) else {}
+            conf = result.get("configuration", {}) if isinstance(result, dict) else {}
+            name = str(conf.get("recommended_runtime", "")) if isinstance(conf, dict) else ""
+            if name:
+                break
     return name
 
 
@@ -563,69 +539,8 @@ def build_tool(sl, root, appid, app, build):
 
 
 # ---- Making the choice --------------------------------------------------------------------------------
-def client_pid():
-    """The Steam client's PID: ~/.steam/steam.pid, while it names a live process called steam; else None."""
-    try:
-        with open(os.path.join(os.path.expanduser("~"), ".steam", "steam.pid")) as f:
-            pid = f.read().strip()
-        with open(os.path.join(PROC, pid, "comm")) as f:
-            return pid if pid.isdigit() and f.read().strip() == "steam" else None
-    except OSError:
-        return None
-
-
-def game_running():
-    """True while Steam runs a game: one of its reapers (`reaper SteamLaunch AppId=...`, not OGUI's own,
-    which starts every app under one: retroforge-steam-keep's `launches`)."""
-    try:
-        pids = [p for p in os.listdir(PROC) if p.isdigit()]
-    except OSError:
-        return False
-    for pid in pids:
-        try:
-            with open(os.path.join(PROC, pid, "comm")) as f:
-                if f.read().strip() != "reaper":
-                    continue
-            with open(os.path.join(PROC, pid, "cmdline"), "rb") as f:
-                argv = f.read().split(b"\0")
-        except OSError:
-            continue
-        if len(argv) >= 3 and argv[1] == b"SteamLaunch" and b"opengamepadui" not in argv[0]:
-            return True
-    return False
-
-
-def keep(*args):
-    """retroforge-steam-keep ARGS: (exit status, what it printed); (None, "") when it cannot run."""
-    try:
-        res = subprocess.run([KEEP, *args], capture_output=True, text=True, timeout=90)
-    except (OSError, subprocess.SubprocessError):
-        return None, ""
-    return res.returncode, res.stdout.strip()
-
-
-def devtools():
-    """steam-install-app as a module: its DevTools client (page_url, evaluate)."""
-    loader = importlib.machinery.SourceFileLoader("steam_install_app", DEVTOOLS_LIB)
-    spec = importlib.util.spec_from_loader("steam_install_app", loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
-
-
-def settled(root, appid, name, wait):
-    """True once config.vdf has name as appid's own tool, within wait s."""
-    deadline = time.monotonic() + wait
-    while True:
-        if own_tool(root, appid).lower() == name.lower():
-            return True
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.2)
-
-
 def write(root, appid, name):
-    """config.vdf with name as appid's own tool, or without an entry for it (no client runs)."""
+    """config.vdf with name as appid's own tool, or without an entry for it."""
     path, key = config_path(root), MAPPING + [str(appid)]
     try:
         with open(path, encoding="utf-8") as f:
@@ -641,53 +556,9 @@ def write(root, appid, name):
     os.replace(path + ".part", path)
 
 
-def client_call(expression, done, log, what):
-    """The running client evaluates expression in its SharedJSContext page (it answers "ok" once it has
-    made the call), and done() then says whether the client did what was asked. (True when it did, whether
-    its web helper was frozen.) A frozen web helper is woken for it (retroforge-steam-keep full, held
-    while this runs) and frozen again; one that was awake, Steam's UI open, is left awake."""
-    me = str(os.getpid())
-    woke = keep("full", me)[1] == "woke"
-    try:
-        dt = devtools()
-        url = dt.page_url()
-        deadline = time.monotonic() + dt.WAIT
-        # A web helper just woken serves its page a moment before SteamClient is there ("nofn"), and a
-        # call the client did not take shows as nothing done: both are tried again until the wait is over.
-        while url:
-            if dt.evaluate(url, expression) == "ok" and done():
-                return True, woke
-            if time.monotonic() >= deadline:
-                break
-            time.sleep(0.5)
-        log(f"{what}: " + ("Steam's client did not take it" if url else f"no DevTools page from Steam's UI at {dt.DEVTOOLS}"))
-    except (OSError, ValueError) as err:
-        log(f"{what}: DevTools: {err}")
-    finally:
-        if woke:
-            keep("minimal", me)
-    return False, woke
-
-
-def live(root, appid, name, log):
-    """The running client makes name appid's tool (see HOW A CHANGE IS MADE); Failed when it does not."""
-    took, woke = client_call(SET_JS % (appid, json.dumps(name)), lambda: settled(root, appid, name, SET_WAIT), log, f"app {appid}")
-    if took:
-        return
-    # Without the client's own call: a kept client nothing uses is stopped, and the file edited.
-    if woke and keep("stop-unused")[0] == 0:
-        for _ in range(60):
-            if not client_pid():
-                write(root, appid, name)
-                log(f"app {appid}: stopped the kept Steam to set its tool; the next launch starts it again")
-                return
-            time.sleep(0.25)
-    raise Failed("the running Steam client did not take it")
-
-
 @contextlib.contextmanager
 def locked():
-    """One change at a time: two would each wake and freeze the client's web helper."""
+    """One change at a time."""
     path = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge-steam-tool.lock")
     with open(path, "a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
@@ -696,18 +567,13 @@ def locked():
 
 def choose(sl, root, appid, app, value, log):
     """Make value ("default", or a tool's name) appid's tool, as Steam's own page would. True when
-    anything changed. Busy while Steam runs a game; Failed when it could not be done."""
+    anything changed; Failed when it could not be done."""
     name = our_default(sl, root, appid, app) if value == "default" else value
     try:
         with locked():
             if own_tool(root, appid).lower() == name.lower():
                 return False
-            if game_running():
-                raise Busy("Steam is running a game")
-            if client_pid():
-                live(root, appid, name, log)
-            else:
-                write(root, appid, name)
+            write(root, appid, name)
     except (OSError, ValueError) as err:
         raise Failed(f"{config_path(root)}: {err}")
     return True

@@ -1,7 +1,7 @@
 # FEX's x86_64 + i386 ArchLinux RootFS: the "graphics provider" Valve's FEX tool needs to give x86
 # Steam games and x86 Protons a GPU driver.
 #
-# Read by /usr/lib/retroforge/steam-x86-guest, which /usr/bin/steam starts in the background: it
+# Read by /usr/lib/retroforge/steam-x86-guest, which retroforge-steam-direct starts in the background: it
 # downloads the image into the player's home (~/.local/share/retroforge/fex-guest/<name>-<version>.sqsh),
 # checks it, and the wrapper mounts it on ~/.local/share/retroforge/fex-guest/root while Steam runs
 # (the kernel's squashfs through root's steam-x86-guest-kernel, else squashfuse). STEAM_COMPAT_GRAPHICS_PROVIDER points at root/graphics_provider.json, so that tree

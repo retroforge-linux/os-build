@@ -1,0 +1,61 @@
+#!/bin/sh
+# background — RetroForge's own background work, frozen while a game runs (user, 2026-12-09: "make sure
+# ... these scheduled tasks are paused while gaming"; frozen, then thawed where they were).
+#
+#   background run [SYSTEMD-RUN OPTIONS...] -- COMMAND...
+#                       start COMMAND in its own unit in retroforge-background.slice (systemd-run --user,
+#                       the options passed on: --wait, --unit=..., -p ...), once no game runs: while one
+#                       does, it waits first
+#   background freeze   a game started (the OGUI plugin, background_freeze.gd): the slice is frozen (cgroup
+#                       freezer: no CPU, disk or network), and work started meanwhile waits
+#   background thaw     no game runs any more: the slice goes on where it was
+#   background playing  exit 0 while a game runs
+#
+# WHAT RUNS HERE. The scheduled store update (retroforge-session), Steam's shader pre-cache fetched after a
+# game (retroforge-steam-direct) and the store art fetched after a library listing (library_store.gd). Not
+# the game, OGUI, gamescope, audio or input, and not what the player started (an Install or Update in
+# OGUI, Update now in Main menu > Downloads): those keep running, at their own priority.
+#
+# THE MARK. $XDG_RUNTIME_DIR/retroforge/playing: work started while it is there waits for it to go
+# (a unit started into a slice after its freeze would run). retroforge-session thaws at its start, so a
+# mark left by an OGUI that died during a game holds nothing past the next session. Checked on the RG 55G1
+# (systemd 261, 2026-12-09): a frozen slice's job wrote nothing for 3 s, and went on after the thaw.
+# retroforge-suspend's freeze of all of user.slice nests over this one: its thaw leaves this one frozen.
+#
+# TEST SEAMS (tests/test-background.sh): RETROFORGE_BACKGROUND_RUN (the command `run` execs instead of
+# systemd-run), RETROFORGE_BACKGROUND_CTL (instead of systemctl --user), RETROFORGE_BACKGROUND_POLL (s, 5).
+set -u
+SLICE=retroforge-background.slice
+MARK=${XDG_RUNTIME_DIR:-/tmp}/retroforge/playing
+CTL=${RETROFORGE_BACKGROUND_CTL:-systemctl --user}
+
+case "${1:-}" in
+  freeze)
+    mkdir -p "${MARK%/*}" && : > "$MARK"
+    $CTL freeze "$SLICE" >/dev/null 2>&1 || true ;;
+  thaw)
+    rm -f "$MARK"
+    $CTL thaw "$SLICE" >/dev/null 2>&1 || true ;;
+  playing)
+    [ -e "$MARK" ] ;;
+  run)
+    shift
+    opts=""
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do
+      opts="$opts $1"
+      shift
+    done
+    [ "${1:-}" = -- ] && shift
+    if [ $# -eq 0 ]; then
+      echo "usage: background run [SYSTEMD-RUN OPTIONS...] -- COMMAND..." >&2
+      exit 2
+    fi
+    while [ -e "$MARK" ]; do
+      sleep "${RETROFORGE_BACKGROUND_POLL:-5}"
+    done
+    # shellcheck disable=SC2086  # the options are words, as given
+    exec ${RETROFORGE_BACKGROUND_RUN:-systemd-run --user --quiet --collect --slice=$SLICE} $opts -- "$@" ;;
+  *)
+    echo "usage: background run [OPTIONS...] -- COMMAND... | freeze | thaw | playing" >&2
+    exit 2 ;;
+esac

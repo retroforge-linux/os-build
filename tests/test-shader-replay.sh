@@ -112,7 +112,7 @@ choices '{"200": {"dxvk": "sarek"}, "400": {"dxvk": "sarek"}}'
 run() {  # run <args...>: RC, ERR (RETROFORGE_SHADER_REPLAY_CAP passes through)
   env -u XDG_RUNTIME_DIR -u RETROFORGE_STEAM_SAREK RETROFORGE_SHADER_REPLAY_CAP="${RETROFORGE_SHADER_REPLAY_CAP:-60}" HOME="$H" XDG_DATA_HOME="$DATA" XDG_CACHE_HOME="$H/.cache" XDG_CONFIG_HOME="$H/.config" RETROFORGE_STEAM_ROOT="$S" \
     RETROFORGE_DEVICE_ENV="$T/device-env" RETROFORGE_VULKAN_DRIVER="$T/libvulkan_freedreno.so" \
-    RETROFORGE_VULKAN_LOADER="$T/libvulkan.so.1" RETROFORGE_PROC="$P" \
+    RETROFORGE_VULKAN_LOADER="$T/libvulkan.so.1" RETROFORGE_PROC="$P" RETROFORGE_OWN_FOSSILIZE_REPLAY="${OWN_REPLAY:-/nonexistent}" \
     python3 "$CLI" "$@" >"$T/out" 2>"$T/err"; RC=$?
   ERR="$(cat "$T/err")"
 }
@@ -132,16 +132,39 @@ out="$(PYTHONPATH="$LIB" python3 -c '
 import sys, shader_cache as s
 print(s.recording_env(sys.argv[1], sys.argv[2], sys.argv[3]))' "$T/g1" "$S" "$DATA")"
 [ "$out" = "{}" ] && [ ! -d "$T/g1/fozpipelinesv6" ] && ok "without Steam's layer or filter: nothing" || bad "$out"
+mkdir -p "$T/own"; : >"$T/own/layer.json"; : >"$T/own/filters.json"
+out="$(RETROFORGE_FOSSILIZE_LAYER="$T/own/layer.json" RETROFORGE_FOSSILIZE_FILTER="$T/own/filters.json" PYTHONPATH="$LIB" python3 -c '
+import json, sys, shader_cache as s
+print(json.dumps(s.recording_env(sys.argv[1], sys.argv[2], sys.argv[3]), sort_keys=True))' "$T/g0" "$S" "$DATA")"
+want="{\"ENABLE_VK_LAYER_RETROFORGE_fossilize\": \"1\", \"FOSSILIZE_APPLICATION_INFO_FILTER_PATH\": \"$DATA/retroforge/fossilize/fossilize_engine_filters.json\", \"STEAM_FOSSILIZE_DUMP_PATH\": \"$T/g0/fozpipelinesv6/steamapprun_pipeline_cache\"}"
+[ "$out" = "$want" ] && [ -d "$T/g0/fozpipelinesv6" ] && ok "no Steam client: the image's own layer (its switch, its filter copied where Steam's runtime sees it), into the same folder" || bad "$out"
+[ -f "$DATA/retroforge/fossilize/fossilize_engine_filters.json" ] && ok "the filter's copy is there" || bad "no copy"
+rm -rf "$T/g0" "$DATA/retroforge/fossilize"
 mkdir -p "$DATA/vulkan/implicit_layer.d"; : >"$DATA/vulkan/implicit_layer.d/steamfossilize_arm64.json"; : >"$S/fossilize_engine_filters.json"
 out="$(PYTHONPATH="$LIB" python3 -c '
 import json, sys, shader_cache as s
 print(json.dumps(s.recording_env(sys.argv[1], sys.argv[2], sys.argv[3]), sort_keys=True))' "$T/g1" "$S" "$DATA")"
 want="{\"ENABLE_VK_LAYER_VALVE_steam_fossilize_1\": \"1\", \"FOSSILIZE_APPLICATION_INFO_FILTER_PATH\": \"$S/fossilize_engine_filters.json\", \"STEAM_FOSSILIZE_DUMP_PATH\": \"$T/g1/fozpipelinesv6/steamapprun_pipeline_cache\"}"
 [ "$out" = "$want" ] && [ -d "$T/g1/fozpipelinesv6" ] && ok "with both: Steam's three variables, and the folder the layer writes into" || bad "$out"
+out="$(RETROFORGE_FOSSILIZE_LAYER="$T/own/layer.json" RETROFORGE_FOSSILIZE_FILTER="$T/own/filters.json" PYTHONPATH="$LIB" python3 -c '
+import json, sys, shader_cache as s
+print(json.dumps(s.recording_env(sys.argv[1], sys.argv[2], sys.argv[3]), sort_keys=True))' "$T/g1" "$S" "$DATA")"
+[ "$out" = "$want" ] && ok "Steam's and the image's both there: Steam's alone" || bad "$out"
+
+CASE="flat recording"
+# Recorded without the engine filter (the layer could not read it): one file, no bucket folder.
+FL="$T/flat"; mkdir -p "$FL/fozpipelinesv6"
+mkfoz "$FL/fozpipelinesv6/steamapprun_pipeline_cache.50206447ae862a27.1.foz" "[[0,1,$DXVK3],[6,13,\"frag-pipeline\"]]"
+out="$(PYTHONPATH="$LIB" python3 -c 'import sys, shader_cache as s; print(len(s.folder_files(sys.argv[1])[0]))' "$FL")"
+[ "$out" = 1 ] && ok "a recording outside a bucket folder counts" || bad "$out"
+rm -rf "$FL"
 
 CASE="no Steam"
 mv "$S/steamrtarm64/fossilize_replay" "$T/fz.away"; run steam 100
 [ "$RC" = 0 ] && [ "$(calls)" = 0 ] && [ ! -e "$H/.cache/retroforge/shader-replay.json" ] && ok "no fossilize_replay: nothing done, nothing recorded, exit 0" || bad "rc=$RC calls=$(calls) $ERR"
+OWN_REPLAY="$T/fz.away" run steam 100
+[ "$RC" = 0 ] && [ "$(calls)" = 1 ] && ok "no Steam client but the image's fossilize_replay: replayed with that" || bad "rc=$RC calls=$(calls) $ERR"
+rm -f "$T"/calls.* "$T"/db.* "$H/.cache/retroforge/shader-replay.json"
 mv "$T/fz.away" "$S/steamrtarm64/fossilize_replay"
 
 CASE="a game started from Steam's UI"
@@ -174,6 +197,14 @@ run steam 300; run steam 999
 CASE="the same GPU and driver"
 run steam 100; run steam 200
 [ "$(calls)" = 4 ] && ok "a folder done for this GPU and driver starts at once" || bad "calls=$(calls)"
+
+CASE="a newer download"
+# steamcli shaders fetch brought a newer download of Steam's: the folder is due again, then done again.
+touch -d "+1 min" "$F/steam_pipeline_cache.foz"; before="$(ls "$T"/calls.* 2>/dev/null)"
+run steam 100; run steam 100
+new="$(comm -13 <(printf '%s\n' "$before") <(ls "$T"/calls.* 2>/dev/null))"
+[ "$(grep -c . <<<"$new")" = 1 ] && ok "a download newer than the replay: replayed once more, then done" || bad "new=$new $ERR"
+rm -f $new
 
 CASE="a Mesa change"
 printf 'driver two\n' >"$T/libvulkan_freedreno.so"; run steam 100
@@ -243,6 +274,35 @@ CASE="no timer"
 [ ! -e "$ROOT/rootfs/overlay/usr/lib/systemd/system/retroforge-shader-replay.timer" ] \
   && [ ! -e "$ROOT/rootfs/overlay/etc/systemd/system/timers.target.wants/retroforge-shader-replay.timer" ] \
   && ok "nothing in the background: it runs at launch only" || bad "a timer is still shipped"
+
+CASE="old drivers"
+age() {  # age <days> <files...>: read and written that many days ago
+  local d; d=$(date -d "-$1 days" +%Y%m%d%H%M.%S); shift; touch -a -m -t "$d" "$@"
+}
+sf() {  # sf <game folder> <key> <days>: a driver's cache folder, last used that many days ago
+  local d="$1/mesa_shader_cache_sf/$2/Turnip Adreno (TM) 610"
+  mkdir -p "$d"; printf x >"$d/foz_cache.foz"; printf x >"$d/foz_cache_idx.foz"; age "$3" "$d"/* "$d" "$1/mesa_shader_cache_sf/$2"
+}
+G="$T/prune"; sf "$G" current 0; sf "$G" recent 20; sf "$G" gone 45; sf "$G" gone2 400
+run folder "$G"
+[ -d "$G/mesa_shader_cache_sf/current" ] && [ -d "$G/mesa_shader_cache_sf/recent" ] \
+  && ok "a driver's folder used within 30 days of the game's last use stays" || bad "$(ls "$G/mesa_shader_cache_sf")"
+[ ! -e "$G/mesa_shader_cache_sf/gone" ] && [ ! -e "$G/mesa_shader_cache_sf/gone2" ] && grep -q "an old driver's Mesa cache" <<<"$ERR" \
+  && ok "older ones go, and the log says so" || bad "$(ls "$G/mesa_shader_cache_sf") $ERR"
+[ "$RC" = 0 ] && ok "with no recording to replay: exit 0" || bad "rc=$RC"
+G="$T/idle"; sf "$G" a 400; sf "$G" b 405; sf "$G" c 380
+run folder "$G"
+[ "$(ls "$G/mesa_shader_cache_sf" | wc -l)" = 3 ] && ok "a game not played for a year keeps every folder (the game's own last use, not today)" || bad "$(ls "$G/mesa_shader_cache_sf")"
+G="$T/moved"; sf "$G" k 0; sf "$G" old 45; d="$G/mesa_shader_cache_sf/k/Turnip Adreno (TM) 650"
+mkdir -p "$d"; printf x >"$d/foz_cache.foz"; age 0 "$d"/* "$d"
+age 45 "$G/mesa_shader_cache_sf/k/Turnip Adreno (TM) 610"/* "$G/mesa_shader_cache_sf/k/Turnip Adreno (TM) 610"
+run folder "$G"
+[ ! -e "$G/mesa_shader_cache_sf/k/Turnip Adreno (TM) 610" ] && [ -d "$d" ] \
+  && ok "a card in another board: the old GPU's folder beside the new one, same driver, goes" || bad "$(ls "$G/mesa_shader_cache_sf/k")"
+[ ! -e "$G/mesa_shader_cache_sf/old" ] && ok "and a key left empty goes with its last folder" || bad "$(ls "$G/mesa_shader_cache_sf")"
+G="$T/one"; sf "$G" only 900
+run folder "$G"
+[ -d "$G/mesa_shader_cache_sf/only" ] && ok "a lone folder stays" || bad "gone"
 
 echo "shader-replay: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

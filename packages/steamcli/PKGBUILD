@@ -1,0 +1,58 @@
+# steamcli — a headless Steam client: sign-in (QR code or password), installs and updates of Steam
+# games into Steam's own library, and Steam Cloud save sync, without Valve's client.
+#
+# WHY IT IS HERE: in PKGS (rootfs/customize-base.sh), so on every image. Steam games install, update
+# and launch without Valve's client, which stays an opt-in download for what only it does (Remote
+# Play): .claude/plans/umu-steamcli.plan.md. The store helper (/usr/lib/retroforge/store steam ...)
+# drives it with --json and --library ~/.local/share/Steam.
+#
+# WHY THE RELEASE BINARY: upstream (retroforge-linux/steamcli, MIT) ships a static aarch64 musl build
+# with each release, checked here by sha256 against the release's SHA256SUMS. Building it would add a
+# Rust toolchain to the overlay build for the same bytes. Its only LSE atomics (33, the same in 0.1.0
+# through 0.1.9) are in the outline-atomic helpers, each of which runs its LL/SC loop on a CPU without LSE (a
+# flag read at start-up; objdump, 2026-12-08, 0.1.6 again 2026-12-09), so it runs on ARMv8.0 (SM6115) without kernel patch 0025. Its only
+# runtime need is the system CA bundle (ca-certificates, in the base).
+#
+# To bump: pkgver, and sha256sums from the release's SHA256SUMS (the aarch64-linux-musl line).
+# 0.1.1 (2026-12-08): `apps info` gives the launch entries the client-free launch starts a game from
+# (retroforge-steam-direct), and the Deck and Steam Frame tests' recommended runtimes and Valve's tool
+# mappings (steam_tool's choice of build).
+# 0.1.6 (2026-12-09): `apps list` and `apps info` give each game's library art as CDN URLs (the store's
+# and app info's), which the Steam cards fetch now that no client keeps a library cache.
+# 0.1.7 (2026-12-09): `game run` answers a game's Steam calls (achievements, stats, friends, lobbies…)
+# through steamcli's steamclient.so, which the archive carries per ~/.steam/sdk* folder: sdkarm64 (Proton
+# ARM64's lsteamclient), sdk64 and sdk32 (x86 Linux games under FEX). Installed under
+# /usr/lib/steamcli/steamclient/<sdk>/; a game's loader needs them as real files in ~/.steam/<sdk>/ (inside
+# Steam's runtime container /usr is the runtime's). The arm64 one's LSE atomics (20) are all outline-atomic
+# helpers with an LL/SC fallback (llvm-objdump, 2026-12-09): it runs on ARMv8.0 too.
+# 0.1.8 (2026-12-10): the unnumbered controller interface 2014 SDKs ask for (Braid), a placeholder for an
+# interface steamcli does not know, and each run's unanswered Steam calls in <data>/games/<appid>.log.
+# 0.1.9 (2026-12-15): games wrapped in Valve's SteamStub DRM start (ISteamAppTicket gives Steam's ownership
+# ticket, kept for starts without Steam until it expires); DLC bought later comes with the next update, and
+# install --no-dlc is kept as Steam's DisabledDLC; `game run` syncs subscribed Workshop items before the game
+# (`steamcli workshop sync <appid>` outside one); a download stops at the first chunk that fails for good.
+# LSE scan 2026-12-16: steamcli 33 and sdkarm64 20 sites, all outline-atomic helpers; two ldapurh words the
+# disassembler finds are in a constant table after a ret, not code.
+
+pkgname=steamcli
+pkgver=0.1.9
+pkgrel=1
+pkgdesc='Headless Steam client: install and update games, sync Steam Cloud saves'
+arch=('aarch64')
+url='https://github.com/retroforge-linux/steamcli'
+license=('MIT')
+depends=('ca-certificates')
+options=('!strip' '!debug')
+_dir="${pkgname}-${pkgver}-aarch64-linux-musl"
+source=("${_dir}.tar.gz::${url}/releases/download/v${pkgver}/${_dir}.tar.gz")
+sha256sums=('90affcb831d2fbf148ba4d535796b3ed7e72b8ef441aaa93fd460715ba25f6bf')
+
+package() {
+  cd "${_dir}"
+  install -Dm755 steamcli "${pkgdir}/usr/bin/steamcli"
+  local sdk
+  for sdk in sdkarm64 sdk64 sdk32; do
+    install -Dm755 "steamclient/${sdk}/steamclient.so" "${pkgdir}/usr/lib/steamcli/steamclient/${sdk}/steamclient.so"
+  done
+  install -Dm644 LICENSE LICENSE-SteamInRust NOTICE -t "${pkgdir}/usr/share/licenses/${pkgname}"
+}

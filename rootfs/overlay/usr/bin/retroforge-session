@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck shell=bash  # /bin/sh is bash on this image
 # retroforge gamescope-session — boot the device into a gamescope compositor (the session layer).
 #
 # This is the SESSION PLUMBING: a long-running gamescope on the DRM/KMS backend that hosts the
@@ -434,22 +435,33 @@ exec 3<&0
 setpriv --inh-caps=-all --ambient-caps=-all $RETROFORGE_SESSION_CMD <&3 3<&- &
 CLIENT_PID=$!
 exec 3<&-
-# Steam, started in the background once the shell has come up: the first Steam game after a boot then
-# finds the kept client running (Megabonk's window 44 s after its launch instead of 57 s, MANGMI Air X,
-# 2026-11-23). /usr/bin/steam decides with RETROFORGE_STEAM_PRESTART=1 (Steam Client installed, its
-# sign-in remembered, "Keep Steam running" on, not running yet), on gamescope's second Xwayland, where
-# OGUI starts games, with the shell's VRAM report (above) as a client OGUI starts has.
-# RETROFORGE_STEAM_PRESTART_DELAY s (30) after the shell; `off` leaves it to the first launch.
-case "${RETROFORGE_STEAM_PRESTART_DELAY:=30}" in
+# Steam's, GOG's and Epic's installed games are brought up to date in the background (store update,
+# .claude/plans/umu-steamcli.plan.md): RETROFORGE_UPDATE_DELAY s (900) after the shell, then every
+# RETROFORGE_UPDATE_EVERY s (6 h), at a low priority in a user unit of its own. It skips a run while a
+# game plays, and a game started during one stops it; with automatic updates off (Settings > Stores) a
+# run only checks which games have one. `off` leaves updates out. It runs in retroforge-background.slice
+# (/usr/lib/retroforge/background), which the OGUI plugin freezes while a game runs; a session starts
+# with it thawed (a freeze left by an OGUI that died during a game holds nothing past it). With
+# Settings > Stores > Update while playing on (`store play-updates`, user 2026-12-10) a run starts in a
+# unit of its own outside that slice, at the same priority, and goes on while a game runs.
+# TEST SEAMS: RETROFORGE_UPDATE_RUN, RETROFORGE_UPDATE_PLAYING_RUN (the two ways a run is started).
+BACKGROUND=${RETROFORGE_BACKGROUND:-/usr/lib/retroforge/background}
+[ -x "$BACKGROUND" ] && "$BACKGROUND" thaw
+case "${RETROFORGE_UPDATE_DELAY:=900}" in
   off) ;;
   *)
-    if command -v steam >/dev/null 2>&1; then
-      _games_display="${DISPLAY#:}"
-      _games_display=":$((${_games_display%%.*} + 1))"
-      ( sleep "$RETROFORGE_STEAM_PRESTART_DELAY"
-        kill -0 "$CLIENT_PID" 2>/dev/null || exit 0
-        DISPLAY="$_games_display" RETROFORGE_STEAM_PRESTART=1 exec env $_vram_env steam -gamepadui -steamos3 -steampal -steamdeck -silent
-      ) </dev/null >/dev/null &
+    if [ -x "${RETROFORGE_STORE_TOOL:=/usr/lib/retroforge/store}" ]; then
+      ( sleep "$RETROFORGE_UPDATE_DELAY"
+        while kill -0 "$CLIENT_PID" 2>/dev/null; do
+          if "$RETROFORGE_STORE_TOOL" play-updates 2>/dev/null | grep -q '"while_playing": true'; then
+            run=${RETROFORGE_UPDATE_PLAYING_RUN:-systemd-run --user --quiet --collect --wait --unit=retroforge-store-update -p Nice=10 -p IOSchedulingClass=idle --}
+          else
+            run=${RETROFORGE_UPDATE_RUN:-$BACKGROUND run --wait --unit=retroforge-store-update -p Nice=10 -p IOSchedulingClass=idle --}
+          fi
+          $run "$RETROFORGE_STORE_TOOL" update --scheduled || true
+          sleep "${RETROFORGE_UPDATE_EVERY:-21600}"
+        done
+      ) </dev/null >/dev/null 2>&1 &
     fi ;;
 esac
 wait "$CLIENT_PID"

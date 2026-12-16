@@ -7,15 +7,13 @@ extends RefCounted
 ##
 ## A stopped process cannot act on SIGTERM, so "Exit game" would hang until it was continued:
 ## the app is continued synchronously (OS.execute) on app_stopped, which RunningApp.kill emits
-## before it sends the signal. A Steam game is frozen differently: OGUI's tree for it holds the
-## Steam client (or a wrapper that waits on the kept one), so it is the game's own tree under
-## Steam's reaper that stops, through `retroforge-steam-keep pause <appid>`, and Steam keeps
-## running. That runs in the background (it reads /proc twice, ~0.3 s on the MANGMI Air X, too long
-## to hold OGUI's frame), and so does its resume except before an exit; a pause and a resume started
-## together end in the state asked for last.
-## Steam's own UI (the Steam Client app) freezes the games started from it the same way, `pause ui`:
-## OGUI counts them as part of that app, and its own freeze stopped only the wrapper that waits on
-## the kept client, so a game started in Big Picture ran on behind the menu.
+## before it sends the signal. A Steam game freezes the same way: retroforge-steam-direct runs it through
+## retroforge-steam-direct, in OGUI's own tree.
+## Chromium's windows are never frozen: the store sign-in (signin_window.gd) and Xbox Cloud Gaming's
+## streams (library retroforge-xbox). A stream plays on a server, so freezing saves nothing here, and
+## a frozen Chromium stops answering it: the stream drops. The sign-in's pages keep their own timers
+## (a captcha's challenge, the sign-in's requests), and its window was frozen whenever the Guide menu
+## opened over it (Air X, 2026-12-10).
 ## Stored in OGUI's settings, section "retroforge", key "pause_in_menus" (default on).
 ##
 ## The freeze is OGUI's own pause (RunningApp.suspend, is_suspended), so the running game card's
@@ -29,11 +27,12 @@ extends RefCounted
 ## it. Frozen behind the keyboard, a game never saw the keys (Air X, 2026-10-28).
 
 const GeneralBox := preload("general_box.gd")
-const SteamApps := preload("steam_apps.gd")
-const KEEP := "/usr/bin/retroforge-steam-keep"
+const SigninWindow := preload("signin_window.gd")
 const SECTION := "retroforge"
 const RUNNING_GAME_CARD := "res://core/ui/card_ui/navigation/running_game_card.gd"
 const KEY := "pause_in_menus"
+## Libraries whose games are a Chromium window: never frozen (see above).
+const NEVER_FROZEN_LIBRARIES := ["retroforge-xbox"]
 
 var settings := load("res://core/global/settings_manager.tres") as SettingsManager
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
@@ -46,7 +45,6 @@ var logger := Log.get_logger("RetroForgePause", Log.LEVEL.INFO)
 var tree: SceneTree
 var _toggle: Control  # OGUI Toggle
 var _paused: RunningApp
-var _paused_steam := ""  # what keep froze for _paused: its Steam app id, or "ui" for Steam's own UI
 
 
 func setup(scene_tree: SceneTree) -> RefCounted:
@@ -79,7 +77,7 @@ func attach(into: Node = null) -> bool:
 
 
 func detach() -> void:
-	resume(true)
+	resume()
 	if is_instance_valid(_toggle):
 		_toggle.queue_free()
 
@@ -108,17 +106,7 @@ func _pause() -> void:
 	var app := launch_manager.get_current_app()
 	if not app or app.state in [RunningApp.STATE.STOPPING, RunningApp.STATE.STOPPED]:
 		return
-	var ui := SteamApps.is_ui_launch(app.launch_item)
-	if app.is_steam_app() or ui:
-		var appid := SteamApps.appid_of(app.launch_item.args) if app.launch_item else 0
-		if appid == 0 and not ui:
-			return
-		_paused = app
-		_paused_steam = "ui" if ui else str(appid)
-		if not app.app_stopped.is_connected(_on_app_stopped):
-			app.app_stopped.connect(_on_app_stopped.bind(app))
-		OS.create_process(KEEP, ["pause", _paused_steam])
-		logger.info("paused %s (%s)" % [_steam_what(_paused_steam), app.launch_item.name])
+	if never_frozen(app.launch_item):
 		return
 	_paused = app
 	if not app.app_stopped.is_connected(_on_app_stopped):
@@ -129,26 +117,21 @@ func _pause() -> void:
 	logger.info("paused " + app.launch_item.name)
 
 
+## Whether the app is a Chromium window this never freezes: the store sign-in, an Xbox Cloud stream.
+static func never_frozen(item: LibraryLaunchItem) -> bool:
+	return item != null and (item.name == SigninWindow.NAME or item._provider_id in NEVER_FROZEN_LIBRARIES)
+
+
 func _on_in_game_entered(_from: State) -> void:
 	resume()
 
 
-## Continue the paused app, if any. Synchronous: an exit right after must find it running. A Steam
-## game is continued in the background unless `sync` (before an exit, or when the plugin unloads).
-func resume(sync := false) -> void:
+## Continue the paused app, if any. Synchronous: an exit right after must find it running.
+func resume() -> void:
 	if not _paused:
 		return
 	var app := _paused
 	_paused = null
-	if _paused_steam != "":
-		var args := PackedStringArray(["resume", _paused_steam])
-		_paused_steam = ""
-		if sync:
-			OS.execute(KEEP, args)
-		else:
-			OS.create_process(KEEP, args)
-		logger.info("resumed " + _steam_what(args[1]))
-		return
 	var pids: Array = Reaper.pstree(app.pid)
 	pids.push_front(app.pid)
 	var args := PackedStringArray(["-CONT", "--"])
@@ -165,15 +148,10 @@ func resume(sync := false) -> void:
 ## freeze of ours, so it can act on SIGTERM.
 func _on_app_stopped(app: RunningApp) -> void:
 	if app == _paused:
-		resume(true)
+		resume()
 	elif app.is_suspended:
 		_paused = app
-		_paused_steam = ""
-		resume(true)
-
-
-func _steam_what(target: String) -> String:
-	return "the games started from Steam's UI" if target == "ui" else "Steam app " + target
+		resume()
 
 
 ## The running game card of `app` labels its Pause entry by is_suspended, as its own press does.

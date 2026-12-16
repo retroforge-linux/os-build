@@ -11,8 +11,10 @@ extends Library
 ## lists is named "<title> (Cloud)", in whichever order the libraries load (user, 2026-12-04).
 
 const Runner := preload("store_runner.gd")
+const InstallPause := preload("install_pause.gd")
 const Spawn := preload("spawn.gd")
 const TOOL := "/usr/lib/retroforge/store"
+const BACKGROUND := "/usr/lib/retroforge/background"
 const TITLES := {"gog": "GOG", "epic": "Epic Games", "xbox": "Xbox Cloud Gaming"}
 ## `store games`' art keys, by OGUI BoxArtProvider.LAYOUT (as steam_apps.gd ART).
 const ART_KEYS := ["portrait", "landscape", "hero", "logo"]
@@ -26,7 +28,13 @@ var tool := TOOL
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
 var notification_manager := load("res://core/global/notification_manager.tres")
 var _installs := {}  # provider_app_id -> Runner
-var _relist_pending := false  # Xbox: a listing asked for, a title having come up in another library
+var _cancelled := {}  # provider_app_id -> true: Main menu > Downloads' Cancel, no failure shown
+var _relist_pending := false
+## Updates (as library_steam.gd's): the store helper's list of the installed games with one waiting.
+var updates_path := ""
+var _updates := {}  # id -> name, read again when the file changes
+var _updates_stamp := -1
+var _checking := false  # a check_updates run is going  # Xbox: a listing asked for, a title having come up in another library
 const CLOUD_SUFFIX := " (Cloud)"
 
 
@@ -76,7 +84,12 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
 	_drop_stale(items)
 	logger.info("Found %d %s game(s), %d installed" % [items.size(), TITLES[store], installed])
 	if not items.is_empty():
-		Spawn.run(tool, [store, "art"])  # the covers into the cache before the cards ask (store's ART)
+		# The covers into the cache before the cards ask (store's ART), as background work: frozen while a
+		# game runs (/usr/lib/retroforge/background).
+		if FileAccess.file_exists(BACKGROUND):
+			Spawn.run(BACKGROUND, ["run", "--", tool, store, "art"])
+		else:
+			Spawn.run(tool, [store, "art"])
 	return items
 
 
@@ -178,10 +191,78 @@ func uninstall(item: LibraryLaunchItem) -> void:
 	uninstall_completed.emit(item, await _run(item, "uninstall"))
 
 
+## OGUI's Update (InstallManager.update: the game's page, Main menu > Downloads > Updates): `store <s>
+## update <id>`, the installed build brought to the store's newest, its progress on the card.
+func update(item: LibraryLaunchItem) -> void:
+	var done := await _run(item, "update")
+	_updates_stamp = -1
+	update_completed.emit(item, done)
+
+
+## Whether the last check (`store check` / `store <s> check`: the scheduled run, Updates, a game's page)
+## found an update for the game. Read from the file the store helper keeps, no network.
+func has_update(item: LibraryLaunchItem) -> bool:
+	if store == "xbox" or not item.installed:
+		return false
+	_read_updates()
+	return _updates.has(item.provider_app_id)
+
+
+## {id: name} of the installed games with an update waiting.
+func updates_waiting() -> Dictionary:
+	if store == "xbox":
+		return {}
+	_read_updates()
+	return _updates.duplicate()
+
+
+## Ask the store which installed games have updates (`store <s> check`, its own 10-minute limit), on a
+## worker thread: OGUI's game page calls it as it opens.
+func check_updates() -> void:
+	if store == "xbox" or _checking:
+		return
+	_checking = true
+	var args := [store, "check", "--max-age", "600"]
+	var path := tool
+	var task := WorkerThreadPool.add_task(func() -> void: OS.execute(path, args, [], false))
+	var tree := Engine.get_main_loop() as SceneTree
+	while not WorkerThreadPool.is_task_completed(task):
+		await tree.process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	_checking = false
+
+
+func updates_file() -> String:
+	if updates_path != "":
+		return updates_path
+	var dir := OS.get_environment("XDG_STATE_HOME")
+	if dir == "":
+		dir = OS.get_environment("HOME").path_join(".local/state")
+	return dir.path_join("retroforge/%s-updates.json" % store)
+
+
+func _read_updates() -> void:
+	var path := updates_file()
+	var stamp := FileAccess.get_modified_time(path) if FileAccess.file_exists(path) else 0
+	if stamp == _updates_stamp:
+		return
+	_updates_stamp = stamp
+	_updates.clear()
+	if stamp == 0:
+		return
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not data is Dictionary or not data.get("apps") is Array:
+		return
+	for app in data["apps"]:
+		if app is Dictionary and app.get("update", false) and str(app.get("app_id", "")) != "":
+			_updates[str(app["app_id"])] = str(app.get("name", ""))
+
+
 ## `store <s> <verb> <id>`, its progress on the card: true once it is done.
 func _run(item: LibraryLaunchItem, verb: String) -> bool:
 	if _installs.has(item.provider_app_id):
 		return false
+	InstallPause.remove(library_id, item.provider_app_id)  # started again: no longer paused
 	var runner := Runner.new()
 	runner.tool = tool
 	_installs[item.provider_app_id] = runner
@@ -191,13 +272,48 @@ func _run(item: LibraryLaunchItem, verb: String) -> bool:
 	var result: Array = await runner.finished
 	_installs.erase(item.provider_app_id)
 	var code: int = result[0]
-	if code != 0:
+	if _cancelled.erase(item.provider_app_id):
+		logger.info("%s: %s cancelled" % [item.name, verb])
+	elif code != 0:
 		logger.warn("store %s %s %s exited %d: %s" % [store, verb, item.provider_app_id, code, result[1]])
 		notification_manager.show(Notification.new("%s: %s" % [item.name, Runner.failure_text(TITLES[store], code, result[1])]))
 	# The card's installed state, also after a failure: an install fails after the game is in when
 	# what it runs in could not be fetched (DOOM 64 kept its Install button, Pocket FIT 2026-10-29).
 	library_manager.load_library.call_deferred(library_id)
 	return code == 0
+
+
+## Main menu > Downloads (downloads_page.gd): whether this install can be stopped, and stopping it.
+func can_cancel(item: LibraryLaunchItem) -> bool:
+	return _installs.has(item.provider_app_id)
+
+
+func cancel_install(item: LibraryLaunchItem) -> void:
+	if _installs.has(item.provider_app_id):
+		_cancelled[item.provider_app_id] = true
+		_installs[item.provider_app_id].cancel()
+
+
+## Pause (install_pause.gd): the download stopped as Cancel stops it, the game remembered; what it
+## downloaded stays for the next install or update (the game page's Resume, Main menu > Downloads).
+func can_pause(item: LibraryLaunchItem) -> bool:
+	return can_cancel(item)
+
+
+func is_paused(item: LibraryLaunchItem) -> bool:
+	return InstallPause.has(library_id, item.provider_app_id)
+
+
+func pause_install(item: LibraryLaunchItem) -> void:
+	if not can_cancel(item):
+		return
+	var installs := load("res://core/global/install_manager.tres") as InstallManager
+	var req := installs.get_installing()
+	var update: bool = req != null and req.item == item and req.get("_type") == InstallManager.REQUEST_TYPE.UPDATE
+	var percent := int(req.progress * 100.0) if req != null and req.item == item else 0
+	InstallPause.add(library_id, item.provider_app_id, item.name, update, percent)
+	logger.info("%s: paused at %d%%" % [item.name, percent])
+	cancel_install(item)
 
 
 ## Where fetched art is kept: $XDG_CACHE_HOME/retroforge/store-art, else ~/.cache/...

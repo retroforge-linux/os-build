@@ -363,7 +363,7 @@ dlini() { awk -v sec="[$2]" -v key="$3" '$0 == sec {in_s=1; next} /^\[/ {in_s=0}
   && [ "$(dlini Dolphin.ini General NANDRootPath)" = /home/player/saves/wii ] && [ "$(dlini Dolphin.ini Core GCIFolderAPath)" = /home/player/saves/gc ] \
   && ok "dolphin seed: games, Wii NAND and GameCube cards in the shared layout" || bad "dolphin seed folders do not match the layout"
 dev="$(dlini GCPadNew.ini GCPad1 Device)"
-[ "$dev" = "SDL/0/Xbox One Elite 2 Controller" ] && [ "$(dlini WiimoteNew.ini Wiimote1 Device)" = "$dev" ] && [ "$(dlini Hotkeys.ini Hotkeys Device)" = "$dev" ] \
+[ "$dev" = "SDL/0/Xbox 360 Controller" ] && [ "$(dlini WiimoteNew.ini Wiimote1 Device)" = "$dev" ] && [ "$(dlini Hotkeys.ini Hotkeys Device)" = "$dev" ] \
   && ok "dolphin seed: pad, Wii Remote and hotkeys on the InputPlumber pad (SDL)" || bad "dolphin seed devices differ or are not the SDL pad: '$dev'"
 # Play Together guests (Sunshine's 045e:0b13 pad, which Dolphin 2609's SDL 3.4.12 names "Xbox Series X
 # Controller") are ports 2-4, numbered per name from 0. A port is plugged in only while its device is,
@@ -533,13 +533,21 @@ done
 
 # =================================================================================================
 CASE="controller mappings"
-# The pad every emulator sees is InputPlumber's virtual Xbox Elite (uinput 045e:0b00, xpad button
-# order). Raw SDL joystick indices: b0 south, b1 east, b2 west, b3 north, b4 LB, b5 RB, b6 Select,
+# The pad every emulator sees is InputPlumber's virtual Xbox 360 pad (uinput 045e:028e, xpad button
+# order; the Elite 2, 045e:0b00, until 2026-12-12: same order, plus paddles). Raw SDL joystick indices: b0 south, b1 east, b2 west, b3 north, b4 LB, b5 RB, b6 Select,
 # b7 Start, b8 GUIDE, b9 L3, b10 R3; a0/a1 left stick, a2 LT, a3/a4 right stick, a5 RT; hat 0.
 # SDL gamepad API: A0 B1 X2 Y3 Back4 Guide5 Start6. Face buttons map by POSITION (the system's
 # bottom button on south...), Guide stays OpenGamepadUI's, and each emulator gets a pad way out
 # (Select + Start where it can bind a combination). Checked line by line against the seeds, so a
 # careless edit or a bad pin bump shows here, not on a handheld.
+# One pad model everywhere (user, 2026-12-12: "go to xbox pad"): every board's composite device, every
+# profile, and upstream's shipped configs (rewritten in the PKGBUILD) target xb360; no xbox-elite.
+elite="$(grep -rlE '^[[:space:]]*- xbox-elite[[:space:]]*$' "$ROOT/rootfs/overlay" || true)"
+xb360="$(grep -rlE '^[[:space:]]*- xb360[[:space:]]*$' "$ROOT/rootfs/overlay/etc/inputplumber/devices.d" "$ROOT/rootfs/overlay/usr/share/retroforge" | wc -l)"
+[ -z "$elite" ] && [ "$xb360" -ge 30 ] \
+  && grep -qF "sed -i -E 's/^([[:space:]]*- )xbox-elite[[:space:]]*\$/\\1xb360/' \"\$pkgdir\"/usr/share/inputplumber/devices/*.yaml" "$ROOT/packages/inputplumber/PKGBUILD" \
+  && ok "the virtual pad is the Xbox 360 pad on every board and profile, upstream's configs too ($xb360 of ours)" \
+  || bad "a config still targets xbox-elite ($elite), only $xb360 of ours target xb360, or the PKGBUILD no longer rewrites upstream's"
 has() { grep -qxF -- "$2" "$SEED_DIR/$1" && ok "$1: $3" || bad "$1 lacks '$2' ($3)"; }
 lacks() { grep -qE -- "$2" "$SEED_DIR/$1" && bad "$1: $3" || ok "$1: no $3"; }
 # The Arqulation standalones (gb, gbc, gba: arqGBA; nes: arqNES; snes: arqSNES; n64: arqN64; md, segacd:
@@ -610,7 +618,7 @@ has flycast/pad.cfg 'bind2 = 2:btn_x' "DC X on west"; has flycast/pad.cfg 'bind3
 has flycast/pad.cfg 'bind0 = 6,7:btn_menu:0' "Select + Start opens the menu"
 has flycast/pad.cfg 'triggers = 2,5' "LT/RT rest at the axis minimum"
 lacks flycast/pad.cfg '^bind[0-9]+ = 8:' "binding on Guide (b8)"
-grep -q '"to": ".config/flycast/mappings/SDL_Xbox One Elite 2 Controller.cfg"' "$SEED_DIR/flycast/emulator.json" \
+grep -q '"to": ".config/flycast/mappings/SDL_Xbox 360 Controller.cfg"' "$SEED_DIR/flycast/emulator.json" \
   && ok "flycast: the mapping file is named after the pad's SDL name" || bad "flycast: mapping file name does not match the pad"
 # Play Together: Flycast gives a pad the Dreamcast port of its SDL device index, so with HIDAPI kept off
 # Sunshine's pad (it would be opened first) the guest follows the InputPlumber pad: port B. Port B is
@@ -655,7 +663,8 @@ has cemu/controller0.xml '            <entry><mapping>1</mapping><button>1</butt
 has cemu/controller0.xml '            <entry><mapping>2</mapping><button>0</button></entry>' "Wii U B on south"
 has cemu/controller0.xml '            <entry><mapping>3</mapping><button>3</button></entry>' "Wii U X on north"
 has cemu/controller0.xml '            <entry><mapping>4</mapping><button>2</button></entry>' "Wii U Y on west"
-has cemu/controller0.xml '        <uuid>0_030010f85e040000000b000001000000</uuid>' "the pad's SDL GUID (read on hardware 2026-11-30)"
+has cemu/controller0.xml '        <uuid>0_030081b85e0400008e02000001000000</uuid>' "the pad's SDL GUID (CRC16 of its evdev name, as the Elite's matched hardware 2026-11-30)"
+lacks cemu/controller0.xml '<button>1[5-9]</button>' "binding on a paddle or misc button (the 360 pad has none)"
 # Player 2: the Play Together guest as a Wii U Pro Controller, found by the GUID SDL gives Sunshine's pad
 # on evdev (bus 0005, CRC16 0x884d of "Sunshine (libvirtualhid) X-Box Series Controller", 045e:0b13,
 # version 0513); SDL_HIDAPI_IGNORE_DEVICES keeps HIDAPI (another GUID) off it. Pro ids are the
@@ -686,7 +695,38 @@ grep -qxF 'L %h/.local/share/hakux/hdd/Partition1 - - - - %h/saves/xbox' "$HOMEC
   && ok "hakux: only its E: drive (Partition1, the game saves) is ~/saves/xbox; caches stay in hdd/" \
   || bad "hakux: retroforge-home.conf must make hdd/ and link only hdd/Partition1 -> ~/saves/xbox"
 # RPCS3: SDL handler defaults by position; the pad by its SDL name; PS button = Select + Start.
-has rpcs3/Default.yml '  Device: Xbox One Elite 2 Controller 1' "the pad by RPCS3's '<SDL name> <n>'"
+has rpcs3/Default.yml '  Device: Xbox 360 Controller 1' "the pad by RPCS3's '<SDL name> <n>'"
+# A home seeded before the Xbox 360 pad (2026-12-12) names the Elite 2 pad: the next launch points each
+# such file at the 360 pad (launch_def.PAD_RENAMES), the player's own lines kept; a fresh seed is left be.
+mkdir -p "$T/padhome"
+RETROFORGE_EMU_DATA_DIR="$SEED_DIR" HOME="$T/padhome" python3 -I -B - "$ROOT/rootfs/overlay/usr/lib/retroforge/python" "$SEED_DIR" <<'PY' \
+  && ok "an old home's Dolphin, RPCS3, Cemu and Eden files follow the pad to the Xbox 360 pad" \
+  || bad "a seeded file naming the Elite 2 pad is not moved to the Xbox 360 pad, or the player's lines are lost"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import launch_def as ld
+seeds, home = sys.argv[2], os.environ["HOME"]
+moved = set()
+for emu in ("dolphin", "rpcs3", "cemu", "eden"):
+    seed = json.load(open(os.path.join(seeds, emu, "emulator.json")))["seed"]
+    for s in seed:
+        text = open(os.path.join(seeds, emu, s["file"])).read()
+        old = text
+        for was, now in ld.PAD_RENAMES:
+            old = old.replace(now, was)
+        dst = os.path.join(home, s["to"])
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "w") as f:
+            f.write(old + ("\n<!-- mine -->\n" if dst.endswith(".xml") else "\n# mine\n"))
+        if old != text:
+            moved.add(emu)
+    ld.seed_first_run(emu, seed)
+    for s in seed:
+        got = open(os.path.join(home, s["to"])).read()
+        want = open(os.path.join(seeds, emu, s["file"])).read()
+        assert got.startswith(want) and "mine" in got[len(want):], (emu, s["to"])
+assert moved == {"dolphin", "rpcs3", "cemu", "eden"}, moved
+PY
 has rpcs3/Default.yml '    PS Button: Back&Start' "PS button (home menu) on Select + Start, not Guide"
 # Play Together guests: RPCS3's SDL handler names Sunshine's pad "Xbox Series X Controller <n>"; a player
 # whose device is absent stays CELL_PAD_STATUS_DISCONNECTED and attaches when the pad arrives.

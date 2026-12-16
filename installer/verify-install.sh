@@ -218,6 +218,7 @@ if use_fs "${DEV[retroforge-boot-A]}" "$T/boot-a"; then
   # Slot A's entry with every try left, naming THIS disk's partitions. On an internal install the
   # partitions were appended to somebody else's GPT, so an entry that names a card's UUIDs (or none)
   # is a boot failure with no diagnostic, on a device with no serial console.
+  # shellcheck disable=SC2066  # slot A's one entry: the loop only names it, so continue skips it
   for entry in "$boota/loader/entries/retroforge-a+3.conf"; do
     e="${entry#"$boota"}"
     if [ ! -s "$entry" ]; then bad "$e missing"; continue; fi

@@ -1,5 +1,5 @@
 extends RefCounted
-## Settings > Stores: GOG, Epic and Xbox Cloud Gaming, each with Sign in or Sign out
+## Settings > Stores: Steam, GOG, Epic and Xbox Cloud Gaming, each with Sign in or Sign out
 ## (.claude/plans/stores.plan.md, .claude/plans/xbox-cloud.plan.md: xbox.com's sign-in, in a profile its
 ## streams keep; it names no account).
 ##
@@ -10,7 +10,9 @@ extends RefCounted
 ## comes up when a page's text field takes the focus (`typing`). The window closes by itself once the
 ## store gives its code, the code signs in, the row says whom it signed in and the store's library
 ## reloads (`changed`). The first sign-in downloads Chromium first (~190 MB, plan D1), its progress in
-## the row, with Cancel under it; the Guide menu's Exit closes the window and cancels. Each store's tool is set up in the
+## the row, with Cancel under it; the Guide menu's Exit closes the window and cancels. Steam's is steamcli's
+## (.claude/plans/umu-steamcli.plan.md): no window, its QR code under the row, scanned with the Steam app on
+## a phone; Steam games then install, update and sync their saves through steamcli. Each store's tool is set up in the
 ## background when the page first shows (`store <s> setup`); a store whose tool is not set up yet sets
 ## it up first, its progress in the row.
 
@@ -19,17 +21,21 @@ signal changed(store: String)
 const Runner := preload("store_runner.gd")
 const SigninWindow := preload("signin_window.gd")
 const TOOL := "/usr/lib/retroforge/store"
-const STORES := {"gog": "GOG", "epic": "Epic Games", "xbox": "Xbox Cloud Gaming"}
+const STORES := {"steam": "Steam", "gog": "GOG", "epic": "Epic Games", "xbox": "Xbox Cloud Gaming"}
+const QR_SIZE := 256  # px on screen, scaled with nearest filtering
 
 var notification_manager := load("res://core/global/notification_manager.tres")
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
 var setting_scene := load("res://core/ui/components/card_button_setting.tscn") as PackedScene
 var button_scene := load("res://core/ui/components/card_button.tscn") as PackedScene
+var toggle_scene := load("res://core/ui/components/toggle.tscn") as PackedScene
+## The store helper's update settings (store auto-update), every store's: a test seam.
+var update_settings_path := ""
 var logger := Log.get_logger("RetroForgeStores", Log.LEVEL.INFO)
 var tree: SceneTree
 var tool := TOOL
 var _box: Node
-## store -> {"row", "cancel", "runner", "status", "step"}
+## store -> {"row", "cancel", "qr" (Steam's, else null), "runner", "status", "step"}
 var _stores := {}
 var _window: SigninWindow
 var _nodes: Array[Node] = []
@@ -57,19 +63,49 @@ func attach(box: Node) -> bool:
 		row.button_text = "Sign in"
 		var cancel = button_scene.instantiate()
 		cancel.text = "Cancel"
+		var qr: TextureRect = null
+		if store == "steam":
+			qr = TextureRect.new()
+			qr.name = "RetroForgeSteamQRCode"
+			qr.custom_minimum_size = Vector2(QR_SIZE, QR_SIZE)
+			qr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			qr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			qr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			qr.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		# In the tree FIRST: a component's @onready children only exist once it is ready.
-		for node in [row, cancel]:
-			box.add_child(node)
-			_nodes.append(node)
+		for node in [row, qr, cancel]:
+			if node:
+				box.add_child(node)
+				_nodes.append(node)
 		var runner := Runner.new()
 		runner.tool = tool
-		_stores[store] = {"row": row, "cancel": cancel, "runner": runner, "status": {}, "step": ""}
+		_stores[store] = {"row": row, "cancel": cancel, "qr": qr, "runner": runner, "status": {}, "step": ""}
 		row.pressed.connect(_on_row_pressed.bind(store))
 		cancel.pressed.connect(_on_cancel.bind(store))
 		runner.progressed.connect(_on_progress.bind(store))
 		runner.event.connect(_on_event.bind(store))
 		runner.finished.connect(_on_finished.bind(store))
 		_show_panel(store, false)
+	# One switch for every store whose games update (Xbox Cloud Gaming installs nothing), under them all.
+	var auto = toggle_scene.instantiate()
+	auto.name = "RetroForgeAutoUpdate"
+	auto.text = "Install updates automatically"
+	auto.description = "Steam, GOG and Epic games are checked for updates in the background every 6 hours. On: the updates are installed then too. Off: they wait in Main menu > Downloads > Updates and on each game's page."
+	auto.separator_visible = false  # read in _ready, so before add_child
+	box.add_child(auto)
+	_nodes.append(auto)
+	auto.button_pressed = auto_update()  # the setter does not emit toggled
+	auto.toggled.connect(_on_auto_update_toggled.bind(auto))
+	# Under it (user, 2026-12-10): the scheduled run waits for a game's end unless this is on.
+	var playing = toggle_scene.instantiate()
+	playing.name = "RetroForgePlayUpdates"
+	playing.text = "Update while playing"
+	playing.description = "On: the background check and its updates go on while a game plays, at low priority (the game itself is updated after it ends). Off: they wait until no game runs."
+	playing.separator_visible = false
+	box.add_child(playing)
+	_nodes.append(playing)
+	playing.button_pressed = _update_setting("while_playing", false)
+	playing.toggled.connect(_on_update_setting_toggled.bind("while_playing", "Update while playing", playing))
 	# The page (a ScrollContainer, steam_settings.gd) shows: the rows' state, and the tools set up.
 	var page: Node = box
 	while page and not page is ScrollContainer:
@@ -78,6 +114,57 @@ func attach(box: Node) -> bool:
 		page.visibility_changed.connect(_on_page_shown.bind(page))
 	refresh()
 	return true
+
+
+func _update_settings_file() -> String:
+	if update_settings_path != "":
+		return update_settings_path
+	var config := OS.get_environment("XDG_CONFIG_HOME")
+	if config == "":
+		config = OS.get_environment("HOME").path_join(".config")
+	return config.path_join("retroforge/update-settings.json")
+
+
+## The update switches as saved (the store helper's update-settings.json), {} when none is.
+func _update_settings() -> Dictionary:
+	var path := _update_settings_file()
+	if not FileAccess.file_exists(path):
+		return {}
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return data if data is Dictionary else {}
+
+
+## A switch as the store helper reads it: true only as true, false only as false, else the default.
+func _update_setting(key: String, default: bool) -> bool:
+	var value = _update_settings().get(key, default)
+	return value if value is bool else default
+
+
+## On unless turned off ({"auto": false}), as the store helper reads it.
+func auto_update() -> bool:
+	return _update_setting("auto", true)
+
+
+func _on_auto_update_toggled(on: bool, toggle: Node) -> void:
+	_on_update_setting_toggled(on, "auto", "Install updates automatically", toggle)
+
+
+## One switch saved, the other kept.
+func _on_update_setting_toggled(on: bool, key: String, title: String, toggle: Node) -> void:
+	var settings := _update_settings()
+	settings[key] = on
+	var path := _update_settings_file()
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file:
+		file.store_string(JSON.stringify(settings))
+		file.close()
+	if _update_setting(key, not on) == on:
+		logger.info("Store updates: %s %s" % [title, "on" if on else "off"])
+		return
+	notification_manager.show(Notification.new("Could not save " + title))
+	if is_instance_valid(toggle):
+		toggle.button_pressed = _update_setting(key, not on)
 
 
 func detach() -> void:
@@ -117,13 +204,16 @@ func _refresh_row(store: String) -> void:
 	if status.get("signed_in", false):
 		row.description = "Signed in as %s." % account if account != "" else "Signed in."
 		row.button_text = "Sign out"
+	elif store == "steam":
+		row.description = "Sign in with the Steam app on your phone: your Steam games then install, update and sync their saves here."
+		row.button_text = "Sign in"
 	elif store == "xbox":
 		row.description = "Sign in with your Microsoft account on Xbox's own page. Streaming needs Game Pass Essential, Premium or Ultimate."
 		row.button_text = "Sign in"
 	else:
 		row.description = "Sign in on %s's own page: RetroForge never sees your password." % STORES[store]
 		row.button_text = "Sign in"
-	if _prepared and not status.get("ready", true):
+	if _prepared and store != "steam" and not status.get("ready", true):  # steamcli is in the image: nothing to set up
 		s["step"] = "prepare"
 		s["runner"].start([store, "setup"])
 
@@ -156,8 +246,9 @@ func _on_row_pressed(store: String) -> void:
 			s["row"].disabled = true
 			s["row"].description = "Getting %s ready..." % STORES[store]
 		return
-	# The window would take the game's place, and nothing gives the game its focus back after.
-	if not launch_manager.get_running().is_empty():
+	# The window would take the game's place, and nothing gives the game its focus back after (Steam's
+	# QR code opens no window).
+	if store != "steam" and not launch_manager.get_running().is_empty():
 		_notify("Close the running game first: the sign-in opens in its place.")
 		return
 	s["row"].disabled = true
@@ -172,9 +263,9 @@ func _on_row_pressed(store: String) -> void:
 func _start_sign_in(store: String) -> void:
 	var s: Dictionary = _stores[store]
 	s["step"] = "sign-in"
-	s["row"].description = "Opening the sign-in page..."
+	s["row"].description = "Asking Steam for a sign-in code..." if store == "steam" else "Opening the sign-in page..."
 	var args := [store, "sign-in"]
-	var display: String = _window.display()
+	var display: String = "" if store == "steam" else _window.display()
 	if display != "":
 		args.append_array(["--display", display])
 	s["runner"].start(args)
@@ -222,6 +313,14 @@ func _on_event(data: Dictionary, store: String) -> void:
 					s["row"].grab_focus.call_deferred()
 		"typing":
 			_window.typing(bool(data.get("on", false)), s["runner"].say)
+		"qr":
+			var image := Image.new()
+			if s["qr"] and image.load_png_from_buffer(Marshalls.base64_to_raw(str(data.get("png", "")))) == OK:
+				s["qr"].texture = ImageTexture.create_from_image(image)
+				s["qr"].visible = true
+			s["row"].description = "Scan this code with the Steam app on your phone."
+		"approve":
+			s["row"].description = "Approve the sign-in in the Steam app."
 		"signed_in":
 			var account := str(data.get("account", ""))
 			_notify("Signed in to %s as %s." % [title, account] if account != "" else "Signed in to %s." % title)
@@ -246,7 +345,7 @@ func _on_finished(code: int, error: String, store: String) -> void:
 		_start_sign_in(store)
 		return
 	var was_open := step in ["sign-in", "cancelled"]
-	if was_open:
+	if was_open and store != "steam":
 		_window.release()
 	_show_panel(store, false)
 	if code != 0 and step not in ["cancelled", "prepare"]:
@@ -262,6 +361,9 @@ func _on_finished(code: int, error: String, store: String) -> void:
 func _show_panel(store: String, on: bool) -> void:
 	var s: Dictionary = _stores[store]
 	s["cancel"].visible = on
+	if s["qr"] and not on:
+		s["qr"].visible = false
+		s["qr"].texture = null
 	_recalculate_focus()
 	if on:
 		s["cancel"].grab_focus.call_deferred()

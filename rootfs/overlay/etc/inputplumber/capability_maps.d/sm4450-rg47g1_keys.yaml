@@ -3,7 +3,7 @@
 # The Anbernic RG 47G1's keys. The same two keys beside the screen as sm4450-rg55g1_keys.yaml (its
 # DTS puts the stock GPIOs on the RG 55G1's codes: F10 -> Guide, Back -> QuickAccess), plus L2/R2:
 # the RG 47G1 has no analog triggers, so its DTS reports them as BTN_TL2/BTN_TR2 buttons. The
-# xbox-elite target takes a LeftTrigger/RightTrigger button and writes BTN_TL2/BTN_TR2, which its
+# Xbox target (xb360) takes a LeftTrigger/RightTrigger button and writes BTN_TL2/BTN_TR2, which its
 # uinput pad never registers, so the kernel dropped them and L2/R2 were dead in every app (Dolphin's
 # GameCube L/R, 2026-12-15). These two rows claim the keys as the trigger axes instead, as
 # sm7750-rp_duo_lite_plus_mcu.yaml does: pressed is a full pull, released is none.

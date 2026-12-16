@@ -1,5 +1,12 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
 # InputPlumber's evdev mapping leaves out the D-pad's BTN_DPAD_* keys.
+#
+# The devicetree names the top face button BTN_NORTH and the left one BTN_WEST, by compass
+# position. InputPlumber reads the codes as the kernel aliases them, BTN_NORTH = BTN_X and
+# BTN_WEST = BTN_Y: its North is the Xbox X button, the left one (capability.rs, v0.82.0), and
+# the Xbox 360 target sends it as BTN_X. Unswapped, the top button was X and the left one Y while
+# A and B sit by position, so OGUI's search (North) opened on the top button under a Y prompt.
+# The two rows below cross them back, as ROCKNIX's Odin config does.
 version: 2
 kind: CapabilityMap
 name: AYN Odin Keys
@@ -42,4 +49,22 @@ mapping:
     target_event:
       gamepad:
         button: DPadRight
+  - name: Top face button
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN_NORTH
+          value_type: button
+    target_event:
+      gamepad:
+        button: West
+  - name: Left face button
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN_WEST
+          value_type: button
+    target_event:
+      gamepad:
+        button: North
 filtered_events: []

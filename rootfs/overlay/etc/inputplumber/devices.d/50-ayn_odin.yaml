@@ -1,5 +1,6 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
-# The face-button codes match their positions, so ROCKNIX's North/West swap is not carried.
+# Face buttons: sdm845_ayn_odin_keys crosses the top and left buttons back, as ROCKNIX does (its
+# header says why: the devicetree's BTN_NORTH is InputPlumber's Xbox X).
 version: 1
 kind: CompositeDevice
 name: AYN Odin
@@ -37,4 +38,4 @@ source_devices:
           handler: event*
 
 target_devices:
-    - xbox-elite
+    - xb360

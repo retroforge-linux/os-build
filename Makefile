@@ -507,22 +507,21 @@ test: verify-lock ## Run every offline suite (host, no build needed)
 	bash $(TESTS_DIR)/test-installer-shipped.sh
 	bash $(TESTS_DIR)/test-session.sh
 	bash $(TESTS_DIR)/test-board-caches.sh
+	bash $(TESTS_DIR)/test-background.sh
 	bash $(TESTS_DIR)/test-launch.sh
 	bash $(TESTS_DIR)/test-catalog.sh
+	bash $(TESTS_DIR)/test-lint.sh
+	bash $(TESTS_DIR)/test-waits.sh
 	bash $(TESTS_DIR)/test-plugin.sh
 	bash $(TESTS_DIR)/test-devtools-pack.sh
 	bash $(TESTS_DIR)/test-plugin-install.sh
 	bash $(TESTS_DIR)/test-ogui-patches.sh
-	bash $(TESTS_DIR)/test-steam.sh
 	bash $(TESTS_DIR)/test-steam-direct.sh
 	bash $(TESTS_DIR)/test-steam-library.sh
 	bash $(TESTS_DIR)/test-dev-signing.sh
-	bash $(TESTS_DIR)/test-steam-install.sh
 	bash $(TESTS_DIR)/test-steam-x86-guest.sh
 	bash $(TESTS_DIR)/test-steam-x86-guest-kernel.sh
 	bash $(TESTS_DIR)/test-steam-compat-tools.sh
-	bash $(TESTS_DIR)/test-steam-proton.sh
-	bash $(TESTS_DIR)/test-steam-shader-background.sh
 	bash $(TESTS_DIR)/test-shader-replay.sh
 	bash $(TESTS_DIR)/test-steam-tool.sh
 	bash $(TESTS_DIR)/test-steam-fex.sh
@@ -546,7 +545,6 @@ test: verify-lock ## Run every offline suite (host, no build needed)
 	bash $(TESTS_DIR)/test-coredump-limit.sh
 	bash $(TESTS_DIR)/test-cpu-affinity.sh
 	bash $(TESTS_DIR)/test-gpu-worker-cpus.sh
-	bash $(TESTS_DIR)/test-steam-taskset.sh
 	bash $(TESTS_DIR)/test-fan-curve.sh
 	bash $(TESTS_DIR)/test-hw-map.sh
 	bash $(TESTS_DIR)/test-hw-dtb.sh

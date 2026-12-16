@@ -9,7 +9,6 @@
 # was derived independently it said "RetroForge will use the remaining 0 GiB" while the carve handed
 # it 90853 MiB (Pocket ACE, 2026-08-21). A second copy of a rule is how the halves drift apart.
 import os
-import time
 
 from uipad import TOKEN_BACK, TOKEN_QUIT, log
 

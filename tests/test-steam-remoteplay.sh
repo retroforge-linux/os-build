@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
-# Offline test for what Steam Remote Play needs from the image: the way into Steam's UI (Open on Main
-# menu > Emulators > Steam Client), Valve's Steam Input udev rules, and the video codec links.
+# Offline test for what Remote Play (the Steam Link app) needs from the image: Valve's Steam Input udev
+# rules and the video codec links.
 #
 #   tests/test-steam-remoteplay.sh
 #
 # WHY THIS EXISTS. Each of these fails silently on a device:
-#   - the way in: the Apps page's Open on Steam Client (apps_page.gd) launches `steam` with
-#     the Steam plugin's flags and steam://open/bigpicture. A steam://rungameid/ launch is treated as
-#     one game and Steam is SIGTERMed once only its own windows remain, which would end a Remote Play
-#     stream; -steamframe/-deckard switch on Frame-only paths. There is no Steam library card (removed
-#     2026-10-18: Steam is installed and opened from Emulators).
 #   - Valve's rules must stay verbatim below their header (the header names the upstream blob), or a
 #     hand edit hides behind "Valve's file".
 #   - the codec links must name iris's encoder and decoder on every SoC: /dev/video-dec0 puts the
@@ -37,19 +32,6 @@ blob_id() {
 }
 
 # ================================================================================================
-CASE="the way in"
-# The steam-client branch of _open(): its command and its PackedStringArray of arguments.
-block="$(sed -n '/if id == "steam-client":/,/launch_manager.launch/p' "$PAGE")"
-command="$(sed -n 's/.*item.command = "\([^"]*\)".*/\1/p' <<<"$block" | head -1)"
-args="$(sed -n 's/.*PackedStringArray(\[\(.*\)\]).*/\1/p' <<<"$block" | head -1 | tr -d '",')"
-[ -n "$block" ] && ok "Open on Steam Client has its own launch" || bad "no steam-client branch in _open()"
-[ "$command" = steam ] && ok "runs /usr/bin/steam" || bad "command '$command'"
-[[ " $args " == *" steam://open/bigpicture "* ]] && ok "opens Big Picture" || bad "args '$args'"
-[[ " $args " == *" -steamdeck "* ]] && ok "with -steamdeck, the client channel's flag (steam.pin)" || bad "args '$args'"
-[[ "$args" != *rungameid* ]] && ok "no steam://rungameid/ (OGUI would SIGTERM Steam and end a stream)" || bad "args '$args'"
-[[ "$args" != *-steamframe* && "$args" != *-deckard* ]] && ok "no Frame-only flags" || bad "args '$args'"
-[ ! -e "$ROOT/rootfs/overlay/usr/share/applications/retroforge-steam.desktop" ] && ok "no Steam library card" || bad "the card is back"
-
 CASE="Valve's rules"
 blob="$(sed -n 's/^# .*(git blob \([0-9a-f]\{12\}\)).*/\1/p' "$INPUT" | head -1)"
 start="$(grep -n '^# ---- upstream 60-steam-input.rules' "$INPUT" | cut -d: -f1)"

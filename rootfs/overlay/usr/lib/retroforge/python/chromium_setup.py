@@ -221,7 +221,7 @@ def set_up(data, pin_path, fetch, progress, log=_note):
                 for i, url in enumerate(urls):
                     try:
                         fetch(url, pkg, sha256,
-                              lambda d, _t, base=done: report((base + min(d, size)) * DOWNLOAD_SHARE // 100))
+                              lambda d, _t, base=done, size=size: report((base + min(d, size)) * DOWNLOAD_SHARE // 100))
                         break
                     except Exception as err:  # this copy did not come: the next one; the last one's failure is the set-up's
                         if i == len(urls) - 1:

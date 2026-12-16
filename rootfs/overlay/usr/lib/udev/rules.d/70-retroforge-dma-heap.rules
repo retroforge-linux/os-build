@@ -1,0 +1,8 @@
+# retroforge dma-buf heaps — /dev/dma_heap/* root:video 0660, as Raspberry Pi OS has them.
+#
+# The kernel creates the heap nodes root-only and no systemd rule changes that. Valve's Steam Link
+# (its Raspberry Pi build, usr/share/retroforge/emulators/steamlink) allocates its frame pool from a
+# CMA heap (vidbuf_cached, linux,cma or reserved, whichever opens first) when its video starts, and
+# crashed (SIGSEGV) right after "Video initialized: x11" when it could not (MANGMI Pocket Max,
+# 2026-12-16). The session user is in `video`, as for the codec nodes (70-retroforge-video-codec).
+SUBSYSTEM=="dma_heap", GROUP="video", MODE="0660"

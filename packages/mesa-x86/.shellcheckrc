@@ -1,0 +1,4 @@
+# shellcheck settings for this folder. container-build.sh is a hashed input of the x86 Mesa build
+# (build.sh), so a lint directive in it would rebuild the guest's Mesa: its exceptions live here.
+# SC2054: the commas in its meson arrays are inside option values, not between elements.
+disable=SC2054

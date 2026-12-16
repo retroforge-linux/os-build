@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # steam-x86-guest — the x86 guest Valve's FEX tool needs for x86 Steam games: downloaded into the
-# player's home, and mounted while /usr/bin/steam runs.
+# player's home, and mounted while retroforge-steam-direct runs.
 #
 # Valve's arm64 client runs x86 games and x86 Protons through its FEX tool (Steam app 3127680). That
 # tool needs an x86_64 + i386 "graphics provider": a tree with ld.so, glibc, x86 Mesa (Turnip) and
@@ -19,7 +19,7 @@
 # fex-guest/current points at the image to mount: the last one fetched and checked. A new one becomes
 # current only once it is complete and checked; until then the old one is used and mounted.
 #
-#   steam-x86-guest start <pid>  what /usr/bin/steam (<pid>) runs before the client: hold the guest for as
+#   steam-x86-guest start <pid>  what an x86 game's launcher (<pid>) runs before it: hold the guest for as
 #                                long as <pid> runs (below), mount it, and start `fetch` detached: for a
 #                                channel at every start (it checks the channel), for a fixed image while it
 #                                is not downloaded yet. It never waits for the network.
@@ -27,7 +27,9 @@
 #                                checked, resumed when an earlier download was cut short, renamed into place
 #                                and made current. Older images are removed once they are neither current
 #                                nor mounted. Offline, or a links file it cannot use: exit 1, nothing changes.
-#                                One fetch at a time: another one exits 0 at once. When a `steam` is running
+#                                One fetch at a time: another one exits 0 at once, or with --wait (the store's
+#                                install, which needs the guest in place) waits for the one running to end.
+#                                When a `steam` is running
 #                                and nothing is mounted, the new image is mounted as soon as it is in place.
 #   steam-x86-guest mount        mount an image on fex-guest/root unless a working mount is there. A dead one
 #                                (squashfuse killed) is released first. A fixed pin's image when it is
@@ -37,13 +39,13 @@
 #   steam-x86-guest release      unmount fex-guest/root, unless a `steam` is still running; then remove the
 #                                images that were kept only because they were mounted.
 #
-# Who uses the mount: for each running /usr/bin/steam, a holder process holds fex-guest/.users.lock
+# Who uses the mount: for each running retroforge-steam-direct, a holder process holds fex-guest/.users.lock
 # SHARED. `start` forks it before mounting, outside the steam's process tree (OGUI's Exit reaps that
 # tree), with TERM, INT and HUP ignored; it waits for the steam's PID to exit (a pidfd), whatever ends
 # it, SIGKILL included, then lets go of the lock and releases. `release` and `fetch` try the lock
 # EXCLUSIVE without waiting: getting it means no steam runs. So the last steam to exit releases the
-# mount, and a second `steam steam://...` never releases what the first one is using. The client does
-# not inherit the lock, so its leftover children cannot keep the mount. Mounting, unmounting and removing
+# mount, and a second launch never releases what the first one is using. The game does not inherit the
+# lock, so its leftover children cannot keep the mount. Mounting, unmounting and removing
 # images happen under fex-guest/.mount.lock, so they never race; fex-guest/.mounted says which image is
 # mounted.
 #
@@ -75,7 +77,7 @@
 # stderr that went away is ignored rather than ending the download.
 #
 # TEST SEAMS (tests/test-steam-x86-guest.sh): RETROFORGE_STEAM_X86_GUEST_DIR (also set by
-# /usr/bin/steam), RETROFORGE_STEAM_X86_GUEST_PIN, RETROFORGE_MOUNTS, RETROFORGE_SQUASHFUSE,
+# retroforge-steam-direct), RETROFORGE_STEAM_X86_GUEST_PIN, RETROFORGE_MOUNTS, RETROFORGE_SQUASHFUSE,
 # RETROFORGE_FUSERMOUNT, RETROFORGE_XXHSUM, RETROFORGE_X86_MESA, RETROFORGE_FUSE_OVERLAYFS,
 # RETROFORGE_SYSTEMCTL, RETROFORGE_X86_GUEST_KERNEL (0: FUSE only).
 import fcntl
@@ -613,11 +615,17 @@ def download(url, part, algo, digest):
         raise Failed(f"{algo} mismatch for {url}: got {got}, want {digest}")
 
 
-def cmd_fetch():
+def cmd_fetch(wait=False):
     pin = pinned()
     busy = lock(FETCH_LOCK, fcntl.LOCK_EX | fcntl.LOCK_NB)
     if busy is None:
-        return 0  # another fetch is at it
+        if not wait:
+            return 0  # another fetch is at it
+        # Braid's install (Air X, 2026-12-11) ran this while a launch's background fetch held the lock: it
+        # returned at once and the install failed with the guest half downloaded.
+        log("the x86 guest is already downloading: waiting for it")
+        lock(FETCH_LOCK, fcntl.LOCK_EX).close()
+        return 0
     with busy:
         try:
             version, url, algo, digest = wanted(pin)
@@ -648,8 +656,9 @@ def cmd_fetch():
 def main():
     cmds = {"fetch": cmd_fetch, "mount": cmd_mount, "release": cmd_release}
     args = sys.argv[1:]
-    if not ((len(args) == 1 and args[0] in cmds) or (len(args) == 2 and args[0] == "start" and args[1].isdigit())):
-        print("usage: steam-x86-guest start <steam pid> | fetch | mount | release", file=sys.stderr)
+    if not ((len(args) == 1 and args[0] in cmds) or (len(args) == 2 and args[0] == "start" and args[1].isdigit())
+            or args == ["fetch", "--wait"]):
+        print("usage: steam-x86-guest start <steam pid> | fetch [--wait] | mount | release", file=sys.stderr)
         return 64
     # A steam's .users.lock inherited here would count as a running Steam.
     os.closerange(3, os.sysconf("SC_OPEN_MAX"))
@@ -657,6 +666,8 @@ def main():
         os.makedirs(GUEST, exist_ok=True)
         if args[0] == "start":
             return cmd_start(int(args[1]))
+        if args[0] == "fetch":
+            return cmd_fetch(wait=args[1:] == ["--wait"])
         return cmds[args[0]]()
     except (Failed, OSError) as err:
         log(str(err))

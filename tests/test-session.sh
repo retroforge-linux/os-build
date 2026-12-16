@@ -267,22 +267,6 @@ if [ -f "$P19" ]; then
 else
   bad "0019: $P19 is missing"
 fi
-# 0017: Steam's reaper is found by its arguments; get_string_from_utf8() stops at the first NUL of
-# /proc/<pid>/cmdline (Godot 4.7.1), so it never matched and Steam was stopped mid-launch (HW, Pocket
-# FIT, 2026-10-19; was a separate 0020, folded into 0017).
-P17="$PKG/patches/0017-running-app-steam-launch-alive-while-steam-reaper-runs.patch"
-if [ -f "$P17" ]; then
-  files17="$(grep -E '^\+\+\+ b/' "$P17" | sed 's#^+++ b/##' | sort -u)"
-  [ "$files17" = "core/systems/launcher/running_app.gd" ] && ok "0017: changes running_app.gd only" || bad "0017 touches: $files17"
-  grep -qE '^\+\s+data\[i\] = 10' "$P17" && grep -qE '^\+\s+var argv := data.get_string_from_utf8\(\).split\("\\n"\)' "$P17" \
-    && ! grep -qE '^\+.*get_string_from_utf8\(\).split\(char\(0\)\)' "$P17" \
-    && ok "0017: the reaper's arguments are split on NULs turned into newlines, not decoded up to the first NUL" \
-    || bad "0017: the cmdline is still decoded up to its first NUL"
-  grep -q "0015-running-game-card-name-without-library-item.patch 0017-running-app-steam-launch-alive-while-steam-reaper-runs.patch" "$PKG/source.pin" \
-    && ok "0017: listed in source.pin, after 0015" || bad "0017: not in source.pin's patches"
-else
-  bad "0017: $P17 is missing"
-fi
 # 0022: every orphan window warned about once a second (Steam kept running: HW, Pocket FIT, 2026-10-22).
 P22="$PKG/patches/0022-launch-manager-orphan-windows-warned-once.patch"
 if [ -f "$P22" ]; then
@@ -350,21 +334,6 @@ if [ -f "$P33" ]; then
 else
   bad "0033: $P33 is missing"
 fi
-# 0034: install scripts' Proton windows set a client launch running; Steam was stopped at its shader
-# prompt before the game started (HW, MANGMI Air X, 2026-10-24).
-P34="$PKG/patches/0034-running-app-a-steam-launch-counts-once-steam-starts-the-game.patch"
-if [ -f "$P34" ]; then
-  [ "$(grep -E '^\+\+\+ b/' "$P34" | sed 's#^+++ b/##' | sort -u)" = "core/systems/launcher/running_app.gd" ] \
-    && ok "0034: changes running_app.gd only" || bad "0034 touches more than running_app.gd"
-  grep -qE '^\+\s+steam_game_launched = _steam_launch_running\(true\)' "$P34" && grep -qE '^\+\s+if not steam_game_launched:' "$P34" \
-    && ok "0034: a Steam launch stays started until Steam's reaper for the game has run" || bad "0034: windows before the game still set it running"
-  grep -qE '^\+\s+if game_only and "Install=1" in argv' "$P34" \
-    && ok "0034: Steam's install-script reaper (Install=1) is not the game's" || bad "0034: an install-script reaper counts as the game"
-  grep -q "0033-launch-manager-recent-apps-names-only.patch 0034-running-app-a-steam-launch-counts-once-steam-starts-the-game.patch" "$PKG/source.pin" \
-    && ok "0034: listed in source.pin, after 0033" || bad "0034: not in source.pin's patches"
-else
-  bad "0034: $P34 is missing"
-fi
 # 0035: the library tabs kept a card on a replaced LibraryItem (no art, no Play): Hades, HW 2026-10-24.
 P35="$PKG/patches/0035-library-menu-a-card-is-rebuilt-when-its-library-item-is-replaced.patch"
 if [ -f "$P35" ]; then
@@ -372,8 +341,8 @@ if [ -f "$P35" ]; then
     && ok "0035: changes library_menu.gd only" || bad "0035 touches more than library_menu.gd"
   grep -qE '^\+\s+if is_instance_valid\(old\) and \(old as GameCard\).library_item == item:' "$P35" \
     && ok "0035: a library card is reused only while it shows the very item" || bad "0035: cards are still reused by name"
-  grep -q "0034-running-app-a-steam-launch-counts-once-steam-starts-the-game.patch 0035-library-menu-a-card-is-rebuilt-when-its-library-item-is-replaced.patch" "$PKG/source.pin" \
-    && ok "0035: listed in source.pin, after 0034" || bad "0035: not in source.pin's patches"
+  grep -q "0033-launch-manager-recent-apps-names-only.patch 0035-library-menu-a-card-is-rebuilt-when-its-library-item-is-replaced.patch" "$PKG/source.pin" \
+    && ok "0035: listed in source.pin, after 0033" || bad "0035: not in source.pin's patches"
 else
   bad "0035: $P35 is missing"
 fi
@@ -599,8 +568,8 @@ chmod +x "$T/bin/gamescope" "$T/client" "$T/game"
 run_session() {
   : > "$T/log"; rm -f "$T/client-exit"
   PATH="$T/bin:$PATH" XDG_RUNTIME_DIR="$T/run" HOME="$T/home" RETROFORGE_SESSION_CMD="${SESSION_CMD:-$T/client}" \
-    RETROFORGE_OGUI_REAPER="$T/reaper" RETROFORGE_GAME_STOP_TIMEOUT=1 RETROFORGE_STEAM_PRESTART_DELAY="${PRESTART_DELAY:-off}" \
-    sh "$SESSION" < "$T/stdin" > "$T/session.out" 2>&1 &
+    RETROFORGE_OGUI_REAPER="$T/reaper" RETROFORGE_GAME_STOP_TIMEOUT=1 \
+    RETROFORGE_UPDATE_DELAY="${UPDATE_DELAY:-off}" sh "$SESSION" < "$T/stdin" > "$T/session.out" 2>&1 &
   spid=$!; spids+=("$spid")
 }
 waitfor() { for _ in $(seq 100); do eval "$1" && return 0; sleep 0.05; done; return 1; }
@@ -642,41 +611,59 @@ else
 fi
 
 # -------------------------------------------------------------------------------------------------
-CASE="Steam started in the background"
+CASE="store games updated in the background"
 if [ -e /etc/retroforge/session.conf ] || [ -e /usr/lib/retroforge/device-env ]; then
   ok "skipped: this host has RetroForge's session.conf/device-env, which would override the fakes"
 else
-  printf '#!/bin/bash\necho "steam DISPLAY=$DISPLAY PRESTART=${RETROFORGE_STEAM_PRESTART-} vram=${ENABLE_MESA_VRAM_REPORT_LIMIT-}:${VK_VRAM_REPORT_LIMIT_HEAP_SIZE-}:${VK_VRAM_REPORT_LIMIT_DEVICE_ID-} args=$*" >> "%s/log"\n' "$T" >"$T/bin/steam"
+  printf '#!/bin/sh\necho "store $*" >> "%s/log"\n' "$T" >"$T/store-fake"
+  chmod +x "$T/store-fake"
+  UPDATE_DELAY=0.3 RETROFORGE_UPDATE_EVERY=0.3 RETROFORGE_STORE_TOOL="$T/store-fake" RETROFORGE_UPDATE_RUN=env run_session
+  if waitfor '[ "$(grep -c "^store update --scheduled$" "$T/log")" -ge 2 ]'; then
+    ok "RETROFORGE_UPDATE_DELAY s after the shell, then every RETROFORGE_UPDATE_EVERY s: store update --scheduled"
+  else
+    bad "no background update: $(grep '^store' "$T/log") $(tail -3 "$T/session.out")"
+  fi
+  touch "$T/client-exit"; waitfor "! kill -0 $spid 2>/dev/null"; wait "$spid" 2>/dev/null
+  n=$(grep -c "^store update --scheduled$" "$T/log"); sleep 1
+  [ "$(grep -c "^store update --scheduled$" "$T/log")" -le $((n + 1)) ] \
+    && ok "no more updates once the session is over" || bad "updates go on after the session"
+  # Update while playing on (`store play-updates`): started outside the background slice, which a game freezes.
+  rm -f "$T/client-exit"; : >"$T/log"
+  cat >"$T/store-fake" <<EOF
+#!/bin/sh
+echo "store \$*" >> "$T/log"
+[ "\$1" = play-updates ] && echo '{"while_playing": true}'
+exit 0
+EOF
+  cat >"$T/playing-run" <<EOF
+#!/bin/sh
+echo playing-run >> "$T/log"
+exec "\$@"
+EOF
+  chmod +x "$T/playing-run"
+  UPDATE_DELAY=0.3 RETROFORGE_UPDATE_EVERY=0.3 RETROFORGE_STORE_TOOL="$T/store-fake" RETROFORGE_UPDATE_RUN=false \
+    RETROFORGE_UPDATE_PLAYING_RUN="$T/playing-run" run_session
+  waitfor 'grep -qx client-up "$T/log"'
+  if waitfor '[ "$(grep -c "^store update --scheduled$" "$T/log")" -ge 1 ]' && grep -qx playing-run "$T/log"; then
+    ok "Update while playing on: the run starts outside the background slice (a unit of its own)"
+  else
+    bad "while playing: $(cat "$T/log") | $(tail -5 "$T/session.out")"
+  fi
+  touch "$T/client-exit"; waitfor "! kill -0 $spid 2>/dev/null"; wait "$spid" 2>/dev/null
+fi
+
+# -------------------------------------------------------------------------------------------------
+CASE="no Steam in the background"
+if [ -e /etc/retroforge/session.conf ] || [ -e /usr/lib/retroforge/device-env ]; then
+  ok "skipped: this host has RetroForge's session.conf/device-env, which would override the fakes"
+else
+  # The client runs only when a launch needs it (umu-steamcli): the session starts none.
+  printf '#!/bin/bash\necho "steam $*" >> "%s/log"\n' "$T" >"$T/bin/steam"
   chmod +x "$T/bin/steam"
-  PRESTART_DELAY=0.3 RETROFORGE_GPU_CHIP_ID= run_session
-  if waitfor 'grep -q "^steam " "$T/log"'; then
-    grep -qx "steam DISPLAY=:2 PRESTART=1 vram=:: args=-gamepadui -steamos3 -steampal -steamdeck -silent" "$T/log" \
-      && ok "RETROFORGE_STEAM_PRESTART_DELAY s after the shell: steam, RETROFORGE_STEAM_PRESTART=1, on the games' Xwayland" \
-      || bad "$(grep '^steam ' "$T/log")"
-  else
-    bad "no background steam: $(tail -3 "$T/session.out")"
-  fi
-  touch "$T/client-exit"; waitfor "! kill -0 $spid 2>/dev/null"; wait "$spid" 2>/dev/null
-  # The shell's VRAM report (next case) goes to this client too, as to one OGUI starts: its games
-  # get it (mesa patch 0025 keeps the usage they are shown in step with the budget).
-  printf 'MemTotal:       3386492 kB\n' > "$T/meminfo"
-  PRESTART_DELAY=0.3 RETROFORGE_MEMINFO="$T/meminfo" RETROFORGE_GPU_CHIP_ID=0x5143:0x06010000 run_session
-  if waitfor 'grep -q "^steam " "$T/log"'; then
-    grep -qx "steam DISPLAY=:2 PRESTART=1 vram=1:512:0x5143:0x06010000 args=-gamepadui -steamos3 -steampal -steamdeck -silent" "$T/log" \
-      && ok "with the shell's VRAM report, as a client OGUI starts" || bad "$(grep '^steam ' "$T/log")"
-  else
-    bad "no background steam: $(tail -3 "$T/session.out")"
-  fi
-  touch "$T/client-exit"; waitfor "! kill -0 $spid 2>/dev/null"; wait "$spid" 2>/dev/null
-  rm -f "$T/meminfo"
-  PRESTART_DELAY=1 run_session
-  waitfor 'grep -qx client-up "$T/log"'; touch "$T/client-exit"
-  waitfor "! kill -0 $spid 2>/dev/null"; wait "$spid" 2>/dev/null; sleep 1.5
-  ! grep -q "^steam " "$T/log" && ok "not once the shell has ended" || bad "$(grep '^steam ' "$T/log")"
   run_session
-  waitfor 'grep -qx client-up "$T/log"'; sleep 0.5; touch "$T/client-exit"
+  waitfor 'grep -qx client-up "$T/log"'; sleep 1.5; touch "$T/client-exit"
   waitfor "! kill -0 $spid 2>/dev/null"; wait "$spid" 2>/dev/null
-  ! grep -q "^steam " "$T/log" && ok "RETROFORGE_STEAM_PRESTART_DELAY=off: none" || bad "$(grep '^steam ' "$T/log")"
+  ! grep -q "^steam " "$T/log" && ok "the session starts no Steam client" || bad "$(grep '^steam ' "$T/log")"
   rm -f "$T/bin/steam"
 fi
 

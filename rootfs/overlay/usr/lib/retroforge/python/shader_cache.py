@@ -7,12 +7,17 @@
 #   fozpipelinesv6/steamapprun_pipeline_cache.<bucket>/   what Steam's Fossilize layer recorded of the
 #       game on this device: steamapp_pipeline_cache.foz (merged by the client) and
 #       steamapprun_pipeline_cache.<uuid>.<n>.foz (one per run, before a merge)
+#   fozpipelinesv6/steamapprun_pipeline_cache.<hash>.<n>.foz   a recording made without the engine filter
+#       (the layer could not read it): no bucket folder, every engine in one file
 #   fozpipelinesv6/steam_pipeline_cache.foz               Steam's download for the game: every
 #       player's recordings of it, every engine mixed
 #   fozpipelinesv6/steamapprun_pipeline_cache.<bucket>/steam_pipeline_cache.foz   Steam's download for
 #       one engine bucket (bucket.json names it: DXVK and its major version). Its pipelines refer to set
 #       layouts and samplers that only the mixed download holds
-#   mesa_shader_cache_sf/   Mesa's cache the game runs with (Proton points MESA_SHADER_CACHE_DIR here)
+#   mesa_shader_cache_sf/   Mesa's cache the game runs with (Proton points MESA_SHADER_CACHE_DIR here):
+#       one folder per driver build and GPU (<key>/<GPU name>/foz_cache*.foz), the key Mesa's own hash
+#       of the driver, so a Mesa update or another board starts new ones. Steam's client pruned the old
+#       ones; prune_drivers does without it
 #
 # WHY ONE IDENTITY. fossilize_replay makes one Vulkan device, from the first application entry in its
 # database, and Mesa keys its cache by that application's engine too (drirc), so a pipeline replayed
@@ -23,6 +28,7 @@
 # of its own with only that application entry.
 import json
 import os
+import shutil
 import struct
 import zlib
 
@@ -35,22 +41,107 @@ RECORDING = "steamapprun_pipeline_cache"
 DOWNLOAD = "steam_pipeline_cache.foz"
 LAYER = os.path.join("vulkan", "implicit_layer.d", "steamfossilize_arm64.json")
 FILTER = "fossilize_engine_filters.json"
+# packages/fossilize: the same layer under Steam's variable names, with its own switch, for a card
+# without Steam's client (one that only ever used steamcli).
+OWN_LAYER = os.environ.get("RETROFORGE_FOSSILIZE_LAYER", "/usr/share/vulkan/implicit_layer.d/retroforge_fossilize.json")
+OWN_FILTER = os.environ.get("RETROFORGE_FOSSILIZE_FILTER", "/usr/share/retroforge/fossilize/" + FILTER)
 
 
 def recording_env(shader_path, steam_root, data_home):
     """The variables with which Steam's client has its Fossilize layer record a game, for a launch
-    without the client: {} when Steam's layer (registered in data_home) or its engine filter (in
-    steam_root) is not installed. The layer writes into <shader path>/fozpipelinesv6, made here."""
+    without the client: Steam's layer (registered in data_home) with its engine filter (in steam_root)
+    when both are installed, else packages/fossilize's, else {}. Only one is ever switched on. The
+    layer writes into <shader path>/fozpipelinesv6, made here."""
     filt = os.path.join(steam_root, FILTER)
-    if not (os.path.isfile(os.path.join(data_home, LAYER)) and os.path.isfile(filt)):
+    if os.path.isfile(os.path.join(data_home, LAYER)) and os.path.isfile(filt):
+        switch = "ENABLE_VK_LAYER_VALVE_steam_fossilize_1"
+    elif os.path.isfile(OWN_LAYER) and os.path.isfile(OWN_FILTER):
+        # A copy in the player's data: a Windows game runs in Steam's runtime, whose /usr is its own, and
+        # the layer there could not read the image's ("Failed to parse ApplicationInfoFilter": no engine
+        # buckets, so neither bucket folders nor Steam's engine downloads; Megabonk, RG 55G1, 2026-12-09).
+        switch, filt = "ENABLE_VK_LAYER_RETROFORGE_fossilize", os.path.join(data_home, "retroforge", "fossilize", FILTER)
+        try:
+            with open(OWN_FILTER, "rb") as f:
+                want = f.read()
+            try:
+                with open(filt, "rb") as f:
+                    same = f.read() == want
+            except OSError:
+                same = False
+            if not same:
+                os.makedirs(os.path.dirname(filt), exist_ok=True)
+                with open(filt + ".part", "wb") as f:
+                    f.write(want)
+                os.replace(filt + ".part", filt)
+        except OSError:
+            return {}
+    else:
         return {}
     try:
         os.makedirs(os.path.join(shader_path, FOZ_DIR), exist_ok=True)
     except OSError:
         return {}
-    return {"ENABLE_VK_LAYER_VALVE_steam_fossilize_1": "1",
+    return {switch: "1",
             "STEAM_FOSSILIZE_DUMP_PATH": os.path.join(shader_path, FOZ_DIR, RECORDING),
             "FOSSILIZE_APPLICATION_INFO_FILTER_PATH": filt}
+
+
+MESA_SF = "mesa_shader_cache_sf"
+STALE_DAYS = 30
+
+
+def prune_drivers(shader_path, days=STALE_DAYS):
+    """Remove the game's Mesa cache folders of driver builds and GPUs it no longer runs with:
+    [(folder, bytes)]. Mesa keeps <key>/<GPU name>/ per cache, the key its own hash of the driver build,
+    which nothing outside Mesa can compute, so use decides: a driver reads its folder whenever the game
+    starts (/home is relatime: the read moves the access time at least once a day), and one not read or
+    written for `days` before the game's most recently used folder belongs to a build that is gone, or
+    to a GPU the card has left (a move to another board with the same Mesa puts the new GPU beside the
+    old one under the same key). Measured against the game's own last use, not today: a game not played
+    for a year keeps every folder, a card back in its old board within `days` finds its cache, and the
+    clock does not matter. A key left empty goes too."""
+    root = os.path.join(shader_path, MESA_SF)
+    try:
+        keys = [e.path for e in os.scandir(root) if e.is_dir(follow_symlinks=False)]
+    except OSError:
+        return []
+    used = {}
+    for key in keys:
+        try:
+            gpus = [e.path for e in os.scandir(key) if e.is_dir(follow_symlinks=False)]
+        except OSError:
+            continue
+        for folder in gpus:
+            try:
+                last = os.stat(folder, follow_symlinks=False).st_mtime_ns
+            except OSError:
+                continue
+            size = 0
+            for path, _dirs, files in os.walk(folder):
+                for name in files:
+                    try:
+                        st = os.stat(os.path.join(path, name), follow_symlinks=False)
+                    except OSError:
+                        continue
+                    last = max(last, st.st_atime_ns, st.st_mtime_ns)
+                    size += st.st_size
+            used[folder] = (last, size)
+    if len(used) < 2:
+        return []
+    cut = max(last for last, _size in used.values()) - days * 86400 * 10**9
+    gone = []
+    for folder, (last, size) in sorted(used.items()):
+        if last < cut:
+            try:
+                shutil.rmtree(folder)
+            except OSError:
+                continue
+            gone.append((folder, size))
+            try:
+                os.rmdir(os.path.dirname(folder))  # its key, when nothing else is in it
+            except OSError:
+                pass
+    return gone
 
 
 def cache_env(shader_path):
@@ -141,6 +232,9 @@ def folder_files(folder):
         return [], []
     for sub in subs:
         d = os.path.join(foz, sub)
+        if sub.startswith(RECORDING + ".") and sub.endswith(".foz") and os.path.isfile(d):
+            recordings.append(d)  # recorded without the engine filter: no bucket folder
+            continue
         if not (sub.startswith(RECORDING + ".") and os.path.isdir(d)):
             continue
         bucket = None

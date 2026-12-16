@@ -108,7 +108,7 @@ done
 [ -x "$POST_INSTALL" ] || die "no post-install handler at $POST_INSTALL"
 if [ "$INFO_ONLY" = 0 ]; then
   # shellcheck disable=SC2086  # DEVTEST is a predicate, not a path
-  [ $DEVTEST "$TARGET_DEV" ] || die "$TARGET_DEV is not a block device"
+  test $DEVTEST "$TARGET_DEV" || die "$TARGET_DEV is not a block device"
 fi
 [ -n "$BUNDLE" ] || die "no bundle given"
 

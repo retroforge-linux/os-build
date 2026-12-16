@@ -1,0 +1,47 @@
+From: sunshineinabox <aqemail@gmail.com>
+Subject: [PATCH] avcodec/v4l2m2m: the visible size from VIDIOC_G_SELECTION
+
+The visible size was read only after VIDIOC_S_SELECTION worked, and iris has no
+S_SELECTION for decoders: frames carried iris's padded size (1792x1088 for a 1722x1080
+stream) and Steam Link drew the padding down the right side. The size now comes from
+G_SELECTION's COMPOSE target, the stateful decoder interface's, else CROP.
+---
+--- a/libavcodec/v4l2_m2m_dec.c
++++ b/libavcodec/v4l2_m2m_dec.c
+@@ -83,17 +83,26 @@
+     selection.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+     selection.r.height = avctx->coded_height;
+     selection.r.width = avctx->coded_width;
+-    ret = ioctl(s->fd, VIDIOC_S_SELECTION, &selection);
+-    if (!ret) {
++    ioctl(s->fd, VIDIOC_S_SELECTION, &selection);
++
++    /* 3.1 the visible size, which a driver reports whether or not it takes S_SELECTION (iris
++     *     does not): the stateful decoder interface's COMPOSE target, else CROP. Without it the
++     *     frames carry the driver's padded size, and the padding shows. */
++    memset(&selection, 0, sizeof(selection));
++    selection.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
++    selection.target = V4L2_SEL_TGT_COMPOSE;
++    ret = ioctl(s->fd, VIDIOC_G_SELECTION, &selection);
++    if (ret) {
++        selection.target = V4L2_SEL_TGT_CROP;
+         ret = ioctl(s->fd, VIDIOC_G_SELECTION, &selection);
+-        if (ret) {
+-            av_log(avctx, AV_LOG_WARNING, "VIDIOC_G_SELECTION ioctl\n");
+-        } else {
+-            av_log(avctx, AV_LOG_DEBUG, "crop output %dx%d\n", selection.r.width, selection.r.height);
+-            /* update the size of the resulting frame */
+-            capture->height = selection.r.height;
+-            capture->width  = selection.r.width;
+-        }
++    }
++    if (ret) {
++        av_log(avctx, AV_LOG_DEBUG, "VIDIOC_G_SELECTION ioctl\n");
++    } else if (selection.r.width && selection.r.height) {
++        av_log(avctx, AV_LOG_VERBOSE, "crop output %dx%d\n", selection.r.width, selection.r.height);
++        /* update the size of the resulting frame */
++        capture->height = selection.r.height;
++        capture->width  = selection.r.width;
+     }
+ 
+     /* 4. init the capture context now that we have the capture format */
