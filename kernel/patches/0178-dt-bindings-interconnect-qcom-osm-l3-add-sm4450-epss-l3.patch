@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Wed, 16 Dec 2026 12:00:00 -0800
+Subject: [PATCH] dt-bindings: interconnect: qcom,osm-l3: add SM4450 EPSS L3
+
+SM4450 has an EPSS L3 block like SM8550: the frequency LUT at 0x100 and
+the shared L3 vote at 0x90. Document its compatible, with qcom,epss-l3
+as the fallback.
+---
+ Documentation/devicetree/bindings/interconnect/qcom,osm-l3.yaml | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Documentation/devicetree/bindings/interconnect/qcom,osm-l3.yaml b/Documentation/devicetree/bindings/interconnect/qcom,osm-l3.yaml
+index 3b8ebe1..0d13ac3 100644
+--- a/Documentation/devicetree/bindings/interconnect/qcom,osm-l3.yaml
++++ b/Documentation/devicetree/bindings/interconnect/qcom,osm-l3.yaml
+@@ -34,6 +34,7 @@ properties:
+               - qcom,sa8775p-epss-l3
+               - qcom,sc7280-epss-l3
+               - qcom,sc8280xp-epss-l3
++              - qcom,sm4450-epss-l3
+               - qcom,sm6375-cpucp-l3
+               - qcom,sm8250-epss-l3
+               - qcom,sm8350-epss-l3

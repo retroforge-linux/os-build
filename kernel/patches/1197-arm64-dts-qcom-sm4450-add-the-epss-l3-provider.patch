@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Wed, 16 Dec 2026 12:00:00 -0800
+Subject: [PATCH] arm64: dts: qcom: sm4450: add the EPSS L3 provider
+
+Add the EPSS L3 interconnect provider at 0x17d90000 so CPUs can vote for
+the L3 clock; without it the L3 stays at whatever the boot firmware left.
+
+The XO input is RPMH_CXO_CLK, which is already 19.2 MHz on SM4450
+(bi_tcxo_div4); bi_tcxo_div2 would halve the LUT frequencies the driver
+reads.
+---
+ arch/arm64/boot/dts/qcom/sm4450.dtsi | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm4450.dtsi b/arch/arm64/boot/dts/qcom/sm4450.dtsi
+index e2f4b92..83e4a26 100644
+--- a/arch/arm64/boot/dts/qcom/sm4450.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm4450.dtsi
+@@ -677,6 +677,16 @@ rpmhpd_opp_turbo_l1: opp-416 {
+ 			};
+ 		};
+ 
++		epss_l3: interconnect@17d90000 {
++			compatible = "qcom,sm4450-epss-l3", "qcom,epss-l3";
++			reg = <0 0x17d90000 0 0x1000>;
++
++			clocks = <&rpmhcc RPMH_CXO_CLK>, <&gcc GCC_GPLL0>;
++			clock-names = "xo", "alternate";
++
++			#interconnect-cells = <1>;
++		};
++
+ 		cpufreq_hw: cpufreq@17d91000 {
+ 			compatible = "qcom,sm4450-cpufreq-epss", "qcom,cpufreq-epss";
+ 			reg = <0 0x17d91000 0 0x1000>,
