@@ -564,6 +564,7 @@ test: verify-lock ## Run every offline suite (host, no build needed)
 	bash $(TESTS_DIR)/test-lib-container.sh
 	bash $(TESTS_DIR)/test-verify-lock.sh
 	bash $(TESTS_DIR)/test-mesa-source.sh
+	bash $(TESTS_DIR)/test-overlay-cache-chown.sh
 	bash $(TESTS_DIR)/test-source-mirror.sh
 	bash $(TESTS_DIR)/test-fex-guest.sh
 	bash $(TESTS_DIR)/test-guard.sh

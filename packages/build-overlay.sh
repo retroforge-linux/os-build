@@ -591,12 +591,32 @@ build_one() {
         pacman_S --needed --noconfirm --asdeps $deps
       fi
       exec 9>&-
+      # The shared caches go to the builder, who compiles into them, while the builds beside this
+      # one are already using them: ccache creates and deletes lock files (stats.lock is a symlink)
+      # and temp files in /ccache all the time, Go its .partial and .tmp files in /gocache. A
+      # `chown -R` that met a file gone between listing it and chowning it failed the whole build
+      # ("changing ownership of /ccache/9/stats.lock: No such file or directory": mangohud beside
+      # mesa on an empty cache, 2026-12-16). So only what is not the builder`s already is chowned
+      # (after the first build of a run, nothing: the walk rewrites no metadata), and a file that
+      # vanished mid-walk is no error, it needs no owner. Any other error still fails the build.
+      chown_shared() {
+        local errs others rc=0
+        [ -d "$1" ] || { echo "[overlay] $1 is missing" >&2; return 1; }
+        errs=$(LC_ALL=C find "$1" -ignore_readdir_race ! -user builder \
+                 -exec chown -h builder {} + 2>&1 >/dev/null) || rc=$?
+        others=$(grep -v -e ": No such file or directory\$" <<<"$errs" || true)
+        [ -z "$others" ] || printf "%s\n" "$others" >&2
+        if [ "$rc" -ne 0 ] && { [ -n "$others" ] || [ -z "$errs" ]; }; then
+          echo "[overlay] could not give $1 to the builder (find exit $rc)" >&2
+          return 1
+        fi
+      }
       ccache_env=()
       if [ "$USE_CCACHE" != 0 ]; then
         sed -i "s/^\(BUILDENV=.*\)!ccache/\1ccache/" /etc/makepkg.conf
         grep -q "^BUILDENV=.* ccache" /etc/makepkg.conf \
           || { echo "[overlay] could not enable ccache in makepkg.conf BUILDENV" >&2; exit 1; }
-        chown -R builder /ccache
+        chown_shared /ccache
         ccache_env=(CCACHE_DIR=/ccache CCACHE_MAXSIZE=20G)
         # No --zero-stats: with builds side by side it would wipe another build`s numbers mid-run,
         # so the stats printed at the end are the cache`s running totals.
@@ -606,7 +626,7 @@ build_one() {
       dl_env=()
       if [ "$USE_DLCACHE" != 0 ]; then
         mkdir -p /gocache/mod /gocache/build
-        chown -R builder /gocache
+        chown_shared /gocache
         dl_env=(GOMODCACHE=/gocache/mod GOCACHE=/gocache/build)
       fi
       # Parallel make (see THREADS in the host script). Written into makepkg.conf as well as the

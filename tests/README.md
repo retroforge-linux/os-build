@@ -47,6 +47,8 @@ are invoked directly there rather than through `make test-disk` — a failure na
   written by `lib-unity-data.py`).
 - **The tree itself** — `test-guard.sh`, `test-lib-pins.sh`, `test-verify-lock.sh`, and
   `test-upstream-name.sh` (no leftover upstream name anywhere).
+- **The overlay build** — `test-overlay-cache-chown.sh` (a package build gives the shared ccache and
+  Go cache to its builder user while other builds write into them).
 - **Publishing** — `test-publish-bundle.sh`, `test-verify-signing.sh`.
 
 ## Adding one
