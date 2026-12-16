@@ -961,8 +961,8 @@ Drafts, prereleases and assets still uploading are skipped. The tarball (~470 MB
 answer without an ARMv8.1 build, the installed release stays (exit 0, and the log says why); on a card
 with nothing installed yet, it fails (exit 1) and the row says so. A `tag:` in the pin holds one release
 instead (reproducible builds, or keeping players off a bad release), optionally with its `sha512:`;
-once that release is installed nothing is asked. On 2026-11-30 the channel resolves to
-`cachyos-11.0-20261015-slr-armv8-r5`.
+once that release is installed nothing is asked. On 2026-12-15 the channel resolves to
+`cachyos-11.0-20261203-slr-armv8-r6`.
 
 **One name.** Whatever the release, the tool is
 `~/.local/share/Steam/compatibilitytools.d/proton-cachyos-arm64-retroforge/`, and its
@@ -1045,7 +1045,9 @@ and at `-march=armv8.1-a`, `+v8.1a` and FEX built for ARMv8.1 for every other CP
 compressed on the Adreno 6xx; Sarek's DXGI makes swap chains for vkd3d-proton). Both tarballs go into one
 release (`<tag>-armv8`, `<tag>-armv8-r<n>`). When those Makefile lines change upstream the build stops,
 and a release goes out only when both builds succeed and the ARMv8.0 one's LSE scan (`scan-lse.py`, from
-sunshineinabox/proton-armv8) finds no inline LSE/RCpc. Being Proton-CachyOS, it carries DXVK-Sarek and
+sunshineinabox/proton-armv8) finds no inline LSE/RCpc outside the prebuilt files its `scan-allow.txt`
+lists (Xalia's `xalia.exe` and `SDL3.dll`, and since 11.0-20261203 umu-protonfixes' zenity wait dialog,
+shown while a fix runs past 1 s), which run on the kernel's LSE emulation (patches 0025-0027). Being Proton-CachyOS, it carries DXVK-Sarek and
 umu-protonfixes, and runs a game without the Steam client when `UMU_ID` is set, which the store's launcher
 needs. The store also gives a game the Steam app id in its umu id (`umu-1245620` -> `1245620`) as its
 `SteamAppId`, `SteamGameId` and `STEAM_COMPAT_APP_ID`, as umu-run does: Proton's own per-game settings go

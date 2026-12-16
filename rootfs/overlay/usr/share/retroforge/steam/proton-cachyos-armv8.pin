@@ -1,7 +1,8 @@
 # Proton-CachyOS for ARMv8.0 CPUs (no LSE atomics, e.g. the SM6115): CachyOS's own arm64 build of each
 # of its cachyos-*-slr releases, rebuilt with -march=armv8-a by retroforge-linux/proton-cachyos-armv8,
-# whose CI publishes a release only when no arm64 binary in it has an inline LSE/RCpc instruction.
-# steam-compat-tools takes this pin instead of proton-cachyos-arm64.pin when /proc/cpuinfo has no
+# whose CI publishes a release only when no arm64 binary in it has an inline LSE/RCpc instruction, but
+# for the prebuilt ones its scan-allow.txt lists (Xalia's, and since 11.0-20261203 umu-protonfixes'
+# zenity wait dialog), which run on the kernel's LSE emulation. steam-compat-tools takes this pin instead of proton-cachyos-arm64.pin when /proc/cpuinfo has no
 # `atomics`. Proton-CachyOS's own arm64 build needs the kernel's LSE emulation there (kernel/patches/0025),
 # ~0.3-0.5 us per atomic, ~94% of it from its ntdll.dll (docs/steam-arm64.md).
 #
