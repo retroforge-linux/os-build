@@ -602,3 +602,18 @@ Drop either when mesa takes an equivalent change.
   without it. Applies at fuzz 0 on top of 0003-0050; on drm-shim Turnip as A630 reports both features.
   Not run on the GPU yet: the CTS 8- and 16-bit storage groups and the 8-bit compute check (0028's)
   are owed on the Odin once it boots Linux. Captures: `~/Documents/adreno-blob-captures/a630-odin`.
+
+## Per-set descriptor limit with three-slot storage buffers (0052), added 2026-12-16
+
+- **0052-tu-lower-maxPerSetDescriptors-for-three-slot-storage-descriptors.patch** — from
+  armada-os/armada `11297d8e` (PR #1124, their stable `0033`), unchanged. 0026, 0028 and 0051 give a
+  storage buffer a third 64-byte descriptor (192 bytes) on GPUs without isam.v, but
+  `maxPerSetDescriptors` still divided the 1 GiB set size by two (8,388,608), so
+  `vkGetDescriptorSetLayoutSupport` refused storage-buffer bindings of about 5.59M to 8.39M
+  descriptors that the limit promised. CTS `dEQP-VK.api.maintenance3_check.descriptor_set` asks for
+  exactly that. This divides by three wherever `storage_8bit` is set without `has_isam_v`: here the
+  A650 (0026), the A610 and A613 (0028) and the A630 (0051), not only the a6xx gen3 its comment names.
+  No game asks for a set that large. Applies at fuzz 0 on top of 0003-0051. On drm-shim Turnip with
+  CTS 1.4.6.2, that test failed as A650, A610 and A630 (8,388,608 storage buffers refused) and passes
+  with 0052 (limit 5,592,405); the A740 keeps 8,388,608 and passes. The shim has no A613 entry, which
+  takes the same path as the A610. Drop together with 0026, 0028 and 0051.
