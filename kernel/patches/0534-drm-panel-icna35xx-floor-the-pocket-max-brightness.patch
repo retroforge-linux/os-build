@@ -1,0 +1,52 @@
+From: sunshineinabox <aqemail@gmail.com>
+Subject: [PATCH] drm/panel: icna35xx: floor the Pocket Max brightness
+
+Below a DBV of about 1340 the Pocket Max panel lifts near-black to a
+visible green. Its stock Android shows the same; the panel's own
+response changes there, not the commands we send.
+
+Add a per-panel floor for any non-zero brightness and set it to 1350 on
+the Pocket Max. The bottom ~12% of the scale now holds at the floor
+instead of turning green.
+---
+ drivers/gpu/drm/panel/panel-ddic-icna35xx.c | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/panel/panel-ddic-icna35xx.c b/drivers/gpu/drm/panel/panel-ddic-icna35xx.c
+index b76a941..738d155 100644
+--- a/drivers/gpu/drm/panel/panel-ddic-icna35xx.c
++++ b/drivers/gpu/drm/panel/panel-ddic-icna35xx.c
+@@ -56,6 +56,8 @@ struct panel_desc {
+ 	const u16 *bl_levels;
+ 	unsigned int num_bl_levels;
+ 	unsigned int bl_num_interp;
++	/* Lowest DBV sent for a non-zero brightness */
++	u16 bl_min;
+ 
+ 	struct drm_dsc_config dsc;
+ 
+@@ -637,6 +639,8 @@ static struct panel_desc mangmi_pocket_max_desc = {
+ 	.bl_levels = mangmi_pocket_max_bl_levels,
+ 	.num_bl_levels = ARRAY_SIZE(mangmi_pocket_max_bl_levels),
+ 	.bl_num_interp = 32,
++	/* Below this the panel shows near-black as green */
++	.bl_min = 1350,
+ 	.dsc = {
+ 		.dsc_version_major = 0x1,
+ 		.dsc_version_minor = 0x1,
+@@ -773,10 +777,13 @@ static int icna35xx_bl_update_status(struct backlight_device *bl)
+ {
+ 	struct mipi_dsi_device *dsi = bl_get_data(bl);
+ 	struct panel_info *pinfo = mipi_dsi_get_drvdata(dsi);
+-	u16 brightness = drm_panel_bl_levels_map(&pinfo->bl_levels,
+-						 backlight_get_brightness(bl));
++	int level = backlight_get_brightness(bl);
++	u16 brightness = drm_panel_bl_levels_map(&pinfo->bl_levels, level);
+ 	int ret;
+ 
++	if (level)
++		brightness = max(brightness, pinfo->desc->bl_min);
++
+ 	/* Powered off: drm_panel_enable() sends the brightness once it is up. */
+ 	if (!pinfo->panel.prepared)
+ 		return 0;
