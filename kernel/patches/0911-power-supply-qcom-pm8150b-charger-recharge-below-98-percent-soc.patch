@@ -1,0 +1,229 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Wed, 16 Dec 2026 15:30:00 -0800
+Subject: [PATCH] power: supply: qcom_pm8150b_charger, qcom_fg: recharge at
+ 98 % and hold 100 % while full
+
+The recharge threshold was written as a raw 98, but the register counts in
+1/255 steps of full charge, so it meant 38 %. The recharge source in
+CHGR_CFG2 was never set either, so the bootloader's choice stood. Select
+SOC-based recharge at 98 % with one sample, as the vendor smb5 driver does
+on kona boards (qcom,auto-recharge-soc = <98> in their device trees).
+
+With that, a battery left on the charger shows 100, 99, 98 and back to 100:
+once charging ends the gauge drifts down as the cell relaxes, and the
+charger tops it up at 98 %. The vendor fuel gauge driver hides this, and
+the stock kona device trees turn it on (qcom,hold-soc-while-full,
+qcom,linearize-soc): it reports 100 % while the charger says full, and once
+the charger stops saying so, it eases the value down to the gauge's
+instead of dropping at once. Do the same in qcom_fg.
+---
+diff --git a/drivers/power/supply/qcom_fg.c b/drivers/power/supply/qcom_fg.c
+index 41bbdb9..6bc15c2 100644
+--- a/drivers/power/supply/qcom_fg.c
++++ b/drivers/power/supply/qcom_fg.c
+@@ -6,6 +6,7 @@
+ #include <linux/kernel.h>
+ #include <linux/math64.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/of_address.h>
+ #include <linux/of_device.h>
+ #include <linux/of_irq.h>
+@@ -94,6 +95,11 @@ struct qcom_fg_chip {
+ 	int status;
+ 	struct delayed_work status_changed_work;
+ 
++	struct mutex soc_lock;
++	bool charge_full;
++	int maint_soc;
++	int last_soc;
++
+ 	struct completion sram_access_granted;
+ 	struct completion sram_access_revoked;
+ 	struct workqueue_struct *sram_wq;
+@@ -478,13 +484,13 @@ out:
+  * ***********************/
+ 
+ /**
+- * @brief qcom_fg_get_capacity() - Get remaining capacity of battery
++ * @brief qcom_fg_get_msoc() - Get the gauge's monotonic state of charge
+  *
+  * @param chip Pointer to chip
+  * @param val Pointer to store value at
+  * @return int 0 on success, negative errno on error
+  */
+-static int qcom_fg_get_capacity(struct qcom_fg_chip *chip, int *val)
++static int qcom_fg_get_msoc(struct qcom_fg_chip *chip, int *val)
+ {
+ 	u8 cap[2];
+ 	int ret;
+@@ -504,6 +510,75 @@ static int qcom_fg_get_capacity(struct qcom_fg_chip *chip, int *val)
+ 	return 0;
+ }
+ 
++/*
++ * Once charging terminates the gauge drifts down from 100 % as the cell
++ * relaxes, and the charger tops it up again at its recharge threshold. Hold
++ * 100 % while the charger reports full, as the vendor driver does
++ * (hold-soc-while-full). When the charger leaves full, ease the reported
++ * value down to the gauge's instead of jumping: one percent per percent the
++ * gauge falls, and one more each time it crosses a multiple of ten
++ * (linearize-soc).
++ */
++static int qcom_fg_hold_soc(struct qcom_fg_chip *chip, int msoc)
++{
++	bool full = chip->chg_psy &&
++		    READ_ONCE(chip->status) == POWER_SUPPLY_STATUS_FULL;
++
++	if (full) {
++		if (chip->charge_full || msoc >= 99) {
++			chip->charge_full = true;
++			chip->maint_soc = 0;
++			return 100;
++		}
++	} else if (chip->charge_full) {
++		chip->charge_full = false;
++		if (100 - msoc <= 9) {
++			chip->maint_soc = 100;
++			chip->last_soc = msoc;
++		}
++	}
++
++	if (!chip->maint_soc)
++		return msoc;
++
++	while (chip->last_soc > msoc) {
++		chip->last_soc--;
++		chip->maint_soc--;
++		if (!(chip->last_soc % 10))
++			chip->maint_soc--;
++	}
++	chip->last_soc = msoc;
++
++	if (msoc >= chip->maint_soc) {
++		chip->maint_soc = 0;
++		return msoc;
++	}
++
++	return chip->maint_soc;
++}
++
++/**
++ * @brief qcom_fg_get_capacity() - Get remaining capacity of battery
++ *
++ * @param chip Pointer to chip
++ * @param val Pointer to store value at
++ * @return int 0 on success, negative errno on error
++ */
++static int qcom_fg_get_capacity(struct qcom_fg_chip *chip, int *val)
++{
++	int msoc, ret;
++
++	ret = qcom_fg_get_msoc(chip, &msoc);
++	if (ret)
++		return ret;
++
++	mutex_lock(&chip->soc_lock);
++	*val = qcom_fg_hold_soc(chip, msoc);
++	mutex_unlock(&chip->soc_lock);
++
++	return 0;
++}
++
+ /**
+  * @brief qcom_fg_get_temperature() - Get temperature of battery
+  *
+@@ -1103,7 +1178,7 @@ static int qcom_fg_notifier_call(struct notifier_block *nb,
+ 	struct qcom_fg_chip *chip = container_of(nb, struct qcom_fg_chip, nb);
+ 	struct power_supply *psy = v;
+ 	union power_supply_propval propval;
+-	int ret;
++	int soc, ret;
+ 
+ 	if (psy == chip->chg_psy) {
+ 		ret = power_supply_get_property(psy,
+@@ -1113,6 +1188,9 @@ static int qcom_fg_notifier_call(struct notifier_block *nb,
+ 
+ 		chip->status = propval.intval;
+ 
++		/* Take or release the 100 % hold as the charger changes */
++		qcom_fg_get_capacity(chip, &soc);
++
+ 		power_supply_changed(chip->batt_psy);
+ 
+ 		if (chip->status == POWER_SUPPLY_STATUS_UNKNOWN) {
+@@ -1151,6 +1229,10 @@ static int qcom_fg_probe(struct platform_device *pdev)
+ 	chip->dev = &pdev->dev;
+ 	chip->ops = of_device_get_match_data(&pdev->dev);
+ 
++	ret = devm_mutex_init(chip->dev, &chip->soc_lock);
++	if (ret)
++		return ret;
++
+ 	chip->regmap = dev_get_regmap(pdev->dev.parent, NULL);
+ 	if (!chip->regmap) {
+ 		dev_err(chip->dev, "Failed to locate the regmap\n");
+@@ -1325,6 +1407,10 @@ static int qcom_fg_probe(struct platform_device *pdev)
+ 				"Failed to register notifier: %d\n", ret);
+ 			return ret;
+ 		}
++
++		/* The charger may have reported before we were here */
++		qcom_fg_notifier_call(&chip->nb, PSY_EVENT_PROP_CHANGED,
++				      chip->chg_psy);
+ 	}
+ 
+ 	return 0;
+diff --git a/drivers/power/supply/qcom_pm8150b_charger.c b/drivers/power/supply/qcom_pm8150b_charger.c
+index 7fbd63b..b84b541 100644
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -65,8 +65,9 @@
+ #define EN_FAVOR_IN_BIT				BIT(5)
+ #define BAT_OV_ECC_BIT				BIT(4)
+ #define I_TERM_BIT				BIT(3)
+-#define AUTO_RECHG_BIT				BIT(2)
+-#define SOC_BASED_RECHG_BIT			BIT(1)
++#define RECHG_MASK				GENMASK(2, 1)
++#define VBAT_BASED_RECHG_BIT			BIT(2)
++#define SOC_BASED_RECHG_BIT			GENMASK(2, 1)
+ #define CHARGER_INHIBIT_BIT			BIT(0)
+ 
+ #define PRE_CHARGE_CURRENT_CFG			0x60
+@@ -75,11 +76,16 @@
+ #define FAST_CHARGE_CURRENT_CFG			0x61
+ #define FAST_CHARGE_CURRENT_SETTING_MASK	GENMASK(7, 0)
+ 
++#define CHGR_NO_SAMPLE_TERM_RCHG_CFG		0x6B
++#define NO_OF_SAMPLE_FOR_RCHG_MASK		GENMASK(3, 2)
++
+ #define FLOAT_VOLTAGE_CFG			0x70
+ #define FLOAT_VOLTAGE_SETTING_MASK		GENMASK(7, 0)
+ 
+ #define CHARGE_RCHG_SOC_THRESHOLD_CFG_REG	0x7D
+ #define CHARGE_RCHG_SOC_THRESHOLD_CFG_MASK	GENMASK(7, 0)
++/* The threshold counts in 1/255 steps of full charge */
++#define RCHG_SOC_THRESHOLD(pct)			(((pct) * 255 + 50) / 100)
+ 
+ #define ICL_STATUS				0x107
+ #define ICL_INPUT_CURRENT_LIMIT_MASK		GENMASK(7, 0)
+@@ -1220,12 +1226,16 @@ static const struct smb5_register smb5_init_seq[] = {
+ 	/* Configure VBUS for software control */
+ 	{ .addr = OTG_CFG, .mask = OTG_EN_SRC_CFG_BIT, .val = 0 },
+ 	/*
+-	 * Use VBAT to determine the recharge threshold when battery is full
+-	 * rather than the state of charge.
++	 * Recharge a full battery once its state of charge falls below 98 %,
++	 * on one sample, as the vendor driver sets up kona boards.
+ 	 */
++	{ .addr = CHGR_CFG2, .mask = RECHG_MASK, .val = SOC_BASED_RECHG_BIT },
+ 	{ .addr = CHARGE_RCHG_SOC_THRESHOLD_CFG_REG,
+ 	  .mask = CHARGE_RCHG_SOC_THRESHOLD_CFG_MASK,
+-	  .val = 98 },
++	  .val = RCHG_SOC_THRESHOLD(98) },
++	{ .addr = CHGR_NO_SAMPLE_TERM_RCHG_CFG,
++	  .mask = NO_OF_SAMPLE_FOR_RCHG_MASK,
++	  .val = 0 },
+ 	/* Enable charging */
+ 	{ .addr = CHARGING_ENABLE_CMD,
+ 	  .mask = CHARGING_ENABLE_CMD_BIT,
