@@ -628,8 +628,8 @@ installed the other build, 15-18 MB, 5 s after the call, three times of three, w
 the client's next start marked the tool `Update Required` and put the download off by six hours (`Update
 delayed for 22033 secs`). So nothing changes with no client running, nor while Steam runs a game, and the
 row says which. Windows games are not affected: each arm64 Proton has its own FEX compiled in
-(`libarm64ecfex`, `libwow64fex`: FEX-2610 in Proton-CachyOS ARMv8.0 of 2026-10-15), which changes only
-with the Proton.
+(`libarm64ecfex`, `libwow64fex`: FEX efe2bb7c, FEX-2611-149, in our Proton-CachyOS
+`cachyos-11.0-20261203-slr` and `cachyos-11.0-20261204-slr`), which changes only with the Proton.
 
 ### Only our drivers in the guest
 
