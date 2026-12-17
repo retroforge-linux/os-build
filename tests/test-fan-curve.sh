@@ -350,13 +350,14 @@ check("led: channels follow multi_index", pd.led_intensity("red green blue", (0,
 check("led: other channel order", pd.led_intensity("blue red green", (1, 2, 3)), "3 1 2")
 check("led: unknown channel gets 0", pd.led_intensity("red white", (9, 9, 9)), "9 0")
 leds = tmp / "leds"
-for name, multi in (("rgb:l1", True), ("rgb:l2", True), ("mmc0::", False), ("left_red_1", False)):
+for name, multi in (("rgb:l1", True), ("rgb:l2", True), ("mmc0::", False), ("left_red_1", False),
+                    ("input12:rgb:indicator", True)):  # InputPlumber's DualSense Edge's lightbar
     d = leds / name; d.mkdir(parents=True, exist_ok=True)
     (d / "brightness").write_text("0\n"); (d / "max_brightness").write_text("255\n")
     if multi:
         (d / "multi_index").write_text("red green blue\n"); (d / "multi_intensity").write_text("255 255 255\n")
 found = pd.discover_leds(leds, hw=tmp / "no-hw-map")
-check("led: only multicolor LEDs are found", [p.name for p in found], ["rgb:l1", "rgb:l2"])
+check("led: only multicolor LEDs are found, not an input device's (the DualSense pad's lightbar)", [p.name for p in found], ["rgb:l1", "rgb:l2"])
 pd.apply_leds(found, (0, 96, 255), 64)
 check("led: colour written", (leds / "rgb:l1" / "multi_intensity").read_text().strip(), "0 96 255")
 check("led: brightness written", (leds / "rgb:l2" / "brightness").read_text().strip(), "64")

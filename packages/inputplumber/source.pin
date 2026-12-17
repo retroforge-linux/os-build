@@ -1,5 +1,6 @@
 # InputPlumber — the input daemon: reads each board's pad/MCU (devices.d + capability maps) and
-# presents one virtual Xbox 360 pad to OpenGamepadUI and every emulator. Built FROM SOURCE via
+# presents one virtual DualSense Edge (ds5-edge, since 2026-12-17; an Xbox 360 pad before) to
+# OpenGamepadUI and every emulator. Built FROM SOURCE via
 # the local PKGBUILD since 0.82.0 (a prebuilt.pin on the release tarball before that — see git
 # history for the pin and its device-adoption notes); from source because of the patches:
 #
@@ -43,6 +44,11 @@
 #         Every SourceDeviceClient send must wake its source: an unwoken upload_effect misses its
 #         200 ms reply window and the game's EVIOCSFF fails with EPERM. Other sources (hidraw,
 #         iio) and targets (Deck, DualSense, ...) keep polling. Drop once upstream carries it.
+#         THE DUALSENSE TARGET every board presents since 2026-12-17 is one that polls: every 4 ms
+#         (src/input/target/mod.rs), ~250 wakeups/s in games and at rest, where the xb360 target
+#         slept. Making it wait as xpad does needs the UHID device's fd, and uhid-virt 0.0.8 (the
+#         newest) keeps it private (no AsRawFd/AsFd on UHIDDevice): an uhid-virt change upstream, or
+#         a vendored copy, comes first. Measure it on hardware (0005's method) before deciding.
 name: inputplumber
 pkgbuild_local: PKGBUILD
 patches: 0001-feat-Input-Layers-add-input-layers-to-map-button-com.patch 0002-feat-Input-Layers-emit-events-when-a-layer-activatio.patch 0003-fix-Input-Layers-release-layer-outputs-before-loadin.patch 0004-fix-DBus-threshold-axis-and-trigger-input-a-profile-translated.patch 0005-perf-wait-for-input-instead-of-polling-source-and-target-devices.patch

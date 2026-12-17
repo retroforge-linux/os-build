@@ -30,12 +30,13 @@
 #                     without the other and both buttons open the same panel.
 #
 #                     The swap is not symmetric underneath, which is worth knowing before
-#                     debugging it: on the Xbox target this config emits, QuickAccess is
-#                     not a button at all. src/input/target/xpad.rs::write_event intercepts it and
-#                     synthesises a timed Guide+South chord (Guide at 0 ms, South at 160 ms, Guide
-#                     released at 240 ms) -- the Steam QAM chord on an Xbox pad. Guide passes
-#                     through as itself. So the home button now produces a chord and the `...`
-#                     button a plain press, and a stopwatch on an evdev trace will show it.
+#                     debugging it: on the gamepad target this config emits, QuickAccess is
+#                     not a button at all. src/input/target/dualsense.rs::write_event (as xpad.rs
+#                     did on the Xbox targets) intercepts it and synthesises a timed Guide+South
+#                     chord, PS + Cross (PS at 0 ms, Cross at 80 ms; Cross released at 160 ms, PS
+#                     at 240 ms) -- the Steam QAM chord. Guide passes through as itself. So the
+#                     home button produces a chord and the `...` button a plain press, and a
+#                     stopwatch on an evdev trace will show it.
 #
 #                     History, so the swap is not mistaken for the bug it replaced: KEY_BACK
 #                     emitted keyboard F1 until 2026-09-06, as the deleted sm8250_retroid_mcu did,
@@ -44,14 +45,20 @@
 #   (no trigger rows) The triggers are ABS_Z/ABS_RZ since kernel/patches/0755 moved onto joypad-cal
 #                     (0742), and the default translation already makes those the triggers.
 #   HAPPY1 / HAPPY2   The M1/M2 back buttons. The default table covers BTN_TRIGGER_HAPPY5..10 only,
-#                     so these two are invisible to it. (The other half of making them work is the
-#                     target in the device config: src/input/target/xpad.rs gives
-#                     paddle capabilities to the Elite model ONLY, and on the xbox-series this
-#                     config used to emit, these were mapped correctly and then dropped by the
-#                     target.)
-#   ABS_HAT0X/Y       The D-pad. The default sends these to the Hat0 AXIS, and xpad.rs is the one
-#                     target that does not handle Hat0 -- it declares DPadUp/Down/Left/Right as
-#                     BUTTONS and nothing else. Unclaimed, the D-pad is silent on an Xbox target.
+#                     so these two are invisible to it. They go to Left/RightPaddle2: on the
+#                     DualSense Edge target (src/input/target/dualsense.rs, v0.82.0) Paddle2 is the
+#                     Edge's back paddle and Paddle1 the Fn button on its face, so M1/M2 are back
+#                     paddles to games too (SDL's paddle2/paddle1). InputPlumber's own DualSense
+#                     SOURCE reads a real Edge the other way round (back paddle -> Paddle1): should
+#                     the target follow it one day, these rows go back to Paddle1. (Upstream's
+#                     rsinput1 sends the Odin 2/3 and RP Duo back paddles to Paddle1, so on this
+#                     target they are the Edge's Fn buttons, SDL's paddle3/paddle4.) An Xbox target
+#                     drops paddles (xpad.rs gives them to the Elite model ONLY): on the xbox-series
+#                     and xb360 targets this config used to emit they reached profiles only.
+#   ABS_HAT0X/Y       The D-pad. The default sends these to the Hat0 AXIS. xpad.rs did not handle
+#                     Hat0 (DPadUp/Down/Left/Right as BUTTONS only), so unclaimed the D-pad was
+#                     silent on an Xbox target; dualsense.rs takes either, and the button rows stay
+#                     so profiles (OGUI's focus profile, the Guide layers) see D-pad buttons.
 #
 # NO NORTH/WEST SWAP HERE, AND DO NOT ADD ONE. Upstream's ret1, ayn2, ayn3 and rsinput1 all swap
 # BTN_NORTH and BTN_WEST because the drivers behind them report by PHYSICAL POSITION. This driver
@@ -93,7 +100,7 @@ mapping:
       gamepad:
         button: QuickAccess
 
-  # M2, the right back button.
+  # M2, the right back button: the DualSense Edge's right back paddle.
   - name: Right Paddle
     source_events:
       - evdev:
@@ -102,9 +109,9 @@ mapping:
           value_type: button
     target_event:
       gamepad:
-        button: RightPaddle1
+        button: RightPaddle2
 
-  # M1, the left back button.
+  # M1, the left back button: the DualSense Edge's left back paddle.
   - name: Left Paddle
     source_events:
       - evdev:
@@ -113,7 +120,7 @@ mapping:
           value_type: button
     target_event:
       gamepad:
-        button: LeftPaddle1
+        button: LeftPaddle2
 
   - name: Dpad Left
     source_events:

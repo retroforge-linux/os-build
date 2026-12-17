@@ -3,7 +3,8 @@
 # The Retroid Pocket Duo Lite Plus pad: the Duo's `gamepad,rsinput` MCU, but its L2/R2 are buttons,
 # so its DTS sets `digital-triggers` and the driver reports them as BTN_TL2/BTN_TR2. The same map as
 # sm4450-rp_classic_mcu.yaml (upstream's rsinput1, the Duo's map, plus the two trigger rows that
-# claim those keys as triggers for the Xbox 360 target); its own id because ids are namespaced
+# claim those keys as the analog triggers, which the gamepad target passes on; sm4450-rg47g1_keys.yaml
+# has why a trigger button would not do); its own id because ids are namespaced
 # (see sm8550-ayaneo_evo_keys.yaml).
 version: 2
 kind: CapabilityMap

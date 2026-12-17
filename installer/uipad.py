@@ -25,7 +25,8 @@ CARDINAL_NAME = {"N": "NORTH", "E": "EAST", "S": "SOUTH", "W": "WEST"}
 # of the face cluster, B the right, X the left, Y the top, regardless of what the pad prints. That
 # is the whole reason this mapping is trustworthy on both silkscreens, and the reason it is written
 # out as numbers with this comment rather than as pygame.CONTROLLER_BUTTON_A: it is a wire format,
-# not a pygame detail, and the installer ships InputPlumber's virtual Xbox pad in front of it.
+# not a pygame detail, and the installer ships InputPlumber's virtual pad (a DualSense Edge since
+# 2026-12-17) in front of it.
 BUTTON_TO_CARDINAL = {0: "S", 1: "E", 2: "W", 3: "N"}
 BUTTON_BACK = 4  # SDL_CONTROLLER_BUTTON_BACK — "select"/"view". The abort, see below.
 
@@ -106,7 +107,8 @@ def virtual_pad_ids(path=None):
 
     Same `/devices/virtual/` test typing_keyboard_present() already relies on, for the same reason:
     it is the kernel's own answer to "did a program make this up?", and it needs no allow-list of
-    boards or target names to keep current.
+    boards or target names to keep current. The DualSense Edge InputPlumber presents since 2026-12-17
+    is a UHID device, under /devices/virtual/misc/uhid/: virtual too (tests/test-ui.sh).
 
     An unreadable device list returns empty, which restores the old open-everything behaviour rather
     than leaving the operator with no pad at all -- the consent gate is the safety property, not
@@ -317,7 +319,7 @@ class PadInput:
     def _open(self, index):
         # A pad that SDL has no mapping for enumerates as a joystick and produces no
         # CONTROLLERBUTTONDOWN at all — i.e. positions we cannot name. The installer ships
-        # InputPlumber's virtual Xbox pad precisely so that this is never the case here, so an
+        # InputPlumber's virtual pad precisely so that this is never the case here, so an
         # unmapped device is worth a line in the journal rather than a silent skip.
         #
         # NOT HYPOTHETICAL. Measured on an AYANEO Pocket ACE, 2026-08-22: the controller MCU has two

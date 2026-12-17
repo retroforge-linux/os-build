@@ -408,10 +408,12 @@ def dual_screen():
 
 
 # The virtual pad's identity as our seeds named it, and what it is now. InputPlumber's pad was an Xbox
-# One Elite 2 (045e:0b00) until 2026-12-12 and is an Xbox 360 pad (045e:028e) since: a home seeded
-# before kept the Elite's name, GUID or id, which no pad has any more, and the emulator's controls were
-# dead. Exact strings our seeds wrote, rewritten in a seeded file that exists; the player's other
-# changes stay.
+# One Elite 2 (045e:0b00) until 2026-12-12, an Xbox 360 pad (045e:028e) until 2026-12-17, and is a
+# DualSense Edge (054c:0df2) since, which SDL reads through its hidraw node (HIDAPI): a home seeded
+# before kept the old pad's name, GUID or id, which no pad has any more, and the emulator's controls
+# were dead. Exact strings our seeds wrote, rewritten in a seeded file that exists, in this order (an
+# Elite home goes through the 360 pad's strings to the Edge's); the player's other changes stay.
+# Flycast needs no row: its mapping file is named after the pad, and the Edge's is seeded anew.
 PAD_RENAMES = (
     ("SDL/0/Xbox One Elite 2 Controller", "SDL/0/Xbox 360 Controller"),  # Dolphin
     ("Device: Xbox One Elite 2 Controller 1", "Device: Xbox 360 Controller 1"),  # RPCS3
@@ -419,6 +421,12 @@ PAD_RENAMES = (
     ("<display_name>Xbox One Elite 2 Controller</display_name>", "<display_name>Xbox 360 Controller</display_name>"),
     ("builtin_pad_identity=guid:030000005e040000000b000001000000",
      "builtin_pad_identity=guid:030000005e0400008e02000001000000"),  # Eden
+    ("SDL/0/Xbox 360 Controller", "SDL/0/DualSense Edge Wireless Controller"),  # Dolphin
+    ("Device: Xbox 360 Controller 1", "Device: DualSense Edge Wireless Controller 1"),  # RPCS3
+    ("<uuid>0_030081b85e0400008e02000001000000</uuid>", "<uuid>0_0300e0274c050000f20d000000006800</uuid>"),  # Cemu
+    ("<display_name>Xbox 360 Controller</display_name>", "<display_name>DualSense Edge Wireless Controller</display_name>"),
+    ("builtin_pad_identity=guid:030000005e0400008e02000001000000",
+     "builtin_pad_identity=guid:030000004c050000f20d000000006800"),  # Eden
 )
 
 
@@ -436,9 +444,9 @@ def follow_pad(emulator, dst):
             return
         emuopts.write_atomic(dst, new.encode())
     except (OSError, UnicodeError) as err:
-        log(f"warning: {emulator}: could not point {dst} at the Xbox 360 pad: {err}")
+        log(f"warning: {emulator}: could not point {dst} at the DualSense Edge pad: {err}")
         return
-    log(f"{emulator}: {dst} named the old Elite 2 pad: now the Xbox 360 pad")
+    log(f"{emulator}: {dst} named an old pad (Xbox One Elite 2 or 360): now the DualSense Edge pad")
 
 
 def seed_first_run(emulator, seed):

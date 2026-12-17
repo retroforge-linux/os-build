@@ -1,8 +1,11 @@
 # RetroForge first-run controller for RPCS3: player 1 is the InputPlumber pad through RPCS3's SDL
 # handler, which names a pad "<SDL gamepad name> <n>" (n counts pads of that name) and binds by that
 # name only: a wrong name leaves the pad dead, with no first-pad fallback. RPCS3's own SDL (3.4.14)
-# calls ours "Xbox 360 Controller" (controller_list.h, 045e:028e: the name table Dolphin's SDL uses);
-# recheck in ~/.cache/rpcs3/RPCS3.log ("Pad 0: device=...") when the pin moves.
+# reads ours, a DualSense Edge (054c:0df2) since 2026-12-17, through its hidraw node with its HIDAPI
+# PS5 driver, which names it "DualSense Edge Wireless Controller" (SDL_hidapi_ps5.c; the gamepad name
+# is the joystick's for a HIDAPI pad). Read from SDL's source, not yet on hardware: recheck in
+# ~/.cache/rpcs3/RPCS3.log ("Pad 0: device=...") there and when the pin moves. It was "Xbox 360
+# Controller 1" on the Xbox 360 pad.
 # RPCS3 merges this over the SDL handler's defaults, which already map by position (Cross = bottom,
 # Circle = right, Square = left, Triangle = top; L2/R2 analog; sticks; D-pad). The one change: the
 # PS button (home menu) is Select + Start instead of "Guide,Back&Start" -- Guide is OpenGamepadUI's.
@@ -12,7 +15,7 @@
 # (sdl_pad_handler.cpp update_connection).
 Player 1 Input:
   Handler: SDL
-  Device: Xbox 360 Controller 1
+  Device: DualSense Edge Wireless Controller 1
   Config:
     PS Button: Back&Start
 Player 2 Input:

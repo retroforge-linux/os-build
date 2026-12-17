@@ -39,4 +39,4 @@ source_devices:
       handler: event*
 
 target_devices:
-  - xb360
+  - ds5-edge

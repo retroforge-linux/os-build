@@ -437,6 +437,27 @@ H: Handlers=js2 event10
 B: EV=20000b
 EOF
 } >"$T/devices-pads"
+# InputPlumber's pad since 2026-12-17: a DualSense Edge on UHID, as hid-playstation registers it
+# (its pad node; the touchpad and motion nodes carry the same ids).
+cat >"$T/devices-edge" <<'EOF'
+I: Bus=0003 Vendor=4001 Product=0428 Version=0111
+N: Name="AYANEO Controller"
+S: Sysfs=/devices/platform/soc@0/1c08000.pcie/pci0001:00/0001:00:00.0/usb1/1-2/1-2:1.0/0003:4001:0428.0003/input/input5
+H: Handlers=js0 event5
+B: EV=20000b
+
+I: Bus=0003 Vendor=054c Product=0df2 Version=0100
+N: Name="Sony Interactive Entertainment DualSense Edge Wireless Controller"
+S: Sysfs=/devices/virtual/misc/uhid/0003:054C:0DF2.0004/input/input11
+H: Handlers=kbd js1 event11
+B: EV=20000b
+
+I: Bus=0003 Vendor=054c Product=0df2 Version=0100
+N: Name="Sony Interactive Entertainment DualSense Edge Wireless Controller Motion Sensors"
+S: Sysfs=/devices/virtual/misc/uhid/0003:054C:0DF2.0004/input/input12
+H: Handlers=event12
+B: EV=19
+EOF
 
 padids() {  # <devices-file> -> prints the sorted vendor:product set
   python3 -c '
@@ -453,6 +474,9 @@ case "$(padids "$T/devices-pads")" in
   *4001:0428*) bad "the raw source pad was classed as virtual -- the UI would hold it and break the gate" ;;
   *) ok "4001:0428 stays out: holding it is what took the composite device down" ;;
 esac
+[ "$(padids "$T/devices-edge")" = "054c:0df2" ] \
+  && ok "InputPlumber's DualSense Edge (UHID, /devices/virtual/misc/uhid/) is the target, the AYANEO source is not" \
+  || bad "virtual_pad_ids did not take the UHID DualSense Edge for InputPlumber's pad: got '$(padids "$T/devices-edge")'"
 [ -z "$(padids "$T/nonexistent-devices-file")" ] \
   && ok "an unreadable device list yields no ids, so every pad is attached rather than none" \
   || bad "a missing /proc file was treated as an allow-list"
@@ -464,6 +488,14 @@ guid = "030000005e040000120b000001000000"   # bus 0003, vendor 045e, product 0b1
 sys.exit(0 if "%04x:%04x" % (int(guid[10:12]+guid[8:10],16), int(guid[18:20]+guid[16:18],16)) == "045e:0b12" else 1)' \
   && ok "vendor:product survives SDL's rename via the joystick GUID byte layout" \
   || bad "the GUID vendor/product offsets are wrong -- every pad would read as unidentified"
+# The DualSense Edge as SDL's HIDAPI driver reads it (renamed "DualSense Edge Wireless Controller",
+# GUID with the CRC of that name, driver 'h'): the same offsets carry 054c:0df2.
+python3 -c '
+import sys
+guid = "0300e0274c050000f20d000000006800"   # bus 0003, crc 27e0, vendor 054c, product 0df2, version 0, h
+sys.exit(0 if "%04x:%04x" % (int(guid[10:12]+guid[8:10],16), int(guid[18:20]+guid[16:18],16)) == "054c:0df2" else 1)' \
+  && ok "the DualSense Edge's HIDAPI GUID still names 054c:0df2" \
+  || bad "the DualSense Edge's HIDAPI GUID does not decode to 054c:0df2"
 grep -q '_drop_sources' "$ROOT/installer/uipad.py" \
   && ok "a source opened before InputPlumber's target appears is released when it does" \
   || bad "nothing releases a source pad grabbed while winning the race, which ordering cannot fix"

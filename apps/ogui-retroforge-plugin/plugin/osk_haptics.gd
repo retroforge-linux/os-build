@@ -5,11 +5,12 @@ extends RefCounted
 ## Medium (the default) or Strong. Enter buzzes longer, Shift shorter. Moving between keys never
 ## buzzes: on these motors a buzz per D-pad step is noise, and Plasma's keyboard does not either.
 ##
-## The buzz goes through Godot: start_joy_vibration -> SDL -> EVIOCSFF on InputPlumber's Xbox Elite
-## pad, the one games rumble through, and InputPlumber plays it on the board's motor. SDL stops it at
-## its first poll after the duration, the next main-loop pass, which the plugin's input boost keeps at
-## the display rate while someone types. On a board with no motor the pad has no force feedback and
-## the call does nothing.
+## The buzz goes through Godot: start_joy_vibration -> SDL -> InputPlumber's pad, the one games rumble
+## through (a DualSense Edge: an output report on its hidraw node, or EVIOCSFF on hid-playstation's
+## evdev node, which sends the same report), and InputPlumber plays it on the board's motor. SDL stops
+## it at its first poll after the duration, the next main-loop pass, which the plugin's input boost
+## keeps at the display rate while someone types. On a board with no motor the pad has no force
+## feedback and the call does nothing.
 ## Stored in OGUI's settings, section "retroforge", key "keyboard_vibration".
 
 const SECTION := "retroforge"
@@ -26,11 +27,10 @@ const LABELS := ["Off", "Light", "Medium", "Strong"]
 const PULSE := {"light": [0.45, 0.035], "medium": [0.65, 0.045], "strong": [0.9, 0.055]}
 const ENTER_SCALE := 1.5
 const SHIFT_SCALE := 0.75
-## InputPlumber's pad, as Godot's SDL driver reports it (decimal strings): the xb360 target
-## (045e:028e) since 2026-12-12, the xbox-elite one (045e:0b00) on an image from before. A Play
-## Together guest's pad (Sunshine's Series pad, 045e:0b13) is not ours to buzz.
-const PAD_VENDOR := "1118"
-const PAD_PRODUCTS := ["654", "2816"]
+## InputPlumber's pad, which joypad Godot sees is it (pad_types.gd): the DualSense Edge every board
+## presents, or the Xbox 360 pad a game set to it leaves until the next game. A Play Together guest's
+## pad is not ours to buzz.
+const PadTypes := preload("pad_types.gd")
 
 var settings := load("res://core/global/settings_manager.tres") as SettingsManager
 var dropdown_scene := load("res://core/ui/components/dropdown.tscn") as PackedScene
@@ -113,6 +113,5 @@ func _on_key_down(key) -> void:
 	elif code == KEY_SHIFT or code == KEY_CAPSLOCK:
 		seconds *= SHIFT_SCALE
 	for id in Input.get_connected_joypads():
-		var info := Input.get_joy_info(id)
-		if str(info.get("vendor_id", "")) == PAD_VENDOR and str(info.get("product_id", "")) in PAD_PRODUCTS:
+		if PadTypes.is_ours(Input.get_joy_info(id)):
 			Input.start_joy_vibration(id, strength, strength, seconds)

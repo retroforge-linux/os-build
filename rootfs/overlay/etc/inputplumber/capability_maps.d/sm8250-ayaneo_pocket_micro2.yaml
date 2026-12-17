@@ -1,8 +1,13 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
 #
 # AYANEO Pocket MICRO 2 built-in USB pad ("AYANEO Controller" 4001:0428), armada-os/armada
-# ayaneo_pocket_micro2.yaml (seilent, #613) as is: face buttons in the pad's own BTN_* layout,
-# triggers on ABS_BRAKE/ABS_GAS, right stick on ABS_Z/ABS_RZ, back paddles on BTN_Z/BTN_C.
+# ayaneo_pocket_micro2.yaml (seilent, #613) with one change: face buttons in the pad's own BTN_*
+# layout, triggers on ABS_BRAKE/ABS_GAS, right stick on ABS_Z/ABS_RZ, back paddles on BTN_Z/BTN_C.
+# The change: the back paddles go to Left/RightPaddle2, not Paddle1. On the DualSense Edge target
+# (src/input/target/dualsense.rs, v0.82.0) Paddle2 is the Edge's back paddle and Paddle1 its Fn
+# button above it, so the paddles are the Edge's back paddles in games (SDL paddle1/paddle2) and the
+# LC/RC keys (sm8250-ayaneo_pocket_micro2_keys.yaml) its Fn buttons. Upstream's konkr_type2 splits
+# LC/RC and the back buttons the same way.
 #
 # THE FILE NAME KEEPS OUR `<soc>-` CONVENTION and the `id` is namespaced: on a capability-map name
 # tie UPSTREAM wins (sm8550-ayaneo_evo_keys.yaml has the argument).
@@ -122,7 +127,7 @@ mapping:
           value_type: button
     target_event:
       gamepad:
-        button: RightPaddle1
+        button: RightPaddle2
 
   - name: Left Paddle
     source_events:
@@ -132,7 +137,7 @@ mapping:
           value_type: button
     target_event:
       gamepad:
-        button: LeftPaddle1
+        button: LeftPaddle2
 
   - name: Right Stick
     source_events:

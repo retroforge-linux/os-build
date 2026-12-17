@@ -1114,6 +1114,50 @@ GD
 fi
 
 # =================================================================================================
+# pad_types.gd on a stock Godot: which joypad is InputPlumber's pad, for the on-screen keyboard's buzz
+# (osk_haptics.gd). The DualSense Edge every board presents since 2026-12-17 (Sony 054c:0df2), the Xbox
+# 360 pad a game set to it leaves behind (045e:028e) and an old image's Elite (045e:0b00); never a Play
+# Together guest's Series pad (045e:0b13) or a plain DualSense (054c:0ce6), as Godot's get_joy_info
+# reports them (decimal strings).
+CASE="pad types"
+GODOT="${RETROFORGE_GODOT:-$(command -v godot || true)}"
+grep -q '^const PadTypes := preload("pad_types.gd")$' "$SRC/osk_haptics.gd" && grep -q 'if PadTypes.is_ours(Input.get_joy_info(id)):' "$SRC/osk_haptics.gd" \
+  && ok "the keyboard's buzz goes to the pad pad_types.gd names" || bad "osk_haptics.gd does not ask pad_types.gd which pad is ours"
+if [ -z "$GODOT" ]; then
+  printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
+else
+  cat >"$T/pad_types_test.gd" <<GD
+extends SceneTree
+
+const PadTypes := preload("$SRC/pad_types.gd")
+var failed := 0
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+func _init() -> void:
+	check("the DualSense Edge (1356:3570) is ours", PadTypes.is_ours({"vendor_id": "1356", "product_id": "3570", "name": "DualSense Edge Wireless Controller"}), true)
+	check("the Xbox 360 pad (1118:654) is ours", PadTypes.is_ours({"vendor_id": "1118", "product_id": "654"}), true)
+	check("an old image's Elite (1118:2816) is ours", PadTypes.is_ours({"vendor_id": "1118", "product_id": "2816"}), true)
+	check("a Play Together guest's Series pad (1118:2835) is not", PadTypes.is_ours({"vendor_id": "1118", "product_id": "2835"}), false)
+	check("a plain DualSense (1356:3302) is not", PadTypes.is_ours({"vendor_id": "1356", "product_id": "3302"}), false)
+	check("Sony's vendor with the 360 pad's product is not", PadTypes.is_ours({"vendor_id": "1356", "product_id": "654"}), false)
+	check("ids as ints are read the same", PadTypes.is_ours({"vendor_id": 1356, "product_id": 3570}), true)
+	check("a joypad with no ids is not", PadTypes.is_ours({}), false)
+	quit(1 if failed else 0)
+GD
+  out="$(timeout 300 "$GODOT" --headless --script "$T/pad_types_test.gd" 2>&1)"; rc=$?
+  printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+  PASS=$((PASS + $(printf '%s\n' "$out" | grep -c '^  ok ')))
+  FAIL=$((FAIL + $(printf '%s\n' "$out" | grep -c '^  FAIL ')))
+  [ "$rc" = 0 ] || [ "$(printf '%s\n' "$out" | grep -c '^  FAIL ')" != 0 ] || { FAIL=$((FAIL+1)); printf '  FAIL %s -- godot exited %s\n%s\n' "$CASE" "$rc" "$out" | tail -5; }
+fi
+
+# =================================================================================================
 # OGUI keys its library by item name across every provider: two ROMs with the same name became one
 # card and the second ROM was lost; a rescan never dropped a deleted ROM. rom_names.gd has no OGUI
 # types, so a stock Godot runs it (RETROFORGE_GODOT=<godot 4 binary>, or godot on PATH; skipped without).

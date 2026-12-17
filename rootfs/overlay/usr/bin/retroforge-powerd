@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import configparser
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -400,12 +401,18 @@ def parse_led_config(parser):
     return {"enabled": enabled == "on", "color": color, "brightness": brightness}
 
 
+# An input device's LED, named by the kernel after the device (inputN:<color>:<function>).
+INPUT_LED = re.compile(r"input[0-9]+:")
+
+
 def discover_leds(root=Path("/sys/class/leds"), hw=None):
     """The LEDs powerd lights. With a hardware map, every LED of every group it names
     (hw/leds/<group>/NN -> /sys/class/leds/<led>), single-colour ones included. Without one, the
     multicolor (RGB) LEDs: the Air X/Y stick rings are rgb:l<n> / rgb:r<n> multi-LEDs over
     aw20036 channels; plain single-channel LEDs (mmc activity, the rings' raw channels) are left
-    alone there because nothing says they are for show."""
+    alone there because nothing says they are for show. Never an input device's (inputN:*): the
+    lightbar of InputPlumber's virtual DualSense Edge (inputN:rgb:indicator) is a multicolor LED
+    on every board since 2026-12-17, and would make a board with no LEDs offer LED settings."""
     hw = HW_RUN if hw is None else hw
     if (hw / "leds").is_dir():
         found = []
@@ -416,7 +423,8 @@ def discover_leds(root=Path("/sys/class/leds"), hw=None):
                     found.append(led)
         if found:
             return found
-    return sorted(p for p in root.glob("*") if (p / "multi_intensity").exists() and (p / "multi_index").exists())
+    return sorted(p for p in root.glob("*") if (p / "multi_intensity").exists() and (p / "multi_index").exists()
+                  and not INPUT_LED.match(p.name))
 
 
 def discover_fan(hw=None, hwmon_root=Path("/sys/class/hwmon")):
@@ -1066,7 +1074,8 @@ class RetroForgePower:
 
     def set_leds(self, on):
         """Nothing else lights the RGB LEDs: InputPlumber 0.81 parses a fixed LED colour but never
-        applies it, and our Xbox target carries no LED output. Off for suspend."""
+        applies it, and our gamepad target's own LED (the DualSense's lightbar) reaches no board LED.
+        Off for suspend."""
         if not getattr(self, "leds", None):
             return
         lit = on and self.led_config["enabled"]

@@ -3,8 +3,9 @@
 #
 # The devicetree names the top face button BTN_NORTH and the left one BTN_WEST, by compass
 # position. InputPlumber reads the codes as the kernel aliases them, BTN_NORTH = BTN_X and
-# BTN_WEST = BTN_Y: its North is the Xbox X button, the left one (capability.rs, v0.82.0), and
-# the Xbox 360 target sends it as BTN_X. Unswapped, the top button was X and the left one Y while
+# BTN_WEST = BTN_Y: its North is the Xbox X button, the left one (capability.rs, v0.82.0), which
+# the DualSense target sends as Square (and the Xbox 360 one as BTN_X). Unswapped, the top button
+# was X and the left one Y while
 # A and B sit by position, so OGUI's search (North) opened on the top button under a Y prompt.
 # The two rows below cross them back, as ROCKNIX's Odin config does.
 version: 2

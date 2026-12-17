@@ -3,11 +3,12 @@
 # The AYANEO Pocket MICRO 2's SoC-GPIO buttons on `aya-keys` (sm8250-ayaneo-pocket-micro2.dts):
 # AYA SPACE, Home, LC and RC. armada-os/armada ayaneo_pocket_micro2_keys.yaml (#613, LC/RC from
 # #840) with ONE CHANGE: armada sends LC/RC to LeftTop/RightTop, which its Steam client shows as the
-# Deck's L4/R4. No Xbox target carries LeftTop/RightTop (only InputPlumber's unified gamepad does),
-# so on an Xbox target they would be dropped; they go to the second paddle pair instead, as the
-# pad's own BTN_Z/BTN_C already hold the first. Since 2026-12-12 the target is the Xbox 360 pad
-# (50-mangmi_pocket_max.yaml), which carries no paddles either: these reach only profiles (Guide
-# hotkeys and the like), not games.
+# Deck's L4/R4. Neither an Xbox target nor the DualSense one carries LeftTop/RightTop (only
+# InputPlumber's unified gamepad does), so they would be dropped; they go to Left/RightPaddle1
+# instead, which the DualSense Edge target (50-mangmi_pocket_max.yaml) presents as its Fn buttons
+# (SDL paddle3/paddle4), while the pad's own back paddles take Paddle2, the Edge's back paddles
+# (sm8250-ayaneo_pocket_micro2.yaml). On the Xbox 360 target (2026-12-12 to 2026-12-17) they reached
+# only profiles.
 #
 # THE FILE NAME KEEPS OUR `<soc>-` CONVENTION and the `id` is namespaced: on a capability-map name
 # tie UPSTREAM wins (sm8550-ayaneo_evo_keys.yaml has the argument).
@@ -45,7 +46,7 @@ mapping:
           value_type: button
     target_event:
       gamepad:
-        button: LeftPaddle2
+        button: LeftPaddle1
 
   - name: RC Right Paddle
     source_events:
@@ -55,4 +56,4 @@ mapping:
           value_type: button
     target_event:
       gamepad:
-        button: RightPaddle2
+        button: RightPaddle1

@@ -75,7 +75,10 @@ pin_missing() { # pin_missing <field> <value>: a pinned node that is not on this
 }
 
 # --- battery: the profile's, else the first power_supply of type Battery that reports a capacity
-# (a charger's companion "battery" node that knows only charge_full_design is not a battery) ----
+# (a charger's companion "battery" node that knows only charge_full_design is not a battery), and
+# not a device's own (scope Device): a pad's, such as the ps-controller-battery-* hid-playstation
+# gives InputPlumber's virtual DualSense Edge on every board since 2026-12-17, which sorts before
+# a qcom-battmgr-bat ---------------------------------------------------------------------------------
 bat=""
 if [ -n "$RETROFORGE_HW_BATTERY" ]; then
     if [ -d "$SYS/class/power_supply/$RETROFORGE_HW_BATTERY" ]; then bat="$SYS/class/power_supply/$RETROFORGE_HW_BATTERY"
@@ -85,6 +88,7 @@ if [ -z "$bat" ]; then
     for p in "$SYS"/class/power_supply/*/; do
         p=${p%/}; [ -d "$p" ] || continue
         [ "$(attr "$p" type)" = Battery ] || continue
+        [ "$(attr "$p" scope)" != Device ] || continue
         [ -r "$p/capacity" ] || continue
         bat=$p; break
     done
@@ -190,7 +194,11 @@ link cpu "$SYS/devices/system/cpu" || true
 # serial_number -- the per-unit number ROCKNIX reads as the device serial) -----------------------
 link soc "$SYS/devices/soc0" && note RETROFORGE_HW_SOC "$(attr "$SYS/devices/soc0" machine)" || note RETROFORGE_HW_SOC ""
 
-# --- LEDs: "group=glob[,glob]..." from the profile; a lone power-led is the default group -----
+# --- LEDs: "group=glob[,glob]..." from the profile; a lone power-led is the default group. An input
+# device's LEDs (inputN:*, the kernel names them after their input device) are never the board's: the
+# lightbar and player lamps hid-playstation gives InputPlumber's virtual DualSense Edge on every board
+# since 2026-12-17 (inputN:rgb:indicator, inputN:white:player-N) would otherwise join a `*:indicator`
+# group (the RG 55G1's status light) ------------------------------------------------------------
 groups=$RETROFORGE_HW_LED_GROUPS
 [ -n "$groups" ] || { [ -d "$SYS/class/leds/power-led" ] && groups="power=power-led"; }
 summary=""
@@ -201,6 +209,7 @@ for spec in $groups; do
     for g in ${globs//,/ }; do
         for l in $(cd "$SYS/class/leds" 2>/dev/null && ls -d $g 2>/dev/null | sort -V); do
             [ -d "$SYS/class/leds/$l" ] || continue
+            case $l in input[0-9]*:*) continue ;; esac
             i=$((i+1)); link "leds/$role/$(printf '%02d' "$i")" "$SYS/class/leds/$l"
         done
     done

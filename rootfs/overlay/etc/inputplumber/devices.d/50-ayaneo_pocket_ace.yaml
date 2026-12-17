@@ -66,8 +66,9 @@
 # What changes against the sm8550-ayaneo-controller{,-japanese}.yaml this replaces: the match is on
 # devicetree `compatible` rather than `model` (the attribute upstream keys on — two files matching
 # one board on different attributes is how they collide unnoticed); the MCU takes `aya9` in the
-# keyboard group; the pad takes `dinput_generic`; the targets become xb360 + keyboard + mouse
-# (50-mangmi_pocket_max.yaml: the paddles `aya9` maps to Left/RightPaddle1 reach profiles, not games);
+# keyboard group; the pad takes `dinput_generic`; the targets become ds5-edge + keyboard + mouse
+# (50-mangmi_pocket_max.yaml: the LC/RC buttons `aya9` maps to Left/RightPaddle1 reach games as the
+# DualSense Edge's Fn buttons, SDL's paddle3/paddle4);
 # and `maximum_sources: 0` replaces `single_source: false`, which src/config/mod.rs marks DEPRECATED.
 #
 # WHAT TO WATCH FOR ON HARDWARE, i.e. the places this differs from what the board shipped with:
@@ -171,6 +172,6 @@ source_devices:
       handler: event*
 
 target_devices:
-  - xb360
+  - ds5-edge
   - keyboard
   - mouse

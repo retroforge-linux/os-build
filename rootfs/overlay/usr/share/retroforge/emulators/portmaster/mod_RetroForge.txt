@@ -35,6 +35,13 @@ GPTOKEYB2="${GPTOKEYB2-}"
 GPTOKEYB2="${GPTOKEYB2//LD_PRELOAD=${controlfolder-}\//LD_PRELOAD=/usr/lib/retroforge/portmaster/libretroforge-gptk-interpose.so:${controlfolder-}/}"
 export GPTOKEYB2
 
+# That grab is on the pad's EVENT node. InputPlumber's pad is a DualSense Edge since 2026-12-17, whose
+# hidraw node SDL's HIDAPI PS5 driver reads in place of evdev: gptokeyb2 and the port would both read
+# it there, past the grab, and the port would see the pad besides gptokeyb2's keys. SDL's PS5 driver
+# stays off in ports (SDL 2.0.14+ and SDL3 know the hint), so both read hid-playstation's evdev pad,
+# as they read the Xbox pad's before; SDL maps a Sony pad's evdev buttons by position on its own.
+export SDL_JOYSTICK_HIDAPI_PS5=0
+
 # SDL on Xwayland makes its GL contexts through EGL, not GLX. Ports ask SDL for GLES (Godot's frt,
 # gl4es, most engines): over GLX ES profiles on Xwayland under gamescope they present black frames
 # (A Key(s) Path, Godot 3 GLES2 on the ACE: a flickering boot splash, then black, sound playing).

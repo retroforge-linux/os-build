@@ -139,7 +139,7 @@ out="$(env -i PATH=/usr/bin:/bin DISPLAY_WIDTH=1920 DISPLAY_HEIGHT=1080 bash -c 
   source "$1"; source "$1"
   echo "path=$PATH"; echo "godot=$GODOT_OPTS"; echo "godot2=$GODOT2_OPTS"
   echo "can_mount=${PM_CAN_MOUNT-unset}"; echo "helper=$(type -t pm_platform_helper)"
-  env | grep -E "^SDL_VIDEO(_X11)?_FORCE_EGL=" | sort' _ "$PM_DATA/mod_RetroForge.txt")"
+  env | grep -E "^SDL_VIDEO(_X11)?_FORCE_EGL=|^SDL_JOYSTICK_HIDAPI_PS5=" | sort' _ "$PM_DATA/mod_RetroForge.txt")"
 grep -qx "path=/usr/lib/retroforge/portmaster/bin:/usr/bin:/bin" <<<"$out" \
   && ok "puts the stand-ins first on PATH, once (sourced twice)" || bad "$(grep path= <<<"$out")"
 grep -qx "godot=--resolution 1920x1080 -f" <<<"$out" && grep -qx "godot2=-r 1920x1080 -f" <<<"$out" \
@@ -148,6 +148,8 @@ grep -qx "can_mount=unset" <<<"$out" && ok "leaves PM_CAN_MOUNT to PortMaster (Y
 grep -qx "helper=function" <<<"$out" && ok "defines pm_platform_helper" || bad "no pm_platform_helper"
 grep -qx "SDL_VIDEO_FORCE_EGL=1" <<<"$out" && grep -qx "SDL_VIDEO_X11_FORCE_EGL=1" <<<"$out" \
   && ok "SDL on Xwayland through EGL, exported (GLX ES contexts show black frames under gamescope)" || bad "$(grep EGL <<<"$out")"
+grep -qx "SDL_JOYSTICK_HIDAPI_PS5=0" <<<"$out" \
+  && ok "SDL's PS5 driver off: ports and gptokeyb2 read the DualSense Edge pad on evdev, where gptokeyb2's grab holds" || bad "$(grep HIDAPI <<<"$out")"
 ctl() { env -i PATH=/usr/bin:/bin bash -c '
   get_controls() { sdl_controllerconfig="$(head -c "$1" /dev/zero | tr "\0" x)"; DEVICE=$2; }
   source "$1"; source "$1"; get_controls "$2" "$3"; echo "${#sdl_controllerconfig} $DEVICE"' _ "$PM_DATA/mod_RetroForge.txt" "$@"; }

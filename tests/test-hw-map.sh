@@ -108,6 +108,10 @@ mk class/power_supply/qcom-battmgr-bat/type Battery
 mk class/power_supply/qcom-battmgr-bat/capacity 55
 mk class/power_supply/qcom-battmgr-usb/type USB
 mk class/power_supply/qcom-battmgr-usb/online 1
+# InputPlumber's DualSense Edge (hid-playstation): a Battery with a capacity, sorting first, but the pad's.
+mk class/power_supply/ps-controller-battery-02:0e:d6:00:00:01/type Battery
+mk class/power_supply/ps-controller-battery-02:0e:d6:00:00:01/scope Device
+mk class/power_supply/ps-controller-battery-02:0e:d6:00:00:01/capacity 5
 mk class/backlight/ae94000.dsi.0/brightness 100
 mk class/thermal/thermal_zone0/type aoss0-thermal
 mk class/thermal/thermal_zone1/type cpuss0-thermal
@@ -118,7 +122,7 @@ mkdir -p "$S/class/devfreq/3d00000.gpu"
 run env RETROFORGE_HW_BATTERY=battery RETROFORGE_HW_CHARGER=pm8150b-charger RETROFORGE_HW_BACKLIGHT=backlight \
     RETROFORGE_HW_THERMAL_CPU=cpu7-top-thermal RETROFORGE_HW_FAN=gpio_fan RETROFORGE_HW_GPU_DEVFREQ=5900000.gpu \
     && ok "runs" || bad "exit $?"
-[ "$(target battery)" = class/power_supply/qcom-battmgr-bat ] && ok "absent battery pin -> detected battery" || bad "battery -> $(target battery)"
+[ "$(target battery)" = class/power_supply/qcom-battmgr-bat ] && ok "absent battery pin -> detected battery, not the DualSense pad's (scope Device)" || bad "battery -> $(target battery)"
 [ "$(target charger)" = class/power_supply/qcom-battmgr-usb ] && ok "absent charger pin -> detected charger" || bad "charger -> $(target charger)"
 [ "$(target backlight)" = class/backlight/ae94000.dsi.0 ] && ok "absent backlight pin -> detected backlight" || bad "backlight -> $(target backlight)"
 [ "$(target thermal/cpu)" = class/thermal/thermal_zone1 ] && ok "absent zone pin -> the pattern's zone" || bad "thermal/cpu -> $(target thermal/cpu)"
@@ -160,6 +164,9 @@ CASE="single-colour LED channels"
 for i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     for c in red green blue; do mkdir -p "$S/class/leds/$c:indicator-$i"; done
 done
+# The RG 55G1's status light (three gpio-leds, *:indicator) beside InputPlumber's DualSense Edge,
+# whose lightbar hid-playstation names after its input device.
+for l in red:indicator green:indicator amber:indicator input12:rgb:indicator input12:white:player-1; do mkdir -p "$S/class/leds/$l"; done
 run env RETROFORGE_HW_LED_GROUPS="ring-left=*:indicator-[0-7] ring-right=*:indicator-[89],*:indicator-1[0-5] logo=logo-led" \
     && ok "runs" || bad "exit $?"
 [ "$(ls "$T/run/hw/leds/ring-left" | wc -l | tr -d ' ')" = 24 ] && ok "left: 8 pixels x 3 channels" || bad "ring-left: $(ls "$T/run/hw/leds/ring-left" | wc -l)"
@@ -168,6 +175,10 @@ run env RETROFORGE_HW_LED_GROUPS="ring-left=*:indicator-[0-7] ring-right=*:indic
     && ok "no right-ring pixel in the left group" || bad "left group took a right pixel"
 [ ! -e "$T/run/hw/leds/logo" ] && grep -q 'LED group logo matched nothing' "$T/stderr" \
     && ok "a group that matches nothing is left out, and logged" || bad "logo: $(cat "$T/stderr")"
+run env RETROFORGE_HW_LED_GROUPS="power=*:indicator" && ok "runs" || bad "exit $?"
+[ "$(cd "$T/run/hw/leds/power" && for l in *; do readlink "$l" | sed 's|.*/||'; done | tr '\n' ' ')" = "amber:indicator green:indicator red:indicator " ] \
+    && ok "*:indicator takes the board's three lamps, not the DualSense pad's lightbar (input12:rgb:indicator)" \
+    || bad "power: $(cd "$T/run/hw/leds/power" && for l in *; do readlink "$l"; done | tr '\n' ' ')"
 
 # =================================================================================================
 CASE="board profiles"

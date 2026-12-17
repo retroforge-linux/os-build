@@ -87,6 +87,9 @@ check "a guest cannot type on the host" "$(confkey keyboard)" disabled
 check "a guest cannot move the host's pointer" "$(confkey mouse)" disabled
 # The controller is the point of hosting a co-op game, so it stays at Sunshine's default, on.
 check "a guest's controller is left on" "$(confkey controller)" ""
+# Guests stay Xbox Series pads (045e:0b13, the pad the emulators' guest seeds name), even from a client
+# whose pad is a DualSense (a RetroForge guest's own pad since 2026-12-17): auto would follow it.
+check "every guest's pad is an Xbox Series pad" "$(confkey gamepad)" xseries
 check "a client cannot mute the host" "$(confkey keep_host_audio)" enabled
 # The option is ours: without the patch Sunshine only logs an unknown key, and the host goes silent.
 check "the patch that reads that option is in the package" \
