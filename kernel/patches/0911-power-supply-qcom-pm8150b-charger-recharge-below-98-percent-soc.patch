@@ -16,6 +16,10 @@ the stock kona device trees turn it on (qcom,hold-soc-while-full,
 qcom,linearize-soc): it reports 100 % while the charger says full, and once
 the charger stops saying so, it eases the value down to the gauge's
 instead of dropping at once. Do the same in qcom_fg.
+
+The charger only notified on USB events, so the gauge learnt of a full
+battery minutes late, or not until the next plug. Take the charger's
+chg-state-change interrupt and notify on it, as the vendor driver does.
 ---
 diff --git a/drivers/power/supply/qcom_fg.c b/drivers/power/supply/qcom_fg.c
 index 41bbdb9..6bc15c2 100644
@@ -175,7 +179,7 @@ index 41bbdb9..6bc15c2 100644
  
  	return 0;
 diff --git a/drivers/power/supply/qcom_pm8150b_charger.c b/drivers/power/supply/qcom_pm8150b_charger.c
-index 7fbd63b..b84b541 100644
+index 7fbd63b..f5aeb3b 100644
 --- a/drivers/power/supply/qcom_pm8150b_charger.c
 +++ b/drivers/power/supply/qcom_pm8150b_charger.c
 @@ -65,8 +65,9 @@
@@ -207,7 +211,28 @@ index 7fbd63b..b84b541 100644
  
  #define ICL_STATUS				0x107
  #define ICL_INPUT_CURRENT_LIMIT_MASK		GENMASK(7, 0)
-@@ -1220,12 +1226,16 @@ static const struct smb5_register smb5_init_seq[] = {
+@@ -1157,6 +1163,20 @@ static irqreturn_t smb5_handle_usb_icl_change(int irq, void *data)
+ 	return IRQ_HANDLED;
+ }
+ 
++/*
++ * Charging terminated, a recharge started or charging stopped. Tell the fuel
++ * gauge at once, so it holds 100 % from the moment the battery is full, as the
++ * vendor driver does from this interrupt.
++ */
++static irqreturn_t smb5_handle_chg_state_change(int irq, void *data)
++{
++	struct smb5_chip *chip = data;
++
++	power_supply_changed(chip->chg_psy);
++
++	return IRQ_HANDLED;
++}
++
+ static irqreturn_t smb5_handle_wdog_bark(int irq, void *data)
+ {
+ 	struct smb5_chip *chip = data;
+@@ -1220,12 +1240,16 @@ static const struct smb5_register smb5_init_seq[] = {
  	/* Configure VBUS for software control */
  	{ .addr = OTG_CFG, .mask = OTG_EN_SRC_CFG_BIT, .val = 0 },
  	/*
@@ -227,3 +252,25 @@ index 7fbd63b..b84b541 100644
  	/* Enable charging */
  	{ .addr = CHARGING_ENABLE_CMD,
  	  .mask = CHARGING_ENABLE_CMD_BIT,
+@@ -1447,6 +1471,21 @@ static int smb5_probe(struct platform_device *pdev)
+ 	if (rc < 0)
+ 		return rc;
+ 
++	/* Older device trees lack it */
++	irq = platform_get_irq_byname_optional(pdev, "chg-state-change");
++	if (irq > 0) {
++		rc = devm_request_threaded_irq(chip->dev, irq, NULL,
++					       smb5_handle_chg_state_change,
++					       IRQF_ONESHOT, "chg-state-change",
++					       chip);
++		if (rc < 0)
++			return dev_err_probe(chip->dev, rc,
++					     "Couldn't request irq chg-state-change\n");
++	} else if (irq != -ENXIO) {
++		return dev_err_probe(chip->dev, irq,
++				     "Couldn't get irq chg-state-change\n");
++	}
++
+ 	/* devm: there is no .remove() to clear the wake irq on unbind */
+ 	rc = devm_device_init_wakeup(chip->dev);
+ 	if (rc < 0)

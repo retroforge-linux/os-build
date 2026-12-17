@@ -9,7 +9,7 @@ diff -rupbN linux.orig/arch/arm64/boot/dts/qcom/pm8150b.dtsi linux/arch/arm64/bo
  #include <dt-bindings/interrupt-controller/irq.h>
  #include <dt-bindings/spmi/spmi.h>
  
-@@ -107,6 +108,34 @@
+@@ -107,6 +108,36 @@
  			#thermal-sensor-cells = <0>;
  		};
  
@@ -20,11 +20,13 @@ diff -rupbN linux.orig/arch/arm64/boot/dts/qcom/pm8150b.dtsi linux/arch/arm64/bo
 +			interrupts = <0x2 0x13 0x4 IRQ_TYPE_EDGE_BOTH>,
 +				     <0x2 0x12 0x2 IRQ_TYPE_EDGE_BOTH>,
 +				     <0x2 0x16 0x1 IRQ_TYPE_EDGE_RISING>,
-+				     <0x2 0x13 0x7 IRQ_TYPE_EDGE_RISING>;
++				     <0x2 0x13 0x7 IRQ_TYPE_EDGE_RISING>,
++				     <0x2 0x10 0x1 IRQ_TYPE_EDGE_RISING>;
 +			interrupt-names = "usbin-plugin",
 +					  "bat-ov",
 +					  "wdog-bark",
-+					  "usbin-icl-change";
++					  "usbin-icl-change",
++					  "chg-state-change";
 +
 +			io-channels = <&pm8150b_adc 7>,
 +				      <&pm8150b_adc 8>;
@@ -44,7 +46,7 @@ diff -rupbN linux.orig/arch/arm64/boot/dts/qcom/pm8150b.dtsi linux/arch/arm64/bo
  		pm8150b_adc: adc@3100 {
  			compatible = "qcom,spmi-adc5";
  			reg = <0x3100>;
-@@ -133,6 +162,18 @@
+@@ -133,6 +164,18 @@
  				label = "die_temp";
  			};
  
@@ -63,7 +65,7 @@ diff -rupbN linux.orig/arch/arm64/boot/dts/qcom/pm8150b.dtsi linux/arch/arm64/bo
  			channel@9 {
  				reg = <ADC5_CHG_TEMP>;
  				qcom,pre-scaling = <1 1>;
-@@ -176,5 +217,20 @@
+@@ -176,5 +219,20 @@
  
  			status = "disabled";
  		};
