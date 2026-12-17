@@ -262,6 +262,7 @@ func _read_updates() -> void:
 func _run(item: LibraryLaunchItem, verb: String) -> bool:
 	if _installs.has(item.provider_app_id):
 		return false
+	var was := InstallPause.percent_of(library_id, item.provider_app_id)
 	InstallPause.remove(library_id, item.provider_app_id)  # started again: no longer paused
 	var runner := Runner.new()
 	runner.tool = tool
@@ -269,6 +270,8 @@ func _run(item: LibraryLaunchItem, verb: String) -> bool:
 	runner.progressed.connect(func(pct: int) -> void: install_progressed.emit(item, pct / 100.0))
 	logger.info("%s: %s from %s" % [item.name, verb, TITLES[store]])
 	runner.start([store, verb, item.provider_app_id])
+	if was > 0 and verb != "uninstall":  # Resume: where it stopped, not 0 %, until the store's tool says how far it is
+		install_progressed.emit(item, was / 100.0)
 	var result: Array = await runner.finished
 	_installs.erase(item.provider_app_id)
 	var code: int = result[0]
@@ -314,6 +317,26 @@ func pause_install(item: LibraryLaunchItem) -> void:
 	InstallPause.add(library_id, item.provider_app_id, item.name, update, percent)
 	logger.info("%s: paused at %d%%" % [item.name, percent])
 	cancel_install(item)
+
+## Downloads, X on a paused install: what it downloaded deleted (`store gog discard`). GOG only: legendary
+## keeps no unfinished install to name, so a paused Epic install only leaves the list.
+func can_discard(_id: String) -> bool:
+	return store == "gog"
+
+
+func discard(id: String, game: String) -> bool:
+	if not can_discard(id) or _installs.has(id):
+		return false
+	var runner := Runner.new()
+	runner.tool = tool
+	runner.start([store, "discard", id])
+	var result: Array = await runner.finished
+	if result[0] != 0:
+		logger.warn("store %s discard %s exited %d: %s" % [store, id, result[0], result[1]])
+		notification_manager.show(Notification.new("%s: %s" % [game, Runner.failure_text(TITLES[store], result[0], result[1])]))
+		return false
+	logger.info("%s: what was downloaded is deleted" % game)
+	return true
 
 
 ## Where fetched art is kept: $XDG_CACHE_HOME/retroforge/store-art, else ~/.cache/...

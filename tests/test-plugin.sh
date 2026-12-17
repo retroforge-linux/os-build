@@ -602,7 +602,7 @@ done
 # it; the game page's button says Pause while it downloads and Resume once paused (OGUI patch 0095); a
 # pause is no failure in Finished or a notification.
 python3 - "$SRC" "$ROOT/packages/opengamepadui" <<'PYPAUSE' \
-  && ok "Pause: Downloads' Pause / Paused / Resume / X, the libraries' pause_install, the game page's Pause and Resume (0095)" \
+  && ok "Pause: Downloads' Pause / Paused / Resume / X (Delete on a paused Steam or GOG install), the libraries' pause_install and discard, the game page's Pause and Resume (0095)" \
   || bad "a download cannot be paused, resumed, or dropped from Paused, or the game page has no Pause"
 import os, sys
 src, pkg = sys.argv[1], sys.argv[2]
@@ -611,7 +611,7 @@ pause = open(src + "/install_pause.gd").read()
 assert 'const InstallPause := preload("install_pause.gd")' in page
 assert '"button": "Pause"' in page and '"action": func() -> void: provider.pause_install(item)' in page
 assert '"cancel": (func() -> void: provider.cancel_install(item)) if can else null' in page
-assert '"text": "Paused"' in page and '"button": "Resume"' in page and '"cancel": _unpause.bind(p["library"], p["id"])' in page
+assert '"text": "Paused"' in page and '"button": "Resume"' in page and 'else _unpause.bind(p["library"], p["id"])})' in page
 resume = page[page.index("func _resume("):page.index("func _unpause(")]
 assert "install_manager.update(req)" in resume and "install_manager.install(req)" in resume
 assert 'const HINTS := {"now": "Cancel", "done": "Clear all"}' in page and 'node.get_meta("cancel", null)' in page
@@ -624,6 +624,25 @@ for f in ("library_store.gd", "library_steam.gd"):
     assert "func can_pause(" in lib and "func is_paused(" in lib, f
     assert "InstallPause.add(library_id, item.provider_app_id, item.name, update, percent)" in pi and "cancel_install(item)" in pi, f
     assert "InstallPause.remove(library_id, item.provider_app_id)  # started again: no longer paused" in lib, f
+# Paused installs (issue #81: "Need to add delete partial game ability"): X on a paused Steam or GOG install
+# is Delete (named in the bottom bar), asked first, then the library's discard; a paused update or Epic
+# install only leaves the list. Resume shows the percent it was paused at until the tool says how far it is.
+assert 'var deletable: bool = not p["update"] and lib != null and lib.has_method("can_discard")' in page
+assert '"x": "Delete" if deletable else ""' in page and '_discard.bind(p["library"], p["id"], p["name"]) if deletable' in page
+disc = page[page.index("func _discard("):page.index("func _unpause(")]
+assert 'dialog.open(row, "Delete what was downloaded of %s?" % game, "Delete", "Keep")' in disc
+assert "var done: bool = await lib.discard(id, game)" in disc and "InstallPause.remove(lib_id, id)" in disc
+assert disc.index("await dialog.choice_selected") < disc.index("await lib.discard(id, game)")
+assert '_hint.set("text", x if x != "" else HINTS[emulator_id])' in page and 'node.set_meta("x", r.get("x", ""))' in page
+assert '"waiting": "Stopping the update"' in page
+steam = open(src + "/library_steam.gd").read()
+gog = open(src + "/library_store.gd").read()
+assert 'runner.start(["steam", "discard", id])' in steam and 'runner.start([store, "discard", id])' in gog
+assert 'func can_discard(_id: String) -> bool:\n\treturn store == "gog"' in gog
+for lib in (steam, gog):
+    assert "var was := InstallPause.percent_of(library_id, item.provider_app_id)" in lib
+    assert 'if was > 0 and verb != "uninstall":' in lib and "install_progressed.emit(item, was / 100.0)" in lib
+assert "static func percent_of(library: String, id: String) -> int:" in pause
 patch = open(os.path.join(pkg, "patches", "0095-game-page-pause-on-the-button-while-a-store-download-runs.patch")).read()
 assert "0095-game-page-pause-on-the-button-while-a-store-download-runs.patch" in open(os.path.join(pkg, "source.pin")).read()
 assert '+		launch_button.text = tr("Pause") if _can_pause() else tr("Installing")' in patch
@@ -1027,6 +1046,7 @@ func _init() -> void:
 	var e := InstallPause.entries()
 	check("one entry per game, newest first, read back from its file", [e.size(), e[0]["id"], e[0]["percent"], e[1]["update"]], [2, "bb40", 60, true])
 	check("has", [InstallPause.has("retroforge-steam", "1145360"), InstallPause.has("retroforge-gog", "1145360")], [true, false])
+	check("percent_of: how far it got, -1 when not paused", [InstallPause.percent_of("retroforge-epic", "bb40"), InstallPause.percent_of("retroforge-gog", "bb40")], [60, -1])
 	check("remove says whether it was there", [InstallPause.remove("retroforge-steam", "1145360"), InstallPause.remove("retroforge-steam", "1145360")], [true, false])
 	InstallPause.reread()
 	check("and the file follows", InstallPause.entries().size(), 1)

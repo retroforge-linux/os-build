@@ -6,8 +6,11 @@ extends RefCounted
 ## A pause stops the download the way Cancel does (the store helper's run gets TERM) and remembers the
 ## game. What it downloaded stays on disk: steamcli keeps a resume record, gogdl its .gogdl-resume,
 ## legendary its resume file, so the next install or update of the game goes on from there. Resume is
-## that install or update, queued again. A game leaves the list when its install or update starts again
-## (from Resume, its card's Install or an update), or when the player drops it (Downloads, X).
+## that install or update, queued again, shown from the percent it was paused at until the store's tool
+## says how far it is. A game leaves the list when its install or update starts again (from Resume, its
+## card's Install or an update), or when the player drops it (Downloads, X: a paused Steam or GOG install
+## is deleted, `store <s> discard`; an update or an Epic install only leaves the list). The background
+## update (store update) leaves the paused games alone.
 ##
 ## Kept in <state>/retroforge/downloads-paused.json: [{library, id, name, update, percent, at}], newest
 ## first. Static, so every script that preloads this shares one list, read from the file once.
@@ -78,6 +81,15 @@ static func add(library: String, id: String, game: String, update: bool, percent
 	_entries.push_front({"library": library, "id": id, "name": game, "update": update, "percent": percent,
 		"at": int(Time.get_unix_time_from_system())})
 	_save()
+
+
+## How far it had got when paused (0..100), -1 when it is not paused.
+static func percent_of(library: String, id: String) -> int:
+	_load()
+	for e in _entries:
+		if e["library"] == library and e["id"] == id:
+			return e["percent"]
+	return -1
 
 
 ## Forget it (its download started again, or the player dropped it): true when it was there.

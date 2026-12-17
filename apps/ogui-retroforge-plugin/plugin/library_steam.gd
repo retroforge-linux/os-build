@@ -327,6 +327,7 @@ func uninstall(item: LibraryLaunchItem) -> void:
 func _through_steamcli(item: LibraryLaunchItem, verb: String) -> bool:
 	if _runs.has(item.provider_app_id):
 		return false
+	var was := InstallPause.percent_of(library_id, item.provider_app_id)
 	InstallPause.remove(library_id, item.provider_app_id)  # started again: no longer paused
 	var runner := Runner.new()
 	runner.tool = store_tool
@@ -337,6 +338,8 @@ func _through_steamcli(item: LibraryLaunchItem, verb: String) -> bool:
 			_steps[item.provider_app_id] = str(ev["step"]))
 	logger.info("%s: %s through steamcli" % [item.name, verb])
 	runner.start(["steam", verb, item.provider_app_id])
+	if was > 0 and verb != "uninstall":  # Resume: where it stopped, not 0 %, while steamcli checks what is on disk
+		install_progressed.emit(item, was / 100.0)
 	var result: Array = await runner.finished
 	_runs.erase(item.provider_app_id)
 	_steps.erase(item.provider_app_id)
@@ -380,3 +383,23 @@ func pause_install(item: LibraryLaunchItem) -> void:
 	InstallPause.add(library_id, item.provider_app_id, item.name, update, percent)
 	logger.info("%s: paused at %d%%" % [item.name, percent])
 	cancel_install(item)
+
+## Downloads, X on a paused install: what it downloaded deleted (`store steam discard`, an install that
+## never finished only). True once it is gone; a failure is said.
+func can_discard(_id: String) -> bool:
+	return true
+
+
+func discard(id: String, game: String) -> bool:
+	if _runs.has(id):
+		return false
+	var runner := Runner.new()
+	runner.tool = store_tool
+	runner.start(["steam", "discard", id])
+	var result: Array = await runner.finished
+	if result[0] != 0:
+		logger.warn("store steam discard %s exited %d: %s" % [id, result[0], result[1]])
+		notification_manager.show(Notification.new("%s: %s" % [game, Runner.failure_text("Steam", result[0], result[1])]))
+		return false
+	logger.info("%s: what was downloaded is deleted" % game)
+	return true

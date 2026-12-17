@@ -9,7 +9,9 @@ extends ScrollContainer
 ## can stop it (can_pause / pause_install: our store helper's runs):
 ## the game goes to Paused (install_pause.gd) with how far it got and Resume, which queues its install
 ## or update again and goes on from what is on disk. X cancels the focused row (named in OGUI's bottom
-## bar): the download (cancel_install), or a paused game off the list (its files stay for its Install).
+## bar): the download (cancel_install); on a paused Steam or GOG install, Delete: asked first, then what it
+## downloaded is deleted (the library's discard); a paused update or Epic install only leaves the list
+## (its files stay for its Install or update).
 ## Each game's row has its cover beside it.
 ##
 ## UPDATES. The background update of Steam's, GOG's and Epic's games, all the same way (store update,
@@ -34,7 +36,7 @@ const SCHEDULE := "Steam, GOG and Epic games are checked for updates 15 minutes 
 const CHECK_AGE := 600  # s: an older check is asked again when Updates opens
 const ART_SIZE := Vector2(48, 72)
 const STEPS := {"preparing": "Preparing", "checking": "Checking files", "downloading": "Downloading",
-	"finishing": "Installing", "setting_up": "Setting up"}
+	"finishing": "Installing", "setting_up": "Setting up", "waiting": "Stopping the update"}
 const STEAM_LIBRARY := "retroforge-steam"
 ## The libraries whose games update (Xbox Cloud Gaming installs nothing).
 const UPDATE_LIBRARIES := {"retroforge-steam": "Steam", "retroforge-gog": "GOG", "retroforge-epic": "Epic Games"}
@@ -79,6 +81,7 @@ var _timer: Timer
 var _busy := false  # an update-now / update-stop is running
 var _checking := false  # a `store check` is running
 var _hint: Control  # X: Clear all, in OGUI's bottom bar while Finished shows
+var _deleting := {}  # "<library>:<id>" -> false while asked, true while its files are deleted
 var _bg_seen := 0  # the last background run (its finished time) whose games are in history
 
 
@@ -125,12 +128,15 @@ func _ready() -> void:
 		else:
 			_timer.stop()
 		_show_hint())
+	get_viewport().gui_focus_changed.connect(_on_focus_changed)
 
 
 ## InstallManager is OGUI's, and outlives this page (the plugin unloaded).
 func _exit_tree() -> void:
 	if is_instance_valid(_hint):
 		_hint.queue_free()
+	if get_viewport().gui_focus_changed.is_connected(_on_focus_changed):
+		get_viewport().gui_focus_changed.disconnect(_on_focus_changed)
 	for pair in [[install_manager.install_started, _on_activity], [install_manager.install_queued, _on_activity],
 			[install_manager.install_completed, _on_install_completed],
 			[install_manager.uninstall_completed, _on_uninstall_completed]]:
@@ -276,12 +282,19 @@ func _view(id: String) -> Array:
 				rows.append({"key": "paused", "kind": "section", "text": "Paused"})
 				for p in paused:
 					var launch: LibraryLaunchItem = p["launch"]
+					var lib := library_manager.get_library_by_id(p["library"])
+					var deletable: bool = not p["update"] and lib != null and lib.has_method("can_discard") \
+						and lib.can_discard(p["id"])
+					var deleting: bool = _deleting.get("%s:%s" % [p["library"], p["id"]], false)
 					rows.append({"key": "p%s:%s" % [p["library"], p["id"]], "kind": "row", "text": p["name"], "art": p["name"],
-						"description": ("Update paused at %d%%." if p["update"] else "Paused at %d%%.") % p["percent"]
+						"description": "Deleting what was downloaded..." if deleting else
+							("Update paused at %d%%." if p["update"] else "Paused at %d%%.") % p["percent"]
 							+ ("" if launch != null else " Not in the library now."),
-						"button": "Resume", "disabled": launch == null,
+						"button": "Resume", "disabled": launch == null or deleting,
 						"action": _resume.bind(p["library"], p["id"], p["name"]),
-						"cancel": _unpause.bind(p["library"], p["id"])})
+						"x": "Delete" if deletable else "",
+						"cancel": _discard.bind(p["library"], p["id"], p["name"]) if deletable
+							else _unpause.bind(p["library"], p["id"])})
 			var queue := _queue()
 			if not queue.is_empty():
 				rows.append({"key": "waiting", "kind": "section", "text": "Waiting"})
@@ -361,6 +374,8 @@ func _refresh() -> void:
 			node.disabled = r["disabled"]
 			node.set_meta("action", r["action"])
 			node.set_meta("cancel", r.get("cancel"))
+			node.set_meta("x", r.get("x", ""))
+	_show_hint()
 
 
 func _build(rows: Array) -> void:
@@ -390,6 +405,7 @@ func _build(rows: Array) -> void:
 				node.disabled = r["disabled"]
 				node.set_meta("action", r["action"])
 				node.set_meta("cancel", r.get("cancel"))
+				node.set_meta("x", r.get("x", ""))
 				node.button_up.connect(_on_row_pressed.bind(node))
 			_:
 				var label := Label.new()
@@ -503,7 +519,37 @@ func _resume(lib_id: String, id: String, game: String) -> void:
 	_refresh()
 
 
-## X on a paused game: off the list (what it downloaded stays: its card's Install goes on from there).
+## X on a paused Steam or GOG install: asked first, then what it downloaded is deleted (the library's
+## discard, `store <s> discard`) and the game leaves the list. Kept on the list when that fails (said).
+func _discard(lib_id: String, id: String, game: String) -> void:
+	var key := "%s:%s" % [lib_id, id]
+	var lib := library_manager.get_library_by_id(lib_id)
+	var dialog := get_tree().get_first_node_in_group("dialog") as Dialog
+	var row := get_viewport().gui_get_focus_owner()
+	if lib == null or dialog == null or _deleting.has(key):
+		return
+	_deleting[key] = false
+	dialog.open(row, "Delete what was downloaded of %s?" % game, "Delete", "Keep")
+	var yes: bool = await dialog.choice_selected
+	var launch := _launch_of(lib_id, id, game)
+	if not yes or (launch != null and install_manager.is_queued_or_installing(launch)):  # or resumed meanwhile
+		_deleting.erase(key)
+		return
+	_deleting[key] = true
+	_refresh()
+	var done: bool = await lib.discard(id, game)
+	_deleting.erase(key)
+	if done:
+		InstallPause.remove(lib_id, id)
+		_remember(game, "Download deleted", true)
+	if is_instance_valid(_focus_group):
+		_focus_group.current_focus = null
+	_refresh()
+	activity_changed.emit()
+
+
+## X on a paused update or Epic install: off the list (what it downloaded stays: its Install or update
+## goes on from there).
 func _unpause(lib_id: String, id: String) -> void:
 	InstallPause.remove(lib_id, id)
 	if is_instance_valid(_focus_group):
@@ -642,8 +688,21 @@ func _input(event: InputEvent) -> void:
 		cancel.call()
 
 
+func _on_focus_changed(_node: Control) -> void:
+	if emulator_id == "now" and is_visible_in_tree():
+		_show_hint()
+
+
+## What X does on the focused row ("" when the row does not say): the nearest node with the meta.
+func _focused_x() -> String:
+	var node: Node = get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+	while node != null and node != self and not node.has_meta("x"):
+		node = node.get_parent()
+	return str(node.get_meta("x", "")) if node != null and node != self else ""
+
+
 ## X's icon in OGUI's bottom bar (its context_bar group, beside Accept and Back) with what X does on the
-## page shown: Clear all on Finished, Cancel on Downloading.
+## page shown: Clear all on Finished, Cancel on Downloading (Delete on a paused Steam or GOG install).
 func _show_hint() -> void:
 	var on: bool = emulator_id in HINTS and is_visible_in_tree()
 	if not on:
@@ -660,7 +719,8 @@ func _show_hint() -> void:
 		_hint.name = "RetroForgeClearAll"
 		row.add_child(_hint)
 		_hint.set("path", CLEAR_ACTION)
-	_hint.set("text", HINTS[emulator_id])
+	var x := _focused_x() if emulator_id == "now" else ""
+	_hint.set("text", x if x != "" else HINTS[emulator_id])
 	_hint.visible = true
 
 

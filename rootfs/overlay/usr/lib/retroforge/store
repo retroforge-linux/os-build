@@ -1690,6 +1690,25 @@ class Gog:
         self._remove_build(gid, rec)
         write_private(self.records, json.dumps(records))
 
+    def discard(self, gid):
+        """What an install that never finished downloaded (Downloads, X on a paused install): a Linux
+        build's own folder, the Windows one while gogdl's resume file marks it unfinished, its support
+        files and gogdl's manifest. Refused for an installed (recorded) game: Uninstall removes that."""
+        if gid in read_json(self.records, {}):
+            raise Failed("it is installed: Uninstall removes it")
+        paths = [self.linux_base(gid), os.path.join(DATA, "gog-support", gid),
+                 os.path.join(self.env["GOGDL_CONFIG_PATH"], "heroic_gogdl", "manifests", gid)]
+        if self.wanted_build(gid) == "windows":
+            info = json.loads(self.run(["info", gid, "--os", "windows", "--lang", "en-US"]).stdout or "{}")
+            folder = os.path.join(GAMES, self.name, info["folder_name"]) if info.get("folder_name") else ""
+            if folder and os.path.exists(os.path.join(folder, ".gogdl-resume")):
+                paths.append(folder)
+        for path in paths:
+            if os.path.isdir(path):
+                shutil.rmtree(path, ignore_errors=True)
+            elif os.path.isfile(path):
+                os.remove(path)
+
     def _remove_build(self, gid, rec, manifest=True):
         """An installed build's files (rec: its record): its folder (a Linux build's gog-linux/<id>), its
         support files and, with manifest, gogdl's manifest of the game. Not its saves or prefix."""
@@ -2248,8 +2267,32 @@ def steam_install(appid):
     def on_event(ev):
         if ev.get("type") == "progress" and str(ev.get("app_id")) == appid:
             say_step(ev.get("phase"))
-            progress(int(float(ev.get("fraction") or 0) * 1000), 1000)
+            # Checking's fraction is of the files checked, not of the game: a resumed download read 68 %,
+            # then 35 % once it downloaded again.
+            if ev.get("phase") not in ("preparing", "checking"):
+                progress(int(float(ev.get("fraction") or 0) * 1000), 1000)
+
     def install_once():
+        # The background update holding this game (steamcli's lock) is stopped, as for a game's launch
+        # (waits.hold): the player's install comes first, the next run updates the rest.
+        deadline = None
+        while True:
+            try:
+                return fetch()
+            except Failed as err:
+                if "is already working on app" not in str(err) or STOPPED:
+                    raise
+                if deadline is None:
+                    if not stop_update_run():
+                        raise
+                    log(f"steam {appid} was being updated: the update is stopped (the next one finishes it)")
+                    say_step("waiting")
+                    deadline = time.monotonic() + waits.UPDATE_WAIT
+                elif time.monotonic() > deadline:
+                    raise
+            time.sleep(2)
+
+    def fetch():
         try:
             steamcli(["install", appid, "--os", build] + on_branch, on_event, library=True)
         except Failed as err:
@@ -2411,6 +2454,52 @@ def update_signed_in(store):
     return bool(obj.status().get("signed_in")) and bool(tool_command(obj.tool))
 
 
+PAUSED = os.path.join(STATE_DIR, "downloads-paused.json")  # OGUI's paused downloads (install_pause.gd)
+PAUSED_LIBRARIES = {"retroforge-steam": "steam", "retroforge-gog": "gog", "retroforge-epic": "epic"}
+
+
+def paused_ids(store):
+    """The games of store the player paused (OGUI's Pause): an update run leaves them for their Resume."""
+    data = read_json(PAUSED, [])
+    return {str(e.get("id")) for e in (data if isinstance(data, list) else [])
+            if isinstance(e, dict) and PAUSED_LIBRARIES.get(e.get("library")) == store}
+
+
+def steam_unfinished(appid):
+    """Whether appid's app manifest is an install that never finished (a paused first download): no
+    FullyInstalled bit (4) in its StateFlags. A game with an update waiting keeps the bit. None without a
+    manifest."""
+    try:
+        with open(os.path.join(STEAM_ROOT, "steamapps", f"appmanifest_{appid}.acf"), encoding="utf-8",
+                  errors="replace") as f:
+            flags = re.search(r'"StateFlags"\s+"(\d+)"', f.read())
+    except OSError:
+        return None
+    return bool(flags) and not int(flags.group(1)) & 4
+
+
+def steam_discard(appid):
+    """What an install that never finished downloaded (Downloads, X on a paused install), through steamcli's
+    uninstall. Refused for an installed game: Uninstall removes that."""
+    unfinished = steam_unfinished(appid)
+    if unfinished is None:
+        log(f"steam {appid}: nothing of it downloaded")
+    elif not unfinished:
+        raise Failed("it is installed: Uninstall removes it")
+    else:
+        steamcli(["uninstall", appid, "--yes"], library=True)
+
+
+def stop_update_run():
+    """TERM to the background update run (its pid in UPDATE_PID): True when there was one to stop."""
+    try:
+        with open(UPDATE_PID) as f:
+            os.kill(int(f.read().split()[0]), signal.SIGTERM)
+        return True
+    except (OSError, ValueError, IndexError):
+        return False
+
+
 def check_store(store, max_age=0):
     """<store>-updates.json as it is when it is younger than max_age s, else asked again of the store:
     nothing downloaded. Steam: steamcli update --check (no game's lock taken); GOG: gogdl's newest build
@@ -2422,9 +2511,10 @@ def check_store(store, max_age=0):
         raise NotReady(f"not signed in to {STORE_TITLES[store]}")
     if store == "steam":
         data = steamcli(["update", "--check", "--all"], library=True)
+        # A paused first download is listed with an update; it is an install, not an update.
         apps = [{"app_id": int(a["app_id"]), "name": str(a.get("name") or a["app_id"]), "update": bool(a.get("update"))}
                 for a in (data if isinstance(data, list) else []) if isinstance(a, dict)
-                and str(a.get("app_id", "")).isdigit() and not a.get("error")]
+                and str(a.get("app_id", "")).isdigit() and not a.get("error") and not steam_unfinished(a["app_id"])]
     else:
         apps = STORES[store]().check()
     known = {"checked": int(time.time()), "apps": apps}
@@ -2505,6 +2595,10 @@ def update_all(scheduled=False):
                     continue
                 log(f"no update check ({err}): updating every Steam game")  # a steamcli before 0.1.4
                 waiting = None
+            player_paused = paused_ids(store)
+            for app in [a for a in waiting or [] if str(a["app_id"]) in player_paused]:
+                log(f"{store} {app['app_id']}: paused by the player: left for its Resume")
+                waiting.remove(app)
             if scheduled and not auto_update():
                 state = "checked"
                 continue
@@ -2638,7 +2732,7 @@ def updates_main(verb, rest):
 
 
 def steam_main(verb, rest):
-    if verb in ("install", "uninstall") and not (len(rest) == 1 and rest[0].isdigit()):
+    if verb in ("install", "uninstall", "discard") and not (len(rest) == 1 and rest[0].isdigit()):
         print(f"usage: store steam {verb} <app id>", file=sys.stderr)
         return 2
     if verb in ("games", "owned", "install", "uninstall"):
@@ -2664,6 +2758,8 @@ def steam_main(verb, rest):
             steam_install(rest[0])
         elif verb == "uninstall":
             steamcli(["uninstall", rest[0], "--yes"], library=True)
+        elif verb == "discard":
+            steam_discard(rest[0])
         elif verb == "check":
             print(json.dumps(check_store("steam", max_age_of(rest))))
         else:
@@ -2974,7 +3070,8 @@ def main(argv):
     if len(argv) >= 3 and argv[1] == "steam":
         return steam_main(argv[2], argv[3:])
     if len(argv) < 3 or argv[1] not in STORES:
-        print("usage: store <gog|epic|xbox|steam> status|setup|sign-in|sign-out|games|install <id>|uninstall <id>|launch <id>"
+        print("usage: store <gog|epic|xbox|steam> status|setup|sign-in|sign-out|games|install <id>|uninstall <id>"
+              "|discard <id>|launch <id>"
               "|game <id> [set KEY VALUE]|check [--max-age N]|update <id>\n"
               "       store update [--scheduled]|update-now|update-stop|check [--max-age N]|auto-update [on|off]"
               "|play-updates [on|off]",
@@ -2986,7 +3083,10 @@ def main(argv):
         return 2
     if verb in ("setup", "games", "art", "install", "uninstall", "update"):
         os.nice(10)  # behind OGUI and a running game: a download decompresses on every core
-    if verb in ("install", "uninstall", "launch", "update") and len(rest) != 1:
+    if verb == "discard" and not hasattr(store, "discard"):  # Epic: legendary keeps no unfinished install to name
+        print(f"store: {store.name} has no {verb}", file=sys.stderr)
+        return 2
+    if verb in ("install", "uninstall", "discard", "launch", "update") and len(rest) != 1:
         print(f"usage: store {store.name} {verb} <id>", file=sys.stderr)
         return 2
     if verb == "game" and not (len(rest) == 1 or (len(rest) == 4 and rest[1] == "set")):
@@ -3025,6 +3125,8 @@ def main(argv):
             print("100%", flush=True)
         elif verb == "uninstall":
             store.uninstall(rest[0])
+        elif verb == "discard":
+            store.discard(rest[0])
         elif verb == "check":
             print(json.dumps(check_store(store.name, max_age_of(rest))))
         elif verb == "update":  # OGUI's Update (the game's page, Downloads > Updates): its progress on the card

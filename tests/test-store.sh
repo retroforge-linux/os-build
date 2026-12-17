@@ -1631,9 +1631,25 @@ ok(json.load(open(os.path.join(CONF, "legendary", "installed.json")))["Fortnite2
 CASE = "uninstall"
 r = store("epic", "uninstall", "Fortnite2")
 ok(r.returncode == 0 and {g["id"]: g["installed"] for g in json.loads(store("epic", "games").stdout)}["Fortnite2"] is False, "epic", r.stderr)
+r = store("gog", "discard", "1")
+ok(r.returncode == 1 and "Uninstall removes it" in r.stderr and os.path.isdir(gamedir), "gog discard: an installed game is not", r.stderr)
+r = store("epic", "discard", "Fortnite2")
+ok(r.returncode == 2 and "has no discard" in r.stderr, "epic has no discard (legendary keeps no unfinished install to name)", r.stderr)
 r = store("gog", "uninstall", "1")
 ok(r.returncode == 0 and not os.path.exists(gamedir) and json.loads(store("gog", "games").stdout)[0]["installed"] is False,
    "gog: the folder and the record go", r.stderr)
+gog_support = os.path.join(DATA, "gog-support", "1")
+gog_manifest = os.path.join(DATA, "gogdl", "heroic_gogdl", "manifests", "1")
+for d in (os.path.join(gamedir, "BIN"), gog_support, os.path.dirname(gog_manifest)):
+    os.makedirs(d, exist_ok=True)
+open(os.path.join(gamedir, "BIN", "part.bin"), "w").close()
+open(gog_manifest, "w").write("{}")
+r = store("gog", "discard", "1")
+ok(r.returncode == 0 and os.path.isdir(gamedir) and not os.path.exists(gog_support) and not os.path.exists(gog_manifest),
+   "gog discard: a folder without gogdl's resume file is not taken for a partial download", r.stderr)
+open(os.path.join(gamedir, ".gogdl-resume"), "w").close()
+r = store("gog", "discard", "1")
+ok(r.returncode == 0 and not os.path.exists(gamedir), "gog discard: the paused download's folder goes", r.stderr)
 CASE = "listing retried"
 for name in ("epic", "gog"):
     marker = os.path.join(T, f"failed-once-{name}")
@@ -1881,6 +1897,11 @@ elif a[:2] == ["apps", "list"]:
 elif a[0] == "install":
     if a[1] == "99":
         fail("unknown_app", "app 99 is not in your library")
+    if os.path.exists(os.environ.get("FAKE_SC_LOCK", "/nonexistent")):  # the update run holds the game
+        fail("busy", f"another steamcli is already working on app {a[1]}")
+    if os.environ.get("FAKE_SC_CHECKING"):  # a resumed download: its files checked first
+        out(type="progress", app_id=int(a[1]), name="g", phase="checking", fraction=0.9, downloaded=0,
+            download_total=0, written=0, write_total=0, bytes_per_sec=0)
     for f in (0.25, 0.5, 1.0):
         out(type="progress", app_id=int(a[1]), name="g", phase="downloading", fraction=f, downloaded=0,
             download_total=0, written=0, write_total=0, bytes_per_sec=0)
@@ -2213,6 +2234,54 @@ ok(r.returncode == 0 and not steamcli_calls() and json.loads(r.stdout).get("apps
    str(steamcli_calls()))
 r = store("steam", "check", env=UENV)
 ok(r.returncode == 0 and len(steamcli_calls()) == 1, "without it: asked of Steam", str(steamcli_calls()))
+
+CASE = "steam paused downloads"
+ACF10 = os.path.join(STEAM_ROOT_T, "steamapps", "appmanifest_10.acf")
+os.makedirs(os.path.dirname(ACF10), exist_ok=True)
+open(ACF10, "w").write('"AppState"\n{\n"StateFlags" "1026"\n}\n// os windows\n')
+r = store("steam", "check", env=UENV)
+ok(r.returncode == 0 and [a["app_id"] for a in json.loads(r.stdout)["apps"]] == [11],
+   "a first download never finished (no FullyInstalled bit): an install, not an update", r.stdout + r.stderr)
+reset_calls()
+r = store("steam", "discard", "10", env=UENV)
+ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "uninstall", "10", "--yes", "file"] in steamcli_calls()
+   and not os.path.exists(ACF10), "discard: what the unfinished install downloaded is removed", r.stderr + str(steamcli_calls()))
+reset_calls()
+r = store("steam", "discard", "10", env=UENV)
+ok(r.returncode == 0 and not steamcli_calls(), "nothing of it on disk: nothing to do", r.stderr + str(steamcli_calls()))
+open(ACF10, "w").write('"AppState"\n{\n"StateFlags" "4"\n}\n// os windows\n')
+r = store("steam", "discard", "10", env=UENV)
+ok(r.returncode == 1 and "Uninstall removes it" in r.stderr and os.path.exists(ACF10), "an installed game is not discarded", r.stderr)
+PAUSED_F = os.path.join(STATE_RF, "downloads-paused.json")
+json.dump([{"library": "retroforge-steam", "id": "10", "name": "Owned One", "update": True, "percent": 30, "at": 1},
+           {"library": "retroforge-gog", "id": "11", "name": "Other", "update": False, "percent": 5, "at": 1}], open(PAUSED_F, "w"))
+reset_calls()
+r = store("update", env=UENV)
+ok(r.returncode == 0 and not any(c[3:4] == ["update"] and "--check" not in c for c in steamcli_calls())
+   and "steam 10: paused by the player" in r.stderr, "a game the player paused: the update run leaves it for its Resume",
+   r.stderr + str(steamcli_calls()))
+os.remove(PAUSED_F)
+reset_calls()
+r = store("steam", "install", "10", env=dict(UENV, FAKE_SC_CHECKING="1"))
+p = percents(r.stdout)
+ok(r.returncode == 0 and 72 not in p and p == sorted(p) and p[-1] == 100,
+   "Resume: no percent from checking the files on disk (a fraction of the files, not of the game)", r.stdout)
+LOCK = os.path.join(FAKE, "steamcli.locked")
+open(LOCK, "w").close()
+run_pid = os.path.join(RUNDIR, "retroforge", "update.pid")
+os.makedirs(os.path.dirname(run_pid), exist_ok=True)
+holder = subprocess.Popen([sys.executable, "-c", "import os, signal, sys, time\n"
+                           "def bye(*_):\n    os.remove(sys.argv[1])\n    sys.exit(0)\n"
+                           "signal.signal(signal.SIGTERM, bye)\nprint('ready', flush=True)\ntime.sleep(30)\n", LOCK],
+                          stdout=subprocess.PIPE, text=True)
+holder.stdout.readline()
+open(run_pid, "w").write(str(holder.pid))
+r = store("steam", "install", "10", env=dict(UENV, FAKE_SC_LOCK=LOCK))
+holder.wait(timeout=10)
+ok(r.returncode == 0 and "the update is stopped" in r.stderr and '{"step": "waiting"}' in r.stdout and holder.returncode == 0,
+   "an update run holding the game: stopped, the player's install goes on", r.stdout + r.stderr)
+os.remove(run_pid)
+CASE = "steam update"
 START_LOG = os.path.join(FAKE, "update-start.log")
 START = script("update-start", f"""
 open({START_LOG!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")
