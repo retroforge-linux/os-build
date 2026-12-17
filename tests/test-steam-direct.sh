@@ -10,7 +10,8 @@
 #   the game's choices: every Game settings row and what it may be set to; an x86 game's graphics driver
 #     and FEX TSO in its FEX folder; a Windows game's graphics API, also in its protonfixes local fix;
 #   check and run: the launch entry Steam's dialog would pick, the runtime and a Proton with
-#     umu-protonfixes, Steam's prefix and compat variables, the size chosen in Game settings, fast cores;
+#     umu-protonfixes, Steam's prefix and compat variables, the variables a game needs (the player's own
+#     win), the size chosen in Game settings, fast cores;
 #     Steam's API through steamcli; the game's install scripts through Valve's evaluator, once per prefix
 #     and again on a change, never stopping the game; a Linux build under FEX; branches; an update holding
 #     the game; Steam Cloud before and after, a conflict asked about; and every refusal saying why.
@@ -115,6 +116,18 @@ loader = importlib.machinery.SourceFileLoader("steam_direct", sys.argv[1])
 module = importlib.util.module_from_spec(importlib.util.spec_from_loader("steam_direct", loader))
 loader.exec_module(module)
 module.fex_driver(int(sys.argv[2]))' "$DIRECT" "$1" 2>"$T/err")"; RC=$?
+  ERR="$(cat "$T/err")"
+}
+GENV=(env -u FEX_X87REDUCEDPRECISION -u FEX_JITFEATURES -u FEX_MONOHACKS -u VKD3D_SHADER_MODEL -u VKD3D_FEATURE_LEVEL
+      -u DOTNET_EnableWriteXorExecute -u RETROFORGE_DEVICE_ENV)
+genv() {  # genv [VAR=value...] APPID FOLDER: game_env, what a Windows game's launch gets for it (JSON)
+  local -a vars=()
+  while [ $# -gt 2 ]; do vars+=("$1"); shift; done
+  OUT="$("${GENV[@]}" "${DENV[@]}" "${vars[@]}" python3 -c 'import importlib.machinery, importlib.util, json, sys
+loader = importlib.machinery.SourceFileLoader("steam_direct", sys.argv[1])
+module = importlib.util.module_from_spec(importlib.util.spec_from_loader("steam_direct", loader))
+loader.exec_module(module)
+print(json.dumps(module.game_env(int(sys.argv[2]), sys.argv[3]), sort_keys=True))' "$DIRECT" "$1" "$2" 2>"$T/err")"; RC=$?
   ERR="$(cat "$T/err")"
 }
 
@@ -454,6 +467,55 @@ direct "${BENV[@]}" "${FAST[@]}" -- run 5550
   && grep -q "app 5550: prefers fast cores 4,5,6,7 (uclamp.min 285)" <<<"$ERR" \
   && ok "fast cores on: the launch starts under uclampset -m 285 (just above the little cores), and says so" || bad "rc=$RC fast=$(cat "$T/fast.log" 2>&1) err=$ERR"
 direct "${BENV[@]}" -- game 5550 set cpus default
+
+CASE="built: what a game needs"
+# A Windows game's variables by app id (GAME_ENV), by SoC for D3D12's feature level (GAME_ENV_NO_SPARSE) and
+# by a file in its folder (GAME_ENV_FILES); one the player's environment sets stays theirs.
+for soc in SM8250 SM8650; do printf '#!/bin/sh\necho RETROFORGE_SOC_CLASS=%s\n' "$soc" >"$T/denv-$soc"; chmod +x "$T/denv-$soc"; done
+NOSOC=(RETROFORGE_DEVICE_ENV="$T/none"); GF="$T/genv-game"; mkdir -p "$GF"
+for want in 200260:FEX_X87REDUCEDPRECISION=0 12100:FEX_X87REDUCEDPRECISION=0 297860:FEX_JITFEATURES=enablex87fip \
+            774361:FEX_MONOHACKS=0 1895880:VKD3D_SHADER_MODEL=6_0 2909400:VKD3D_FEATURE_LEVEL=12_2 1771300:VKD3D_FEATURE_LEVEL=12_2; do
+  id="${want%%:*}"; kv="${want#*:}"
+  genv "${NOSOC[@]}" "$id" "$GF"
+  [ "$RC" = 0 ] && [ "$OUT" = "{\"${kv%%=*}\": \"${kv#*=}\"}" ] && grep -q "app $id: $kv" <<<"$ERR" \
+    && ok "app $id: $kv, and the log says so" || bad "app $id: rc=$RC out=$OUT err=$ERR"
+done
+genv "${NOSOC[@]}" 5550 "$GF"
+[ "$RC" = 0 ] && [ "$OUT" = "{}" ] && [ -z "$ERR" ] && ok "a game on no list: nothing, nothing said" || bad "rc=$RC out=$OUT err=$ERR"
+for id in 1145350 1004640 292030; do
+  genv RETROFORGE_DEVICE_ENV="$T/denv-SM8250" "$id" "$GF"; a="$OUT"
+  genv RETROFORGE_DEVICE_ENV="$T/denv-SM8650" "$id" "$GF"; b="$OUT"
+  genv "${NOSOC[@]}" "$id" "$GF"; c="$OUT"
+  [ "$a" = '{"VKD3D_FEATURE_LEVEL": "12_0"}' ] && [ "$b" = "{}" ] && [ "$c" = "{}" ] \
+    && ok "app $id: feature level 12_0 on an SM8250 (no sparse images), not on an SM8650 or a board that does not say" || bad "app $id: $a | $b | $c"
+done
+mkdir -p "$GF/Proj/Binaries/Win64"; : >"$GF/Proj/Binaries/Win64/Install_PSPC_SDK_Runtime.bat"
+genv "${NOSOC[@]}" 5550 "$GF"
+[ "$OUT" = '{"FEX_X87REDUCEDPRECISION": "0"}' ] && grep -q "app 5550: FEX_X87REDUCEDPRECISION=0" <<<"$ERR" \
+  && ok "the PlayStation PC SDK's installer, three levels down, in any case: full x87 precision" || bad "out=$OUT err=$ERR"
+rm -r "$GF/Proj"; mkdir -p "$GF/a/b/c/d"; : >"$GF/a/b/c/d/install_pspc_sdk_runtime.bat"
+genv "${NOSOC[@]}" 5550 "$GF"
+[ "$OUT" = "{}" ] && ok "four levels down: not looked for" || bad "out=$OUT"
+rm -r "$GF/a"; mkdir -p "$GF/data_Game_windows_x86_64"; : >"$GF/data_Game_windows_x86_64/coreclr.dll"; : >"$GF/hostfxr.dll"
+genv "${NOSOC[@]}" 5550 "$GF"
+[ "$OUT" = '{"DOTNET_EnableWriteXorExecute": "0"}' ] && ok ".NET's runtime in its folder (coreclr.dll, hostfxr.dll): its double mapping off" || bad "out=$OUT"
+: >"$GF/install_pspc_sdk_runtime.bat"
+genv "${NOSOC[@]}" 200260 "$GF"
+[ "$OUT" = '{"DOTNET_EnableWriteXorExecute": "0", "FEX_X87REDUCEDPRECISION": "0"}' ] && ok "by app id and by files together" || bad "out=$OUT"
+genv "${NOSOC[@]}" FEX_X87REDUCEDPRECISION=1 200260 "$GF"
+[ "$OUT" = '{"DOTNET_EnableWriteXorExecute": "0"}' ] && grep -q "app 200260: FEX_X87REDUCEDPRECISION stays '1', as set (it would get 0)" <<<"$ERR" \
+  && ok "a variable the player's environment sets stays theirs, and the log says so" || bad "out=$OUT err=$ERR"
+genv "${NOSOC[@]}" FEX_X87REDUCEDPRECISION= DOTNET_EnableWriteXorExecute=1 200260 "$GF"
+[ "$OUT" = "{}" ] && ok "also one set empty, and one set to the other value" || bad "out=$OUT"
+rm -rf "$GF"
+: >"$B/install_pspc_sdk_runtime.bat"; reset_built
+direct "${BENV[@]}" "${NOSOC[@]}" -- run 5550
+[ "$RC" = 0 ] && [ "$(built_env FEX_X87REDUCEDPRECISION)" = 0 ] && [ -z "$(built_env VKD3D_FEATURE_LEVEL)" ] && grep -q "app 5550: FEX_X87REDUCEDPRECISION=0" <<<"$ERR" \
+  && ok "run: the game's launch gets what it needs, and nothing it does not" || bad "rc=$RC x87=$(built_env FEX_X87REDUCEDPRECISION) err=$ERR"
+reset_built
+direct "${BENV[@]}" "${NOSOC[@]}" FEX_X87REDUCEDPRECISION=1 -- run 5550
+[ "$RC" = 0 ] && [ "$(built_env FEX_X87REDUCEDPRECISION)" = 1 ] && ok "run: the player's own value reaches the game" || bad "rc=$RC x87=$(built_env FEX_X87REDUCEDPRECISION)"
+rm -f "$B/install_pspc_sdk_runtime.bat"
 
 CASE="built: launch (OGUI's command)"
 # The plugin's launch: `launch steam://rungameid/<appid>` (steam_apps.gd). Shaders replayed first, no core

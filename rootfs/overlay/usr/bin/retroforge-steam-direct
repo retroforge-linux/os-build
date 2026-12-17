@@ -856,6 +856,77 @@ def proton_dir(sl, appid):
     return (path if isinstance(path, str) and umu_proton(path) else None), note
 
 
+# Environment a Windows game needs, by app id or by a file in its folder, added to its launch (built_plan)
+# unless the player's own environment sets the variable. From armada's Proton game fixes and DroidDeck
+# (docs/steam-arm64.md, "What a game needs").
+GAME_ENV = {
+    200260: {"FEX_X87REDUCEDPRECISION": "0"},     # Batman: Arkham City: UE3 "Fatal error!" at start
+    12100: {"FEX_X87REDUCEDPRECISION": "0"},      # GTA III: dies when a new game starts
+    297860: {"FEX_JITFEATURES": "enablex87fip"},  # Split/Second: its SecuROM stops with error 8016
+    774361: {"FEX_MONOHACKS": "0"},               # Blasphemous: never leaves its title screen
+    1895880: {"VKD3D_SHADER_MODEL": "6_0"},       # Ratchet & Clank: Rift Apart: GPU faults, speckles
+    2909400: {"VKD3D_FEATURE_LEVEL": "12_2"},     # Final Fantasy VII Rebirth: "DX12 is not supported"
+    1771300: {"VKD3D_FEATURE_LEVEL": "12_2"},     # Kingdom Come: Deliverance II: fails its start check
+}
+# On an Adreno 740 or older (these SoCs) Turnip has no sparse 2D images, so vkd3d-proton reports feature
+# level 11_1 and these games refuse to start; they need nothing 12_0 adds.
+NO_SPARSE_SOCS = ("SDM845", "SM4450", "SM6115", "SM7750", "SM8250", "SM8550")
+GAME_ENV_NO_SPARSE = {
+    1145350: {"VKD3D_FEATURE_LEVEL": "12_0"},  # Hades II
+    1004640: {"VKD3D_FEATURE_LEVEL": "12_0"},  # Final Fantasy Tactics - The Ivalice Chronicles
+    292030: {"VKD3D_FEATURE_LEVEL": "12_0"},   # The Witcher 3 (its DX12 build)
+}
+GAME_ENV_FILES = {
+    # Sony's PlayStation PC SDK: its x87 code needs exact results.
+    "install_pspc_sdk_runtime.bat": {"FEX_X87REDUCEDPRECISION": "0"},
+    # .NET writes code through a second mapping, and FEX can run the old code from the first.
+    "coreclr.dll": {"DOTNET_EnableWriteXorExecute": "0"},
+    "hostfxr.dll": {"DOTNET_EnableWriteXorExecute": "0"},
+}
+GAME_FILES_DEPTH, GAME_FILES_LIMIT = 4, 50000  # folder levels searched, entries read at most
+
+
+def game_files(game, names):
+    """Which of names (lower case) are files in the game's folder or the levels below it (GAME_FILES_DEPTH)."""
+    found, todo, seen = set(), [(game, 0)], 0
+    while todo and found != names:
+        folder, level = todo.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    seen += 1
+                    if seen > GAME_FILES_LIMIT:
+                        return found
+                    if entry.is_dir(follow_symlinks=False):
+                        if level + 1 < GAME_FILES_DEPTH:
+                            todo.append((entry.path, level + 1))
+                    elif entry.name.lower() in names:
+                        found.add(entry.name.lower())
+        except OSError:
+            continue
+    return found
+
+
+def game_env(appid, game):
+    """The variables appid needs (GAME_ENV, GAME_ENV_NO_SPARSE, GAME_ENV_FILES), less those the player's
+    environment sets, which stay as they are; each said in the log."""
+    wanted = dict(GAME_ENV.get(appid, {}))
+    if appid in GAME_ENV_NO_SPARSE and steam_tool.soc_class() in NO_SPARSE_SOCS:
+        wanted.update(GAME_ENV_NO_SPARSE.get(appid, {}))
+    for name in sorted(game_files(game, set(GAME_ENV_FILES))):
+        for key, value in GAME_ENV_FILES[name].items():
+            wanted.setdefault(key, value)
+    env = {}
+    for key, value in wanted.items():
+        if key in os.environ:
+            log(f"app {appid}: {key} stays {os.environ[key]!r}, as set (it would get {value})")
+        else:
+            env[key] = value
+    if env:
+        log(f"app {appid}: " + " ".join(f"{key}={value}" for key, value in env.items()))
+    return env
+
+
 def built_plan(appid):
     """{command (a list), env, workdir, stamp, waiting, built, prefix} of a launch made from the game's
     launch entry (the section above); Refused when it cannot be made."""
@@ -915,6 +986,7 @@ def built_plan(appid):
     }
     tso = {"on": "1", "off": "0"}.get(choice["tso"]) or tso_hint(app) or "1"
     env["STEAM_FEX_TSOENABLED"] = tso
+    env.update(game_env(appid, game))
     env.update(shader_cache.recording_env(env["STEAM_COMPAT_SHADER_PATH"], STEAM_ROOT, DATA))
     env.update(shader_cache.cache_env(env["STEAM_COMPAT_SHADER_PATH"]))
     command = [os.path.join(runtime, "_v2-entry-point"), "--verb=waitforexitandrun", "--",
