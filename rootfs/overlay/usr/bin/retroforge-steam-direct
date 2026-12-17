@@ -875,6 +875,7 @@ GAME_ENV_NO_SPARSE = {
     1145350: {"VKD3D_FEATURE_LEVEL": "12_0"},  # Hades II
     1004640: {"VKD3D_FEATURE_LEVEL": "12_0"},  # Final Fantasy Tactics - The Ivalice Chronicles
     292030: {"VKD3D_FEATURE_LEVEL": "12_0"},   # The Witcher 3 (its DX12 build)
+    3035570: {"VKD3D_FEATURE_LEVEL": "12_0"},  # Assassin's Creed Mirage: "This GPU does not support DX12"
 }
 GAME_ENV_FILES = {
     # Sony's PlayStation PC SDK: its x87 code needs exact results.
