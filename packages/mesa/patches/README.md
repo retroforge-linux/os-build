@@ -142,8 +142,7 @@ the iova into the `payload_dwords` field 0019 adds first. It is designated now.
   (33.5k on the Pocket Max, Nova-Deck's report), and on the Thor it moved 38-54k between boots. A
   timed sysmem pass whose estimate is at least 70% colour bytes gives real / table bandwidth. The
   scale follows the slow passes (half way down per lower sample, 1% up per higher one, used from
-  the eighth sample, kept within 0.25-4x), because clears and compressible content run faster than
-  the real bandwidth. It scales the sysmem bytes and GMEM's loads and stores for modes a pass has
+  the eighth sample), because clears and compressible content run faster than the real bandwidth. It scales the sysmem bytes and GMEM's loads and stores for modes a pass has
   not been timed in. Timed modes keep their own ratio against the table, and draws into GMEM are
   not scaled (bandwidth / `w_draw` is the same on every A650 board).
   `TU_AUTOTUNE_ADAPT=hash,probe` leaves it out; `log` prints the scale. Compiled only (Turnip,
@@ -154,6 +153,13 @@ the iova into the `payload_dwords` field 0019 adds first. It is designated now.
   the probe band); 33.5k row 10.8%, with adapt 0.0%; either row with adapt and 0050 0.0% (scale
   0.67 on the 52.4k row, 1.05 on the 33.5k one). A plain mean of the samples read 1.63 on the 33.5k
   row (the MRT and MSAA passes read 2.2-2.3) and put gbuffer back in sysmem.
+  Bounded 2026-12-17: a pass held up by its shaders reads as slow memory too (the costs have no
+  shading term), so a sample outside what boards measure against their row is left out instead of
+  clamped. On the A650 that is our SM8250 boards, 0.9-1.6x of the row (Mini V2 and Pocket Max about
+  1.0, Flip 2 1.56); other GPUs keep 0.25-4x. Belmont's Curse (DXVK, Pocket Max) had taken the scale
+  to the 0.25 floor, which sent about half its passes to GMEM; with `hash` that mix crashed the game
+  on GPU faults within minutes (issue #81), while `hash` alone, `bw` alone and adapt off ran clean.
+  The offline replay above settles at 1.05 on the 33.5k row, inside the bound.
 
 ## EGL regression revert (0020), added 2026-11-21
 

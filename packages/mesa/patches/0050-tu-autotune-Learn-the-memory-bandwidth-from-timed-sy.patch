@@ -1,4 +1,4 @@
-From 50b635f107dff24b87560571046fd7a3d7a53a0f Mon Sep 17 00:00:00 2001
+From f58a1211b86111b6d5320aaf4ae15c17ce6c97e0 Mon Sep 17 00:00:00 2001
 From: sunshineinabox <aqemail@gmail.com>
 Date: Thu, 10 Dec 2026 18:04:08 -0800
 Subject: [PATCH] tu/autotune: Learn the memory bandwidth from timed sysmem
@@ -18,13 +18,20 @@ against the table, as before. Draws into GMEM are left alone, since
 w_draw already ties them to the GPU's own rate.
 
 TU_AUTOTUNE_ADAPT takes "bw" next to "hash" and "probe".
+
+A pass held up by its shaders reads as slow memory too, since the costs
+have no shading term, so a sample outside what boards measure against
+their row is now left out instead of clamped. On the A650 that is our
+SM8250 boards, 0.9-1.6 of the row (Mini V2 and Pocket Max about 1.0,
+Flip 2 1.56). Belmont's Curse had taken the scale to the 0.25 floor on
+a Pocket Max, which sent half its passes to GMEM.
 ---
- src/freedreno/vulkan/tu_autotune.cc | 115 +++++++++++++++++++++-------
+ src/freedreno/vulkan/tu_autotune.cc | 123 +++++++++++++++++++++-------
  src/freedreno/vulkan/tu_autotune.h  |  11 ++-
- 2 files changed, 95 insertions(+), 31 deletions(-)
+ 2 files changed, 103 insertions(+), 31 deletions(-)
 
 diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
-index 57e2bf8763f..90602268e90 100644
+index 57e2bf8763f..3d9d686bb3f 100644
 --- a/src/freedreno/vulkan/tu_autotune.cc
 +++ b/src/freedreno/vulkan/tu_autotune.cc
 @@ -281,8 +281,9 @@ tu_autotune::atomic_config_t::compare_and_store(config_t expected, config_t upda
@@ -68,7 +75,7 @@ index 57e2bf8763f..90602268e90 100644
     bool probe = false;
     bool single_prim = false; /* uses SINGLE_PRIM_MODE in sysmem, which the costs don't price */
     uint8_t adapt_bucket = 0; /* draw count bucket the adaptive layers used */
-@@ -1157,15 +1161,47 @@ struct tu_autotune::rp_history {
+@@ -1157,15 +1161,55 @@ struct tu_autotune::rp_history {
           h.last_ns[m].store(os_time_get_nano(), std::memory_order_relaxed);
        }
  
@@ -90,11 +97,17 @@ index 57e2bf8763f..90602268e90 100644
 +   /* Memory bandwidth differs between boards with the same GPU, and with the DDR frequency the GPU clock votes for.
 +    * A sysmem pass that is mostly bytes says what it is now: the time left after the other costs is bytes / bandwidth.
 +    * Clears and content that compresses move faster than that, so the scale follows the slow passes.
++    *
++    * A pass held up by its shaders reads as slow memory too, and the costs have no shading term, so a sample
++    * outside what boards measure against their row is left out rather than clamped. On the A650 that range is our
++    * SM8250 boards: the Mini V2 and Pocket Max read 0.95-1.0 of the row, the Flip 2 1.56; Belmont's Curse took the
++    * scale to the 0.25 floor on a Pocket Max and sent half its passes to GMEM.
 +    */
 +   void adapt_update_bw(const rp_entry &entry, tu_autotune &at, double measured, double pred)
 +   {
 +      constexpr double MIN_BYTE_SHARE = 0.7;
-+      constexpr double MIN_SCALE = 0.25, MAX_SCALE = 4.0;
++      const bool a650 = at.calib.chip_id == 0x06050002;
++      const double min_scale = a650 ? 0.9 : 0.25, max_scale = a650 ? 1.6 : 4.0;
 +
 +      /* Depth bytes carry a weight of their own, so they only ride along. */
 +      if (entry.sys_color_us < MIN_BYTE_SHARE * pred)
@@ -103,7 +116,9 @@ index 57e2bf8763f..90602268e90 100644
 +      if (measured <= rest)
 +         return;
 +
-+      const double sample = CLAMP(entry.sys_bytes_us / (measured - rest), MIN_SCALE, MAX_SCALE);
++      const double sample = entry.sys_bytes_us / (measured - rest);
++      if (sample < min_scale || sample > max_scale)
++         return;
 +      const uint32_t n = at.adapt.bw_count.load(std::memory_order_relaxed);
 +      float scale = at.adapt.bw_scale.load(std::memory_order_relaxed);
 +      if (n == 0)
@@ -118,7 +133,7 @@ index 57e2bf8763f..90602268e90 100644
     /** Bandwidth Estimation Algorithm **/
     struct bandwidth_algo {
      private:
-@@ -1200,7 +1236,10 @@ struct tu_autotune::rp_history {
+@@ -1200,7 +1244,10 @@ struct tu_autotune::rp_history {
                                     bool exact_replay,
                                     const struct tu_autotune_calib *calib,
                                     float margin,
@@ -130,7 +145,7 @@ index 57e2bf8763f..90602268e90 100644
        {
           uint32_t pass_pixel_count = 0;
           if (cmd_state->per_layer_render_area) {
-@@ -1303,18 +1342,28 @@ struct tu_autotune::rp_history {
+@@ -1303,18 +1350,28 @@ struct tu_autotune::rp_history {
              const double shade_sys = (double) samples_sys * shade_per_sample;
              const double shade_gmem = (double) samples_gmem * shade_per_sample;
  
@@ -169,7 +184,7 @@ index 57e2bf8763f..90602268e90 100644
           } else {
              /* Drawcalls access the memory in SYSMEM rendering (ignoring CCU). */
              sysmem_bandwidth += total_draw_call_bandwidth;
-@@ -1325,14 +1374,14 @@ struct tu_autotune::rp_history {
+@@ -1325,14 +1382,14 @@ struct tu_autotune::rp_history {
              gmem_bandwidth = (gmem_bandwidth * 11 + total_draw_call_bandwidth) / 10;
  
              select_sysmem = sysmem_bandwidth <= gmem_bandwidth;
@@ -187,7 +202,7 @@ index 57e2bf8763f..90602268e90 100644
  
           UNUSED const VkExtent2D &extent = cmd_state->render_areas[0].extent;
           at_log_bandwidth_h(
-@@ -1953,8 +2002,9 @@ tu_autotune::tu_autotune(struct tu_device *device, VkResult &result)
+@@ -1953,8 +2010,9 @@ tu_autotune::tu_autotune(struct tu_device *device, VkResult &result)
  {
     adapt_cfg = parse_adapt_config(active_config.load().test(mod_flag::ADAPT));
     if (adapt_cfg.enabled() && (TU_DEBUG(STARTUP) || adapt_cfg.log)) {
@@ -199,7 +214,7 @@ index 57e2bf8763f..90602268e90 100644
                  adapt_cfg.probe_interval_ns / 1000000, adapt_cfg.reprobe_ns / 1000000);
     }
  
-@@ -2246,19 +2296,26 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+@@ -2246,19 +2304,26 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
  
     if (config.is_enabled(algorithm::BANDWIDTH)) {
        const struct tu_cs *draw_cs = &cmd_buffer->draw_cs;
@@ -229,7 +244,7 @@ index 57e2bf8763f..90602268e90 100644
        return mode;
     }
  
-@@ -2266,8 +2323,8 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+@@ -2266,8 +2331,8 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
  }
  
  tu_autotune::render_mode
@@ -240,7 +255,7 @@ index 57e2bf8763f..90602268e90 100644
  {
     constexpr uint32_t MIN_DECISIONS_BEFORE_PROBE = 3;
  
-@@ -2281,12 +2338,12 @@ tu_autotune::adapt_decide(rp_history &history, rp_entry &entry, const double pre
+@@ -2281,12 +2346,12 @@ tu_autotune::adapt_decide(rp_history &history, rp_entry &entry, const double pre
     auto &h = history.adapt[bucket];
  
     /* Each mode's estimate corrected by what was measured in that mode for this pass. A mode that hasn't run keeps the
