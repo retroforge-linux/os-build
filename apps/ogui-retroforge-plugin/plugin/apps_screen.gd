@@ -167,13 +167,21 @@ func _margin(horizontal: int, vertical: int) -> MarginContainer:
 ## The D-pad moves between the list and the page, as in OGUI's Settings (its patch 0051): Right on
 ## an entry opens its page, as A does, and Left on the page goes back to the list, as Back does,
 ## wherever Left has nothing to do on the page (FocusGroup.leaves_by_left: not on a slider, a text
-## field or a row with a left neighbour, nor in a dialog).
+## field or a row with a left neighbour, nor in a dialog). Up, Down and Right stay in the page: past
+## its edge they do nothing, where Godot's own search went on to the list or past the screen.
 func _input(event: InputEvent) -> void:
 	if not is_visible_in_tree():
 		return
 	var right := event.is_action_pressed("ui_right")
 	var left := event.is_action_pressed("ui_left")
-	if not right and not left:
+	var side := -1  # a step in the page, held ones too
+	if event.is_action_pressed("ui_up", true):
+		side = SIDE_TOP
+	elif event.is_action_pressed("ui_down", true):
+		side = SIDE_BOTTOM
+	elif event.is_action_pressed("ui_right", true):
+		side = SIDE_RIGHT
+	if not right and not left and side < 0:
 		return
 	if Input.is_action_pressed("ogui_guide"):
 		return
@@ -193,6 +201,21 @@ func _input(event: InputEvent) -> void:
 			return
 		get_viewport().set_input_as_handled()
 		_page_machine.pop_state()
+		return
+
+	if side >= 0 and _right.is_ancestor_of(focus) and not _takes_dpad(focus, side == SIDE_RIGHT):
+		var next := focus.find_valid_focus_neighbor(side)
+		if next == null or not _right.is_ancestor_of(next):
+			get_viewport().set_input_as_handled()
+
+
+## Whether the control takes those D-pad directions itself: Up and Down, or Left and Right.
+static func _takes_dpad(control: Control, sideways: bool) -> bool:
+	if control is TextEdit or control is ItemList or control is Tree or control is GraphEdit:
+		return true
+	if sideways:
+		return control is Range or control is LineEdit or control is TabBar
+	return control is VSlider
 
 
 func _on_back() -> void:
@@ -274,7 +297,18 @@ func _entry(id: String) -> Control:
 	entry.set_meta("emulator", id)
 	entry.button_up.connect(_open_page)
 	entry.focus_entered.connect(_show.bind(id))
+	# Deferred: the list's focus group notes its new entry first, which the page's pop focuses.
+	entry.focus_entered.connect(_leave_page, CONNECT_DEFERRED)
 	return entry
+
+
+## The list has the focus (the main menu closed over the screen, a tap): the page is left too, so Back
+## closes the screen and A opens a page again. Left open behind the list, the first Back only left it
+## and A did nothing.
+func _leave_page() -> void:
+	var focus := get_viewport().gui_get_focus_owner()
+	if _page_machine.current_state() and focus and _list.is_ancestor_of(focus):
+		_page_machine.pop_state()
 
 
 ## A (or Right) on an entry: into its page, as Settings' buttons (a state replace), only when the page

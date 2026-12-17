@@ -668,6 +668,22 @@ build = page[page.index("func _build("):page.index("func _set_art(")]
 assert "signal nothing_to_select" in page
 assert "if FocusGroup.find_focusable(_rows.get_children(), _rows) == null:" in build and "nothing_to_select.emit()" in build
 PYENTER
+# Back out of Downloads (issue #81): Up, Down and Right stay in a page (Godot's own search went on to the
+# list with the page still open behind it), and a list entry taking the focus (the main menu closed over
+# the screen) leaves the page, so the first Back closes the screen and A opens a page again. The
+# "downloads back-ui" case below runs it in OGUI.
+python3 - "$SRC" <<'PYBACK' \
+  && ok "Downloads: the D-pad stays in a page, and the list taking the focus leaves the page (Back closes the screen)" \
+  || bad "a page's Up, Down or Right can leave it, or the list can have the focus while the page stays open"
+import sys
+screen = open(sys.argv[1] + "/apps_screen.gd").read()
+inp = screen[screen.index("func _input("):screen.index("static func _takes_dpad(")]
+assert 'event.is_action_pressed("ui_up", true)' in inp and 'event.is_action_pressed("ui_down", true)' in inp
+assert "var next := focus.find_valid_focus_neighbor(side)" in inp and "if next == null or not _right.is_ancestor_of(next):" in inp
+assert "entry.focus_entered.connect(_leave_page, CONNECT_DEFERRED)" in screen
+leave = screen[screen.index("func _leave_page("):]
+assert "if _page_machine.current_state() and focus and _list.is_ancestor_of(focus):" in leave and "_page_machine.pop_state()" in leave
+PYBACK
 # Pause game in menus froze the store sign-in's Chromium whenever the Guide menu opened over it (Air X,
 # 2026-12-10), and would freeze an Xbox Cloud stream's, which then drops: neither is frozen. A Steam
 # game freezes as any app does (retroforge-steam-direct runs it in OGUI's tree): no retroforge-steam-keep.
@@ -4215,6 +4231,112 @@ GD
       [ "$left" = "$want" ] && ok "$MODE: what is left on disk" || bad "$MODE: left $left, want $want"
     done
     rm -f "$OGUI_PROJECT/retroforge_cleanup_test.gd" "$OGUI_PROJECT/retroforge_cleanup_run.gd"
+  fi
+
+  # =================================================================================================
+  # Main menu > Downloads (issue #81, "not able to back out of download menu"): the real screen and page
+  # with paused games and a history, focusable controls around it as OGUI's other menus have. Up, Down
+  # and Right stay in a page; the main menu closing over the screen leaves the page with the focus on
+  # the list, so A opens a page again and the first Back closes the screen. The page stayed open behind
+  # the list before: A did nothing, and the first Back only left the hidden page.
+  CASE="downloads back-ui"
+  if [ -z "$OGUI_PROJECT" ] || [ ! -f "$OGUI_PROJECT/project.godot" ]; then
+    printf '  skip %s -- no OGUI project (set RETROFORGE_OGUI_PROJECT)\n' "$CASE"
+  else
+    DB="$T/downloads-back"
+    mkdir -p "$DB/state/retroforge"
+    cp "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
+    printf '[{"library": "retroforge-steam", "id": "2608970", "name": "Mirage", "update": false, "percent": 37, "at": 2}, {"library": "retroforge-gog", "id": "1207658924", "name": "Fable", "update": true, "percent": 12, "at": 1}]\n' \
+      > "$DB/state/retroforge/downloads-paused.json"
+    printf '{"entries": [{"name": "Hades", "what": "Installed", "ok": true, "at": 1}], "background_seen": 0}\n' \
+      > "$DB/state/retroforge/downloads-history.json"
+    cat > "$OGUI_PROJECT/retroforge_downloads_back_test.gd" <<GD
+extends SceneTree
+
+var failed := 0
+var menu_sm := load("res://assets/state/state_machines/menu_state_machine.tres") as StateMachine
+var screen
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func frames(n := 3) -> void:
+	for i in n:
+		await process_frame
+
+func press(action: String) -> void:
+	for down in [true, false]:
+		var ev := InputEventAction.new()
+		ev.action = action
+		ev.pressed = down
+		Input.parse_input_event(ev)
+		await frames(3)
+
+func where() -> String:
+	var f := root.gui_get_focus_owner()
+	if f == null:
+		return "nowhere"
+	if screen._list.is_ancestor_of(f):
+		return "list"
+	return "page" if screen.page.is_ancestor_of(f) else "outside"
+
+func run() -> void:
+	var ui := Control.new()
+	ui.size = Vector2(1280, 800)
+	root.add_child(ui)
+	for p in [Vector2(40, 760), Vector2(1200, 760), Vector2(1200, 20), Vector2(640, 790)]:
+		var b := Button.new()
+		b.position = p
+		b.size = Vector2(60, 30)
+		ui.add_child(b)
+	var state := State.new()
+	screen = load("res://plugins/retroforge/apps_screen.gd").new()
+	screen.setup(state, load("res://plugins/retroforge/downloads_page.gd"), "Downloads", "RetroForgeDownloadsScreen")
+	screen.page.store_logins = ["/nonexistent"]
+	ui.add_child(screen)
+	menu_sm.push_state(state)
+	await create_timer(1.0).timeout
+	check("the screen opens on its list", where(), "list")
+	for tab in ["Downloading", "Updates", "Finished"]:
+		for c in screen._list.get_children():
+			if c.get("text") == tab:
+				c.grab_focus()
+		await frames()
+		await press("ui_accept")
+		await create_timer(0.3).timeout
+		check(tab + ": A opens the page", where(), "page")
+		var went := []
+		for dir in ["ui_up", "ui_up", "ui_down", "ui_down", "ui_down", "ui_right"]:
+			await press(dir)
+			went.append(where())
+		check(tab + ": Up, Down and Right stay in the page", went, ["page", "page", "page", "page", "page", "page"])
+		menu_sm.refresh()  # the main menu closed over the screen
+		await create_timer(0.3).timeout
+		check(tab + ": the main menu closed: the list, and the page left", [where(), screen._page_machine.current_state() == null], ["list", true])
+		await press("ui_accept")
+		await create_timer(0.3).timeout
+		check(tab + ": A on the list opens the page again", where(), "page")
+		await press("ogui_east")
+		await create_timer(0.3).timeout
+		check(tab + ": Back from the page: the list", [where(), screen._page_machine.current_state() == null], ["list", true])
+	await press("ogui_east")
+	check("Back on the list closes the screen", menu_sm.current_state() == null, true)
+	quit(failed)
+GD
+    out="$(cd "$OGUI_PROJECT" && HOME="$DB" XDG_STATE_HOME="$DB/state" timeout 120 "$GODOT" --headless --path . --script res://retroforge_downloads_back_test.gd 2>&1)"; rc=$?
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    PASS=$((PASS + $(printf '%s\n' "$out" | grep -c '^  ok '))); n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"; FAIL=$((FAIL + n_bad))
+    if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'SCRIPT ERROR|ERROR' | head -3)"
+    fi
+    rm -f "$OGUI_PROJECT/retroforge_downloads_back_test.gd"
   fi
 fi
 
