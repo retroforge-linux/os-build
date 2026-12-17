@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 17 Dec 2026 12:00:00 +0000
+Subject: [PATCH] fix(LaunchManager): a game's own gamepad type applies without
+ a profile of its own, and a game without one gets the gamepad's own back
+
+A game's gamepad type (its gamepad_profile_target setting) was read only
+with a gamepad profile of the game's own, so a type set alone did
+nothing. And a game without a type kept whatever type the gamepad had
+then: once one game had switched it, every game after it stayed on that
+type.
+
+A game's type now applies with the global profile too, and a game
+without one gets the gamepad's own type back: the one the composite
+device had when OpenGamepadUI first saw it, its InputPlumber config's
+(gamepad_target.gd). The target device list (a touchpad beside a
+gamepad that has none) moved there as well.
+---
+ core/global/launch_manager.gd           | 47 +++++++++++--------------
+ core/systems/launcher/gamepad_target.gd | 47 +++++++++++++++++++++++++
+ 2 files changed, 68 insertions(+), 26 deletions(-)
+ create mode 100644 core/systems/launcher/gamepad_target.gd
+
+diff --git a/core/global/launch_manager.gd b/core/global/launch_manager.gd
+index 3a70eeb..533f7c9 100644
+--- a/core/global/launch_manager.gd
++++ b/core/global/launch_manager.gd
+@@ -73,6 +73,9 @@ var _orphan_windows := PackedInt64Array()
+ var _input_manager: InputManager
+ const OguiIdCache := preload("res://core/systems/launcher/ogui_id_cache.gd")
+ const DeclaredProfile := preload("res://core/systems/launcher/declared_profile.gd")
++const GamepadTarget := preload("res://core/systems/launcher/gamepad_target.gd")
++## Each composite device's own gamepad type (DBus path -> type), as first seen (gamepad_target.gd)
++var _own_gamepads := {}
+ const FocusOffers := preload("res://core/systems/launcher/focus_offers.gd")
+ ## The running apps' windows gamescope can focus that have been offered the focus (focus_offers.gd)
+ var _focus_offered := PackedInt64Array()
+@@ -626,7 +629,7 @@ func set_app_gamepad_profile(app: RunningApp) -> void:
+ 		return
+ 
+ 	logger.debug("Using global gamepad profile")
+-	set_gamepad_profile("")
++	set_gamepad_profile("", profile_gamepad)
+ 
+ 
+ ## Sets the gamepad profile for the running app with the given profile
+@@ -636,24 +639,18 @@ func set_gamepad_profile(profile_path: String, target_gamepad: String = "") -> v
+ 		set_focus_profile()
+ 		return
+ 
+-	# Discover the currently set target for each gamepad to properly add additional
+-	# capabilities based on that target
++	# Each gamepad gets the game's own gamepad type, else its own (the one it had when first seen),
++	# and the profile gets that type's additional capabilities. Without a type of its own a game kept
++	# whatever the gamepad had, so one game set to another type left every game after it on that type.
+ 	for device: CompositeDevice in input_plumber.get_composite_devices():
+-		if target_gamepad.is_empty():
+-			# First, find the currently set gamepad on the composite device
+-			var targets = device.get_target_devices()
+-			for target in targets:
+-				var target_dbus_path: String = target.get("dbus_path")
+-				if not target_dbus_path.contains("target/gamepad"):
+-					continue
+-				target_gamepad = target.get("device_type")
+-				break
+-			# Then, if overriden by settings, use that instead (only when the device has no
+-			# gamepad target: this used to `break` out of the device loop there, so a device
+-			# with one never got a profile loaded at all)
+-			#TODO: This is a global setting, refactor settings to permit individual gamepads to have different targets
+-			if target_gamepad.is_empty():
+-				target_gamepad = settings_manager.get_value("input", "gamepad_profile_target", target_gamepad) as String
++		var targets = device.get_target_devices()
++		GamepadTarget.remember(_own_gamepads, device.dbus_path, targets)
++		var gamepad := GamepadTarget.for_game(target_gamepad, _own_gamepads.get(device.dbus_path, ""), GamepadTarget.current(targets))
++		# A device with no gamepad target: the type in the settings, if any (this used to `break` out
++		# of the device loop, so a device with a gamepad target never got a profile loaded at all)
++		#TODO: This is a global setting, refactor settings to permit individual gamepads to have different targets
++		if gamepad.is_empty():
++			gamepad = settings_manager.get_value("input", "gamepad_profile_target", "") as String
+ 
+ 		# If no profile was specified, unset the gamepad profiles
+ 		if profile_path == "":
+@@ -682,18 +679,13 @@ func set_gamepad_profile(profile_path: String, target_gamepad: String = "") -> v
+ 				logger.warn("Failed to load gamepad profile: " + profile_path)
+ 				return
+ 
+-		var modified := InputPlumber.save_target_modified_profile(profile_path, target_gamepad)
++		var modified := InputPlumber.save_target_modified_profile(profile_path, gamepad)
+ 		if not modified.is_empty():
+ 			_load_profile(device, _with_guide_layer(modified))
+ 
+ 		# Set the target gamepad if one was specified
+-		if not target_gamepad.is_empty():
+-			var target_devices := PackedStringArray([target_gamepad, "keyboard", "mouse"])
+-			match target_gamepad:
+-				"xb360", "xbox-series", "xbox-elite", "gamepad", "hori-steam":
+-					target_devices.append("touchpad")
+-				_:
+-					logger.debug(target_gamepad, "needs no additional target devices.")
++		if not gamepad.is_empty():
++			var target_devices := GamepadTarget.target_devices(gamepad)
+ 			logger.info("Setting target devices to: ", target_devices)
+ 			device.set_target_devices(target_devices)
+ 
+@@ -709,6 +701,9 @@ func set_focus_profile() -> void:
+ 		logger.error("Focus profile missing, OpenGamepadUI will not see gamepad input: " + FOCUS_PROFILE)
+ 		return
+ 	for device: CompositeDevice in input_plumber.get_composite_devices():
++		# Its own gamepad type, before any game can have set another (gamepad_target.gd)
++		if not _own_gamepads.has(device.dbus_path):
++			GamepadTarget.remember(_own_gamepads, device.dbus_path, device.get_target_devices())
+ 		_load_profile(device, FOCUS_PROFILE)
+ 
+ 
+diff --git a/core/systems/launcher/gamepad_target.gd b/core/systems/launcher/gamepad_target.gd
+new file mode 100644
+index 0000000..7182f07
+--- /dev/null
++++ b/core/systems/launcher/gamepad_target.gd
+@@ -0,0 +1,47 @@
++extends RefCounted
++
++## Which gamepad a composite device presents while a game has the focus (LaunchManager): the game's
++## own type when it has one (its gamepad_profile_target setting), else the device's own, the one it
++## had when OpenGamepadUI first saw it (its InputPlumber config's).
++
++## A target device's DBus path holds this when it is the gamepad.
++const GAMEPAD_PATH := "target/gamepad"
++## Gamepads that come without a touchpad of their own: a touchpad target goes beside them.
++const WITHOUT_TOUCHPAD := ["xb360", "xbox-series", "xbox-elite", "gamepad", "hori-steam"]
++
++
++## The gamepad type among a device's target devices (CompositeDevice.get_target_devices()), or "".
++static func current(targets: Array) -> String:
++	for target in targets:
++		if target is Dictionary and str(target.get("dbus_path", "")).contains(GAMEPAD_PATH):
++			return str(target.get("device_type", ""))
++	return ""
++
++
++## Records a device's own gamepad type in `own` (DBus path -> type) the first time it is seen with one.
++## Later calls keep the first: by then a game's own type may be the one in place.
++static func remember(own: Dictionary, path: String, targets: Array) -> void:
++	if own.has(path):
++		return
++	var type := current(targets)
++	if not type.is_empty():
++		own[path] = type
++
++
++## The gamepad type a device gets: the game's own (`game_type`), else the device's own (`own_type`),
++## else what it has now (`current_type`). "" when none is known: its targets stay as they are.
++static func for_game(game_type: String, own_type: String, current_type: String) -> String:
++	if not game_type.is_empty():
++		return game_type
++	if not own_type.is_empty():
++		return own_type
++	return current_type
++
++
++## The target devices a device gets with the gamepad `type`: the gamepad, a keyboard and a mouse, and a
++## touchpad beside a gamepad that has none.
++static func target_devices(type: String) -> PackedStringArray:
++	var devices := PackedStringArray([type, "keyboard", "mouse"])
++	if type in WITHOUT_TOUCHPAD:
++		devices.append("touchpad")
++	return devices

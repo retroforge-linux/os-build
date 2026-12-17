@@ -49,6 +49,10 @@
 #     partitions mounted and no disk come or gone, it keeps its cards and reads only their free space
 #     again, df in the background: rebuilt at each show, they stalled the settings list as the focus
 #     passed Disks (Air X). Kept too long, a swapped or formatted SD card would show the old card's.
+#   - 0099 GamepadTarget: which gamepad a composite device presents while a game has the focus. A game's
+#     own type (Game settings > Controller: Xbox 360) when it has one, else the device's own, as
+#     OpenGamepadUI first saw it. Read only beside a profile of the game's own, the Controller row did
+#     nothing; kept from the game before, one game on Xbox 360 left every game after it there.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -63,12 +67,13 @@ P0062="$PATCHES/0062-launch-manager-a-declared-profile-is-its-launchers-apps-a-m
 P0064="$PATCHES/0064-launch-manager-a-newly-focusable-window-is-told-by-our-own-record.patch"
 P0065="$PATCHES/0065-game-page-l1-and-r1-show-the-game-before-or-after.patch"
 P0066="$PATCHES/0066-disks-menu-shows-home-and-the-sd-card-only.patch"
+P0099="$PATCHES/0099-launch-manager-a-games-own-gamepad-type-and-the-gamepads-own-for-the-rest.patch"
 
 PASS=0; FAIL=0; CASE=""
 ok()  { PASS=$((PASS+1)); printf '  ok   %s -- %s\n' "$CASE" "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL %s -- %s\n' "$CASE" "$1"; }
 
-for f in "$P0032" "$P0055" "$P0053" "$P0054" "$P0060" "$P0061" "$P0062" "$P0064" "$P0065" "$P0066"; do [ -f "$f" ] || { echo "missing input: $f" >&2; exit 1; }; done
+for f in "$P0032" "$P0055" "$P0053" "$P0054" "$P0060" "$P0061" "$P0062" "$P0064" "$P0065" "$P0066" "$P0099"; do [ -f "$f" ] || { echo "missing input: $f" >&2; exit 1; }; done
 T="$(mktemp -d)" && [ -d "$T" ] || { echo "mktemp -d failed" >&2; exit 1; }
 trap 'rm -rf "$T"' EXIT
 
@@ -1071,6 +1076,75 @@ func _init() -> void:
 	quit(1 if failed else 0)
 GD
   out="$(HOME="$T/home" XDG_CONFIG_HOME="$T/config" timeout 60 "$GODOT" --headless --path "$P66" --script res://shown_disks_test.gd 2>&1)"; rc=$?
+  printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+  n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+  PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+  if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+    bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR|error' | head -3)"
+  fi
+fi
+
+CASE="gamepad type per game (0099)"
+if [ -z "$GODOT" ]; then
+  printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
+else
+  P99="$T/p99"; mkdir -p "$P99"
+  added_file "$P0099" core/systems/launcher/gamepad_target.gd > "$P99/gamepad_target.gd"
+  grep -q '^static func for_game(' "$P99/gamepad_target.gd" \
+    && ok "the patch adds core/systems/launcher/gamepad_target.gd" || bad "gamepad_target.gd not found in the patch"
+  # The game's own type reaches set_gamepad_profile with the global profile too, not only beside its own.
+  grep -q '^+	set_gamepad_profile("", profile_gamepad)$' "$P0099" \
+    && ok "a game's own type applies without a profile of its own" || bad "a type set alone is still dropped"
+  grep -q '^+		var gamepad := GamepadTarget.for_game(target_gamepad, _own_gamepads.get(device.dbus_path, ""), GamepadTarget.current(targets))$' "$P0099" \
+    && ok "each device gets the game's type, else its own" || bad "a device still keeps the type the game before set"
+  grep -q '^+			GamepadTarget.remember(_own_gamepads, device.dbus_path, device.get_target_devices())$' "$P0099" \
+    && ok "the device's own type is recorded with the focus profile, before any game can change it" || bad "the own type is not recorded at the focus profile"
+  printf 'config_version=5\n[application]\nconfig/name="ogui-patches-test"\n' > "$P99/project.godot"
+  cat > "$P99/gamepad_target_test.gd" <<GD
+extends SceneTree
+# Targets as CompositeDevice.get_target_devices() lists them (InputPlumber 0.82.0).
+
+const GamepadTarget := preload("res://gamepad_target.gd")
+var failed := 0
+
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+
+func _init() -> void:
+	var edge := [
+		{"name": "InputPlumber Keyboard", "device_type": "keyboard", "dbus_path": "/org/shadowblip/InputPlumber/devices/target/keyboard0"},
+		{"name": "DualSense Edge", "device_type": "ds5-edge", "dbus_path": "/org/shadowblip/InputPlumber/devices/target/gamepad0"},
+	]
+	var xbox := [{"name": "Xbox 360", "device_type": "xb360", "dbus_path": "/org/shadowblip/InputPlumber/devices/target/gamepad1"}]
+	var dev := "/org/shadowblip/InputPlumber/CompositeDevice0"
+	check("the gamepad among the targets", GamepadTarget.current(edge), "ds5-edge")
+	check("no gamepad target: none", GamepadTarget.current([edge[0]]), "")
+	check("nothing listed: none", GamepadTarget.current([]), "")
+	var own := {}
+	GamepadTarget.remember(own, dev, edge)
+	check("the first look records the device's own", own, {dev: "ds5-edge"})
+	GamepadTarget.remember(own, dev, xbox)
+	check("a later look (a game's type in place) keeps it", own, {dev: "ds5-edge"})
+	var none := {}
+	GamepadTarget.remember(none, dev, [edge[0]])
+	check("a device seen without a gamepad has no own type yet", none, {})
+	GamepadTarget.remember(none, dev, xbox)
+	check("and gets one when it has a gamepad", none, {dev: "xb360"})
+	check("a game set to Xbox 360 gets it", GamepadTarget.for_game("xb360", "ds5-edge", "ds5-edge"), "xb360")
+	check("the next game, with no type, gets the device's own back", GamepadTarget.for_game("", "ds5-edge", "xb360"), "ds5-edge")
+	check("no own type known: what it has", GamepadTarget.for_game("", "", "xb360"), "xb360")
+	check("nothing known: nothing (targets stay)", GamepadTarget.for_game("", "", ""), "")
+	check("a DualSense Edge brings its own touchpad", GamepadTarget.target_devices("ds5-edge"), PackedStringArray(["ds5-edge", "keyboard", "mouse"]))
+	check("an Xbox 360 pad gets one beside it", GamepadTarget.target_devices("xb360"), PackedStringArray(["xb360", "keyboard", "mouse", "touchpad"]))
+	quit(1 if failed else 0)
+GD
+  out="$(HOME="$T/home" XDG_CONFIG_HOME="$T/config" timeout 60 "$GODOT" --headless --path "$P99" --script res://gamepad_target_test.gd 2>&1)"; rc=$?
   printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
   n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
   PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
