@@ -789,6 +789,13 @@ only) offers Default (x86 Mesa), Native and x86 Mesa; only Native writes these f
 remove ours, from the next launch. It is the `driver` key in `steam-games.json`
 (`retroforge-steam-direct game APPID set driver native|x86|default`).
 
+A game that needs another FEX setting gets it in the same file, whatever the driver and TSO choices
+(`FEX_FIXES`, by app id and program). West of Loathing (597220): `{"DiskCache": "0"}` for
+`West of Loathing.x86_64`. FEX's disk cache stores a Multiblock block's whole guest span, which can
+cross an unmapped hole (FEX #6141, item 2), and the game crashed; with the cache off it ran 2 of 2 on a
+Pocket Max. Valve's tool cannot be patched; our Proton's FEX carries the fix
+(proton-cachyos-armv8 `patches/FEX/0001`).
+
 The default is x86 Mesa since 2026-11-25 (it was Native from 2026-11-23). FEX's thunks pass some of a
 game's own callbacks to the host's driver as they are, as x86 code the host then jumps into: a debug
 messenger chained into Vulkan's instance creation (FEX's host `vkCreateInstance` swaps out only the older

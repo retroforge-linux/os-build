@@ -219,6 +219,10 @@ def save_game_setting(appid, key, value):
 # TEST SEAMS: RETROFORGE_STEAM_FEX_DEPTH (how deep the game's folder is searched, 3);
 # RETROFORGE_VULKAN_ICD (the device's Turnip manifest; none there: GL only).
 MARK = "written by retroforge-steam-direct for the game's graphics driver (Game settings)"
+# FEX settings a game needs, by app id and program, in the same files whatever the player chose.
+# West of Loathing: FEX's disk cache stores a Multiblock block's whole guest span, which can cross an
+# unmapped hole (FEX #6141, item 2), and the game crashed; with the cache off it ran 2 of 2 (Pocket Max).
+FEX_FIXES = {597220: {"West of Loathing.x86_64": {"DiskCache": "0"}}}
 FEX_DIRS = {
     64: ("/usr/lib/pressure-vessel/overrides/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu",
          "/lib/x86_64-linux-gnu", "/run/gfx/main/usr/lib", "/run/gfx/usr/lib", "/usr/lib", "/usr/lib64"),
@@ -459,18 +463,23 @@ def fex_driver(appid):
                 changed = True
             config = {"RetroForge": MARK, "Config": {"HostEnv": f"VK_DRIVER_FILES={icd_path}"},
                       "AppOverrides": {"*": {"HostEnv": "VK_INSTANCE_LAYERS="}}, "ThunksDB": {"GL": 1, "Vulkan": 1}}
-        if tso:
-            config.setdefault("Config", {})["TSOEnabled"] = tso
-        for name in programs:
-            changed |= write_json(os.path.join(folder, "AppConfig", f"Steam_{appid}_{name}.json"), config)
-    elif tso:
-        for name in programs:
-            changed |= write_json(os.path.join(folder, "AppConfig", f"Steam_{appid}_{name}.json"),
-                                  {"RetroForge": MARK, "Config": {"TSOEnabled": tso}})
+    else:
+        config = {"RetroForge": MARK}
+    if tso:
+        config.setdefault("Config", {})["TSOEnabled"] = tso
+    fixes = {name: fix for name, fix in FEX_FIXES.get(appid, {}).items() if name in programs}
+    wanted = set()
+    for name in programs:
+        program = json.loads(json.dumps(config))
+        if name in fixes:
+            program.setdefault("Config", {}).update(fixes[name])
+        if len(program) > 1:
+            changed |= write_json(os.path.join(folder, "AppConfig", f"Steam_{appid}_{name}.json"), program)
+            wanted.add(name)
     for path in glob.glob(os.path.join(glob.escape(folder), "AppConfig", f"Steam_{appid}_*.json")) \
             + [os.path.join(folder, "ThunksDB.json")]:
         name = os.path.basename(path)[len(f"Steam_{appid}_"):-len(".json")]
-        keep = (native and path.endswith("/ThunksDB.json")) or (name in programs and (native or bool(tso)))
+        keep = (native and path.endswith("/ThunksDB.json")) or name in wanted
         if not keep and ours(path):
             os.remove(path)
             changed = True
@@ -481,7 +490,8 @@ def fex_driver(appid):
         what = "GL and Vulkan" if icd else "GL"
         log(f"app {appid}: " + (f"{what} through the device's own driver (FEX's thunks) for {', '.join(programs)}"
                                 if native else "GL and Vulkan through the x86 driver in FEX's guest")
-            + (f", FEX TSO {'on' if tso == '1' else 'off'}" if tso else ""))
+            + (f", FEX TSO {'on' if tso == '1' else 'off'}" if tso else "")
+            + "".join(f", FEX {' '.join(f'{k}={v}' for k, v in fix.items())} for {name}" for name, fix in fixes.items()))
 
 
 def beta_key(sl, appid):

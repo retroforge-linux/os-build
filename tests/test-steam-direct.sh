@@ -205,6 +205,7 @@ M="$FX/AppConfig/Steam_3405340_Megabonk.x86_64.json"
 [ "$RC" = 0 ] && [ ! -e "$FX/ThunksDB.json" ] && [ ! -e "$FX/retroforge-vulkan-icd.json" ] && [ "$(cfg Megabonk.x86_64)" = 'null ours' ] \
   && [ "$(jget "$M" Config TSOEnabled)" = 1 ] && grep -q "through the x86 driver in FEX's guest, FEX TSO on" <<<"$ERR" \
   && ok "x86 Mesa by default: no thunks, only the game's FEX TSO (Valve's hint) in its file" || bad "rc=$RC $(ls "$FX" "$FX/AppConfig") $(cat "$M" 2>&1) err=$ERR"
+[ -z "$(jget "$M" Config DiskCache)" ] && ok "no FEX fix for a game that needs none (West of Loathing's is below)" || bad "$(cat "$M")"
 direct -- game 3405340
 python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["x86"] is True and d["settings"]["driver"] == "default" and d["tso_hint"] == "1", d' "$OUT" \
   && ok "game: an x86 game, its driver at its default, Valve's TSO shown" || bad "out=$OUT"
@@ -254,6 +255,37 @@ fexdrv 1145360
 fexdrv 999
 [ "$RC" = 0 ] && ok "a game that is not installed: nothing, exit 0" || bad "rc=$RC err=$ERR"
 rm -rf "$MB" "$S/steamapps/appmanifest_3405340.acf" "$GAMES"
+
+CASE="an x86 game FEX needs a setting for"
+# West of Loathing: FEX's disk cache off for its program (FEX #6141), whatever the driver and TSO; its
+# other x86 programs, and other games, get nothing for it. Not in the app cache: no TSO hint.
+WL="$S/steamapps/common/West of Loathing"; WX="$S/steamapps/compatdata/597220/fex-emu"
+W="$WX/AppConfig/Steam_597220_West of Loathing.x86_64.json"; WH="$WX/AppConfig/Steam_597220_helper.json"
+acf "$S" 597220 "West of Loathing" 4
+elf "$WL/West of Loathing.x86_64" 64 62 1; elf "$WL/helper" 64 62 1
+direct -- built 597220 linux
+fexdrv 597220
+[ "$RC" = 0 ] && python3 -c 'import json, sys; assert json.load(open(sys.argv[1])) == {"RetroForge": sys.argv[2], "Config": {"DiskCache": "0"}}' "$W" \
+  "written by retroforge-steam-direct for the game's graphics driver (Game settings)" && [ ! -e "$WH" ] && [ ! -e "$WX/ThunksDB.json" ] \
+  && grep -q "app 597220: .*, FEX DiskCache=0 for West of Loathing.x86_64" <<<"$ERR" \
+  && ok "its program gets FEX's disk cache off (ours), by app id and program; its other program nothing" || bad "rc=$RC $(ls "$WX/AppConfig" 2>&1) $(cat "$W" 2>&1) err=$ERR"
+fexdrv 597220
+[ "$RC" = 0 ] && [ -z "$ERR" ] && ok "again: nothing to change, nothing said" || bad "rc=$RC err=$ERR"
+direct -- game 597220 set tso on; fexdrv 597220
+[ "$(jget "$W" Config DiskCache)" = 0 ] && [ "$(jget "$W" Config TSOEnabled)" = 1 ] && [ "$(jget "$WH" Config TSOEnabled)" = 1 ] \
+  && [ -z "$(jget "$WH" Config DiskCache)" ] && ok "with the player's TSO: both in its program's file, only TSO in the other's" || bad "$(cat "$W" "$WH" 2>&1)"
+direct -- game 597220 set driver native; fexdrv 597220
+[ "$(jget "$W" Config DiskCache)" = 0 ] && [ "$(jget "$W" ThunksDB Vulkan)" = 1 ] && [ "$(jget "$W" Config TSOEnabled)" = 1 ] \
+  && [ "$(jget "$W" Config HostEnv)" = "VK_DRIVER_FILES=$WX/retroforge-vulkan-icd.json" ] && [ -z "$(jget "$WH" Config DiskCache)" ] \
+  && ok "with the native driver: thunks, TSO and the disk cache setting together" || bad "$(cat "$W" "$WH" 2>&1)"
+direct -- game 597220 set driver default; direct -- game 597220 set tso default; fexdrv 597220
+python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["Config"] == {"DiskCache": "0"}' "$W" && [ ! -e "$WH" ] && [ ! -e "$WX/ThunksDB.json" ] \
+  && ok "back to the defaults: the disk cache setting stays, the rest of ours goes" || bad "$(ls "$WX" "$WX/AppConfig") $(cat "$W" 2>&1)"
+echo '{"Config": {"DiskCache": "1"}}' >"$W"; fexdrv 597220
+[ "$(jget "$W" Config DiskCache)" = 1 ] && [ -z "$(jget "$W" RetroForge)" ] && ok "a file of the player's own for it is left as it is" || bad "$(cat "$W")"
+rm "$W"; fexdrv 597220; mv "$WL/West of Loathing.x86_64" "$WL/Renamed.x86_64"; fexdrv 597220
+[ ! -e "$W" ] && [ ! -e "$WX/AppConfig/Steam_597220_Renamed.x86_64.json" ] && ok "its program gone: our file goes, and another name gets nothing" || bad "$(ls "$WX/AppConfig" 2>&1)"
+rm -rf "$WL" "$S/steamapps/compatdata/597220" "$S/steamapps/appmanifest_597220.acf" "$GAMES"
 
 CASE="graphics API"
 LF="$H/.config/protonfixes/localfixes/1145360.py"
