@@ -201,11 +201,11 @@ static var _unreachable_said := false
 
 ## An app's art for a layout, kept at fetched_path(): from its own art URL (art_url) when it has one,
 ## else from Valve's CDN under the layout's fixed name. Its path, or "" when it could not be fetched.
-## Only an HTTP error (curl exit 22: the CDN has no such file) is not tried again for ART_RETRY, so a
-## game without that art stays without it; a network failure is tried again at the next ask, as
-## library_store.gd does. Only an image is kept (is_image): a Wi-Fi sign-in page answering for the CDN
-## was art forever after. Once kept, the layout's other copies for the app go (drop_other_art). Each
-## failure is said on stderr (OGUI's journal). Blocks for the download: call it off the main thread. TEST SEAM:
+## Only the CDN saying it has no such file (gone()) is not tried again for ART_RETRY, so a game without
+## that art stays without it; a network failure or a busy server is tried again at the next ask. Only
+## an image is kept (is_image): a Wi-Fi sign-in page answering for the CDN was art forever after. Once
+## kept, the layout's other copies for the app go (drop_other_art). Each failure is said on stderr
+## (OGUI's journal). Blocks for the download: call it off the main thread. TEST SEAM:
 ## RETROFORGE_STEAM_ART_CDN (the fixed names' CDN).
 static func fetch_art(cache_dir: String, appid: int, kind: int, url := "") -> String:
 	var dest := fetched_path(cache_dir, appid, kind, url)
@@ -224,7 +224,8 @@ static func fetch_art(cache_dir: String, appid: int, kind: int, url := "") -> St
 		url = "%s/%d/%s" % [base, appid, ART[kind][0]]
 	# Its own part file: the background pass (prefetch_art) and a card can fetch the same art at once.
 	var part := "%s.%d.part" % [dest, OS.get_thread_caller_id()]
-	var code := OS.execute("curl", ["-fsSL", "--max-time", "20", "-o", part, "--", url])
+	var answer := []
+	var code := OS.execute("curl", ["-fsSL", "--max-time", "20", "-w", "%{http_code}", "-o", part, "--", url], answer)
 	var what := "app %d's %s (%s)" % [appid, ART[kind][0].get_basename(), url]
 	if code == 0 and FileAccess.file_exists(part) and FileAccess.get_size(part) > 0:
 		if not is_image(part):
@@ -238,7 +239,7 @@ static func fetch_art(cache_dir: String, appid: int, kind: int, url := "") -> St
 		drop_other_art(dest, kind)
 		return dest
 	DirAccess.remove_absolute(part)
-	if code in [22, 37]:  # 37: the file:// test seam's "no such file"
+	if gone(code, "".join(answer).strip_edges()):
 		var mark := FileAccess.open(missing, FileAccess.WRITE)
 		if mark:
 			mark.close()
@@ -247,6 +248,18 @@ static func fetch_art(cache_dir: String, appid: int, kind: int, url := "") -> St
 		_unreachable_said = true
 		printerr("RetroForge Steam art: %s not fetched (curl exit %d): asked again next time" % [what, code])
 	return ""
+
+
+## Whether a failed fetch means the CDN has no such file: an HTTP 403, 404 or 410 (curl exit 22), or the
+## file:// test seam's missing file (37). Any other answer (a 429, a 5xx) is asked again, not for a day.
+static func gone(curl_code: int, http_code: String) -> bool:
+	return curl_code == 37 or (curl_code == 22 and http_code in ["403", "404", "410"])
+
+
+## Whether fetch_art was told the app has no art for the layout under its fixed name (its mark, fresh).
+static func marked_missing(cache_dir: String, appid: int, kind: int) -> bool:
+	var mark := fetched_path(cache_dir, appid, kind) + ".missing"
+	return FileAccess.file_exists(mark) and Time.get_unix_time_from_system() - FileAccess.get_modified_time(mark) < ART_RETRY
 
 
 ## Every listed game's banner and logo (LAYOUT BANNER, LOGO) fetched ahead, one at a time: OGUI asks

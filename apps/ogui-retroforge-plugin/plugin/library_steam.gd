@@ -19,6 +19,7 @@ const SteamApps := preload("steam_apps.gd")
 const Runner := preload("store_runner.gd")
 const InstallPause := preload("install_pause.gd")
 const RomNames := preload("rom_names.gd")
+const BoxArt := preload("boxart_retroforge.gd")
 const HELPER := "/usr/lib/retroforge/steam-library"
 ## The "Sign in to Steam" card's provider_app_id: no Steam app id (those are numbers), so no install,
 ## update, art or Downloads entry is ever looked up for it.
@@ -95,6 +96,8 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
 		installed += 1 if game["installed"] else 0
 	if not partial:
 		_drop_stale(items)
+	if signed_in and not partial:
+		_update_art(items)
 	if signed_in:
 		_prefetch_art(games)
 	logger.info("Found %d Steam game(s), %d installed%s" % [items.size() - (0 if signed_in else 1), installed,
@@ -199,6 +202,29 @@ func _drop_stale(items: Array[LibraryLaunchItem]) -> void:
 	for name in RomNames.stale(current, wanted):
 		logger.info("Steam game changed or gone: " + name)
 		library_manager.remove_library_launch_item(library_id, name)
+
+
+## steamcli's art URLs into the games already listed, whose cards then ask for their art again. OGUI
+## keeps the first launch item a game gets and drops the later ones (add_library_launch_item), so a game
+## first listed without them (signed out, or before `store steam games` could list) or with art
+## steamcli has since replaced kept the old URLs, and its card no art, until OGUI restarted.
+func _update_art(items: Array[LibraryLaunchItem]) -> void:
+	var changed: Array = []
+	for item in items:
+		if not library_manager.has_app(item.name):
+			continue
+		var app := library_manager.get_app_by_name(item.name)
+		var launch := app.get_launch_item(library_id)
+		if launch == null or launch == item or launch.provider_app_id != item.provider_app_id:
+			continue
+		var art: Dictionary = item.metadata.get("art", {})
+		if launch.metadata.get("art", {}) == art:
+			continue
+		launch.metadata["art"] = art
+		changed.append(app)
+	if not changed.is_empty():
+		logger.info("Steam art: new art URLs for %d game(s)" % changed.size())
+		BoxArt.reload_cards(get_tree(), changed)
 
 
 func _launch_item(game: Dictionary) -> LibraryLaunchItem:

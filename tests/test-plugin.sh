@@ -1898,6 +1898,13 @@ func test_steam_apps() -> void:
 	check("steam art fetch: art the CDN does not have: none, and a mark", [SteamApps.fetch_art(art, 413150, 3), FileAccess.file_exists(art + "/413150/logo.png.missing")], ["", true])
 	write(cdn + "/413150/logo.png", webp + "logo")
 	check("steam art fetch: not asked again for a day", SteamApps.fetch_art(art, 413150, 3), "")
+	check("steam art fetch: marked_missing: the layout's fixed name was answered missing",
+		[SteamApps.marked_missing(art, 413150, 3), SteamApps.marked_missing(art, 413150, 0)], [true, false])
+	# Only a not-found answer marks art missing for a day: a busy CDN (429, 5xx) or none is asked again.
+	check("steam art fetch: gone: 403, 404, 410 (and the file:// seam's 37), not 429, 503 or no answer",
+		[SteamApps.gone(22, "404"), SteamApps.gone(22, "410"), SteamApps.gone(22, "403"), SteamApps.gone(37, "000"),
+		 SteamApps.gone(22, "429"), SteamApps.gone(22, "503"), SteamApps.gone(7, "000"), SteamApps.gone(28, "000")],
+		[true, true, true, true, false, false, false, false])
 	check("steam art fetch: no app id or no such layout: nothing asked", [SteamApps.fetch_art(art, 0, 0), SteamApps.fetch_art(art, 413150, 9)], ["", ""])
 	# A game's own art URL (steamcli's): fetched from there, kept under a name with the URL's hash.
 	write("$T/own/3527290/480bd8/library_600x900.jpg", webp + "own")
@@ -4337,6 +4344,102 @@ GD
       bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'SCRIPT ERROR|ERROR' | head -3)"
     fi
     rm -f "$OGUI_PROJECT/retroforge_downloads_back_test.gd"
+  fi
+
+  # =================================================================================================
+  # Steam card art (issue #81, "some artworks not downloading"): the real Steam library against a fake
+  # `store steam games`, a GameCard and our provider. A card asks for its art once: one the CDN did not
+  # answer for asks again (STEAM_RETRY), and art URLs a later listing brings reach the game already
+  # listed (OGUI keeps a game's first launch item) and its card asks again.
+  CASE="steam art-ui"
+  if [ -z "$OGUI_PROJECT" ] || [ ! -f "$OGUI_PROJECT/project.godot" ]; then
+    printf '  skip %s -- no OGUI project (set RETROFORGE_OGUI_PROJECT)\n' "$CASE"
+  else
+    SA="$T/steam-art-ui"
+    mkdir -p "$SA/home" "$SA/cdn" "$SA/own"
+    cp "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
+    printf '#!/bin/sh\n[ "$1 $2" = "steam games" ] && exec cat "%s/games.json"\nexit 0\n' "$SA" > "$SA/store"
+    chmod +x "$SA/store"
+    echo '{}' > "$SA/creds.json"
+    printf '{"games": [{"appid": 288470, "name": "Fable", "installed": false, "dir": "", "art": {}}, {"appid": 1145360, "name": "Hades", "installed": false, "dir": "", "art": {}}]}\n' \
+      > "$SA/games.json"
+    cat > "$OGUI_PROJECT/retroforge_steam_art_test.gd" <<GD
+extends SceneTree
+
+var failed := 0
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func jpg(path: String) -> void:
+	var img := Image.create(60, 90, false, Image.FORMAT_RGB8)
+	img.fill(Color.RED)
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	img.save_jpg(path)
+
+func card_of(app: LibraryItem):
+	var card = load("res://core/ui/components/card.tscn").instantiate()
+	root.add_child(card)
+	card.set_library_item(app)
+	return card
+
+func run() -> void:
+	var placeholder := (load("res://core/global/boxart_manager.tres") as BoxArtManager).get_placeholder(BoxArtProvider.LAYOUT.GRID_PORTRAIT)
+	var lm := load("res://core/global/library_manager.tres") as LibraryManager
+	var provider = load("res://plugins/retroforge/boxart_retroforge.gd").new()
+	root.add_child(provider)
+	var steam = load("res://plugins/retroforge/library_steam.gd").new()
+	steam.store_tool = "$SA/store"
+	steam.steamcli_login = "$SA/creds.json"
+	OS.set_environment("RETROFORGE_STEAM_ART_CDN", "http://127.0.0.1:9")  # not reached
+	root.add_child(steam)
+	await create_timer(1.0).timeout
+	var fable := lm.get_app_by_name("Fable")
+	var hades := lm.get_app_by_name("Hades")
+	var fable_card = card_of(fable)
+	var hades_card = card_of(hades)
+	await create_timer(2.0).timeout
+	check("the CDN not reached: placeholders, the games asked again later",
+		[fable_card.texture.texture == placeholder, hades_card.texture.texture == placeholder, provider._unreached.has(hades),
+		 provider._retry.is_stopped()], [true, true, true, false])
+	# The network is up: the CDN has Hades' cover.
+	jpg("$SA/cdn/1145360/library_600x900.jpg")
+	OS.set_environment("RETROFORGE_STEAM_ART_CDN", "file://$SA/cdn")
+	provider._ask_again()  # STEAM_RETRY s on
+	await create_timer(2.0).timeout
+	check("asked again: Hades' card gets its cover", hades_card.texture.texture != placeholder and hades_card.texture.texture != null, true)
+	check("Fable, which the CDN has no cover for, keeps its placeholder and is not asked again",
+		[fable_card.texture.texture == placeholder, provider._unreached.has(fable)], [true, false])
+	# steamcli lists Fable's own art now: it reaches the game listed before it, whose card asks again;
+	# Hades' card, whose art did not change, does not.
+	var asked := [fable_card._art_gen, hades_card._art_gen]
+	var games := FileAccess.get_file_as_string("$SA/games.json").replace('"Fable", "installed": false, "dir": "", "art": {}',
+		'"Fable", "installed": false, "dir": "", "art": {"portrait": "https://127.0.0.1:9/288470/portrait.jpg"}')
+	var f := FileAccess.open("$SA/games.json", FileAccess.WRITE)
+	f.store_string(games)
+	f.close()
+	lm.load_library("retroforge-steam")
+	await create_timer(1.0).timeout
+	check("a listing with art URLs: they reach the game listed before them",
+		fable.get_launch_item("retroforge-steam").metadata["art"], {"portrait": "https://127.0.0.1:9/288470/portrait.jpg"})
+	check("and its card asks for its art again, the other card not", [fable_card._art_gen > asked[0], hades_card._art_gen == asked[1]], [true, true])
+	quit(failed)
+GD
+    out="$(cd "$OGUI_PROJECT" && HOME="$SA/home" XDG_DATA_HOME="$SA/home/.local/share" XDG_CACHE_HOME="$SA/home/.cache" \
+      timeout 120 "$GODOT" --headless --path . --script res://retroforge_steam_art_test.gd 2>&1)"; rc=$?
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    PASS=$((PASS + $(printf '%s\n' "$out" | grep -c '^  ok '))); n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"; FAIL=$((FAIL + n_bad))
+    if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'SCRIPT ERROR|ERROR' | head -3)"
+    fi
+    rm -f "$OGUI_PROJECT/retroforge_steam_art_test.gd"
   fi
 fi
 

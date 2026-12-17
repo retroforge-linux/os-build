@@ -21,7 +21,8 @@ extends BoxArtProvider
 ## (steam_apps.gd art_path), else the same file from Valve's CDN, kept in ~/.cache/retroforge/steam-art
 ## (fetch_art: an owned game the client never showed has none cached). Fetched and decoded on a
 ## worker thread, as above. A Steam card is a card image too (cards/steam/<appid>.jpg): Steam's
-## 600x900 art as a texture took four times a card image's memory.
+## 600x900 art as a texture took four times a card image's memory. A card asks once, so one that got
+## no art because the CDN was not reached (no network yet after a boot) asks again STEAM_RETRY s on.
 
 const ArtPaths := preload("art_paths.gd")
 const SteamApps := preload("steam_apps.gd")
@@ -37,8 +38,12 @@ const STORES := ["gog", "epic", "xbox"]
 const PLAYSTATION_LIBRARY_ID := "retroforge-playstation"
 static var playstation_art_dir := "/usr/share/retroforge/stores/art/playstation-remoteplay"  # tests: the repo's copy
 
+const STEAM_RETRY := 120.0  ## s before a Steam card whose art the CDN did not answer for asks again
+
 var fetcher: RefCounted  # art_fetch.gd, set by plugin.gd; none: no fetching
 var _art := SharedArt.new()
+var _unreached: Array = []  # Steam games whose card art the CDN did not answer for, asked again
+var _retry: Timer
 
 
 # Set in _ready, not _init: overriding _init skips BoxArtProvider._init, which registers the
@@ -47,6 +52,11 @@ func _ready() -> void:
 	provider_id = "retroforge"
 	logger_name = "RetroForgeArt"
 	logger = Log.get_logger(logger_name, log_level)
+	_retry = Timer.new()
+	_retry.one_shot = true
+	_retry.wait_time = STEAM_RETRY
+	_retry.timeout.connect(_ask_again)
+	add_child(_retry)
 
 
 func get_boxart(item: LibraryItem, kind: LAYOUT) -> Texture2D:
@@ -101,6 +111,13 @@ func _steam_art(item: LibraryItem, kind: LAYOUT) -> Texture2D:
 	# No cover anywhere: the game's header, which the card crops to a cover, rather than a blank card.
 	if path == "" and kind == LAYOUT.GRID_PORTRAIT:
 		path = await _steam_path(appid, LAYOUT.GRID_LANDSCAPE, SteamApps.art_url(meta, LAYOUT.GRID_LANDSCAPE))
+		var cache := SteamApps.art_cache_dir()
+		if path == "" and not (SteamApps.marked_missing(cache, appid, kind)
+				and SteamApps.marked_missing(cache, appid, LAYOUT.GRID_LANDSCAPE)):
+			if not item in _unreached:
+				_unreached.append(item)
+			if _retry and _retry.is_stopped():
+				_retry.start()
 	if path == "":
 		return null
 	var texture := await _texture(path, kind, ArtPaths.steam_card_cache_path(ArtPaths.cards_dir(), appid))
@@ -109,6 +126,22 @@ func _steam_art(item: LibraryItem, kind: LAYOUT) -> Texture2D:
 		if path.begins_with(SteamApps.art_cache_dir() + "/"):
 			DirAccess.remove_absolute(path)  # ours: fetched again at the next ask
 	return texture
+
+
+## The cards of the Steam games whose art was not reached ask for it again (load_art).
+func _ask_again() -> void:
+	var items := _unreached
+	_unreached = []
+	reload_cards(get_tree(), items)
+
+
+## The cards of these games that show their art or its placeholder load it again: a card asks for its
+## art once. One off the screen holds none, and asks as it comes near (CardArtWindow).
+static func reload_cards(tree: SceneTree, items: Array) -> void:
+	for node in tree.get_nodes_in_group(GameCard.GROUP):
+		var card := node as GameCard
+		if card and card.library_item in items and card.texture and card.texture.texture:
+			card.load_art()
 
 
 ## A Steam game's art file for a layout, or "": what the client cached, else fetched from Valve's CDN,
