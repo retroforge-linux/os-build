@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 17 Dec 2026 10:00:00 +0000
+Subject: [PATCH] home: Back from a game's page returns to its card
+
+Home put the focus on its first card each time it was shown again, so
+backing out of a game's page, or closing the main menu over Home, lost
+the place in the row. It now gives the focus back to the card that had
+it last. A game that starts clears that, so after playing Home starts
+at the game just played, which is first in the row by then.
+---
+ core/ui/card_ui/home/cardui_home.gd | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/core/ui/card_ui/home/cardui_home.gd b/core/ui/card_ui/home/cardui_home.gd
+index daaa830..7a7298c 100644
+--- a/core/ui/card_ui/home/cardui_home.gd
++++ b/core/ui/card_ui/home/cardui_home.gd
+@@ -20,6 +20,8 @@ var refresh_in_progress := false
+ var recent_apps: Array
+ var tween: Tween
+ var logger := Log.get_logger("HomeMenu", Log.LEVEL.INFO)
++## The card (or the library deck) that had the focus last, which gets it back
++var _last_card: Control
+ 
+ @onready var container := $%CardContainer as HBoxContainer
+ @onready var banner := $%BannerTexture as TextureRect
+@@ -60,6 +62,11 @@ func _ready() -> void:
+ 	# Listen for recent app changes and queued installs
+ 	recent_apps = LaunchManager.get_recent_apps()
+ 	LaunchManager.recent_apps_changed.connect(queue_refresh)
++
++	# A game started: Home comes back to its first card, that game's
++	var on_app_launched := func(_app: RunningApp):
++		_last_card = null
++	LaunchManager.app_launched.connect(on_app_launched)
+ 	InstallManager.install_queued.connect(_on_install_queued)
+ 	
+ 	# Show the library banner when the library deck is focused
+@@ -68,6 +75,7 @@ func _ready() -> void:
+ 		player.play("fade_in")
+ 		library_banner.visible = true
+ 	library_deck.focus_entered.connect(on_library_focused)
++	library_deck.focus_entered.connect(func(): _last_card = library_deck)
+ 	
+ 	# Queue a home menu refresh
+ 	queue_refresh()
+@@ -204,7 +212,12 @@ func _update_library_deck() -> void:
+ 	library_deck.set_texture(2, tex3)
+ 
+ 
++## Focuses the card that had the focus last (Back from a game's page or a menu), else the first.
+ func _grab_focus() -> void:
++	if is_instance_valid(_last_card) and _last_card.get_parent() == container \
++			and not _last_card.is_queued_for_deletion():
++		_last_card.grab_focus.call_deferred()
++		return
+ 	for child in container.get_children():
+ 		if child.name in ["StartSpacer", "EndSpacer"]:
+ 			continue
+@@ -214,6 +227,7 @@ func _grab_focus() -> void:
+ 
+ # Called when a card is focused
+ func _on_card_focused(item: LibraryItem, card: Control) -> void:
++	_last_card = card
+ 	player.stop()
+ 	player.play("fade_in")
+ 	banner.texture = await BoxArtManager.get_boxart_or_placeholder(item, BoxArtProvider.LAYOUT.BANNER)

@@ -373,6 +373,15 @@ grep -q 'library_manager.library_launch_item_added.connect(_tag_app)' "$SRC/plug
   && grep -q 'return "Apps"' "$SRC/plugin.gd" \
   && ok "Apps tab: the image's desktop apps tagged app as OGUI lists them (and those listed before the plugin), the tab filled from the tag, refilled on each desktop or PlayStation listing" \
   || bad "Apps tab: _tag_app is not connected or not run on the items already listed, or the tab is not filled from APP_TAG, or not refilled"
+# Home gives the focus back to the card that had it (issue #81: back from a recent game's page, Home went
+# to its first card): OGUI 0097. A game that starts clears it, so after playing Home starts at that game.
+O="$ROOT/packages/opengamepadui/patches/0097-home-back-from-a-game-page-returns-to-its-card.patch"
+grep -q ' 0097-home-back-from-a-game-page-returns-to-its-card.patch' "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+	_last_card = card$' "$O" \
+  && grep -q '^+		_last_card.grab_focus.call_deferred()$' "$O" \
+  && grep -q '^+	LaunchManager.app_launched.connect(on_app_launched)$' "$O" \
+  && ok "OGUI 0097: Home gives the focus back to its last card (Back from a game's page, the main menu closed), the first after a game starts" \
+  || bad "OGUI 0097 is missing or not listed, or Home does not give the focus back to the card that had it"
 for f in portrait landscape hero logo; do
   [ -f "$ROOT/rootfs/overlay/usr/share/retroforge/stores/art/playstation-remoteplay/$f.png" ] || bad "PlayStation art: no $f.png in the image"
 done
