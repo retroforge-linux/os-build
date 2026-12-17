@@ -583,11 +583,27 @@ def steamcli_env():
     return dict(os.environ, STEAMCLI_TOKEN_STORE="file")
 
 
-def steamcli_signed_in():
-    """Whether steamcli has a saved login (no network): its credentials.json."""
+def steamcli_login():
+    """steamcli's saved login, its credentials.json."""
     config = os.environ.get("STEAMCLI_CONFIG_DIR") or os.path.join(
         os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "steamcli")
-    return os.path.isfile(os.path.join(config, "credentials.json"))
+    return os.path.join(config, "credentials.json")
+
+
+def steamcli_signed_in():
+    """Whether steamcli has a saved login (no network)."""
+    return os.path.isfile(steamcli_login())
+
+
+def steamcli_steam_id():
+    """The SteamID of steamcli's account from its saved login, the only field read (no network); ""
+    without one."""
+    try:
+        with open(steamcli_login(), encoding="utf-8") as f:
+            sid = json.load(f).get("steam_id")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return str(sid) if isinstance(sid, int) and sid > 0 else ""
 
 
 def steamcli_json(args, timeout):
@@ -897,8 +913,11 @@ def built_plan(appid):
         log(f"app {appid}: {note}")
     log(f"app {appid}: {entry['executable']} ({entry['description']}) with {os.path.basename(proton)} "
         f"in {os.path.basename(runtime)}")
+    config = app.get("appinfo", app).get("config", {})
+    named = config.get("installscript") if isinstance(config, dict) else None  # STEAM'S INSTALL SCRIPTS
     return {"command": command, "env": env, "workdir": workdir, "stamp": "", "waiting": bool(flags & 2),
-            "built": True, "prefix": os.path.join(compat, "pfx"), "lib": lib, "build": "windows", "game": game}
+            "built": True, "prefix": os.path.join(compat, "pfx"), "lib": lib, "build": "windows", "game": game,
+            "installscript": named if isinstance(named, str) else ""}
 
 
 FEX_TOOL_APP = 3127680
@@ -1448,21 +1467,27 @@ def return_steam_api():
 # the game through umu.exe, made for no Steam, and never loads steamclient (Proton: "Don't use steam if
 # it's not a steam game"); without it, through its steam.exe, as on a Steam Deck. protonfixes then finds
 # the game by SteamAppId; PROTON_SET_GAME_DRIVE keeps the game drive UMU_ID turned on. GOG's and Epic's
-# games (the store) and a launch steamcli does not answer keep UMU_ID. TEST SEAM:
+# games (the store) and a launch steamcli does not answer keep UMU_ID. The same package has Valve's
+# install script evaluator and its SteamService.exe (STEAM'S INSTALL SCRIPTS), kept with them; a folder
+# fetched before they were is fetched again when a game's scripts need them. TEST SEAM:
 # RETROFORGE_STEAM_CLIENT_CDN (a file:// folder).
 STEAM_CLIENT = os.path.join(STORE_DATA, "steam-client")
 CLIENT_CDN = os.environ.get("RETROFORGE_STEAM_CLIENT_CDN", "https://client-update.steamstatic.com")
 CLIENT_MANIFEST = "steam_client_ubuntu12"
 CLIENT_PACKAGE = "bins_misc_ubuntu12"
+EVALUATOR = "iscriptevaluator.exe"
 CLIENT_DLLS = {"steamclient.dll": "steamclient.dll", "steamclient64.dll": "steamclient64.dll",
                "Steam.dll": "legacycompat/Steam.dll"}  # name -> its path in the package
+CLIENT_EVALUATOR = {EVALUATOR: f"legacycompat/{EVALUATOR}", "SteamService.exe": "legacycompat/SteamService.exe"}
 
 
-def client_dlls(appid):
-    """Valve's client DLLs in STEAM_CLIENT/legacycompat, fetched once (VALVE'S CLIENT DLLS); whether
-    they are there."""
+def client_dlls(appid, wanted=CLIENT_DLLS, without="its Steam calls stay unanswered"):
+    """The wanted files of Valve's client package (its DLLs, or its install script evaluator) in
+    STEAM_CLIENT/legacycompat, the package fetched (all of it kept: CLIENT_DLLS and CLIENT_EVALUATOR)
+    when one is missing (VALVE'S CLIENT DLLS); whether they are there. A folder of DLLs fetched before
+    the evaluator was kept still answers a game's Steam calls offline."""
     folder = os.path.join(STEAM_CLIENT, "legacycompat")
-    if all(os.path.isfile(os.path.join(folder, name)) for name in CLIENT_DLLS):
+    if all(os.path.isfile(os.path.join(folder, name)) for name in wanted):
         return True
     part = folder + ".part"
     try:
@@ -1487,17 +1512,269 @@ def client_dlls(appid):
         if digest.hexdigest() != fields["sha2"].lower():
             raise ValueError(f"{fields['file']} does not match the manifest's sha256")
         with zipfile.ZipFile(package) as z:
-            for name, inside in CLIENT_DLLS.items():
+            for name, inside in (CLIENT_DLLS | CLIENT_EVALUATOR).items():
                 with z.open(inside) as src, open(os.path.join(part, name), "wb") as dst:
                     shutil.copyfileobj(src, dst)
         os.remove(package)
         shutil.rmtree(folder, ignore_errors=True)
         os.rename(part, folder)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as err:
-        log(f"app {appid}: Steam's client DLLs not fetched ({err}): its Steam calls stay unanswered")
+        log(f"app {appid}: Steam's client DLLs not fetched ({err}): {without}")
         shutil.rmtree(part, ignore_errors=True)
         return False
     return True
+
+
+# STEAM'S INSTALL SCRIPTS. Before a game's first launch Steam runs its install scripts into its prefix:
+# registry keys, and installers ("Run Process") of the runtimes and launchers it needs: DirectX, VC++,
+# a publisher's launcher. Assassin's Creed Mirage's installs Ubisoft Connect, without which the game
+# stops at a Ubisoft Connect error (Pocket Max, 2026-12-17). Steam on Linux runs them with Valve's
+# evaluator (VALVE'S CLIENT DLLS) through the game's Proton in its runtime, from its client folder,
+# before the game's own `waitforexitandrun`:
+#   <runtime>/_v2-entry-point --verb=run -- <proton> run <client>/legacycompat/iscriptevaluator.exe
+#       legacycompat\evaluatorscript_<appid>.vdf
+# and so does a launch here, once its prefix is set up and before Steam Cloud's sync, with the game's
+# environment (UMU_ID kept, as the run proven on the Pocket Max had it: Proton starts the evaluator
+# through umu.exe; it makes no Steam calls) and SteamService.exe beside the evaluator (without it a
+# script that asks for admin rights stops at an "Error" dialog). The evaluatorscript holds one block
+# per script (keys at its root make the evaluator log "missing a compat_installscript section"):
+#   "evaluatorscript" { "0" { "appid" "<appid>" "mode" "1" "install_path" "<the game's folder>"
+#     "language" "<the app manifest's>" "steamid" "<steamcli's account>" "compat_installscript" { <the
+#     script's section, as written> } } "1" { ... } }
+# mode is the evaluator's install script mode: 1 launch (every section, as at a first launch), 2 update,
+# 3 uninstall. Nothing here uninstalls a game (the store's `steam uninstall` is steamcli's, and the
+# prefix stays), so 3 is not used. No legacycdkey*: the launcher has no game's CD key (steamcli gives
+# a game its keys over its game API only), so a script writing one writes nothing.
+# The scripts: the ones the app manifest lists (InstallScripts, as Steam keeps them), the one the app
+# info names (config/installscript), and installscript*.vdf and *_install.vdf at the top of the game's
+# folder and in its _CommonRedist (the shared runtimes' depots, which go first). A file found by its name
+# counts only when its section is InstallScript.
+# What was evaluated is kept in the prefix (ISCRIPT_RECORD): each script's sha256, the build, the depots,
+# the language, and which of the programs in the game's folder its "Run Process" entries name were
+# there. A change to any of them runs the scripts again: the evaluator skips a program that is missing
+# (Mirage's script names UbisoftConnectInstaller.exe, which a shared depot brings), and a "Run Process"
+# whose HasRunKey is set already. A failure (an exit status, or no end in ISCRIPT_WAIT s, when the evaluator is
+# stopped) never stops the launch: it is said, and the scripts are tried again at the next launches, up
+# to ISCRIPT_TRIES times in all for the same scripts. The evaluator's log is its own
+# installscriptevalutor_log.txt (Valve's spelling) in the client folder; a run's lines go to the
+# journal too. A launch ended meanwhile (OGUI's TERM) ends the evaluator and starts no game.
+# TEST SEAM: RETROFORGE_STEAM_ISCRIPT_WAIT.
+ISCRIPT_LOG = "installscriptevalutor_log.txt"
+ISCRIPT_RECORD = "retroforge-install-scripts.json"
+ISCRIPT_WAIT = float(os.environ.get("RETROFORGE_STEAM_ISCRIPT_WAIT", "1800"))
+ISCRIPT_TRIES = 3
+ISCRIPT_MODE_LAUNCH = "1"
+ISCRIPT_NAME = re.compile(r"installscript.*\.vdf|.*_install\.vdf", re.I)
+REDIST, REDIST_DEPTH = "_commonredist", 4
+LOG_LINES = 30  # of the evaluator's log, in the journal
+
+
+class LaunchEnded(Exception):
+    """OGUI ended the launch (TERM) before the game started."""
+
+
+def app_state(lib, appid):
+    """What of appid's app manifest says which install scripts apply: {build, depots, shared, language,
+    listed}."""
+    try:
+        root = steam_tool.tree(steam_tool.read(os.path.join(lib, "steamapps", f"appmanifest_{appid}.acf")))
+    except ValueError:
+        root = {}
+
+    def node(parent, key):
+        value = steam_tool.child(parent, key)
+        return value if isinstance(value, dict) else {}
+
+    def text(parent, key):
+        value = steam_tool.child(parent, key)
+        return value if isinstance(value, str) else ""
+    state = node(root, "AppState")
+    return {"build": text(state, "buildid"),
+            "depots": {str(k): text(v, "manifest") for k, v in node(state, "InstalledDepots").items()},
+            "shared": {str(k): v for k, v in node(state, "SharedDepots").items() if isinstance(v, str)},
+            "language": text(node(state, "UserConfig"), "language") or "english",
+            "listed": [v for v in node(state, "InstallScripts").values() if isinstance(v, str)]}
+
+
+def script_section(path, named):
+    """(the text inside an install script's section, the file's sha256), else None: not readable, not
+    VDF, or (a file found by its name, not named by Steam) a section that is not InstallScript."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(1 << 20)
+        text = data.decode("utf-8-sig", "replace")
+        toks = list(steam_tool.tokens(text))
+        if len(toks) < 2 or toks[0][0] != "str" or toks[1][0] != "{" or not (named or toks[0][1].lower() == "installscript"):
+            return None
+        close = steam_tool.closing(toks, 1)
+    except (OSError, ValueError):
+        return None
+    return text[toks[1][3]:toks[close][2]], hashlib.sha256(data).hexdigest()
+
+
+def script_programs(game, section):
+    """The programs in the game's folder (%INSTALLDIR%\\...) a script's "Run Process" entries name that
+    are there now."""
+    try:
+        sections = steam_tool.tree(section)
+    except ValueError:
+        return []
+    found = set()
+    for name, entries in sections.items():
+        if not (name.lower().startswith("run process") and isinstance(entries, dict)):
+            continue
+        for entry in (e for e in entries.values() if isinstance(e, dict)):
+            for key, value in entry.items():
+                if re.fullmatch(r"process\s*\d+", key, re.I) and isinstance(value, str) \
+                        and value.lower().startswith("%installdir%"):
+                    rel = value[len("%installdir%"):].replace("\\", "/").strip("/")
+                    if rel and os.path.isfile(game_path(game, rel)):
+                        found.add(rel)
+    return sorted(found)
+
+
+def install_scripts(appid, game, named, listed):
+    """[(path in the game's folder, section text, sha256)] of the game's install scripts (STEAM'S
+    INSTALL SCRIPTS), _CommonRedist's first, each file once."""
+    paths = [(game_path(game, rel.replace("\\", "/").strip("/")), True) for rel in listed + [named] if rel.strip("\\/ ")]
+    try:
+        top = sorted(os.listdir(game))
+    except OSError:
+        top = []
+    paths += [(os.path.join(game, name), False) for name in top if ISCRIPT_NAME.fullmatch(name)]
+    for redist in (os.path.join(game, name) for name in top if name.casefold() == REDIST):
+        for folder, dirs, files in os.walk(redist):
+            dirs.sort()
+            if folder[len(redist):].count(os.sep) >= REDIST_DEPTH:
+                dirs[:] = []
+            paths += [(os.path.join(folder, name), False) for name in sorted(files) if ISCRIPT_NAME.fullmatch(name)]
+    scripts, seen = [], set()
+    for path, by_steam in paths:
+        real = os.path.realpath(path)
+        if real in seen or not os.path.isfile(path) or not under(path, game):
+            continue
+        seen.add(real)
+        found = script_section(path, by_steam)
+        if found:
+            scripts.append((os.path.relpath(path, game), *found))
+        elif by_steam:
+            log(f"app {appid}: its install script {os.path.relpath(path, game)} is not readable VDF, skipped")
+    scripts.sort(key=lambda s: s[0].split(os.sep, 1)[0].casefold() != REDIST)
+    return scripts
+
+
+def evaluator_script(appid, game, language, steamid, scripts):
+    """The evaluatorscript for scripts: one block each (STEAM'S INSTALL SCRIPTS)."""
+    q = steam_tool.quote
+    blocks = []
+    for n, (_rel, section, _sha) in enumerate(scripts):
+        keys = [("appid", str(appid)), ("mode", ISCRIPT_MODE_LAUNCH), ("install_path", game), ("language", language)]
+        keys += [("steamid", steamid)] if steamid else []
+        blocks.append(f'\t"{n}"\n\t{{\n' + "".join(f"\t\t{q(k)}\t\t{q(v)}\n" for k, v in keys)
+                      + f'\t\t"compat_installscript"\n\t\t{{{section}}}\n\t}}\n')
+    return '"evaluatorscript"\n{\n' + "".join(blocks) + "}\n"
+
+
+def stop_group(proc):
+    """TERM to the evaluator's processes, KILL to those left 10 s later."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, sig)
+        try:
+            proc.wait(timeout=10)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def evaluate(argv, env):
+    """Valve's evaluator (argv) from the client folder, waited for: "ok", "exit N", "no end in N s" (then
+    stopped) or "not started: ..."; LaunchEnded when OGUI ends the launch meanwhile (passed on to it)."""
+    try:
+        proc = subprocess.Popen(argv, cwd=STEAM_CLIENT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                start_new_session=True, preexec_fn=game_child)
+    except OSError as err:
+        return f"not started: {err}"
+
+    def end(_sig, _frame):
+        raise LaunchEnded()
+    handlers = {sig: signal.signal(sig, end) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    try:
+        code = proc.wait(timeout=ISCRIPT_WAIT)
+        return "ok" if code == 0 else f"exit {code}"
+    except subprocess.TimeoutExpired:
+        stop_group(proc)
+        return f"no end in {ISCRIPT_WAIT:g} s"
+    except LaunchEnded:
+        stop_group(proc)
+        raise
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+
+
+def run_install_scripts(appid, launch, env):
+    """The game's install scripts evaluated in its prefix unless they were for what is installed now
+    (STEAM'S INSTALL SCRIPTS). Raises LaunchEnded; anything else is only said."""
+    game, prefix = launch["game"], launch["prefix"]
+    state = app_state(launch["lib"], appid)
+    scripts = install_scripts(appid, game, launch.get("installscript", ""), state["listed"])
+    if not scripts:
+        return
+    inputs = {"build": state["build"], "depots": state["depots"], "shared": state["shared"],
+              "language": state["language"], "scripts": {rel: sha for rel, _section, sha in scripts},
+              "programs": sorted({p for _rel, section, _sha in scripts for p in script_programs(game, section)})}
+    record = os.path.join(prefix, ISCRIPT_RECORD)
+    try:
+        with open(record, encoding="utf-8") as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        old = {}
+    old = old if isinstance(old, dict) else {}
+    if old.get("inputs") == inputs:
+        tries = old.get("tries", 0) if isinstance(old.get("tries"), int) else 0
+        if old.get("result") == "ok" or tries >= ISCRIPT_TRIES:
+            return
+        why, tries = f"try {tries + 1} of {ISCRIPT_TRIES}, the last: {old.get('result')}", tries + 1
+    else:
+        changed = [k for k in inputs if isinstance(old.get("inputs"), dict) and old["inputs"].get(k) != inputs[k]]
+        why, tries = ("changed: " + ", ".join(changed)) if changed else "first in this prefix", 1
+    if not client_dlls(appid, CLIENT_EVALUATOR, "its install scripts are not run"):
+        return
+    rels = [rel for rel, _section, _sha in scripts]
+    log(f"app {appid}: running its install scripts with Valve's evaluator ({why}): {', '.join(rels)}")
+    legacy = os.path.join(STEAM_CLIENT, "legacycompat")
+    with open(os.path.join(legacy, f"evaluatorscript_{appid}.vdf"), "w", encoding="utf-8") as f:
+        f.write(evaluator_script(appid, game, state["language"], steamcli_steam_id(), scripts))
+    journal = os.path.join(STEAM_CLIENT, ISCRIPT_LOG)
+    try:
+        start = os.path.getsize(journal)
+    except OSError:
+        start = 0
+    entry, proton = launch["command"][0], launch["command"][3]
+    argv = [entry, "--verb=run", "--", proton, "run", os.path.join(legacy, EVALUATOR),
+            f"legacycompat\\evaluatorscript_{appid}.vdf"]
+    began = time.monotonic()
+    try:
+        result = evaluate(argv, dict(env, UMU_ID=launch["env"].get("UMU_ID", str(appid))))
+    finally:
+        lines = []
+        with contextlib.suppress(OSError):
+            with open(journal, "rb") as f:
+                f.seek(start if os.path.getsize(journal) >= start else 0)
+                lines = [l.strip() for l in f.read(1 << 20).decode("utf-8", "replace").splitlines() if l.strip()]
+        for line in lines[:LOG_LINES]:
+            log(f"app {appid}: evaluator: {line}")
+        if len(lines) > LOG_LINES:
+            log(f"app {appid}: evaluator: ... {len(lines) - LOG_LINES} more line(s) in {journal}")
+    log(f"app {appid}: its install scripts ran ({time.monotonic() - began:.0f} s): " + (
+        "done" if result == "ok" else f"failed ({result}); the game starts anyway"))
+    try:
+        with open(record + ".part", "w", encoding="utf-8") as f:
+            json.dump({"inputs": inputs, "result": result, "tries": tries, "time": int(time.time())}, f, indent=1)
+        os.replace(record + ".part", record)
+    except OSError as err:
+        log(f"app {appid}: what its install scripts did is not kept ({err}): they run again next time")
 
 
 # A LINUX BUILD'S PADS. Steam gives a game SDL mappings for the pads connected (SDL_GAMECONTROLLERCONFIG);
@@ -1580,6 +1857,15 @@ def run_built(appid, launch):
         env["PROTON_SET_GAME_DRIVE"] = "1"
     if launch["prefix"]:
         prepare_prefix(appid, launch, env)
+        try:
+            run_install_scripts(appid, launch, env)
+        except LaunchEnded:
+            log(f"app {appid}: the launch was ended while its install scripts ran: the game is not started")
+            if api:
+                return_steam_api()
+            return 1
+        except Exception as err:  # never a reason not to start the game
+            log(f"app {appid}: its install scripts not run: {err!r}")
     synced, held = synced_unlocked(appid, lib, held, build)
     if not synced and appid in CONFLICTED:
         synced, held = synced_unlocked(appid, lib, held, build, lambda: settle(appid, lib, build))

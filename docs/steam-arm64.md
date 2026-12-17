@@ -321,7 +321,8 @@ it.
 - **The Steam API:** achievements, playtime and Steam Input (no client runs beside the game) (the game reads the
   gamepad itself: InputPlumber's virtual pad), and games that require Steam (Steam DRM (SteamStub), an
   online license check, a game that quits when `SteamAPI_Init` fails) close right after they start.
-- **The install scripts** Steam runs before each launch (Hades: 19 s on the Air X), the Steam Linux
+- **The install scripts** Steam runs before each launch (Hades: 19 s on the Air X): a launch made from
+  steamcli's install runs them itself, once per prefix ("Install scripts", below); the Steam Linux
   Runtime's own update, and anything Steam would update before a launch.
 
 **No setting.** Always tried first (since 2026-12-08; `DIRECT_LAUNCH=` and Apps > Steam Client's
@@ -380,6 +381,35 @@ resolution (below). The launch options are the ones
 Steam's dialog offers on a Steam Deck, as the client runs with `-steamdeck`: Windows, 64-bit, not
 `type none`, not another branch's (`BetaKey`), not `steamdeck 0`. Hades offers two, DirectX and
 "Vulkan - Steam Deck". A launch through the client does not use them.
+
+**Install scripts (2026-12-17).** Steam runs a game's install scripts (`installscript.vdf`: registry keys,
+and "Run Process" installers such as DirectX, VC++ or a publisher's launcher) into its prefix before its
+first launch. Assassin's Creed Mirage's installs Ubisoft Connect, and without it the game stops at a
+Ubisoft Connect error. A launch without the client now runs them as Steam on Linux does, with Valve's own
+evaluator: `iscriptevaluator.exe` and `SteamService.exe` come from `bins_misc_ubuntu12` with the client
+DLLs (the same sha256 check; without `SteamService.exe` a script that asks for admin rights stops at an
+"Error" dialog), and `<runtime>/_v2-entry-point --verb=run -- <proton> run
+<client>/legacycompat/iscriptevaluator.exe legacycompat\evaluatorscript_<appid>.vdf` runs from the client
+folder with the game's environment (`UMU_ID` kept, so Proton starts it through `umu.exe` as in the run
+proven by hand, even when the game's own launch drops it for steamcli), once the prefix is set up and
+before Steam Cloud's sync. A launch ended meanwhile ends the evaluator and starts no game. The
+evaluatorscript has one child block per script, each with `appid`, `mode` 1 (launch: every section, as at
+a first launch; 2 is update, 3 uninstall), `install_path` (the game's Linux folder; the evaluator
+translates it), `language` (the app manifest's), `steamid` (steamcli's account) and
+`compat_installscript { <the script's section> }`; keys at the root make the evaluator log "missing a
+compat_installscript section". There is no legacy CD key to give it (`legacycdkey*`). The scripts are the
+ones the app manifest lists (`InstallScripts`), the one the app info names (`config/installscript`), and
+`installscript*.vdf` and `*_install.vdf` at the top of the game's folder and in its `_CommonRedist`
+(the shared runtimes' depots, run first). What was evaluated is kept in the prefix,
+`pfx/retroforge-install-scripts.json`: each script's sha256, the build, the depots, the language and which
+of the programs the scripts run are in the game's folder; any change runs them again (the evaluator skips
+a missing program, so Mirage's script runs again once the shared depot with Ubisoft Connect's installer
+is there). A failure (exit status, or no end in 30 minutes) never stops the game: it is logged, and tried
+again at the next launches, three times in all. The evaluator's own log is
+`installscriptevalutor_log.txt` (Valve's spelling) in the client folder
+(`~/.local/share/retroforge/stores/steam-client`); each run's lines also go to the journal. Proven by
+hand on the Pocket Max with Mirage (Ubisoft Connect installed into the prefix); the launcher's own run is
+not yet tested on hardware.
 
 **Resolution.** The client gives a game's X server the game's Game resolution (Properties > General;
 `ResolutionOverride2 "800x450"` in `userdata/<account>/config/localconfig.vdf`) through gamescope before

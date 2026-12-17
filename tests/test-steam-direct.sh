@@ -11,10 +11,11 @@
 #     and FEX TSO in its FEX folder; a Windows game's graphics API, also in its protonfixes local fix;
 #   check and run: the launch entry Steam's dialog would pick, the runtime and a Proton with
 #     umu-protonfixes, Steam's prefix and compat variables, the size chosen in Game settings, fast cores;
-#     Steam's API through steamcli; a Linux build under FEX; branches; an update holding the game; Steam
-#     Cloud before and after, a conflict asked about; and every refusal saying why.
-# The runtime, Proton, FEX and steamcli are stubs that record how they were called; Steam's app cache is
-# written by tests/lib-steam-appinfo.py.
+#     Steam's API through steamcli; the game's install scripts through Valve's evaluator, once per prefix
+#     and again on a change, never stopping the game; a Linux build under FEX; branches; an update holding
+#     the game; Steam Cloud before and after, a conflict asked about; and every refusal saying why.
+# The runtime, Proton, Valve's evaluator, FEX and steamcli are stubs that record how they were called;
+# Steam's app cache is written by tests/lib-steam-appinfo.py.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIRECT="$ROOT/rootfs/overlay/usr/bin/retroforge-steam-direct"
@@ -335,6 +336,13 @@ cat >"$SLR/_v2-entry-point" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >>"$T/entry.calls"
 case "\$*" in *wineboot*) mkdir -p "\$STEAM_COMPAT_DATA_PATH/pfx"; : >"\$STEAM_COMPAT_DATA_PATH/pfx/user.reg"; exit 0 ;; esac
+case "\$*" in *iscriptevaluator.exe*)  # Valve's evaluator: what it was given, a log line, its exit status
+  pwd >"$T/iscript.cwd"; env >"$T/iscript.env"; echo iscript >>"$T/steamcli.calls"; echo \$\$ >"$T/iscript.pid"
+  cp "legacycompat/evaluatorscript_\$SteamAppId.vdf" "$T/iscript.vdf"
+  printf 'Running install script for AppID %s\n\nDone\n' "\$SteamAppId" >>installscriptevalutor_log.txt
+  if [ -e "$T/iscript.sleep" ]; then trap 'echo term >"$T/iscript.term"; exit 143' TERM; sleep 30 & wait; fi
+  exit "\$(cat "$T/iscript.rc" 2>/dev/null || echo 0)" ;;
+esac
 printf '%s\n' "\$@" >"$T/built.args"; pwd >"$T/built.cwd"; env >"$T/built.env"; cat /proc/self/oom_score_adj >"$T/built.oom"
 ulimit -S -c >"$T/built.core"; echo game >>"$T/order"
 EOF
@@ -490,7 +498,8 @@ client_cdn() {  # $1: the sha256 the manifest gives ("" = the zip's own)
 import hashlib, sys, zipfile
 cdn, sha = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(f"{cdn}/pkg.zip", "w") as z:
-    for name in ("steamclient.dll", "steamclient64.dll", "legacycompat/Steam.dll", "GameOverlayRenderer64.dll"):
+    for name in ("steamclient.dll", "steamclient64.dll", "legacycompat/Steam.dll", "GameOverlayRenderer64.dll",
+                 "legacycompat/iscriptevaluator.exe", "legacycompat/SteamService.exe", "legacycompat/other.exe"):
         z.writestr(name, "valve " + name)
 data = open(f"{cdn}/pkg.zip", "rb").read()
 sha = sha or hashlib.sha256(data).hexdigest()
@@ -508,8 +517,9 @@ direct "${SAPI[@]}" -- run 5550
 CL=$(built_env STEAM_COMPAT_CLIENT_INSTALL_PATH)
 [ "$(cat "$CL/legacycompat/steamclient64.dll" 2>&1)" = "valve steamclient64.dll" ] && [ "$(cat "$CL/legacycompat/steamclient.dll")" = "valve steamclient.dll" ] \
   && [ "$(cat "$CL/legacycompat/Steam.dll")" = "valve legacycompat/Steam.dll" ] \
-  && [ "$(ls -A "$CL/legacycompat" | sort | tr '\n' ' ')" = "Steam.dll steamclient.dll steamclient64.dll " ] && [ ! -e "$CL/legacycompat.part" ] \
-  && ok "a Windows game: Valve's client DLLs fetched from its client CDN into the folder Proton copies from (only those, no zip kept)" \
+  && [ "$(ls -A "$CL/legacycompat" | LC_ALL=C sort | tr '\n' ' ')" = "Steam.dll SteamService.exe iscriptevaluator.exe steamclient.dll steamclient64.dll " ] \
+  && [ "$(cat "$CL/legacycompat/iscriptevaluator.exe")" = "valve legacycompat/iscriptevaluator.exe" ] && [ ! -e "$CL/legacycompat.part" ] \
+  && ok "a Windows game: Valve's client DLLs, install script evaluator and SteamService.exe fetched from its client CDN into the folder Proton copies from (only those, no zip kept)" \
   || bad "cl=$CL files=$(ls -A "$CL/legacycompat" 2>&1 | tr '\n' ' ') err=$ERR"
 [ -z "$(built_env UMU_ID)" ] && ! grep -q "^UMU_ID=" "$T/built.env" && [ "$(built_env PROTON_SET_GAME_DRIVE)" = 1 ] \
   && [ "$(built_env SteamAppId)" = 5550 ] && [ "$(built_env STORE)" = steam ] \
@@ -551,6 +561,177 @@ direct "${BENV[@]}" RETROFORGE_STEAMCLIENT_LIBS="$T/none" RETROFORGE_STEAM_CLIEN
   && [ "$(built_env UMU_ID)" = 5550 ] && ! grep -q "client DLLs" <<<"$ERR" \
   && ok "without steamcli's libraries: the game alone with UMU_ID, nothing fetched, ~/.steam untouched" || bad "calls=$(cat "$T/steamcli.calls" 2>&1) err=$ERR"
 rm -rf "$H/.steam"; cp -a "$T/dotsteam.orig" "$H/.steam"
+
+CASE="built: install scripts"
+# STEAM'S INSTALL SCRIPTS: the game's scripts run once per prefix with Valve's evaluator through its
+# Proton in the runtime, before Steam Cloud's sync and the game; again when they, the build, the depots or
+# the language change; a failure never stops the game. The runtime's stand-in evaluator (above) keeps the
+# evaluatorscript it was given, writes a log line and exits with iscript.rc.
+client_cdn ""
+PFX="$S/steamapps/compatdata/5550/pfx"; REC="$PFX/retroforge-install-scripts.json"
+acf_scripts() {  # acf_scripts <buildid> [language]: the app manifest Steam would keep for 5550
+  printf '"AppState"\n{\n\t"appid"\t\t"5550"\n\t"StateFlags"\t\t"4"\n\t"installdir"\t\t"Built"\n\t"buildid"\t\t"%s"\n' "$1" \
+    >"$S/steamapps/appmanifest_5550.acf"
+  printf '\t"InstalledDepots"\n\t{\n\t\t"5551"\n\t\t{\n\t\t\t"manifest"\t\t"111"\n\t\t}\n\t}\n' >>"$S/steamapps/appmanifest_5550.acf"
+  printf '\t"InstallScripts"\n\t{\n\t\t"5551"\t\t"extra\\\\Setup.vdf"\n\t}\n' >>"$S/steamapps/appmanifest_5550.acf"
+  printf '\t"UserConfig"\n\t{\n\t\t"language"\t\t"%s"\n\t}\n}\n' "${2:-german}" >>"$S/steamapps/appmanifest_5550.acf"
+}
+iscript_runs() { grep -c iscriptevaluator.exe "$T/entry.calls" 2>/dev/null; }
+reset_iscript() { reset_built; rm -f "$T/iscript.vdf" "$T/iscript.env" "$T/iscript.cwd" "$T/iscript.pid" "$T/iscript.term"; }
+reset_iscript; rm -rf "$S/steamapps/compatdata/5550"
+direct "${SAPI[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ "$(iscript_runs)" = 0 ] && [ ! -e "$REC" ] && ! grep -q "install script" <<<"$ERR" \
+  && ok "a game with no install scripts: no evaluator, nothing kept, nothing said" || bad "rc=$RC calls=$(cat "$T/entry.calls") err=$ERR"
+# Its scripts: a registry key with braces and backslashes in its quoted name, one a shared runtime's
+# depot puts in _CommonRedist, one the app manifest lists (Steam's InstallScripts, any section name),
+# one found by its name whose section is not InstallScript, and one where none is looked for.
+mkdir -p "$B/_CommonRedist/vcredist/2019" "$B/extra" "$B/data"
+cat >"$B/installscript.vdf" <<'VDF'
+"InstallScript"
+{
+	"Registry"
+	{
+		"HKEY_LOCAL_MACHINE\\Software\\Test\\{1234-ABCD}"
+		{
+			"string"
+			{
+				"Path"		"%INSTALLDIR%\\bin\\"
+			}
+		}
+	}
+}
+VDF
+cat >"$B/_CommonRedist/vcredist/2019/installscript.vdf" <<'VDF'
+"InstallScript"
+{
+	"Run Process"
+	{
+		"VC 2019"
+		{
+			"HasRunKey"		"HKEY_LOCAL_MACHINE\\Software\\Valve\\Steam\\Apps\\CommonRedist\\vcredist\\2019"
+			"process 1"		"%INSTALLDIR%\\_CommonRedist\\vcredist\\2019\\VC_redist.x64.exe"
+			"command 1"		"/q /norestart"
+		}
+	}
+}
+VDF
+printf '"Setup"\n{\n\t"Registry"\n\t{\n\t\t"HKEY_CURRENT_USER\\\\Software\\\\Extra"\n\t\t{\n\t\t}\n\t}\n}\n' >"$B/extra/Setup.vdf"
+printf '"Other"\n{\n\t"x"\t\t"y"\n}\n' >"$B/Other_install.vdf"
+cp "$B/installscript.vdf" "$B/data/installscript.vdf"
+printf '{"account_name": "player", "steam_id": 76561198000000001, "refresh_token": "SECRET"}\n' >"$H/.config/steamcli/credentials.json"
+acf_scripts 100; reset_iscript; rm -rf "$S/steamapps/compatdata/5550"
+direct "${SAPI[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ "$(iscript_runs)" = 1 ] && ok "its scripts: the evaluator runs, then the game" || bad "rc=$RC calls=$(cat "$T/entry.calls" 2>&1) err=$ERR"
+[ "$(sed -n 2p "$T/entry.calls")" = "--verb=run -- $UP/proton run $CL/legacycompat/iscriptevaluator.exe legacycompat\\evaluatorscript_5550.vdf" ] \
+  && [ "$(cat "$T/iscript.cwd")" = "$CL" ] && grep -q wineboot <<<"$(sed -n 1p "$T/entry.calls")" && grep -q waitforexitandrun <<<"$(sed -n 3p "$T/entry.calls")" \
+  && ok "as Steam runs it: Valve's evaluator through the game's Proton in the runtime, from the client folder, the script beside it; after the prefix, before the game" \
+  || bad "calls=$(cat "$T/entry.calls") cwd=$(cat "$T/iscript.cwd" 2>&1)"
+[ "$(grep -m1 -E '^(iscript|.*cloud sync)' "$T/steamcli.calls")" = iscript ] && [ "$(grep -c 'cloud sync 5550' "$T/steamcli.calls")" = 2 ] \
+  && ok "before Steam Cloud's sync" || bad "calls=$(cat "$T/steamcli.calls")"
+[ "$(grep -m1 '^UMU_ID=' "$T/iscript.env" | cut -d= -f2)" = 5550 ] && [ "$(grep -m1 '^SteamAppId=' "$T/iscript.env" | cut -d= -f2)" = 5550 ] \
+  && [ "$(grep -m1 '^STEAM_COMPAT_DATA_PATH=' "$T/iscript.env" | cut -d= -f2)" = "$S/steamapps/compatdata/5550" ] && [ -z "$(built_env UMU_ID)" ] \
+  && ok "with the game's environment, UMU_ID kept (umu.exe, as proven) where the game's own launch drops it for steamcli" || bad "env=$(grep -E 'UMU_ID|SteamAppId' "$T/iscript.env")"
+python3 - "$T/iscript.vdf" "$ROOT/rootfs/overlay/usr/lib/retroforge/python" "$B" <<'PY' && ok "one block per script, the shared runtime's first: appid, mode 1 (launch), the game's folder, the manifest's language, steamcli's SteamID, the script's section as written; no CD key" || bad "$(cat "$T/iscript.vdf")"
+import sys
+sys.path.insert(0, sys.argv[2])
+import steam_tool
+text = open(sys.argv[1]).read()
+root = steam_tool.tree(text)["evaluatorscript"]
+assert list(root) == ["0", "1", "2"], list(root)
+for n, block in root.items():
+    assert {k: v for k, v in block.items() if k != "compat_installscript"} == {
+        "appid": "5550", "mode": "1", "install_path": sys.argv[3], "language": "german", "steamid": "76561198000000001"}, block
+assert list(root["0"]["compat_installscript"]) == ["Run Process"], root["0"]
+assert root["0"]["compat_installscript"]["Run Process"]["VC 2019"]["command 1"] == "/q /norestart"
+assert root["1"]["compat_installscript"] == {"Registry": {"HKEY_CURRENT_USER\\Software\\Extra": {}}}, root["1"]
+reg = root["2"]["compat_installscript"]["Registry"]
+assert reg == {"HKEY_LOCAL_MACHINE\\Software\\Test\\{1234-ABCD}": {"string": {"Path": "%INSTALLDIR%\\bin\\"}}}, reg
+assert '"HKEY_LOCAL_MACHINE\\\\Software\\\\Test\\\\{1234-ABCD}"' in text and "SECRET" not in text and "legacycdkey" not in text
+PY
+python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); i = d["inputs"]
+assert (d["result"], d["tries"]) == ("ok", 1), d
+assert sorted(i["scripts"]) == ["_CommonRedist/vcredist/2019/installscript.vdf", "extra/Setup.vdf", "installscript.vdf"], i
+assert (i["build"], i["depots"], i["language"]) == ("100", {"5551": "111"}, "german"), i' "$REC" \
+  && ok "kept in the prefix: each script's sha256, the build, the depots, the language, the result" || bad "$(cat "$REC" 2>&1)"
+grep -q "app 5550: running its install scripts with Valve's evaluator (first in this prefix): _CommonRedist/vcredist/2019/installscript.vdf, extra/Setup.vdf, installscript.vdf" <<<"$ERR" \
+  && grep -q "app 5550: evaluator: Running install script for AppID 5550" <<<"$ERR" && grep -q "app 5550: its install scripts ran ([0-9]* s): done" <<<"$ERR" \
+  && grep -q "Running install script for AppID 5550" "$CL/installscriptevalutor_log.txt" \
+  && ok "said, with the evaluator's own log (kept in the client folder, its lines in the journal)" || bad "err=$ERR"
+reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ "$(iscript_runs)" = 0 ] && ! grep -q "install scripts" <<<"$ERR" \
+  && ok "once per prefix: not again at the next launch" || bad "rc=$RC calls=$(cat "$T/entry.calls") err=$ERR"
+# The program a script runs comes later (Mirage: Ubisoft Connect's installer, from a shared depot): the
+# evaluator skipped it, so the scripts run again once it is there.
+: >"$B/_CommonRedist/vcredist/2019/vc_redist.x64.exe"; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$(iscript_runs)" = 1 ] && grep -q "(changed: programs)" <<<"$ERR" \
+  && python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["inputs"]["programs"] == ["_CommonRedist/vcredist/2019/VC_redist.x64.exe"]' "$REC" \
+  && ok "a program a script names, there now (in any case): run again" || bad "err=$ERR $(cat "$REC")"
+printf '"InstallScript"\n{\n\t"Registry"\n\t{\n\t}\n}\n' >"$B/installscript.vdf"; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$(iscript_runs)" = 1 ] && grep -q "running its install scripts with Valve's evaluator (changed: scripts)" <<<"$ERR" \
+  && ok "a script changed: run again" || bad "calls=$(cat "$T/entry.calls") err=$ERR"
+acf_scripts 101; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$(iscript_runs)" = 1 ] && grep -q "(changed: build)" <<<"$ERR" && ok "the game's build changed: run again" || bad "err=$ERR"
+acf_scripts 101 french; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$(iscript_runs)" = 1 ] && grep -q "(changed: language)" <<<"$ERR" && grep -q '"language"		"french"' "$T/iscript.vdf" \
+  && ok "its language changed: run again, in that language" || bad "err=$ERR"
+rm -f "$B/extra/Setup.vdf"; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$(iscript_runs)" = 1 ] && python3 -c 'import json, sys; assert sorted(json.load(open(sys.argv[1]))["inputs"]["scripts"]) == ["_CommonRedist/vcredist/2019/installscript.vdf", "installscript.vdf"]' "$REC" \
+  && ok "a script the manifest lists that is not there: left out, and the set changed" || bad "$(cat "$REC") err=$ERR"
+rm -rf "$PFX"; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$(iscript_runs)" = 1 ] && grep -q "wineboot" "$T/entry.calls" && grep -q "(first in this prefix)" <<<"$ERR" \
+  && ok "a new prefix: run again" || bad "calls=$(cat "$T/entry.calls") err=$ERR"
+# A failure: the game still starts; tried again at the next launches, three times in all.
+echo 1 >"$T/iscript.rc"; acf_scripts 102; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && grep -q "its install scripts ran ([0-9]* s): failed (exit 1); the game starts anyway" <<<"$ERR" \
+  && python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert (d["result"], d["tries"]) == ("exit 1", 1), d' "$REC" \
+  && ok "the evaluator failing: said, the game starts anyway" || bad "rc=$RC err=$ERR $(cat "$REC")"
+tries=""; said=""
+for _ in 1 2 3; do
+  reset_iscript; direct "${SAPI[@]}" -- run 5550; tries="$tries$(iscript_runs)"; [ -f "$T/built.args" ] || tries="${tries}x"
+  said="$said$(grep -o "(try [0-9] of 3, the last: exit 1)" <<<"$ERR")"
+done
+[ "$tries" = 110 ] && [ "$said" = "(try 2 of 3, the last: exit 1)(try 3 of 3, the last: exit 1)" ] \
+  && ok "tried again at the next two launches, then not (three in all); the game started each time" || bad "runs=$tries said=$said err=$ERR"
+rm -f "$T/iscript.rc"; acf_scripts 103; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$(iscript_runs)" = 1 ] && grep -q "): done" <<<"$ERR" && ok "something changed after: run again" || bad "err=$ERR"
+# No end: stopped after RETROFORGE_STEAM_ISCRIPT_WAIT s, and the game starts.
+: >"$T/iscript.sleep"; acf_scripts 104; reset_iscript
+direct "${SAPI[@]}" RETROFORGE_STEAM_ISCRIPT_WAIT=1 -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ -e "$T/iscript.term" ] && grep -q "failed (no end in 1 s); the game starts anyway" <<<"$ERR" \
+  && ! kill -0 "$(cat "$T/iscript.pid")" 2>/dev/null && ok "an evaluator with no end: stopped after the wait, said, the game starts" || bad "rc=$RC err=$ERR"
+# The launch ended (OGUI's TERM) while the scripts run: the evaluator ended too, no game, ~/.steam put back.
+acf_scripts 105; reset_iscript; was=$(dotsteam)
+"${DENV[@]}" "${SAPI[@]}" python3 "$DIRECT" run 5550 2>"$T/err" & LAUNCH=$!
+for _ in $(seq 100); do [ -s "$T/iscript.pid" ] && break; sleep 0.1; done
+sleep 0.3; kill -TERM "$LAUNCH"; wait "$LAUNCH"; RC=$?; ERR="$(cat "$T/err")"
+[ "$RC" = 1 ] && [ ! -f "$T/built.args" ] && [ -e "$T/iscript.term" ] && grep -q "the launch was ended while its install scripts ran: the game is not started" <<<"$ERR" \
+  && [ "$(dotsteam)" = "$was" ] && ok "the launch ended meanwhile: the evaluator ended too, no game, ~/.steam as it was" || bad "rc=$RC err=$ERR"
+rm -f "$T/iscript.sleep"
+# Valve's DLLs fetched before the evaluator was: the game's Steam calls still answered offline, the scripts
+# wait for a launch that can fetch it.
+rm -f "$CL/legacycompat/iscriptevaluator.exe" "$CL/legacycompat/SteamService.exe"; mv "$CDN" "$CDN.off"; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && grep -q "game run 5550" "$T/steamcli.calls" && [ "$(iscript_runs)" = 0 ] \
+  && grep -q "Steam's client DLLs not fetched (.*): its install scripts are not run" <<<"$ERR" \
+  && ok "the evaluator not there and not fetchable: the game starts (its Steam calls answered), its scripts not run, said" || bad "rc=$RC err=$ERR"
+mv "$CDN.off" "$CDN"; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$(iscript_runs)" = 1 ] && [ -f "$CL/legacycompat/SteamService.exe" ] && ok "fetched at the next launch, and run" || bad "err=$ERR"
+# No SteamID known: none given.
+: >"$H/.config/steamcli/credentials.json"; acf_scripts 106; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$(iscript_runs)" = 1 ] && ! grep -q steamid "$T/iscript.vdf" && ok "no SteamID in steamcli's login: none given" || bad "$(cat "$T/iscript.vdf")"
+rm -rf "$B/installscript.vdf" "$B/_CommonRedist" "$B/extra" "$B/data" "$B/Other_install.vdf" "$S/steamapps/compatdata/5550"
+acf "$S" 5550 Built 4; rm -rf "$H/.steam"; cp -a "$T/dotsteam.orig" "$H/.steam"
 
 CASE="built: linux"
 # A Linux build (STEAM'S BUILD): its entry's program under Valve's FEX tool in the x86 guest, no Proton
