@@ -40,6 +40,7 @@ const STEAMLINK := "steamlink"
 const STEAMLINK_PROGRAM := ".local/share/retroforge/steamlink/bin/shell"
 const EMU_LAUNCHER := "/usr/bin/retroforge-launch"
 const StoreChoice := preload("store_choice.gd")
+const PadTypes := preload("pad_types.gd")
 ## Seconds between two looks at ~/roms and an SD card's roms folder (rom_watch.gd): a copied ROM
 ## shows up 5-10 s after the copy ends, and a card's games 5-10 s after it is mounted or pulled out.
 const RESCAN_INTERVAL := 5.0
@@ -125,6 +126,7 @@ var _chiaki_rescanning := false
 # No _init override: Plugin._init adds the node to the "plugin" group.
 func _ready() -> void:
 	logger = Log.get_logger("RetroForge", Log.LEVEL.INFO)
+	_migrate_pad_types()
 	roms = load(plugin_base.path_join("library_roms.gd")).new()
 	add_library(roms)
 	steam = load(plugin_base.path_join("library_steam.gd")).new()
@@ -264,6 +266,17 @@ func _ready() -> void:
 	if not _layout.order_tabs():
 		logger.warn("OGUI settings menu layout not found; tabs keep OGUI's order")
 	_setup_input_boost()
+
+
+## Once, before any game starts: the Xbox pad types OGUI saved before every board's pad was a
+## DualSense Edge (2026-12-17) go, so those games get the DualSense (pad_types.gd migrate).
+func _migrate_pad_types() -> void:
+	var config = _ogui_settings.get("_config")
+	if not config is ConfigFile or config.get_value("retroforge", PadTypes.MIGRATED_KEY, false):
+		return
+	var erased := PadTypes.migrate(config)
+	_ogui_settings.save()
+	logger.info("every board's pad is a DualSense Edge: %d saved Xbox pad type(s) cleared" % erased)
 
 
 func unload() -> void:

@@ -1057,6 +1057,38 @@ chosen = row[row.index("func _on_selected("):row.index("func _notify(")]
 assert "3: _notify(" in chosen and "4: _notify(" in chosen
 PY5
 
+# Game settings > Controller (D2): a Steam or store game's own row, after Run on fast cores, saving
+# OGUI's per-game gamepad type (pad_types.gd) in the section of the launch item that runs it, which
+# LaunchManager applies when the game has the screen (OGUI patch 0099); Default erases it. Never a ROM's.
+# The plugin clears the Xbox types OGUI saved before 2026-12-17 once, as it starts.
+python3 - "$SRC/game_settings_page.gd" "$SRC/plugin.gd" "$ROOT/packages/opengamepadui/source.pin" <<'PYCTL' \
+  && ok "Game settings: a Controller row (Default (DualSense), Xbox 360) for Steam and store games, kept in OGUI's per-game gamepad type" \
+  || bad "game_settings_page.gd has no Controller row, it is not OGUI's per-game gamepad type, a ROM gets it, or the old Xbox types are not cleared"
+import sys
+s, plugin, pin = (open(p).read() for p in sys.argv[1:4])
+assert "const PadTypes := preload(\"pad_types.gd\")" in s
+build = s[s.index("func _build_page("):s.index("func _rom_dropdown(")]
+assert build.index('_game_cpus = _game_dropdown("Run on fast cores"') < build.index('_controller.title = "Controller"')
+assert "_controller.item_selected.connect(_on_controller_selected)" in build and '_game_dropdown("Controller"' not in s
+entered = s[s.index("func _on_game_settings_entered("):s.index("## The Steam or store game's own choices")]
+assert entered.index("_fill_game_rows()") < entered.index("_fill_controller()")
+fill = s[s.index("func _fill_controller("):s.index("func _on_controller_selected(")]
+assert "var launch: LibraryLaunchItem = _steam_item if _steam_app > 0 else _store_item" in fill
+assert "_controller.visible = launch != null" in fill and "PadTypes.section(launch.name)" in fill
+assert "_ogui_settings.get_value(_controller_section, PadTypes.CONTROLLER_KEY, \"\")" in fill and "PadTypes.items(saved)" in fill
+assert '"Default (%s)" % item[1] if item[0] == "" else item[1]' in fill
+chosen = s[s.index("func _on_controller_selected("):s.index("## The Store row")]
+assert "_ogui_settings.erase_section_key(_controller_section, PadTypes.CONTROLLER_KEY)" in chosen
+assert "_ogui_settings.set_value(_controller_section, PadTypes.CONTROLLER_KEY, value)" in chosen
+assert "_controller" not in s[s.index("func _build_options("):s.index("func _add_option(")]
+assert 'const CONTROLLER_KEY := "gamepad_profile_target"' in open(sys.argv[1].replace("game_settings_page.gd", "pad_types.gd")).read()
+ready = plugin[plugin.index("func _ready("):plugin.index("func _migrate_pad_types(")]
+assert ready.index("_migrate_pad_types()") < ready.index("add_library(roms)")
+migrate = plugin[plugin.index("func _migrate_pad_types("):plugin.index("func unload(")]
+assert "PadTypes.migrate(config)" in migrate and "_ogui_settings.save()" in migrate
+assert "0099-launch-manager-a-games-own-gamepad-type-and-the-gamepads-own-for-the-rest.patch" in pin
+PYCTL
+
 # =================================================================================================
 CASE="zip"
 "$BUILD" "$T" >/dev/null && [ -f "$T/retroforge.zip" ] && ok "build.sh writes retroforge.zip" || bad "build.sh failed"
@@ -1118,7 +1150,10 @@ fi
 # (osk_haptics.gd). The DualSense Edge every board presents since 2026-12-17 (Sony 054c:0df2), the Xbox
 # 360 pad a game set to it leaves behind (045e:028e) and an old image's Elite (045e:0b00); never a Play
 # Together guest's Series pad (045e:0b13) or a plain DualSense (054c:0ce6), as Godot's get_joy_info
-# reports them (decimal strings).
+# reports them (decimal strings). And Game settings > Controller (D2 of .claude/plans/ds5-gamepad.plan.md):
+# OGUI's per-game gamepad type, in the section of the game's launch item; DualSense (the board's own)
+# erases it; a type OGUI's own Gamepad Settings saved stays offered; the Xbox types saved before
+# 2026-12-17 (OGUI wrote the pad's type beside every profile it saved) go once, a later Xbox 360 stays.
 CASE="pad types"
 GODOT="${RETROFORGE_GODOT:-$(command -v godot || true)}"
 grep -q '^const PadTypes := preload("pad_types.gd")$' "$SRC/osk_haptics.gd" && grep -q 'if PadTypes.is_ours(Input.get_joy_info(id)):' "$SRC/osk_haptics.gd" \
@@ -1148,6 +1183,31 @@ func _init() -> void:
 	check("Sony's vendor with the 360 pad's product is not", PadTypes.is_ours({"vendor_id": "1356", "product_id": "654"}), false)
 	check("ids as ints are read the same", PadTypes.is_ours({"vendor_id": 1356, "product_id": 3570}), true)
 	check("a joypad with no ids is not", PadTypes.is_ours({}), false)
+	check("a game's section is OGUI's, by its launch item's name", PadTypes.section("Hades II"), "game.hades ii")
+	check("nothing saved: the row says the board's own", PadTypes.choice(""), "")
+	check("a DualSense Edge saved (OGUI's Gamepad Settings): the board's own too", PadTypes.choice("ds5-edge"), "")
+	check("Xbox 360 saved: Xbox 360", PadTypes.choice("xb360"), "xb360")
+	check("the row: DualSense, then Xbox 360", PadTypes.items(""), [["", "DualSense"], ["xb360", "Xbox 360"]])
+	check("a Steam Deck pad OGUI's settings saved stays offered, by name", PadTypes.items("deck"), [["", "DualSense"], ["xb360", "Xbox 360"], ["deck", "Steam Deck"]])
+	var config := ConfigFile.new()
+	config.set_value("input", "gamepad_profile_target", "xb360")
+	config.set_value("input", "gamepad_profile", "/home/player/.local/share/opengamepadui/data/gamepad/profiles/global_default.json")
+	config.set_value("game.hades", "gamepad_profile_target", "xb360")
+	config.set_value("game.braid", "gamepad_profile_target", "xbox-elite")
+	config.set_value("game.megabonk", "gamepad_profile_target", "deck")
+	config.set_value("game.hollow knight", "gamepad_profile_target", "ds5-edge")
+	config.set_value("game.hollow knight", "gamepad_profile", "/x.json")
+	config.set_value("display", "gamepad_profile_target", "xb360")
+	check("migrate: the global and every game's old Xbox type go", PadTypes.migrate(config), 3)
+	check("migrate: those keys are gone, the rest of the sections kept",
+		[config.has_section_key("input", "gamepad_profile_target"), config.has_section_key("input", "gamepad_profile"),
+		config.has_section_key("game.hades", "gamepad_profile_target"), config.has_section_key("game.braid", "gamepad_profile_target")],
+		[false, true, false, false])
+	check("migrate: another type and a DualSense stay, and a section that is no game's is not read",
+		[config.get_value("game.megabonk", "gamepad_profile_target"), config.get_value("game.hollow knight", "gamepad_profile_target"),
+		config.get_value("display", "gamepad_profile_target")], ["deck", "ds5-edge", "xb360"])
+	config.set_value("game.hades", "gamepad_profile_target", "xb360")
+	check("migrate: once; a game set to Xbox 360 after it keeps it", [PadTypes.migrate(config), config.get_value("game.hades", "gamepad_profile_target")], [0, "xb360"])
 	quit(1 if failed else 0)
 GD
   out="$(timeout 300 "$GODOT" --headless --script "$T/pad_types_test.gd" 2>&1)"; rc=$?

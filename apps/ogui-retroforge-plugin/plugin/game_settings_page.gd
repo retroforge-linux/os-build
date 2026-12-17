@@ -17,8 +17,12 @@ extends ScrollContainer
 ## swaps builds, after an are-you-sure: a Steam game's Compatibility tool row offers only the tools of
 ## the build it runs.
 ## For both, the graphics API of a Unity, Unreal or Godot game built with more than one
-## (python/graphics_api.py), and Run on fast cores ("cpus": on, python/fastcores.py; how is Settings >
-## Games > Fast cores only).
+## (python/graphics_api.py), Run on fast cores ("cpus": on, python/fastcores.py; how is Settings >
+## Games > Fast cores only), and Controller: the pad the game sees, the handheld's own DualSense Edge
+## (Default) or an Xbox 360 pad for a game that misbehaves with a DualSense (user decision
+## 2026-12-17, .claude/plans/ds5-gamepad.plan.md D2). Kept in OGUI's own settings, the per-game
+## gamepad type OGUI patch 0099 applies when the game has the screen (pad_types.gd), not by
+## retroforge-steam-direct or the store: no ROM gets it, since the emulators' seeds name the DualSense.
 ## "Run on fast cores": the emulator's default (Main menu > Apps), On or Off for this game
 ## (CPUS=big / all in the game's conf, which retroforge-launch reads; launch_args.gd). "Screen size"
 ## (SCREEN=WxH: gamescope's games display for this game, the sizes of Settings > Display > Game
@@ -103,6 +107,8 @@ const API_ABOUT := "The graphics API the game renders with, of those its engine 
 const API_STEAM := " When Steam itself starts the game, only with Proton-CachyOS."
 const GAME_CPUS_ABOUT := "On: this game runs on the fast CPU cores. Helps a game the CPU holds back; uses more power. Whether it may spill onto the slow cores when the fast ones are busy is one switch for all games: Settings > Games > Fast cores only. Default: Off."
 const GAME_CPUS_STEAM := " When the game starts from this library."
+const PadTypes := preload("pad_types.gd")
+const CONTROLLER_ABOUT := "The pad this game sees. DualSense: the handheld's own, a DualSense Edge (its back buttons too). Xbox 360: for a game that misbehaves with a DualSense (no input, buttons mixed up). It changes when the game next has the screen: a running game sees one pad unplugged and the other plugged in. Default: DualSense."
 const API_LABELS := {"d3d11": "DirectX 11", "d3d12": "DirectX 12", "vulkan": "Vulkan", "opengl": "OpenGL"}
 const STORE_TOOL := "/usr/lib/retroforge/store"
 const STORE_LIBRARY_IDS := ["retroforge-gog", "retroforge-epic"]
@@ -133,6 +139,9 @@ var _resolution: Control
 var _driver: Control
 var _api: Control
 var _game_cpus: Control  # Run on fast cores, for a Steam or store game
+var _controller: Control  # Controller (OGUI's per-game gamepad type), for a Steam or store game
+var _controller_values: Array = []  # what each of its items saves ("" erases: the board's own pad)
+var _controller_section := ""  # the OGUI settings section the row saves to
 var _values := {}  # a row's key -> what each of its items saves
 var _picked := {}  # a row's key -> the index selected, put back when a change is refused or cancelled
 var _builds := {}  # "build" -> the build ("linux", "windows") each item is
@@ -242,6 +251,13 @@ func _build_page() -> void:
 	_driver = _game_dropdown("Graphics driver", DRIVER_ABOUT, "driver")
 	_api = _game_dropdown("Graphics API", API_ABOUT, "api")
 	_game_cpus = _game_dropdown("Run on fast cores", GAME_CPUS_ABOUT, "cpus")
+	# Not a _game_dropdown: OGUI's settings keep it, not retroforge-steam-direct or the store.
+	_controller = dropdown_scene.instantiate()
+	_controller.title = "Controller"
+	_controller.description = CONTROLLER_ABOUT
+	_controller.visible = false
+	_controller.item_selected.connect(_on_controller_selected)
+	_rows.add_child(_controller)
 
 
 func _rom_dropdown(rows: Node, title: String, description: String, selected: Callable) -> Control:
@@ -322,6 +338,7 @@ func _on_game_settings_entered(_from: State) -> void:
 	for row in [_fast_cores, _screen, _art]:
 		row.visible = _item != null
 	_fill_game_rows()
+	_fill_controller()  # after: _fill_game_rows hides the helper's rows until its answer
 	if button.visible != show:
 		button.visible = show
 		_recalculate(button.get_parent())
@@ -373,6 +390,38 @@ func _fill_game_rows() -> void:
 	_game_cpus.visible = true
 	_focus_group.current_focus = _store_row if _store_row.visible else _build if _build.visible else _tool if _tool.visible else _tso
 	_focus_group.recalculate_focus()
+
+
+## Controller, for a Steam or store game: the type saved in OGUI's settings for the launch item that
+## runs it (the copy the Store row picks), "DualSense" when none. select() does not emit item_selected,
+## so loading never saves.
+func _fill_controller() -> void:
+	var launch: LibraryLaunchItem = _steam_item if _steam_app > 0 else _store_item
+	_controller.visible = launch != null
+	_controller_section = PadTypes.section(launch.name) if launch else ""
+	_controller_values.clear()
+	_controller.clear()
+	if not launch:
+		return
+	var saved := str(_ogui_settings.get_value(_controller_section, PadTypes.CONTROLLER_KEY, ""))
+	for item in PadTypes.items(saved):
+		_controller_values.append(item[0])
+		_controller.add_item("Default (%s)" % item[1] if item[0] == "" else item[1])
+	_controller.select(_controller_values.find(PadTypes.choice(saved)))
+	# The helper's rows come later, or not at all: the focus must not wait on a hidden one.
+	if not (_focus_group.current_focus is Control and (_focus_group.current_focus as Control).visible):
+		_focus_group.current_focus = _controller
+
+
+func _on_controller_selected(index: int) -> void:
+	if _controller_section == "" or index < 0 or index >= _controller_values.size():
+		return
+	var value: String = _controller_values[index]
+	if value == "":
+		_ogui_settings.erase_section_key(_controller_section, PadTypes.CONTROLLER_KEY)
+	else:
+		_ogui_settings.set_value(_controller_section, PadTypes.CONTROLLER_KEY, value)
+	logger.info("%s: controller %s" % [_controller_section, value if value != "" else "the board's own (DualSense)"])
 
 
 ## The Store row: one item per store the game is owned in, the one it starts from selected.
