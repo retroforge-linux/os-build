@@ -1548,10 +1548,15 @@ def client_dlls(appid, wanted=CLIENT_DLLS, without="its Steam calls stay unanswe
 # The scripts: the ones the app manifest lists (InstallScripts, as Steam keeps them), the one the app
 # info names (config/installscript), and installscript*.vdf and *_install.vdf at the top of the game's
 # folder and in its _CommonRedist (the shared runtimes' depots, which go first). A file found by its name
-# counts only when its section is InstallScript.
+# counts only when its section is InstallScript. And, before all of them, those of the shared installs the
+# game uses (SharedDepots, depot -> app: the Steamworks Common Redistributables, 228980, keep DirectX,
+# VC++, XNA and OpenAL once for every game, in Steamworks Shared/_CommonRedist): each depot's script as
+# that app's own record lists it (its InstallScripts, which steamcli 0.1.10 writes from the depot's
+# manifest), in its block that app's id and folder (its %INSTALLDIR%, where the installers are). One the
+# game doesn't use is not run.
 # What was evaluated is kept in the prefix (ISCRIPT_RECORD): each script's sha256, the build, the depots,
-# the language, and which of the programs in the game's folder its "Run Process" entries name were
-# there. A change to any of them runs the scripts again: the evaluator skips a program that is missing
+# the language, and which of the programs in the game's folder (or the shared app's) its "Run Process"
+# entries name were there. A change to any of them runs the scripts again: the evaluator skips a program that is missing
 # (Mirage's script names UbisoftConnectInstaller.exe, which a shared depot brings), and a "Run Process"
 # whose HasRunKey is set already. A failure (an exit status, or no end in ISCRIPT_WAIT s, when the evaluator is
 # stopped) never stops the launch: it is said, and the scripts are tried again at the next launches, up
@@ -1575,7 +1580,7 @@ class LaunchEnded(Exception):
 
 def app_state(lib, appid):
     """What of appid's app manifest says which install scripts apply: {build, depots, shared, language,
-    listed}."""
+    listed, scripts (InstallScripts by depot), folder (installdir)}."""
     try:
         root = steam_tool.tree(steam_tool.read(os.path.join(lib, "steamapps", f"appmanifest_{appid}.acf")))
     except ValueError:
@@ -1593,7 +1598,9 @@ def app_state(lib, appid):
             "depots": {str(k): text(v, "manifest") for k, v in node(state, "InstalledDepots").items()},
             "shared": {str(k): v for k, v in node(state, "SharedDepots").items() if isinstance(v, str)},
             "language": text(node(state, "UserConfig"), "language") or "english",
-            "listed": [v for v in node(state, "InstallScripts").values() if isinstance(v, str)]}
+            "listed": [v for v in node(state, "InstallScripts").values() if isinstance(v, str)],
+            "scripts": {str(k): v for k, v in node(state, "InstallScripts").items() if isinstance(v, str)},
+            "folder": text(state, "installdir")}
 
 
 def script_section(path, named):
@@ -1663,12 +1670,43 @@ def install_scripts(appid, game, named, listed):
     return scripts
 
 
-def evaluator_script(appid, game, language, steamid, scripts):
-    """The evaluatorscript for scripts: one block each (STEAM'S INSTALL SCRIPTS)."""
+def shared_install_scripts(appid, lib, shared):
+    """[(app, its folder, path in it, section text, sha256)] of the install scripts of the shared installs
+    the game uses (shared: its SharedDepots, depot -> app), each as that app's record lists it (STEAM'S
+    INSTALL SCRIPTS); by app, then depot."""
+    by_app = {}
+    for depot, app in shared.items():
+        if app.isdigit() and app != str(appid):
+            by_app.setdefault(app, []).append(depot)
+    scripts, seen = [], set()
+    for app in sorted(by_app, key=int):
+        owner = app_state(lib, app)
+        name = owner["folder"]
+        if not name or name in (".", "..") or "/" in name or "\\" in name:
+            continue  # not installed (steamcli adds it at the game's next update)
+        folder = os.path.join(lib, "steamapps", "common", name)
+        for depot in sorted(by_app[app], key=lambda d: d.zfill(20)):
+            rel = owner["scripts"].get(depot, "").replace("\\", "/").strip("/ ")
+            path = game_path(folder, rel) if rel else ""
+            real = os.path.realpath(path) if path else ""
+            if not rel or real in seen or not os.path.isfile(path) or not under(path, folder):
+                continue
+            seen.add(real)
+            found = script_section(path, True)
+            if found:
+                scripts.append((app, folder, os.path.relpath(path, folder), *found))
+            else:
+                log(f"app {appid}: the install script of app {app}'s depot {depot}, {rel}, is not readable VDF, skipped")
+    return scripts
+
+
+def evaluator_script(language, steamid, scripts):
+    """The evaluatorscript for scripts [(app, its folder, path, section, sha256)]: one block each (STEAM'S
+    INSTALL SCRIPTS)."""
     q = steam_tool.quote
     blocks = []
-    for n, (_rel, section, _sha) in enumerate(scripts):
-        keys = [("appid", str(appid)), ("mode", ISCRIPT_MODE_LAUNCH), ("install_path", game), ("language", language)]
+    for n, (app, folder, _rel, section, _sha) in enumerate(scripts):
+        keys = [("appid", str(app)), ("mode", ISCRIPT_MODE_LAUNCH), ("install_path", folder), ("language", language)]
         keys += [("steamid", steamid)] if steamid else []
         blocks.append(f'\t"{n}"\n\t{{\n' + "".join(f"\t\t{q(k)}\t\t{q(v)}\n" for k, v in keys)
                       + f'\t\t"compat_installscript"\n\t\t{{{section}}}\n\t}}\n')
@@ -1718,12 +1756,20 @@ def run_install_scripts(appid, launch, env):
     (STEAM'S INSTALL SCRIPTS). Raises LaunchEnded; anything else is only said."""
     game, prefix = launch["game"], launch["prefix"]
     state = app_state(launch["lib"], appid)
-    scripts = install_scripts(appid, game, launch.get("installscript", ""), state["listed"])
+    shared = shared_install_scripts(appid, launch["lib"], state["shared"])
+    own = install_scripts(appid, game, launch.get("installscript", ""), state["listed"])
+    scripts = shared + [(str(appid), game, rel, section, sha) for rel, section, sha in own]
     if not scripts:
         return
+
+    def label(folder, rel):  # a shared app's script or program: under its folder's name
+        return rel if folder == game else os.path.join(os.path.basename(folder), rel)
     inputs = {"build": state["build"], "depots": state["depots"], "shared": state["shared"],
-              "language": state["language"], "scripts": {rel: sha for rel, _section, sha in scripts},
-              "programs": sorted({p for _rel, section, _sha in scripts for p in script_programs(game, section)})}
+              "language": state["language"], "scripts": {rel: sha for rel, _section, sha in own},
+              "programs": sorted({label(folder, p) for _app, folder, _rel, section, _sha in scripts
+                                  for p in script_programs(folder, section)})}
+    if shared:  # only then: a record from before shared installs stays as it was
+        inputs["shared_scripts"] = {label(folder, rel): sha for _app, folder, rel, _section, sha in shared}
     record = os.path.join(prefix, ISCRIPT_RECORD)
     try:
         with open(record, encoding="utf-8") as f:
@@ -1737,15 +1783,16 @@ def run_install_scripts(appid, launch, env):
             return
         why, tries = f"try {tries + 1} of {ISCRIPT_TRIES}, the last: {old.get('result')}", tries + 1
     else:
-        changed = [k for k in inputs if isinstance(old.get("inputs"), dict) and old["inputs"].get(k) != inputs[k]]
+        before = old["inputs"] if isinstance(old.get("inputs"), dict) else None
+        changed = [k for k in dict.fromkeys([*inputs, *(before or {})]) if before is not None and before.get(k) != inputs.get(k)]
         why, tries = ("changed: " + ", ".join(changed)) if changed else "first in this prefix", 1
     if not client_dlls(appid, CLIENT_EVALUATOR, "its install scripts are not run"):
         return
-    rels = [rel for rel, _section, _sha in scripts]
+    rels = [label(folder, rel) for _app, folder, rel, _section, _sha in scripts]
     log(f"app {appid}: running its install scripts with Valve's evaluator ({why}): {', '.join(rels)}")
     legacy = os.path.join(STEAM_CLIENT, "legacycompat")
     with open(os.path.join(legacy, f"evaluatorscript_{appid}.vdf"), "w", encoding="utf-8") as f:
-        f.write(evaluator_script(appid, game, state["language"], steamcli_steam_id(), scripts))
+        f.write(evaluator_script(state["language"], steamcli_steam_id(), scripts))
     journal = os.path.join(STEAM_CLIENT, ISCRIPT_LOG)
     try:
         start = os.path.getsize(journal)

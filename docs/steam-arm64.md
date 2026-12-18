@@ -400,9 +400,17 @@ translates it), `language` (the app manifest's), `steamid` (steamcli's account) 
 compat_installscript section". There is no legacy CD key to give it (`legacycdkey*`). The scripts are the
 ones the app manifest lists (`InstallScripts`), the one the app info names (`config/installscript`), and
 `installscript*.vdf` and `*_install.vdf` at the top of the game's folder and in its `_CommonRedist`
-(the shared runtimes' depots, run first). What was evaluated is kept in the prefix,
-`pfx/retroforge-install-scripts.json`: each script's sha256, the build, the depots, the language and which
-of the programs the scripts run are in the game's folder; any change runs them again (the evaluator skips
+(the shared runtimes' depots, run first). Before all of them run the scripts of the shared installs the
+game uses (its `SharedDepots`, depot -> app): the Steamworks Common Redistributables (228980) keep DirectX,
+VC++, XNA and OpenAL once for every game in `Steamworks Shared/_CommonRedist`, and each depot's script is
+the one that app's own record lists (`InstallScripts`, which steamcli writes from the depot's manifest
+from 0.1.10). Their blocks carry that app's id and folder (its `%INSTALLDIR%`, where the installers are);
+a depot of it the game doesn't use is not run. That a real Steam names the shared app in these blocks is
+not confirmed (no evaluatorscript of one captured); the folder must be the shared one for the installers
+to be found. What was evaluated is kept in the prefix,
+`pfx/retroforge-install-scripts.json`: each script's sha256 (the shared ones apart, `shared_scripts`), the
+build, the depots, the language and which of the programs the scripts run are in the game's folder (or
+the shared app's); any change runs them again (the evaluator skips
 a missing program, so Mirage's script runs again once the shared depot with Ubisoft Connect's installer
 is there). A failure (exit status, or no end in 30 minutes) never stops the game: it is logged, and tried
 again at the next launches, three times in all. The evaluator's own log is

@@ -569,11 +569,12 @@ CASE="built: install scripts"
 # evaluatorscript it was given, writes a log line and exits with iscript.rc.
 client_cdn ""
 PFX="$S/steamapps/compatdata/5550/pfx"; REC="$PFX/retroforge-install-scripts.json"
-acf_scripts() {  # acf_scripts <buildid> [language]: the app manifest Steam would keep for 5550
+acf_scripts() {  # acf_scripts <buildid> [language]: the app manifest Steam would keep for 5550; SHARED=<depot>: it uses 228980's
   printf '"AppState"\n{\n\t"appid"\t\t"5550"\n\t"StateFlags"\t\t"4"\n\t"installdir"\t\t"Built"\n\t"buildid"\t\t"%s"\n' "$1" \
     >"$S/steamapps/appmanifest_5550.acf"
   printf '\t"InstalledDepots"\n\t{\n\t\t"5551"\n\t\t{\n\t\t\t"manifest"\t\t"111"\n\t\t}\n\t}\n' >>"$S/steamapps/appmanifest_5550.acf"
   printf '\t"InstallScripts"\n\t{\n\t\t"5551"\t\t"extra\\\\Setup.vdf"\n\t}\n' >>"$S/steamapps/appmanifest_5550.acf"
+  [ -z "${SHARED:-}" ] || printf '\t"SharedDepots"\n\t{\n\t\t"%s"\t\t"228980"\n\t}\n' "$SHARED" >>"$S/steamapps/appmanifest_5550.acf"
   printf '\t"UserConfig"\n\t{\n\t\t"language"\t\t"%s"\n\t}\n}\n' "${2:-german}" >>"$S/steamapps/appmanifest_5550.acf"
 }
 iscript_runs() { grep -c iscriptevaluator.exe "$T/entry.calls" 2>/dev/null; }
@@ -730,6 +731,63 @@ direct "${SAPI[@]}" -- run 5550
 : >"$H/.config/steamcli/credentials.json"; acf_scripts 106; reset_iscript
 direct "${SAPI[@]}" -- run 5550
 [ "$(iscript_runs)" = 1 ] && ! grep -q steamid "$T/iscript.vdf" && ok "no SteamID in steamcli's login: none given" || bad "$(cat "$T/iscript.vdf")"
+# Shared installs (SharedDepots): a depot of the Steamworks Common Redistributables (228980) is installed
+# once in that app's folder, Steamworks Shared, and its script is named in that app's own record
+# (InstallScripts). It runs first, as 228980's, in that folder (its %INSTALLDIR%). A depot of it the game
+# doesn't use isn't run.
+SW="$S/steamapps/common/Steamworks Shared"; mkdir -p "$SW/_CommonRedist/DirectX/Jun2010" "$SW/_CommonRedist/Other"
+cat >"$SW/_CommonRedist/DirectX/Jun2010/installscript.vdf" <<'VDF'
+"InstallScript"
+{
+	"Run Process"
+	{
+		"DirectX"
+		{
+			"HasRunKey"		"HKEY_LOCAL_MACHINE\\Software\\Valve\\Steam\\Apps\\CommonRedist\\DirectX\\Jun2010"
+			"process 1"		"%INSTALLDIR%\\_CommonRedist\\DirectX\\Jun2010\\DXSETUP.exe"
+			"command 1"		"/silent"
+		}
+	}
+}
+VDF
+printf '"InstallScript"\n{\n\t"Registry"\n\t{\n\t\t"HKEY_CURRENT_USER\\\\Software\\\\NotUsed"\n\t\t{\n\t\t}\n\t}\n}\n' >"$SW/_CommonRedist/Other/installscript.vdf"
+printf '"AppState"\n{\n\t"appid"\t\t"228980"\n\t"StateFlags"\t\t"4"\n\t"installdir"\t\t"Steamworks Shared"\n\t"InstallScripts"\n\t{\n\t\t"228990"\t\t"_CommonRedist\\\\DirectX\\\\Jun2010\\\\installscript.vdf"\n\t\t"228999"\t\t"_CommonRedist\\\\Other\\\\installscript.vdf"\n\t}\n}\n' \
+  >"$S/steamapps/appmanifest_228980.acf"
+SHARED=228990 acf_scripts 107; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ "$(iscript_runs)" = 1 ] \
+  && grep -q "running its install scripts with Valve's evaluator (changed: build, shared, shared_scripts): Steamworks Shared/_CommonRedist/DirectX/Jun2010/installscript.vdf, _CommonRedist/vcredist/2019/installscript.vdf, installscript.vdf" <<<"$ERR" \
+  && ok "a shared install the game uses: its script runs too, first; said under its folder's name" || bad "rc=$RC err=$ERR"
+python3 - "$T/iscript.vdf" "$ROOT/rootfs/overlay/usr/lib/retroforge/python" "$B" "$SW" <<'PY' && ok "its block: app 228980, its folder (Steamworks Shared), the game's language; the game's own after it; the depot the game doesn't use left out" || bad "$(cat "$T/iscript.vdf")"
+import sys
+sys.path.insert(0, sys.argv[2])
+import steam_tool
+text = open(sys.argv[1]).read()
+root = steam_tool.tree(text)["evaluatorscript"]
+assert list(root) == ["0", "1", "2"], list(root)
+keys = lambda b: {k: v for k, v in b.items() if k != "compat_installscript"}
+assert keys(root["0"]) == {"appid": "228980", "mode": "1", "install_path": sys.argv[4], "language": "german"}, root["0"]
+assert root["0"]["compat_installscript"]["Run Process"]["DirectX"]["command 1"] == "/silent", root["0"]
+for n in ("1", "2"):
+    assert keys(root[n]) == {"appid": "5550", "mode": "1", "install_path": sys.argv[3], "language": "german"}, root[n]
+assert "NotUsed" not in text
+PY
+python3 -c 'import json, sys; i = json.load(open(sys.argv[1]))["inputs"]
+assert list(i["shared_scripts"]) == ["Steamworks Shared/_CommonRedist/DirectX/Jun2010/installscript.vdf"], i
+assert i["shared"] == {"228990": "228980"} and sorted(i["scripts"]) == ["_CommonRedist/vcredist/2019/installscript.vdf", "installscript.vdf"], i' "$REC" \
+  && ok "kept: its sha256, apart from the game's own scripts" || bad "$(cat "$REC")"
+reset_iscript; direct "${SAPI[@]}" -- run 5550
+[ "$(iscript_runs)" = 0 ] && ok "once: not again at the next launch" || bad "err=$ERR"
+: >"$SW/_CommonRedist/DirectX/Jun2010/DXSETUP.exe"; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$(iscript_runs)" = 1 ] && grep -q "(changed: programs)" <<<"$ERR" \
+  && python3 -c 'import json, sys; p = json.load(open(sys.argv[1]))["inputs"]["programs"]; assert "Steamworks Shared/_CommonRedist/DirectX/Jun2010/DXSETUP.exe" in p, p' "$REC" \
+  && ok "its installer there now (in the shared folder): run again" || bad "err=$ERR $(cat "$REC")"
+rm -f "$S/steamapps/appmanifest_228980.acf"; reset_iscript
+direct "${SAPI[@]}" -- run 5550
+[ "$RC" = 0 ] && [ "$(iscript_runs)" = 1 ] && grep -q "(changed: programs, shared_scripts)" <<<"$ERR" && ! grep -q '"228980"' "$T/iscript.vdf" \
+  && ok "the shared app's record gone (not installed): only the game's own, the change seen" || bad "err=$ERR"
+rm -rf "$SW"
 rm -rf "$B/installscript.vdf" "$B/_CommonRedist" "$B/extra" "$B/data" "$B/Other_install.vdf" "$S/steamapps/compatdata/5550"
 acf "$S" 5550 Built 4; rm -rf "$H/.steam"; cp -a "$T/dotsteam.orig" "$H/.steam"
 
