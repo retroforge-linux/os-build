@@ -1,0 +1,93 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Fri, 18 Dec 2026 08:01:00 +0000
+Subject: [PATCH] soc: qcom: ubwc: Use the LPDDR4X highest bank bit when SMEM
+ has none
+
+The highest bank bit depends on the DRAM as well as on the SoC: LPDDR4X
+has one bank address bit less than LPDDR5, so on the same SoC its
+highest bank bit is one lower. Newer bootloaders report the value in
+SMEM. Older ones, such as SM8250's, only report the DRAM type (DDR info
+v3), so SM8250 devices with LPDDR4X get LPDDR5's 16.
+
+Add an optional LPDDR4X value per SoC, used when SMEM reports LPDDR4X
+but no highest bank bit. Fill it in where Qualcomm's drivers give one:
+15 on SM8250, where KGSL, the display and the video driver all switch to
+15 on LPDDR4X, and 14 on Milos and Eliza, which resolves Milos' TODO.
+Nothing changes when SMEM has the highest bank bit, or on other DRAM.
+---
+ drivers/soc/qcom/ubwc_config.c | 15 +++++++++++++--
+ include/linux/soc/qcom/ubwc.h  |  8 ++++++++
+ 2 files changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/soc/qcom/ubwc_config.c b/drivers/soc/qcom/ubwc_config.c
+--- a/drivers/soc/qcom/ubwc_config.c
++++ b/drivers/soc/qcom/ubwc_config.c
+@@ -67,6 +67,12 @@ static const struct qcom_ubwc_cfg_data ubwc_4_0_hbb16 = {
+ 	.highest_bank_bit = 16,
+ };
+ 
++static const struct qcom_ubwc_cfg_data sm8250_data = {
++	.ubwc_enc_version = UBWC_4_0,
++	.highest_bank_bit = 16,
++	.highest_bank_bit_lpddr4x = 15,
++};
++
+ /*
+  * Eliza: UBWC 4.0 buffers on a 5.0 display decoder. The highest bank bit
+  * comes from SMEM (14 on LPDDR4X).
+@@ -75,6 +81,7 @@ static const struct qcom_ubwc_cfg_data ubwc_4_0_dec_5_0_hbb15 = {
+ 	.ubwc_enc_version = UBWC_4_0,
+ 	.ubwc_dec_version = UBWC_5_0,
+ 	.highest_bank_bit = 15,
++	.highest_bank_bit_lpddr4x = 14,
+ };
+ 
+ static const struct qcom_ubwc_cfg_data ubwc_5_0_hbb16 = {
+@@ -105,8 +112,8 @@ static const struct qcom_ubwc_cfg_data milos_data = {
+ 	.ubwc_enc_version = UBWC_4_0,
+ 	.flags = UBWC_SWIZZLE_ENABLE_LVL2 |
+ 		 UBWC_SWIZZLE_ENABLE_LVL3,
+-	/* TODO: highest_bank_bit = 14 for LP_DDR4 */
+ 	.highest_bank_bit = 15,
++	.highest_bank_bit_lpddr4x = 14,
+ };
+ 
+ static const struct of_device_id qcom_ubwc_configs[] __maybe_unused = {
+@@ -163,7 +170,7 @@ static const struct of_device_id qcom_ubwc_configs[] __maybe_unused = {
+ 	{ .compatible = "qcom,sm7225", .data = &ubwc_2_0_hbb14, },
+ 	{ .compatible = "qcom,sm7325", .data = &ubwc_3_1_hbb14, },
+ 	{ .compatible = "qcom,sm8150", .data = &ubwc_3_0_hbb15, },
+-	{ .compatible = "qcom,sm8250", .data = &ubwc_4_0_hbb16, },
++	{ .compatible = "qcom,sm8250", .data = &sm8250_data, },
+ 	{ .compatible = "qcom,sm8350", .data = &ubwc_4_0_hbb16, },
+ 	{ .compatible = "qcom,sm8450", .data = &ubwc_4_0_hbb16, },
+ 	{ .compatible = "qcom,sm8550", .data = &ubwc_4_0_hbb16, },
+@@ -201,6 +208,10 @@ const struct qcom_ubwc_cfg_data *qcom_ubwc_config_get_data(void)
+ 	}
+ 
+ 	hbb = qcom_smem_dram_get_hbb();
++	if (hbb == -ENODATA &&
++	    qcom_smem_dram_get_type() == QCOM_SMEM_DRAM_TYPE_LPDDR4X)
++		hbb = data->highest_bank_bit_lpddr4x ?: -ENODATA;
++
+ 	if (hbb == -ENODATA) {
+ 		/* Lack of HBB data is OK - it was only introduced later */
+ 		return data;
+diff --git a/include/linux/soc/qcom/ubwc.h b/include/linux/soc/qcom/ubwc.h
+--- a/include/linux/soc/qcom/ubwc.h
++++ b/include/linux/soc/qcom/ubwc.h
+@@ -31,6 +31,14 @@ struct qcom_ubwc_cfg_data {
+ 	 */
+ 	int highest_bank_bit;
+ 
++	/**
++	 * @highest_bank_bit_lpddr4x: Highest Bank Bit on LPDDR4X
++	 *
++	 * Used instead of @highest_bank_bit when SMEM reports LPDDR4X but no
++	 * highest bank bit. 0 when the SoC needs no other value.
++	 */
++	int highest_bank_bit_lpddr4x;
++
+ 	unsigned int flags;
+ #define UBWC_FLAG_DISABLE_SWIZZLE_LVL2	BIT(0)
+ #define UBWC_FLAG_DISABLE_SWIZZLE_LVL3	BIT(1)

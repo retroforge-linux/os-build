@@ -1,0 +1,155 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Fri, 18 Dec 2026 08:00:00 +0000
+Subject: [PATCH] soc: qcom: smem: Expose the DRAM type
+
+Every DDR info layout starts with the DRAM type, including v3, which has
+no highest bank bit. Keep it and add qcom_smem_dram_get_type(), so that
+the UBWC config can tell LPDDR4X from LPDDR5 on SoCs whose bootloader
+does not report the highest bank bit. Show it in debugfs next to hbb.
+
+Make the DRAM type enum public for that.
+---
+ drivers/soc/qcom/smem_dramc.c | 53 ++++++++++++++++++++++++++---------
+ include/linux/soc/qcom/smem.h | 14 +++++++++
+ 2 files changed, 54 insertions(+), 13 deletions(-)
+
+diff --git a/drivers/soc/qcom/smem_dramc.c b/drivers/soc/qcom/smem_dramc.c
+--- a/drivers/soc/qcom/smem_dramc.c
++++ b/drivers/soc/qcom/smem_dramc.c
+@@ -45,19 +45,7 @@ struct smem_dram {
+ 	unsigned long frequencies[MAX_DDR_FREQ_NUM_V5];
+ 	u32 num_frequencies;
+ 	u8 hbb;
+-};
+-
+-enum ddr_type {
+-	DDR_TYPE_NODDR = 0,
+-	DDR_TYPE_LPDDR1 = 1,
+-	DDR_TYPE_LPDDR2 = 2,
+-	DDR_TYPE_PCDDR2 = 3,
+-	DDR_TYPE_PCDDR3 = 4,
+-	DDR_TYPE_LPDDR3 = 5,
+-	DDR_TYPE_LPDDR4 = 6,
+-	DDR_TYPE_LPDDR4X = 7,
+-	DDR_TYPE_LPDDR5 = 8,
+-	DDR_TYPE_LPDDR5X = 9,
++	u8 type;
+ };
+ 
+ /* The data structures below are NOT __packed on purpose! */
+@@ -210,10 +198,28 @@ int qcom_smem_dram_get_hbb(void)
+ }
+ EXPORT_SYMBOL_GPL(qcom_smem_dram_get_hbb);
+ 
++/**
++ * qcom_smem_dram_get_type() - Get the DRAM type
++ *
++ * Context: Check qcom_smem_is_available() before calling this function.
++ *
++ * Return: one of enum qcom_smem_dram_type on success, -ENODATA on failure.
++ */
++int qcom_smem_dram_get_type(void)
++{
++	if (!__dram || !__dram->type)
++		return -ENODATA;
++
++	return __dram->type;
++}
++EXPORT_SYMBOL_GPL(qcom_smem_dram_get_type);
++
+ static void smem_dram_parse_v3_data(struct smem_dram *dram, void *data)
+ {
+ 	struct ddr_details_v3 *details = data;
+ 
++	dram->type = details->device_type;
++
+ 	for (int i = 0; i < MAX_DDR_FREQ_NUM_V3; i++) {
+ 		struct ddr_freq_table *freq_entry = &details->ddr_freq_tbl.ddr_freq[i];
+ 
+@@ -228,6 +234,8 @@ static void smem_dram_parse_v3_14freqs_data(struct smem_dram *dram, void *data)
+ {
+ 	struct ddr_details_v3_14freqs *details = data;
+ 
++	dram->type = details->device_type;
++
+ 	for (int i = 0; i < MAX_DDR_FREQ_NUM_V3 + 1; i++) {
+ 		struct ddr_freq_table *freq_entry = &details->ddr_freq_tbl.ddr_freq[i];
+ 
+@@ -243,6 +251,8 @@ static void smem_dram_parse_v4_data(struct smem_dram *dram, void *data)
+ {
+ 	struct ddr_details_v4 *details = data;
+ 
++	dram->type = details->device_type;
++
+ 	/* Rank 0 channel 0 entry holds the correct value */
+ 	dram->hbb = details->highest_bank_addr_bit[0][0];
+ 
+@@ -261,6 +271,7 @@ static void smem_dram_parse_v5_data(struct smem_dram *dram, void *data)
+ 	struct ddr_details_v5 *details = data;
+ 	struct ddr_regions_v5 *region = &details->ddr_regions;
+ 
++	dram->type = details->device_type;
+ 	dram->hbb = le32_to_cpu(region[0].highest_bank_addr_bit);
+ 
+ 	for (int i = 0; i < MAX_DDR_FREQ_NUM_V5; i++) {
+@@ -278,6 +289,7 @@ static void smem_dram_parse_v7_data(struct smem_dram *dram, void *data)
+ 	struct ddr_details_v7 *details = data;
+ 	struct ddr_regions_v5 *region = &details->ddr_regions;
+ 
++	dram->type = details->device_type;
+ 	dram->hbb = le32_to_cpu(region[0].highest_bank_addr_bit);
+ 
+ 	for (int i = 0; i < MAX_DDR_FREQ_NUM_V5; i++) {
+@@ -371,6 +383,19 @@ static int smem_hbb_show(struct seq_file *s, void *unused)
+ }
+ DEFINE_SHOW_ATTRIBUTE(smem_hbb);
+ 
++static int smem_dram_type_show(struct seq_file *s, void *unused)
++{
++	struct smem_dram *dram = s->private;
++
++	if (!dram->type)
++		return -EINVAL;
++
++	seq_printf(s, "%d\n", dram->type);
++
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(smem_dram_type);
++
+ struct dentry *smem_dram_parse(struct qcom_smem *smem, struct device *dev)
+ {
+ 	struct dentry *debugfs_dir;
+@@ -426,6 +451,8 @@ struct dentry *smem_dram_parse(struct qcom_smem *smem, struct device *dev)
+ 	debugfs_create_file("dram_frequencies", 0444, debugfs_dir, dram,
+ 			    &smem_dram_frequencies_fops);
+ 	debugfs_create_file("hbb", 0444, debugfs_dir, dram, &smem_hbb_fops);
++	debugfs_create_file("dram_type", 0444, debugfs_dir, dram,
++			    &smem_dram_type_fops);
+ 
+ 	__dram = dram;
+ 
+diff --git a/include/linux/soc/qcom/smem.h b/include/linux/soc/qcom/smem.h
+--- a/include/linux/soc/qcom/smem.h
++++ b/include/linux/soc/qcom/smem.h
+@@ -17,6 +17,20 @@ int qcom_smem_get_feature_code(u32 *code);
+ 
+ int qcom_smem_bust_hwspin_lock_by_host(unsigned int host);
+ 
++enum qcom_smem_dram_type {
++	QCOM_SMEM_DRAM_TYPE_NODDR = 0,
++	QCOM_SMEM_DRAM_TYPE_LPDDR1 = 1,
++	QCOM_SMEM_DRAM_TYPE_LPDDR2 = 2,
++	QCOM_SMEM_DRAM_TYPE_PCDDR2 = 3,
++	QCOM_SMEM_DRAM_TYPE_PCDDR3 = 4,
++	QCOM_SMEM_DRAM_TYPE_LPDDR3 = 5,
++	QCOM_SMEM_DRAM_TYPE_LPDDR4 = 6,
++	QCOM_SMEM_DRAM_TYPE_LPDDR4X = 7,
++	QCOM_SMEM_DRAM_TYPE_LPDDR5 = 8,
++	QCOM_SMEM_DRAM_TYPE_LPDDR5X = 9,
++};
++
+ int qcom_smem_dram_get_hbb(void);
++int qcom_smem_dram_get_type(void);
+ 
+ #endif
