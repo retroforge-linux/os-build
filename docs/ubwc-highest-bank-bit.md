@@ -84,6 +84,12 @@ copies it to the DT as `ddr_device_type` (LinuxLoader `UpdateDeviceTree.c:1453-1
 `DDRInfoPartitionLib.c:56`), but our boot chain's `/memory` node has no such property, so SMEM is
 the only source we have.
 
+Read on the card on 2026-12-18 without a new kernel (read-only `/dev/mem` walk along the
+`qcom_smem_get()` path, `~/Documents/adreno-blob-captures/pocketmax-smem603-20261218/`): item 603 is
+208 bytes in the global partition, `manufacturer_id` 0x01, `device_type` 7, four channels with both
+ranks filled, the 14-slot frequency plan matching debugfs, and zero padding after `num_channels`. So
+`0407` reads type 7 here and `0408` gives 15.
+
 ## The patches
 
 - `0407` soc: qcom: smem: keep the DRAM type from every layout, `qcom_smem_dram_get_type()`, debugfs
