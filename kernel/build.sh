@@ -34,6 +34,10 @@ pin() { sed -n "s/^$1:[[:space:]]*//p" "$PIN" | head -1; }
 KVER="$(pin version)"; KURL="$(pin url)"; KSHA="$(pin sha256)"
 WORK="${WORK:-$ROOT/work/kernel}"
 TARBALL="$WORK/linux-${KVER}.tar.xz"
+# Where the tree is extracted and built: work/kernel unless RETROFORGE_KTREE names another
+# place (the Makefile's RETROFORGE_KERNEL_TMPFS=1 points it at a RAM disk). What the build hands
+# on (out/vmlinuz, out/dtbs, out/modroot) still goes to out/.
+KTREE="${RETROFORGE_KTREE:-$WORK}"
 
 if [ -n "$BASE_CONFIG" ]; then
   echo "[retroforge] base-config=$BASE_CONFIG (verbatim) kernel=$KVER"
@@ -45,13 +49,15 @@ fi
 
 # Fetch + verify the pinned tarball (idempotent), then extract a clean tree. source-mirror first
 # (tools/source-mirror/rf-fetch), cdn.kernel.org second, the pinned sha256 either way.
-mkdir -p "$WORK"
+mkdir -p "$WORK" "$KTREE"
 [ -f "$TARBALL" ] || "$ROOT/tools/source-mirror/rf-fetch" --sha256 "$KSHA" "$TARBALL" "$KURL" \
   || { echo "could not fetch $KURL" >&2; exit 1; }
 echo "${KSHA}  ${TARBALL}" | sha256sum -c - || { echo "sha256 mismatch — refusing to build" >&2; exit 1; }
-SRCDIR="$WORK/linux-${KVER}"
+SRCDIR="$KTREE/linux-${KVER}"
 rm -rf "$SRCDIR"
-tar -C "$WORK" -xf "$TARBALL"
+# A tree an earlier run built on disk would stay there stale, and tests read it (test-hw-dtb).
+[ "$KTREE" = "$WORK" ] || rm -rf "$WORK/linux-${KVER}"
+tar -C "$KTREE" -xf "$TARBALL"
 echo "[retroforge] source ready at $SRCDIR"
 
 # --- Apply out-of-tree patches in lexical order (rename files to reorder) ---
@@ -129,8 +135,9 @@ CC=(${CROSS_COMPILE:+CROSS_COMPILE=$CROSS_COMPILE})
 # compile; with it, only the objects whose preprocessed input changed are rebuilt. A config edit
 # that changes include/generated/autoconf.h still misses on everything (every file includes it);
 # a comment-only fragment edit, a patch, a dts or a build.sh change mostly hits.
-# The cache sits under work/ (bind-mounted, so it outlives the container), at the same /src path
-# every run — the kernel build passes absolute paths, so a moving tree would miss.
+# The cache sits under work/ (bind-mounted, so it outlives the container). The tree must sit at
+# the same path every run (work/kernel, or /ktree with the RAM disk): the kernel build passes
+# absolute paths, so a moving tree misses, and switching the RAM disk on or off costs one cold build.
 # RETROFORGE_CCACHE=0 opts out (e.g. to time a cold build).
 if [ "${RETROFORGE_CCACHE:-1}" != 0 ] && command -v ccache >/dev/null 2>&1; then
   export CCACHE_DIR="${CCACHE_DIR:-$ROOT/work/ccache/kernel}"

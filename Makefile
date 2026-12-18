@@ -393,6 +393,13 @@ KERNEL_SRC_HASH := work/.kernel-src.hash
 # The container does not see the host's CI, so the decision is made here and passed in.
 RETROFORGE_CCACHE ?= $(if $(CI),0,1)
 
+# RETROFORGE_KERNEL_TMPFS=1 builds the kernel tree in RAM (RETROFORGE_KTREE in kernel/build.sh):
+# a tmpfs at /ktree, capped at 16 GB and freed when the container exits; exec, since the build
+# runs its own tools from the tree. The built tree is ~8 GB, so it needs a host with the memory.
+# Off by default.
+RETROFORGE_KERNEL_TMPFS ?= 0
+KERNEL_TMPFS_ARGS := --tmpfs /ktree:rw,exec,size=16g -e RETROFORGE_KTREE=/ktree
+
 .DEFAULT_GOAL := help
 
 # ==============================================================================
@@ -750,6 +757,7 @@ $(KERNEL_SRC_HASH): FORCE
 
 $(KERNEL): $(KERNEL_SRC_HASH) $(FW_LINUX) $(FW_QCOM) | $(BUILD_STAMP)
 	$(DOCKER) $(if $(BASE_CONFIG),-e BASE_CONFIG=/src/$(BASE_CONFIG)) -e RETROFORGE_CCACHE=$(RETROFORGE_CCACHE) \
+	  $(if $(filter 1,$(RETROFORGE_KERNEL_TMPFS)),$(KERNEL_TMPFS_ARGS)) \
 	  $(BUILD_IMG) kernel/build.sh
 
 # Regenerate rootfs/manifest.lock (Phase 4a). Deliberately NOT a dependency of the image build:
