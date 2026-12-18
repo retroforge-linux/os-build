@@ -9,7 +9,7 @@
 # WHY THE RELEASE BINARY: upstream (retroforge-linux/steamcli, MIT) ships a static aarch64 musl build
 # with each release, checked here by sha256 against the release's SHA256SUMS. Building it would add a
 # Rust toolchain to the overlay build for the same bytes. Its only LSE atomics (33, the same in 0.1.0
-# through 0.1.9) are in the outline-atomic helpers, each of which runs its LL/SC loop on a CPU without LSE (a
+# through 0.1.10) are in the outline-atomic helpers, each of which runs its LL/SC loop on a CPU without LSE (a
 # flag read at start-up; objdump, 2026-12-08, 0.1.6 again 2026-12-09), so it runs on ARMv8.0 (SM6115) without kernel patch 0025. Its only
 # runtime need is the system CA bundle (ca-certificates, in the base).
 #
@@ -33,9 +33,17 @@
 # (`steamcli workshop sync <appid>` outside one); a download stops at the first chunk that fails for good.
 # LSE scan 2026-12-16: steamcli 33 and sdkarm64 20 sites, all outline-atomic helpers; two ldapurh words the
 # disassembler finds are in a constant table after a ret, not code.
+# 0.1.10 (2026-12-18): a game whose publisher's launcher checks its Steam key gets it (ISteamApps' proof of
+# purchase keys: Ubisoft Connect in Assassin's Creed Mirage) and is told the depots installed
+# (GetInstalledDepots); `game run --install-dir` uses the library that folder is in; other apps' depots are
+# installed as Steam does (a borrowed one into the game's folder, a shared install such as the Steamworks
+# Common Redistributables once into steamapps/common/Steamworks Shared, named in the game's SharedDepots),
+# and every install record lists its depots' install scripts (InstallScripts), which retroforge-steam-direct
+# runs; `apps survey`. LSE scan 2026-12-18 (scan-lse.py, llvm-objdump 23): as 0.1.9, steamcli 33 and
+# sdkarm64 20 sites in outline-atomic helpers, the two ldapurh words again in constant tables after a ret.
 
 pkgname=steamcli
-pkgver=0.1.9
+pkgver=0.1.10
 pkgrel=1
 pkgdesc='Headless Steam client: install and update games, sync Steam Cloud saves'
 arch=('aarch64')
@@ -45,7 +53,7 @@ depends=('ca-certificates')
 options=('!strip' '!debug')
 _dir="${pkgname}-${pkgver}-aarch64-linux-musl"
 source=("${_dir}.tar.gz::${url}/releases/download/v${pkgver}/${_dir}.tar.gz")
-sha256sums=('90affcb831d2fbf148ba4d535796b3ed7e72b8ef441aaa93fd460715ba25f6bf')
+sha256sums=('b6cbea67f080de58d4eb0c1862e7a08ea7a9e3e065a6e4a0380654a2cc122685')
 
 package() {
   cd "${_dir}"
