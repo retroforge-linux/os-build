@@ -146,3 +146,15 @@ Before sending: rebase onto `qcom/linux.git` `for-next` (Eliza is `ubwc_5_0_hbb1
 sources above. Points reviewers raised on the SMEM series to expect again: keep the per-SoC data
 const (it is), `-ENODATA` for missing data, and whether the DRAM type should be public API. Sending
 needs the user's explicit OK.
+
+Checked 2026-12-18 for a competing series to take instead: none. No posting on linux-arm-msm or
+dri-devel patchwork since 2026-06 exposes the DRAM type or derives HBB from it, and neither do
+Bjorn's `qcom/linux.git` (`for-next`, `drivers-for-7.5`), linux-next, or Qualcomm's own
+`qualcomm-linux/kernel` (`qcom-next`, `qcom-next-staging`, `qcom-7.3`) and `kernel-topics`
+(`tech/bsp/soc-infra`, `tech/mm/gpu`); their `smem_dramc.c` and `ubwc_config.c` are linux-next's or
+older. SMEM work in flight is unrelated: Albert Esteve's partition hardening (in-next, `smem.c`),
+Dmitry Baryshkov's fix for it and Alexandre Rapaille's RPM message RAM mapping (both 2026-12-18,
+`smem.c`), Troels Vognbjerg's Glymur frequency overflow (`smem_dramc.c`, Glymur parser only), and
+Konrad Dybcio's RFC `qcom_smem_get_serial_no()` (USB4 series, adds to `smem.h`). For the rebase:
+"soc: qcom: ubwc: Don't use swizzle-enable values as flags for Milos" (in-next) removes the `.flags`
+lines next to `0408`'s Milos hunk, and the Molokai and UBWC 7 patches touch the table around it.
