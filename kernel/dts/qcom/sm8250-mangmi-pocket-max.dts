@@ -850,7 +850,13 @@
 
 		vbus-supply = <&pm8150b_vbus>;
 
-		source-pdos = <PDO_FIXED(5000, 3000,
+		/*
+		 * 1.5 A as a source, as stock offers (vendor policy_engine.c
+		 * default_src_caps, VSafe5V @ 1.5A). At 3 A a laptop that ends
+		 * up as the sink after a reconnect takes 15 W from the battery
+		 * (2026-12-18, a Mac). The OTG regulator's own limit stays 3 A.
+		 */
+		source-pdos = <PDO_FIXED(5000, 1500,
 					 PDO_FIXED_DUAL_ROLE |
 					 PDO_FIXED_USB_COMM |
 					 PDO_FIXED_DATA_SWAP)>;

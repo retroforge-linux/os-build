@@ -1,0 +1,78 @@
+#!/bin/sh
+# retroforge typec-prefer-sink — ask a USB host that this device is powering to power it instead.
+#
+#   typec-prefer-sink portN
+#
+# A dual-role port that prefers to sink (try-power-role = "sink") can still come up as the source:
+# Try.SNK only wins if the partner offers to source within its window. On 2026-12-18 a Pocket Max
+# on a Mac lost it after the Mac reset the link. The handheld became the source, the Mac asked for
+# 5 V 3 A and then took the USB host role (DR_SWAP), so SSH over the gadget link kept working
+# and nothing looked wrong. The battery fed the Mac and the GPU loops for 74 minutes until UPower
+# suspended at 1 %. The kernel (tcpm) only swaps power roles when asked; so does the vendor's policy
+# engine, where Android's userspace asks.
+#
+# This is that ask. 70-retroforge-typec-prefer-sink.rules starts it when a port that prefers to sink
+# is the power source while its PD partner is the USB host. It writes "sink" to power_role, and tcpm
+# sends PR_SWAP. Host mode is never touched: with this device as the USB host (controllers, drives,
+# hubs) the data role is host and nothing here runs, and a power role swap leaves the data roles as
+# they are.
+#
+# A partner may refuse (Reject or Wait); three tries 2 s apart, then the port stays as it is. A
+# refused round is not retried for a minute, so a partner that answers with a hard reset and comes
+# back the same way cannot loop us. A swap that went through leaves no mark, so the next reconnect
+# is tried afresh. Exits 0 on every path: a refusal is the partner's decision, not a failure.
+# The paths and delays are seams for tests/test-typec-prefer-sink.sh.
+: "${RETROFORGE_TYPEC_DIR:=/sys/class/typec}"
+: "${RETROFORGE_RUN_DIR:=/run/retroforge}"
+: "${RETROFORGE_UPTIME_FILE:=/proc/uptime}"
+: "${RETROFORGE_SETTLE_S:=1}"
+: "${RETROFORGE_RETRY_S:=2}"
+
+port=$1
+case $port in
+  port[0-9] | port[0-9][0-9]) ;;
+  *) echo "usage: typec-prefer-sink portN" >&2; exit 0 ;;
+esac
+dir=$RETROFORGE_TYPEC_DIR/$port
+
+wants_swap() {
+  [ "$(cat "$dir/preferred_role" 2>/dev/null)" = sink ] || return 1
+  [ "$(cat "$dir/power_operation_mode" 2>/dev/null)" = usb_power_delivery ] || return 1
+  [ "$(cat "$dir/power_role" 2>/dev/null)" = "[source] sink" ] || return 1
+  [ "$(cat "$dir/data_role" 2>/dev/null)" = "host [device]" ] || return 1
+  [ -e "$dir/$port-partner" ]
+}
+
+# Let the data role swap that brought us here finish before starting another exchange.
+sleep "$RETROFORGE_SETTLE_S"
+wants_swap || exit 0
+
+now=$(cut -d. -f1 "$RETROFORGE_UPTIME_FILE" 2>/dev/null)
+case $now in '' | *[!0-9]*) now=0 ;; esac
+stamp=$RETROFORGE_RUN_DIR/typec-prefer-sink.$port
+if [ -f "$stamp" ]; then
+  last=$(cat "$stamp" 2>/dev/null)
+  case $last in '' | *[!0-9]*) last=0 ;; esac
+  if [ "$last" -gt 0 ] && [ $((now - last)) -lt 60 ]; then
+    echo "$port: the USB host refused at ${last}s; not asking again within a minute"
+    exit 0
+  fi
+fi
+
+try=1
+while :; do
+  if echo sink >"$dir/power_role" 2>/dev/null; then
+    rm -f "$stamp"
+    echo "$port: the USB host now powers the port (power role swapped to sink)"
+    exit 0
+  fi
+  # Unplugged, or the roles changed on their own: nothing left to ask.
+  wants_swap || exit 0
+  [ "$try" -ge 3 ] && break
+  try=$((try + 1))
+  sleep "$RETROFORGE_RETRY_S"
+done
+
+mkdir -p "$RETROFORGE_RUN_DIR" && echo "$now" >"$stamp"
+echo "$port: the USB host refused to power the port; this device keeps powering it"
+exit 0

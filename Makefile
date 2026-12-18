@@ -504,6 +504,7 @@ test: verify-lock ## Run every offline suite (host, no build needed)
 	bash $(TESTS_DIR)/test-wait-no-game.sh
 	bash $(TESTS_DIR)/test-power-led.sh
 	bash $(TESTS_DIR)/test-undim-backlight.sh
+	bash $(TESTS_DIR)/test-typec-prefer-sink.sh
 	bash $(TESTS_DIR)/test-suspend.sh
 	bash $(TESTS_DIR)/test-gamescope-display.sh
 	bash $(TESTS_DIR)/test-bls.sh

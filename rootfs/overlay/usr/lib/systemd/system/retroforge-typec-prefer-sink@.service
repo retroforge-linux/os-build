@@ -1,0 +1,14 @@
+# Asks the USB host on one USB-C port (%i, e.g. port0) to power this device instead of being
+# powered by it. Started from usr/lib/udev/rules.d/70-retroforge-typec-prefer-sink.rules when a
+# port that prefers to sink is the power source while its PD partner is the USB host; the script's
+# header has the why. A unit rather than work in the rule: the power_role write blocks until the
+# partner answers, and udev must return at once. Starting it while it runs merges into the running
+# start, so a burst of uevents asks once.
+[Unit]
+Description=RetroForge ask the USB host on %i to power this device
+Documentation=file:///usr/lib/retroforge/typec-prefer-sink
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/retroforge/typec-prefer-sink %i
+TimeoutStartSec=90

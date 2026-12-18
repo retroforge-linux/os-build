@@ -1,0 +1,18 @@
+# A USB-C port that prefers to sink but is powering a USB host: ask the host to swap power roles.
+#
+# A Pocket Max on a Mac lost Try.SNK after the Mac reset the link (2026-12-18). It came up as the
+# source, the Mac took the USB host role, and the handheld's battery powered the Mac for 74 minutes
+# until UPower suspended at 1 %. usr/lib/retroforge/typec-prefer-sink has the details.
+#
+# The typec class sends a change uevent on every power or data role change. The data role swap
+# that makes the partner the host is the one that matches here. Matching all four attributes
+# keeps every other change from starting a unit:
+# - preferred_role sink: the board's try-power-role.
+# - PD: only a PD partner can swap.
+# - [source] power role, [device] data role. Host mode never matches, because then the data role
+#   is host.
+# "[[]" is a literal "[" in udev's glob.
+ACTION=="change", SUBSYSTEM=="typec", ENV{DEVTYPE}=="typec_port", \
+  ATTR{preferred_role}=="sink", ATTR{power_operation_mode}=="usb_power_delivery", \
+  ATTR{power_role}=="[[]source] sink", ATTR{data_role}=="host [[]device]", \
+  RUN+="/usr/bin/systemctl --no-block start retroforge-typec-prefer-sink@%k.service"
