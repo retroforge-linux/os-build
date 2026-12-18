@@ -20,6 +20,10 @@ instead of dropping at once. Do the same in qcom_fg.
 The charger only notified on USB events, so the gauge learnt of a full
 battery minutes late, or not until the next plug. Take the charger's
 chg-state-change interrupt and notify on it, as the vendor driver does.
+The handler and its interrupt request are Fabricio Akio's for the
+PMI8998 charger ("power: supply: qcom_smbx: report charger state
+changes", <20261003-qcom-smbx-chg-state-change-v1-2-fffaef446932@gmail.com>),
+ported to this driver.
 ---
 diff --git a/drivers/power/supply/qcom_fg.c b/drivers/power/supply/qcom_fg.c
 index 41bbdb9..6bc15c2 100644
