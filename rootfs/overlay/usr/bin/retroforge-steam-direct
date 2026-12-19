@@ -503,6 +503,12 @@ def beta_key(sl, appid):
     return ""
 
 
+# STEAM'S WORKING FOLDER. A launch entry that names no working folder runs from the game's folder (its
+# install folder), not from its program's: Steam starts it there, and a program that needs it finds
+# its files only there. Stealth Inc 2's only entry is settings/settings.exe, a py2exe launcher; from
+# settings/ it quit before its window opened (a stuck process too, FEX's disk cache), from the game's
+# folder it opened and started game.exe (Pocket Max, 2026-12-19). Its own settings.bat runs
+# settings\settings.exe from there too. An entry's working folder that is not there: the game's folder.
 def launch_entries(app, beta="", every=False, build="windows"):
     """The launch entries Steam's dialog offers here (64-bit, of build, as a Steam Deck, on branch beta;
     all of them with every), in Steam's order: key, description, executable and workingdir (relative),
@@ -965,9 +971,9 @@ def built_plan(appid):
     if extra:
         args = graphics_api.with_args(args, extra)
         log(f"app {appid} renders with {api} ({' '.join(extra)})")
-    workdir = game_path(game, entry["workingdir"]) if entry["workingdir"] else os.path.dirname(exe)
+    workdir = game_path(game, entry["workingdir"]) if entry["workingdir"] else game  # STEAM'S WORKING FOLDER
     if not os.path.isdir(workdir):
-        workdir = os.path.dirname(exe)
+        workdir = game
     compat = os.path.join(lib, "steamapps", "compatdata", str(appid))
     client = STEAM_CLIENT  # Valve's client DLLs once a game's Steam calls went to steamcli (VALVE'S CLIENT DLLS)
     dxvk = choice["dxvk"] if choice["dxvk"] in ("sarek", "dxvk") else ("sarek" if steam_tool.sarek_default() else "dxvk")
@@ -1067,9 +1073,9 @@ def linux_plan(appid, app, lib, game, entry, exe, choice, flags):
     with open(exe, "rb") as f:
         script = f.read(2) == b"#!"
     args = steam_words(entry["arguments"])
-    workdir = os.path.join(game, entry["workingdir"]) if entry["workingdir"] else os.path.dirname(exe)
+    workdir = os.path.join(game, entry["workingdir"]) if entry["workingdir"] else game  # STEAM'S WORKING FOLDER
     if not os.path.isdir(workdir):
-        workdir = os.path.dirname(exe)
+        workdir = game
     shaders = os.path.join(lib, "steamapps", "shadercache", str(appid))
     tso = {"on": "1", "off": "0"}.get(choice["tso"]) or tso_hint(app) or "1"
     # FEX's folder for the game, where Game settings' driver and TSO choices go (fex_driver): FEX reads

@@ -283,7 +283,10 @@ app id and OGUI's Steam handling (patch 0017) works as with the client.
 - **Valve's per-game Proton setting.** `STEAM_COMPAT_CONFIG` comes from `app_compat_configs` of
   app 891390, "SteamPlay 2.0 Manifests", in the client's app cache. Hades has none.
 - **Working folder.** The working folder of the app cache's launch entry that runs that
-  executable (Hades: `x64Vk\`), else the executable's own folder.
+  executable (Hades: `x64Vk\`), else the game's folder, where Steam starts an entry that names
+  none (Windows and Linux builds alike). Stealth Inc 2's only entry is `settings/settings.exe`, a
+  py2exe launcher: started in `settings/` it quit before its window opened, started in the game's
+  folder it opened and ran `game.exe` (Pocket Max, 2026-12-19), as the game's own `settings.bat` does.
 - **Before it runs.** `/usr/bin/steam` still does the D-Bus check, then execs the
   helper. It skips the x86 guest. `check` has already checked everything `run` needs, because once
   `/usr/bin/steam` has exec'd `run` nothing can fall back to Steam. So `run` does not ask again

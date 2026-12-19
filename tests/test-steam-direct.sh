@@ -436,6 +436,26 @@ direct "${BENV[@]}" -- run 5550
 [ "$RC" = 0 ] && grep -qx -- "$B/BIN/game.exe" "$T/built.args" && [ "$(cat "$T/built.cwd")" = "$B/BIN" ] \
   && ok "an entry's program and working folder found whatever their case (bin\\Game.exe as BIN/game.exe)" || bad "rc=$RC err=$ERR args=$(cat "$T/built.args" 2>&1)"
 mv "$B/BIN/game.exe" "$B/BIN/Game.exe"; mv "$B/BIN" "$B/bin"
+# STEAM'S WORKING FOLDER: an entry that names none runs from the game's folder, not from its program's
+# (Stealth Inc 2's settings/settings.exe quit before its window from settings/).
+cp "$CACHE/5550.info.json" "$T/info.saved"
+python3 - "$CACHE/5550.info.json" <<'PYW'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+def walk(o):
+    if isinstance(o, dict):
+        if o.get("executable") == "bin\\Game.exe":
+            o["working_dir"] = ""
+        for v in o.values(): walk(v)
+    elif isinstance(o, list):
+        for v in o: walk(v)
+walk(d); json.dump(d, open(p, "w"))
+PYW
+reset_built
+direct "${BENV[@]}" -- run 5550
+[ "$RC" = 0 ] && grep -qx -- "$B/bin/Game.exe" "$T/built.args" && [ "$(cat "$T/built.cwd")" = "$B" ] \
+  && ok "an entry that names no working folder runs from the game's folder, as Steam starts it (bin\\Game.exe from the top)" || bad "rc=$RC cwd=$(cat "$T/built.cwd" 2>&1) err=$ERR"
+mv "$T/info.saved" "$CACHE/5550.info.json"
 [ "$(built_env STEAM_FEX_TSOENABLED)" = 0 ] && [ "$(built_env PROTON_USE_XALIA)" = 0 ] && [ "$(built_env SteamDeck)" = 1 ] \
   && ok "FEX TSO as Valve's Frame test runs it (off), no xalia, SteamDeck=1" || bad "tso=$(built_env STEAM_FEX_TSOENABLED) xalia=$(built_env PROTON_USE_XALIA)"
 # Game settings > Graphics API: the flag after the entry's own arguments.
@@ -933,6 +953,7 @@ grep -qx "030000004c050000f20d000000010000,Sony Interactive Entertainment DualSe
 ! grep -q "Motion Sensors" <<<"$pads" && ok "the DualSense's motion sensors node gets no mapping" || bad "pads=$pads"
 ! grep -q "Keyboard" <<<"$pads" && ok "a keyboard gets no mapping" || bad "pads=$pads"
 [ "$(lenv SDL_AUDIODRIVER)" = pulseaudio ] && ok "SDL's audio driver one name every SDL2 knows (Braid's 2015 SDL failed the list: silent)" || bad "audio=$(lenv SDL_AUDIODRIVER)"
+[ "$(cat "$T/linux.cwd")" = "$B" ] && ok "an entry that names no working folder runs from the game's folder, as Steam starts it (not bin/)" || bad "cwd=$(cat "$T/linux.cwd" 2>&1)"
 # A Linux build's names are exact (the kernel starts it; Steam would fail on a wrong case too).
 mv "$B/bin/Game.sh" "$B/bin/game.sh"; reset_built; rm -f "$T/linux.args"
 direct "${LENV[@]}" -- run 5550
