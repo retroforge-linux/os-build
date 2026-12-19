@@ -1927,7 +1927,10 @@ def run_install_scripts(appid, launch, env):
 # when it can, under another GUID: this mapping is for the ones that read evdev. Its audio driver
 # too: SDL_AUDIODRIVER's list (session.conf) is SDL 2.0.22+;
 # an older SDL fails it ("Audio target 'pipewire,pulseaudio' not available": Braid silent), and
-# every SDL2 has pulseaudio (pipewire-pulse). TEST SEAM: RETROFORGE_SYS_INPUT (/sys/class/input).
+# every SDL2 has pulseaudio (pipewire-pulse). SDL3 reads SDL_AUDIO_DRIVER instead, and its PipeWire
+# driver, from the x86 guest's libpipewire, connects but has its stream refused ("can't make node:
+# Invalid argument"): Terraria 1.4.6 (SDL 3.4.11) played nothing (Pocket Max, 2026-12-19); through
+# pulseaudio it plays. TEST SEAM: RETROFORGE_SYS_INPUT (/sys/class/input).
 SYS_INPUT = os.environ.get("RETROFORGE_SYS_INPUT", "/sys/class/input")
 BTN_MISC, BTN_JOYSTICK, KEY_MAX, ABS_HAT0X, ABS_HAT3Y, ABS_MISC = 0x100, 0x120, 0x2ff, 0x10, 0x17, 0x28
 PAD_BUTTONS = {"a": 0x130, "b": 0x131, "x": 0x133, "y": 0x134, "leftshoulder": 0x136, "rightshoulder": 0x137,
@@ -1984,7 +1987,7 @@ def run_built(appid, launch):
         pads = sdl_pad_mappings()
         if pads:
             env["SDL_GAMECONTROLLERCONFIG"] = "\n".join(pads + [env.get("SDL_GAMECONTROLLERCONFIG", "")]).strip()
-        env["SDL_AUDIODRIVER"] = "pulseaudio"
+        env["SDL_AUDIODRIVER"] = env["SDL_AUDIO_DRIVER"] = "pulseaudio"  # SDL2's name, SDL3's
         try:
             hold_guest()
         except Refused as why:

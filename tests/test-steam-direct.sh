@@ -953,6 +953,7 @@ grep -qx "030000004c050000f20d000000010000,Sony Interactive Entertainment DualSe
 ! grep -q "Motion Sensors" <<<"$pads" && ok "the DualSense's motion sensors node gets no mapping" || bad "pads=$pads"
 ! grep -q "Keyboard" <<<"$pads" && ok "a keyboard gets no mapping" || bad "pads=$pads"
 [ "$(lenv SDL_AUDIODRIVER)" = pulseaudio ] && ok "SDL's audio driver one name every SDL2 knows (Braid's 2015 SDL failed the list: silent)" || bad "audio=$(lenv SDL_AUDIODRIVER)"
+[ "$(lenv SDL_AUDIO_DRIVER)" = pulseaudio ] && ok "SDL3's too, pulseaudio (its PipeWire driver from the x86 guest had its stream refused: Terraria silent)" || bad "audio3=$(lenv SDL_AUDIO_DRIVER)"
 [ "$(cat "$T/linux.cwd")" = "$B" ] && ok "an entry that names no working folder runs from the game's folder, as Steam starts it (not bin/)" || bad "cwd=$(cat "$T/linux.cwd" 2>&1)"
 # A Linux build's names are exact (the kernel starts it; Steam would fail on a wrong case too).
 mv "$B/bin/Game.sh" "$B/bin/game.sh"; reset_built; rm -f "$T/linux.args"

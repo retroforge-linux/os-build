@@ -287,6 +287,11 @@ app id and OGUI's Steam handling (patch 0017) works as with the client.
   none (Windows and Linux builds alike). Stealth Inc 2's only entry is `settings/settings.exe`, a
   py2exe launcher: started in `settings/` it quit before its window opened, started in the game's
   folder it opened and ran `game.exe` (Pocket Max, 2026-12-19), as the game's own `settings.bat` does.
+- **A Linux build's audio driver.** `SDL_AUDIODRIVER` (SDL2) and `SDL_AUDIO_DRIVER` (SDL3) are both
+  `pulseaudio`, not the session's `pipewire,pulseaudio`: an SDL2 older than 2.0.22 fails the list
+  (Braid silent), and SDL3's PipeWire driver, loading the x86 guest's `libpipewire`, connects but has
+  its stream refused (`can't make node: Invalid argument`; Terraria 1.4.6 with SDL 3.4.11 silent,
+  Pocket Max 2026-12-19). Through pipewire-pulse both play.
 - **Before it runs.** `/usr/bin/steam` still does the D-Bus check, then execs the
   helper. It skips the x86 guest. `check` has already checked everything `run` needs, because once
   `/usr/bin/steam` has exec'd `run` nothing can fall back to Steam. So `run` does not ask again
