@@ -38,5 +38,8 @@ source_devices:
       phys_path: gpio-keys/input0
       handler: event*
 
+  - group: imu
+    fastrpc:
+      name: "fastrpc-adsp*"
 target_devices:
   - ds5-edge

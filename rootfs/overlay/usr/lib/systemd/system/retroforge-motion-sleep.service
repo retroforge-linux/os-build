@@ -1,0 +1,18 @@
+# retroforge: the motion sensors stop for every sleep, RetroForge's userspace suspend (retroforge-
+# suspend) and a kernel one alike, and come back as they were. An open Sensor Core stream keeps the
+# sensor DSP awake through both, and the userspace one leaves InputPlumber running too. Not
+# InputPlumber's own inputplumber-suspend.service (HookSleep), which also stops and recreates the
+# virtual pad a game holds. See /usr/lib/retroforge/motion.
+[Unit]
+Description=RetroForge motion sensors off while asleep
+Before=sleep.target
+StopWhenUnneeded=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/retroforge/motion suspend
+ExecStop=/usr/lib/retroforge/motion resume
+
+[Install]
+WantedBy=sleep.target

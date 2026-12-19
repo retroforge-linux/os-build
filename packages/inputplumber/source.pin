@@ -49,7 +49,24 @@
 #         slept. Making it wait as xpad does needs the UHID device's fd, and uhid-virt 0.0.8 (the
 #         newest) keeps it private (no AsRawFd/AsFd on UHIDDevice): an uhid-virt change upstream, or
 #         a vendored copy, comes first. Measure it on hardware (0005's method) before deciding.
+#   0006  ours, building on upstream PR #590 (giodotblue: FastRPC discovery, the `fastrpc:` source
+#         config, the FastRPC D-Bus source interface): the Qualcomm Sensor Core's accelerometer and
+#         gyroscope as an IMU source, through a native QRTR client in place of #590's libssc/GLib
+#         one (no libssc, libqmi, libqrtr-glib or protobuf-c on the image, no GLib loop polling an
+#         idle source). The source starts with Accelerometer:Center and Gyroscope:Center filtered and
+#         streams (100 Hz, no wakeup delivery) only while either is unfiltered: an open stream keeps
+#         the sensor DSP fully awake, through suspend too (Pocket Max, 2026-12-19: 0 % asleep
+#         streaming, 100 % closed). /usr/lib/retroforge/motion flips that filter, on while a game runs
+#         (the OGUI plugin's motion_sensors.gd) and off across sleep (retroforge-motion-sleep.service).
+#         A FastRPC node is never hidden: hexagonrpcd serves the DSP through it (#590 hid it). Every
+#         board config, ours (devices.d) and upstream's device-tree ones (the PKGBUILD adds it), has
+#         the same three-line imu source on `fastrpc-adsp*`: the source finds the Sensor Core over
+#         QRTR wherever it runs, and with no mount_matrix the matrix into the DualSense frame (x
+#         chassis right, y out of the screen, z chassis down) comes from the panel's device-tree
+#         rotation, the one per-board input once the vendor registry is applied (Air X, Pocket Max,
+#         KONKR Pocket FIT ELITE). Verified on the Pocket Max through ds5-edge: accel on all three
+#         axes, gyro yaw.
 name: inputplumber
 pkgbuild_local: PKGBUILD
-patches: 0001-feat-Input-Layers-add-input-layers-to-map-button-com.patch 0002-feat-Input-Layers-emit-events-when-a-layer-activatio.patch 0003-fix-Input-Layers-release-layer-outputs-before-loadin.patch 0004-fix-DBus-threshold-axis-and-trigger-input-a-profile-translated.patch 0005-perf-wait-for-input-instead-of-polling-source-and-target-devices.patch
+patches: 0001-feat-Input-Layers-add-input-layers-to-map-button-com.patch 0002-feat-Input-Layers-emit-events-when-a-layer-activatio.patch 0003-fix-Input-Layers-release-layer-outputs-before-loadin.patch 0004-fix-DBus-threshold-axis-and-trigger-input-a-profile-translated.patch 0005-perf-wait-for-input-instead-of-polling-source-and-target-devices.patch 0006-feat-SSC-Qualcomm-Sensor-Core-accelerometer-and-gyro.patch
 pkgrel_suffix: 1

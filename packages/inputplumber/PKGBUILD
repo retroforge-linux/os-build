@@ -98,5 +98,33 @@ package() {
     echo "inputplumber: a shipped config above still targets xbox-elite" >&2
     return 1
   fi
+  # Motion (patch 0006): upstream's board configs that match by device tree (the Qualcomm
+  # handhelds: Odin 2/3, Thor, RP5/6, Mini, Flip 2, Nova, Pocket FIT and ELITE, Pocket DS and S2)
+  # get the Sensor Core's IMU as a source, the same block as ours in /etc/inputplumber/devices.d.
+  # Any ADSP node will do: the source reaches the Sensor Core over QRTR, wherever it runs (ADSP or
+  # SLPI), and each board has one ADSP node (fastrpc-adsp, or fastrpc-adsp-secure on SM8750). The
+  # mount matrix comes from the panel's device-tree rotation. A board with no Sensor Core only
+  # logs that motion is unavailable when a game asks for it.
+  local f
+  for f in "$pkgdir"/usr/share/inputplumber/devices/50-*.yaml; do
+    grep -q '/sys/firmware/devicetree' "$f" || continue
+    grep -q 'group: imu' "$f" && continue
+    awk '
+      function imu() {
+        print ind "- group: imu"
+        print ind "  fastrpc:"
+        print ind "    name: \"fastrpc-adsp*\""
+      }
+      /^source_devices:/ { src = 1; print; next }
+      src && ind == "" && /^[[:space:]]*- / { match($0, /^[[:space:]]*/); ind = substr($0, 1, RLENGTH) }
+      src && /^[^[:space:]#]/ { imu(); src = 0 }
+      { print }
+      END { if (src) imu() }
+    ' "$f" > "$f.new" && mv "$f.new" "$f"
+    if [ "$(grep -c 'group: imu' "$f")" != 1 ]; then
+      echo "inputplumber: $f did not get exactly one imu source" >&2
+      return 1
+    fi
+  done
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

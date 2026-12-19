@@ -33,5 +33,8 @@ source_devices:
       name: aw86927-haptics
       handler: event*
 
+  - group: imu
+    fastrpc:
+      name: "fastrpc-adsp*"
 target_devices:
   - ds5-edge

@@ -35,5 +35,8 @@ source_devices:
           name: pm8xxx_vib_ffmemless
           handler: event*
 
+    - group: imu
+      fastrpc:
+        name: "fastrpc-adsp*"
 target_devices:
     - ds5-edge

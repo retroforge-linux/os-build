@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+# motion — the motion sensors (accelerometer and gyroscope) a Qualcomm Sensor Core streams to
+# InputPlumber, kept on only while a game runs.
+#
+#   motion on        a game runs (the OGUI plugin, motion_sensors.gd): stream
+#   motion off       no game runs: stop
+#   motion suspend   the system is going to sleep (retroforge-motion-sleep.service): stop, keeping
+#                    what on/off last asked for
+#   motion resume    back from sleep: what on/off last asked for
+#   motion status    each composite device's SSC sources, and whether each streams
+#
+# Why: an open SSC stream keeps the sensor DSP (ADSP or SLPI) fully awake, and through system
+# suspend too (Pocket Max, 2026-12-19: 0 % asleep while streaming accel and gyro at 100 Hz, 100 %
+# with the stream closed, and still 0 % through a kernel suspend with it open). RetroForge's
+# userspace suspend also leaves InputPlumber itself running. InputPlumber's SSC source (packages/
+# inputplumber 0006) streams only while its Accelerometer:Center or Gyroscope:Center events are
+# unfiltered, and starts with both filtered; this flips that filter through each composite device's
+# FilteredEvents property. That property replaces every source's filter at once, so the current
+# filters are read and written back with only the SSC sources' motion entries changed.
+#
+# State: /run/retroforge/motion (player-owned: OGUI runs this as player, the sleep unit as root).
+import os
+import sys
+
+from gi.repository import Gio, GLib
+
+BUS = "org.shadowblip.InputPlumber"
+ROOT = "/org/shadowblip/InputPlumber"
+IFACE = "org.shadowblip.Input.CompositeDevice"
+PROPS = "org.freedesktop.DBus.Properties"
+MOTION = ("Accelerometer:Center", "Gyroscope:Center")
+STATE = "/run/retroforge/motion"
+WANTED = os.path.join(STATE, "wanted")
+ASLEEP = os.path.join(STATE, "asleep")
+
+
+def log(msg):
+    print(f"motion: {msg}", file=sys.stderr)
+
+
+def call(bus, path, iface, method, args, reply):
+    return bus.call_sync(BUS, path, iface, method, args, reply, Gio.DBusCallFlags.NONE, 5000, None)
+
+
+def composite_paths(bus):
+    xml = call(bus, ROOT, "org.freedesktop.DBus.Introspectable", "Introspect", None,
+               GLib.VariantType("(s)")).unpack()[0]
+    return [f"{ROOT}/{n.path}" for n in Gio.DBusNodeInfo.new_for_xml(xml).nodes
+            if n.path.startswith("CompositeDevice")]
+
+
+def get(bus, path, prop):
+    return call(bus, path, PROPS, "Get", GLib.Variant("(ss)", (IFACE, prop)),
+                GLib.VariantType("(v)")).unpack()[0]
+
+
+def ssc_sources(bus, path):
+    """The composite device's SSC sources: FastRPC sources that can filter Accelerometer:Center."""
+    return [s for s, caps in get(bus, path, "FilterableEvents").items()
+            if s.startswith("fastrpc://") and MOTION[0] in caps]
+
+
+def apply(stream):
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        paths = composite_paths(bus)
+    except GLib.Error as e:
+        log(f"InputPlumber not reachable: {e.message}")
+        return
+    for path in paths:
+        try:
+            sources = ssc_sources(bus, path)
+            if not sources:
+                continue
+            filtered = {k: list(v) for k, v in get(bus, path, "FilteredEvents").items()}
+            for s in sources:
+                rest = [c for c in filtered.get(s, []) if c not in MOTION]
+                filtered[s] = rest if stream else rest + list(MOTION)
+            call(bus, path, PROPS, "Set",
+                 GLib.Variant("(ssv)", (IFACE, "FilteredEvents", GLib.Variant("a{sas}", filtered))),
+                 None)
+            log(f"{', '.join(sources)}: {'streaming' if stream else 'stopped'}")
+        except GLib.Error as e:
+            log(f"{path}: {e.message}")
+
+
+def status():
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    for path in composite_paths(bus):
+        filtered = get(bus, path, "FilteredEvents")
+        for s in ssc_sources(bus, path):
+            off = all(c in filtered.get(s, []) for c in MOTION)
+            print(f"{path} {s}: {'stopped' if off else 'streaming'}")
+
+
+def wanted():
+    try:
+        with open(WANTED) as f:
+            return f.read().strip() == "1"
+    except OSError:
+        return False
+
+
+def write(path, text):
+    os.makedirs(STATE, exist_ok=True)
+    tmp = f"{path}.{os.getpid()}"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def main(cmd):
+    if cmd in ("on", "off"):
+        write(WANTED, "1\n" if cmd == "on" else "0\n")
+        if os.path.exists(ASLEEP):
+            return 0  # resume applies it
+        apply(cmd == "on")
+    elif cmd == "suspend":
+        write(ASLEEP, "")
+        apply(False)
+    elif cmd == "resume":
+        try:
+            os.remove(ASLEEP)
+        except FileNotFoundError:
+            pass
+        apply(wanted())
+    elif cmd == "status":
+        status()
+    else:
+        print("usage: motion on|off|suspend|resume|status", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else ""))

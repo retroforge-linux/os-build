@@ -1,0 +1,5 @@
+# retroforge: the motion sensors stop across sleep (retroforge-motion-sleep.service). /etc/machine-id
+# is empty on a fresh image so systemd runs preset-all on first boot, where the stock
+# 99-default.preset is "disable *"; this higher-priority preset (60 < 99) keeps it enabled. A
+# build-time sleep.target.wants symlink ships alongside as a fallback.
+enable retroforge-motion-sleep.service

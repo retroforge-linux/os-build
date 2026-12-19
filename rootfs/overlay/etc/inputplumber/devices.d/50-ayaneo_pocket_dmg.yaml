@@ -50,6 +50,9 @@ source_devices:
       product_id: "0002"
       handler: event*
 
+  - group: imu
+    fastrpc:
+      name: "fastrpc-adsp*"
 target_devices:
   - ds5-edge
   - keyboard

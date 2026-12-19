@@ -90,6 +90,7 @@ var _buttons: RefCounted  # button_layout.gd
 var _pause: RefCounted  # pause_on_menu.gd: Settings > Games > Pause game in menus
 var _cloud: RefCounted  # cloud_conflict.gd: which saves to keep when Steam Cloud's and this device's differ
 var _background: RefCounted  # background_freeze.gd: background work frozen while a game runs
+var _motion: RefCounted  # motion_sensors.gd: the Sensor Core's accel and gyro stream while a game runs
 var _fast_cores: RefCounted  # fast_cores_setting.gd: Settings > Games > Fast cores only
 var _crash_dumps: RefCounted  # crash_dumps_setting.gd: Settings > Developer > Game crash dumps
 var _devtools: RefCounted  # devtools_setting.gd: Settings > Developer > Developer tools
@@ -191,6 +192,7 @@ func _ready() -> void:
 	if developer:
 		_layout.section(developer, "Debugging")
 	_background = load(plugin_base.path_join("background_freeze.gd")).new().setup()
+	_motion = load(plugin_base.path_join("motion_sensors.gd")).new().setup()
 	_pause = load(plugin_base.path_join("pause_on_menu.gd")).new().setup(get_tree())
 	_cloud = load(plugin_base.path_join("cloud_conflict.gd")).new().setup(get_tree())
 	if not _pause.attach(games):
@@ -315,6 +317,8 @@ func unload() -> void:
 		_pause.detach()
 	if _background:
 		_background.detach()
+	if _motion:
+		_motion.detach()
 	if _fast_cores:
 		_fast_cores.detach()
 	if _crash_dumps:
