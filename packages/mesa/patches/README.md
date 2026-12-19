@@ -656,3 +656,25 @@ already submitted when the wait starts, as the kernel does.
 Needs kernel `0233`: before it, msm ignored deadlines once fence numbers wrapped (after 256 submits).
 Applies at fuzz 0 on top of 0003-0053; Turnip builds with it (arm64, no warnings). Not run on hardware. Test owed: Dolphin should boost, a game capped at 30 should
 keep today's GPU clock, an uncapped GPU-bound game should not lose fps.
+
+## Draws with long fragment shaders on the Adreno 650 (0055), added 2026-12-19
+
+- **0055-tu-event-between-draws-with-long-fragment-shaders-on-a650.patch** — ours, not posted upstream.
+  Issue #81: the Belmont's Curse demo on the Pocket Max takes SMMU faults (SP, TP) and hangs at
+  random. In the devcoredumps one of the A650's three shader processors still holds the previous
+  fragment shader's instruction cache layout and constants. Every case is two consecutive draws
+  whose fragment shaders add to 105 instrlen units or more; the common switches adding to about 62
+  never show it.
+
+  Turnip emits a DEBUG_LABEL event before the second draw when the two shaders add to more than
+  `fs_switch_instrlen_sum` (64, A650 only; `FD_DEV_FEATURES=fs_switch_instrlen_sum=0` turns it
+  off). Why the event helps is not known. An early length write as in `tu_dispatch`, the stock
+  driver's packet order, plain register writes and a capped shader preload did not help.
+
+  Replay of one captured submit, 3000 loops a run: clean in 9 of 9 runs with the event, in 1 of 18
+  without it or with it only after short shaders. gfxreconstruct replay of the game: 19 of 19
+  passes completed with it, 8 of 12 without, at the same fps. The event goes before 2.3% of draws.
+  8-minute runs of the game itself were clean both with and without it.
+
+  Not covered: GL, Turnip's clear and blit draws, other GPUs. What the stock driver does is not
+  known: its captures hold no fragment shader above 9 units. Applies at fuzz 0 on top of 0003-0054.
