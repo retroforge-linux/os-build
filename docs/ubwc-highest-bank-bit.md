@@ -9,8 +9,9 @@ UBWC spreads a surface's macrotiles over DRAM banks. The GPU, the display, video
 agree on which system-address bit is the highest bank bit, or a buffer one of them writes reads back
 wrong in another. Mainline keeps one value per boot in `drivers/soc/qcom/ubwc_config.c`
 (`qcom_ubwc_config_get_data()`). It is programmed into Adreno (`RB/TPL1/SP/UCHE` NC mode), MDSS
-`UBWC_STATIC`, DPU SSPPs, our offline rotator (`0385`) and iris, and given to userspace as
-`MSM_PARAM_HIGHEST_BANK_BIT` (Turnip uses it for UBWC layouts).
+`UBWC_STATIC`, DPU SSPPs, our offline rotator (`0385`) and iris on HFI gen2 firmware (not SM8250:
+see "Gap: SM8250's video firmware"), and given to userspace as `MSM_PARAM_HIGHEST_BANK_BIT` (Turnip
+uses it for UBWC layouts).
 
 ## The hardware rule
 
@@ -120,6 +121,27 @@ reads it as v3 and loses the HBB; the table's 14 is right for LPDDR4X, wrong onl
 That XBL also never sets the frequency `enable` bytes, so mainline should list no frequencies there.
 Left as in mainline (the user, 2026-12-18); to be checked on the Air X.
 
+## Gap: SM8250's video firmware
+
+Mainline's iris gives the HBB only to HFI gen2 firmware (`iris_hfi_gen2_packet_sys_init()`,
+`HFI_PROP_UBWC_HBB`, `drivers/media/platform/qcom/iris/iris_hfi_gen2_packet.c:166`). SM8250 runs
+gen1 firmware (`iris_platform_vpu2.c`), and the gen1 path sends no UBWC setting at all. Neither did
+venus, which sends one only on SC7280 (`venus/core.c:1143,1156`). So the decoder uses the value built
+into its firmware, which we don't know. Qualcomm's vidc sets it at init with the override flag:
+16, or 15 on LPDDR4/4X (`kona_ubwc_data`, `UBWC_CONFIG(1, 1, 1, 0, 0, 0, 8, 32, 16, 0, 0)` at
+`techpack/video/msm/vidc/msm_vidc_platform.c:1864-1866`, macro `:46-59`; the 15 at `:2209-2217`;
+sent by `__set_ubwc_config()`, `venus_hfi.c:2094,4273-4299`).
+
+After `0408` the GPU and display use 15 on an LPDDR4X SM8250, while the decoder keeps its built-in
+value. That matters only for frames the decoder hands out compressed (`V4L2_PIX_FMT_QC08C`,
+`iris_vdec.c:117`) and the GPU or display then reads: if the two values differ, those frames come out
+garbled. Linear NV12 output is not affected, and neither are the compressed reference frames the
+firmware keeps for itself, since it writes and reads them. Whether `0408` creates a mismatch or
+removes one depends on the firmware's value: with 16 in every block before it, the same question
+already existed. Nothing in os-build asks for QC08C (2026-12-18: no match outside
+`kernel/patches/`), so our players are not affected. If a test shows a mismatch, the fix is to send
+the UBWC setting from iris gen1 as vidc does: a separate media patch, not part of this series.
+
 ## Testing
 
 Build: `make kernel RETROFORGE_KERNEL_TMPFS=1` on the box from this branch. Then, with the user's OK
@@ -129,7 +151,12 @@ for each card (install and reboot):
   EINVAL; `MSM_PARAM_HIGHEST_BANK_BIT` -> 15 (small `DRM_IOCTL_MSM_GET_PARAM` reader on
   `renderD128`). Then UBWC end to end: gamescope/Steam UI and a game for display scanout of UBWC
   buffers, the `ubwcprobe` GPU tests (`gmemoob`, `gmemdraw*`) for out-of-bounds writes, a video
-  decode for iris.
+  decode to NV12 (what our players use).
+- **Pocket Max, video firmware** (the gap above): decode one stream to QC08C and to NV12, show the
+  QC08C frames on a display plane or import them into the GPU (`DRM_FORMAT_MOD_QCOM_COMPRESSED`),
+  and compare with the NV12 frames. Run it on 16 (slot A) and on 15 (slot B, or `0408`): the value
+  that gives clean frames is the firmware's. A display-plane test needs gamescope stopped (DRM
+  master).
 - **Retroid Pocket 5 or Air Y Pro** (SM8250, LPDDR4X): same checks, 15.
 - **RP Duo** (Eliza): `dram_type` 7, `hbb` 14 from SMEM, GPU param 14: unchanged.
 - **Air X** (SM6115): `dram_type` (expect 7), `dram_frequencies` (expect none, per the side
@@ -150,8 +177,9 @@ Before sending: rebase onto `qcom/linux.git` `for-next` (Eliza is `ubwc_5_0_hbb1
 `0402`; Glymur's v7 parser exists and needs the type line too), add Signed-off-by, run
 `checkpatch.pl --strict`, and send as a 2-patch series with a cover letter that cites the Qualcomm
 sources above. Points reviewers raised on the SMEM series to expect again: keep the per-SoC data
-const (it is), `-ENODATA` for missing data, and whether the DRAM type should be public API. Sending
-needs the user's explicit OK.
+const (it is), `-ENODATA` for missing data, and whether the DRAM type should be public API. Expect
+to be asked what SM8250's video decoder does (the gap above): the cover letter should say, with the
+video-firmware test result if there is one by then. Sending needs the user's explicit OK.
 
 Checked 2026-12-18 for a competing series to take instead: none. No posting on linux-arm-msm or
 dri-devel patchwork since 2026-06 exposes the DRAM type or derives HBB from it, and neither do
