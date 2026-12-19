@@ -1,0 +1,30 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 19 Dec 2026 11:30:00 -0800
+Subject: [PATCH] DRMBackend: probe a partial scan-out only once something was composited
+
+The probe added for pre-rotated panels asks the last partial overlay image
+whether the display can scan out the frame. The output images are made on
+first use, so on the first frame that needs composition there is none, and
+the probe read the size of a null texture: gamescope crashed when the
+Paradox Launcher's window first needed composition on the Pocket Max.
+Skip the probe until an overlay image exists.
+---
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -5078,10 +5078,13 @@
+ 			}
+ 
+ 			// Skip the partial pass if the display already refused every way to scan out its base.
+-			if ( !bNeedsFullComposite && g_uPreRotation )
++			// Before the first composite there is no overlay image to probe with: the output images
++			// are made on first use.
++			gamescope::Rc<CVulkanTexture> pLastOverlay = vulkan_get_last_output_image( true, false );
++			if ( !bNeedsFullComposite && g_uPreRotation && pLastOverlay )
+ 			{
+ 				FrameInfo_t probe = {};
+-				FillPartialFrame( probe, vulkan_get_last_output_image( true, false ) );
++				FillPartialFrame( probe, pLastOverlay );
+ 				if ( PrepareScanout( &probe, bAsync, true ) != 0 )
+ 					bNeedsFullComposite = true;
+ 			}

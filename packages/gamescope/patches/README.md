@@ -57,6 +57,7 @@ root (the `gamescope/` checkout inside makepkg's `$srcdir`) by
 0062-steamcompmgr-drop-the-held-frame-when-nothing-is-focused.patch
 0063-wlserver-release-a-cursor-surfaces-commit-at-once.patch
 0064-drmbackend-the-secondary-output-takes-a-crtc-of-its-own.patch
+0066-drmbackend-probe-a-partial-scan-out-only-once-something-was-composited.patch
 ```
 
 `0008`-`0013` are **retired** (see below), and so are `0015` and `0022`-`0024`, which is why the
@@ -793,6 +794,16 @@ as before. Not when the CRTC is shared with another connector; kept as before wh
 another framebuffer on its own CRTC, which no longer happens there: `apps/retroforge-splash` now also
 counts its framebuffer being on no plane, or it would wait out its 60 s and log that the successor
 never took the display.
+
+`0066` — **probe a partial scan-out only once something was composited** (ours, 2026-12-19). `0028`
+skips the partial pass on a pre-rotated panel when the display already refused every way to scan out
+its base, and asks the liftoff cache with the last partial overlay image. gamescope makes its output
+images on first use, so on the first frame that needs composition there is none: the cache key read
+the size of a null texture and gamescope crashed (SIGSEGV in `FrameInfoToLiftoffStateCacheEntry`). On
+the Pocket Max it crashed, and the session restarted, each time the Paradox Launcher's window took
+focus (Cities: Skylines, 2026-12-19, twice with the same stack, 13:29 and 19:23). The probe now waits
+for an overlay image; with it the launcher opened and gamescope kept running (1 of 1). Upstream has
+no such probe.
 
 Drop the patch files here with those exact names (or rename and update `source.pin`'s
 `patches:` line). **Until a declared patch is present, `make overlay` / `make base` fail fast**
