@@ -1,0 +1,310 @@
+From 421e98c50e007c00fd2552a0a0d8d372726645ec Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 20 Dec 2026 10:00:13 -0800
+Subject: [PATCH] fix(GPU): keep the devfreq range that was asked for, not the
+ one sysfs reports
+
+min_freq and max_freq report the effective range, which also carries the
+driver's own PM QoS requests and thermal limits: msm raises the floor to
+twice the current clock for a moment after each idle and for each fence
+deadline. The clock values read them back, and setting one bound wrote the
+other back as read, so a boost in flight became the floor and a thermal
+limit the ceiling. A client that starts its sliders from the clock values
+when manual clock is turned on got a floor at or near the top.
+
+Remember the range asked for, report it and build on it; with manual clock
+off it is the automatic range. Startup applies the automatic range with or
+without a ceiling, since min_freq and max_freq outlive the service.
+---
+ src/performance/gpu/devfreq/devfreqgpu.rs | 215 +++++++++++++++++++---
+ 1 file changed, 188 insertions(+), 27 deletions(-)
+
+diff --git a/src/performance/gpu/devfreq/devfreqgpu.rs b/src/performance/gpu/devfreq/devfreqgpu.rs
+index a882fe3..2aeee93 100644
+--- a/src/performance/gpu/devfreq/devfreqgpu.rs
++++ b/src/performance/gpu/devfreq/devfreqgpu.rs
+@@ -49,6 +49,9 @@ pub struct DevfreqGpu {
+     pub manual_clock: bool,
+     /// The ceiling of the automatic range in Hz, from AUTO_MAX_ENV; `None` = the highest step.
+     pub auto_max_hz: Option<u64>,
++    /// The floor and the ceiling last asked of devfreq, in Hz. min_freq/max_freq report the
++    /// effective range instead, with the driver's own boosts of the floor and thermal limits in it.
++    requested: Option<(u64, u64)>,
+ }
+ 
+ impl DevfreqGpu {
+@@ -62,7 +65,7 @@ impl DevfreqGpu {
+         // report is the EFFECTIVE one (thermal and PM QoS limits included), so a narrowed range at
+         // startup says nothing about what a user asked for. Start in automatic; a client that
+         // wants manual turns it on, as it does on every other backend.
+-        let gpu = DevfreqGpu {
++        let mut gpu = DevfreqGpu {
+             name: name.to_string(),
+             path: card_path.to_string(),
+             vendor,
+@@ -77,23 +80,20 @@ impl DevfreqGpu {
+                 }
+                 hz
+             }),
++            requested: None,
+         };
+-        // With a ceiling, the governor would otherwise run up to the highest step until a client
+-        // first turns manual clock off: start inside the automatic range.
+-        if gpu.auto_max_hz.is_some() {
+-            match gpu
+-                .automatic_range()
+-                .and_then(|(min, max)| gpu.set_range(min, max).map(|_| max))
+-            {
+-                Ok(max) => log::info!(
+-                    "Automatic clock tops out at {} MHz ({AUTO_MAX_ENV})",
+-                    max as f64 / HZ_PER_MHZ
+-                ),
+-                Err(err) => log::warn!(
+-                    "Could not apply the automatic clock range: {}",
+-                    String::from(err)
+-                ),
+-            }
++        // Make devfreq agree: min_freq/max_freq outlive the service, and with a ceiling the
++        // governor would otherwise reach the highest step until manual clock is first turned off.
++        match gpu.automatic() {
++            Ok((min, max)) => log::info!(
++                "Automatic clock range: {} to {} MHz",
++                min as f64 / HZ_PER_MHZ,
++                max as f64 / HZ_PER_MHZ
++            ),
++            Err(err) => log::warn!(
++                "Could not apply the automatic clock range: {}",
++                String::from(err)
++            ),
+         }
+         Some(gpu)
+     }
+@@ -105,6 +105,29 @@ impl DevfreqGpu {
+         Ok((freqs[0], automatic_top(&freqs, self.auto_max_hz)))
+     }
+ 
++    /// Hands the governor the automatic range.
++    fn automatic(&mut self) -> GPUResult<(u64, u64)> {
++        let (min, max) = self.automatic_range()?;
++        self.request(min, max)?;
++        Ok((min, max))
++    }
++
++    /// The floor and the ceiling asked for: the automatic range until something is asked.
++    fn requested_range(&self) -> GPUResult<(u64, u64)> {
++        match self.requested {
++            Some(range) => Ok(range),
++            None => self.automatic_range(),
++        }
++    }
++
++    /// Asks devfreq for this floor and ceiling, and remembers them.
++    fn request(&mut self, min: u64, max: u64) -> GPUResult<()> {
++        let range = (min.min(max), min.max(max));
++        self.set_range(range.0, range.1)?;
++        self.requested = Some(range);
++        Ok(())
++    }
++
+     /// The operating points, in Hz, lowest first.
+     fn frequencies(&self) -> GPUResult<Vec<u64>> {
+         let text = fs::read_to_string(self.devfreq.join("available_frequencies"))?;
+@@ -249,37 +272,36 @@ impl GPUDevice for DevfreqGpu {
+     }
+ 
+     async fn clock_value_mhz_min(&self) -> GPUResult<f64> {
+-        Ok(self.read_hz("min_freq")? as f64 / HZ_PER_MHZ)
++        Ok(self.requested_range()?.0 as f64 / HZ_PER_MHZ)
+     }
+ 
+     async fn set_clock_value_mhz_min(&mut self, value: f64) -> GPUResult<()> {
+         self.require_manual()?;
+         let min = self.closest(value)?;
+-        let max = self.read_hz("max_freq")?.max(min);
+-        self.set_range(min, max)
++        let max = self.requested_range()?.1.max(min);
++        self.request(min, max)
+     }
+ 
+     async fn clock_value_mhz_max(&self) -> GPUResult<f64> {
+-        Ok(self.read_hz("max_freq")? as f64 / HZ_PER_MHZ)
++        Ok(self.requested_range()?.1 as f64 / HZ_PER_MHZ)
+     }
+ 
+     async fn set_clock_value_mhz_max(&mut self, value: f64) -> GPUResult<()> {
+         self.require_manual()?;
+         let max = self.closest(value)?;
+-        let min = self.read_hz("min_freq")?.min(max);
+-        self.set_range(min, max)
++        let min = self.requested_range()?.0.min(max);
++        self.request(min, max)
+     }
+ 
+     async fn manual_clock(&self) -> GPUResult<bool> {
+         Ok(self.manual_clock)
+     }
+ 
+-    /// Enabling keeps the current range so the caller can narrow it, up to the
++    /// Enabling keeps the range asked for so the caller can narrow it, up to the
+     /// highest step; disabling hands the automatic range back to the governor.
+     async fn set_manual_clock(&mut self, enabled: bool) -> GPUResult<()> {
+         if !enabled {
+-            let (min, max) = self.automatic_range()?;
+-            self.set_range(min, max)?;
++            self.automatic()?;
+         }
+         self.manual_clock = enabled;
+         Ok(())
+@@ -374,9 +396,148 @@ fn automatic_top(freqs: &[u64], cap: Option<u64>) -> u64 {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{automatic_top, parse_mhz};
++    use std::{fs, path::PathBuf};
++
++    use super::{automatic_top, parse_mhz, DevfreqGpu};
++    use crate::performance::gpu::interface::{GPUDevice, GPUResult};
+ 
+     const FREQS: [u64; 5] = [305_000_000, 587_000_000, 800_000_000, 855_000_000, 905_000_000];
++    const MHZ: u64 = 1_000_000;
++
++    /// A devfreq node made of files. `min_freq`/`max_freq` hold what the kernel reports (the
++    /// effective range) until PowerStation writes them, and then what it wrote.
++    struct FakeNode(PathBuf);
++
++    impl FakeNode {
++        fn new(test: &str) -> Self {
++            let dir = std::env::temp_dir().join(format!(
++                "powerstation-devfreq-{}-{test}",
++                std::process::id()
++            ));
++            let _ = fs::remove_dir_all(&dir);
++            fs::create_dir_all(&dir).unwrap();
++            let freqs: Vec<String> = FREQS.iter().map(u64::to_string).collect();
++            fs::write(dir.join("available_frequencies"), freqs.join(" ")).unwrap();
++            let node = FakeNode(dir);
++            node.kernel_reports(305 * MHZ, 905 * MHZ);
++            node
++        }
++
++        fn kernel_reports(&self, min: u64, max: u64) {
++            fs::write(self.0.join("min_freq"), min.to_string()).unwrap();
++            fs::write(self.0.join("max_freq"), max.to_string()).unwrap();
++        }
++
++        fn written(&self) -> (u64, u64) {
++            let read = |file: &str| -> u64 {
++                fs::read_to_string(self.0.join(file))
++                    .unwrap()
++                    .trim()
++                    .parse()
++                    .unwrap()
++            };
++            (read("min_freq") / MHZ, read("max_freq") / MHZ)
++        }
++
++        fn gpu(&self, auto_max_hz: Option<u64>) -> DevfreqGpu {
++            DevfreqGpu {
++                name: "card0".to_string(),
++                path: String::new(),
++                vendor: String::new(),
++                vendor_id: String::new(),
++                device: String::new(),
++                devfreq: self.0.clone(),
++                manual_clock: false,
++                auto_max_hz,
++                requested: None,
++            }
++        }
++    }
++
++    impl Drop for FakeNode {
++        fn drop(&mut self) {
++            let _ = fs::remove_dir_all(&self.0);
++        }
++    }
++
++    /// GPUError has no Debug, so no unwrap().
++    fn ok<T>(result: GPUResult<T>) -> T {
++        result.unwrap_or_else(|err| panic!("{}", String::from(err)))
++    }
++
++    async fn clock_values(gpu: &DevfreqGpu) -> (f64, f64) {
++        (
++            ok(gpu.clock_value_mhz_min().await),
++            ok(gpu.clock_value_mhz_max().await),
++        )
++    }
++
++    // msm boosts the floor to twice the current clock after an idle or for a fence deadline, and
++    // min_freq reports the boost.
++    #[tokio::test]
++    async fn the_clock_values_are_the_range_asked_for_not_a_boost() {
++        let node = FakeNode::new("values");
++        let mut gpu = node.gpu(None);
++        node.kernel_reports(905 * MHZ, 905 * MHZ);
++        assert_eq!(clock_values(&gpu).await, (305.0, 905.0));
++        // A client turning manual clock on reads them to start its sliders from.
++        ok(gpu.set_manual_clock(true).await);
++        node.kernel_reports(905 * MHZ, 905 * MHZ);
++        assert_eq!(clock_values(&gpu).await, (305.0, 905.0));
++    }
++
++    // The floor read back during a boost (2 x 305) must not become the floor.
++    #[tokio::test]
++    async fn setting_the_ceiling_keeps_the_floor_asked_for() {
++        let node = FakeNode::new("ceiling");
++        let mut gpu = node.gpu(None);
++        ok(gpu.set_manual_clock(true).await);
++        node.kernel_reports(610 * MHZ, 905 * MHZ);
++        ok(gpu.set_clock_value_mhz_max(800.0).await);
++        assert_eq!(node.written(), (305, 800));
++        assert_eq!(clock_values(&gpu).await, (305.0, 800.0));
++    }
++
++    // A thermal limit lowers what max_freq reports; it is not the ceiling asked for.
++    #[tokio::test]
++    async fn setting_the_floor_keeps_the_ceiling_asked_for() {
++        let node = FakeNode::new("floor");
++        let mut gpu = node.gpu(None);
++        ok(gpu.set_manual_clock(true).await);
++        node.kernel_reports(305 * MHZ, 587 * MHZ);
++        ok(gpu.set_clock_value_mhz_min(587.0).await);
++        assert_eq!(node.written(), (587, 905));
++        assert_eq!(clock_values(&gpu).await, (587.0, 905.0));
++    }
++
++    #[tokio::test]
++    async fn manual_clock_off_hands_back_the_automatic_range() {
++        let node = FakeNode::new("auto");
++        let mut gpu = node.gpu(Some(800 * MHZ));
++        ok(gpu.set_manual_clock(true).await);
++        ok(gpu.set_clock_value_mhz_min(855.0).await);
++        ok(gpu.set_clock_value_mhz_max(855.0).await);
++        assert_eq!(node.written(), (855, 855));
++        ok(gpu.set_manual_clock(false).await);
++        assert_eq!(node.written(), (305, 800));
++        node.kernel_reports(800 * MHZ, 800 * MHZ);
++        assert_eq!(clock_values(&gpu).await, (305.0, 800.0));
++    }
++
++    // What new() does at startup: an earlier run's range outlives it in min_freq/max_freq.
++    #[tokio::test]
++    async fn startup_replaces_the_range_an_earlier_run_left() {
++        let node = FakeNode::new("startup");
++        node.kernel_reports(905 * MHZ, 905 * MHZ);
++        let mut gpu = node.gpu(None);
++        assert_eq!(ok(gpu.automatic()), (305 * MHZ, 905 * MHZ));
++        assert_eq!(node.written(), (305, 905));
++        node.kernel_reports(905 * MHZ, 905 * MHZ);
++        let mut gpu = node.gpu(Some(800 * MHZ));
++        assert_eq!(ok(gpu.automatic()), (305 * MHZ, 800 * MHZ));
++        assert_eq!(node.written(), (305, 800));
++        assert_eq!(clock_values(&gpu).await, (305.0, 800.0));
++    }
+ 
+     #[test]
+     fn automatic_top_without_a_cap_is_the_highest_step() {
+-- 
+2.56.1
+

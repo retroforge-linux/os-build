@@ -19,7 +19,12 @@
 #         startup); manual clock still reaches every step. Set from device-env's
 #         RETROFORGE_GPU_AUTO_MAX_MHZ by /usr/lib/retroforge/powerstation-start: 800 on the SM8250
 #         boards, whose GPU table (kernel 1120/1122) goes up to 905 MHz.
+#   0006  The GPU clock values were read from min_freq/max_freq, which report the effective range:
+#         msm's boost (twice the current clock, after each idle and for each fence deadline) and
+#         thermal limits included. Setting one bound wrote the other back as read, so a boost
+#         became the floor, and OGUI started its sliders from them when GPU clock was turned on:
+#         min=max at the top. Keeps the range asked for; startup always applies the automatic one.
 name: powerstation
 pkgbuild_local: PKGBUILD
-patches: 0001-fix-CPU-do-not-halve-the-cores-of-CPUs-without-SMT.patch 0002-feat-GPU-support-devfreq-scaled-GPUs-that-are-not-PC.patch 0003-fix-CPU-return-from-set_online_async-once-the-core-h.patch 0004-fix-CPU-keep-the-fastest-cores-online-first.patch 0005-feat-GPU-cap-the-automatic-devfreq-range-with-POWERS.patch
+patches: 0001-fix-CPU-do-not-halve-the-cores-of-CPUs-without-SMT.patch 0002-feat-GPU-support-devfreq-scaled-GPUs-that-are-not-PC.patch 0003-fix-CPU-return-from-set_online_async-once-the-core-h.patch 0004-fix-CPU-keep-the-fastest-cores-online-first.patch 0005-feat-GPU-cap-the-automatic-devfreq-range-with-POWERS.patch 0006-fix-GPU-keep-the-devfreq-range-that-was-asked-for-no.patch
 pkgrel_suffix: 1
