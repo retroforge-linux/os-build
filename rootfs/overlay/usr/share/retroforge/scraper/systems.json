@@ -20,6 +20,7 @@
     "ps3": {"ss": [59], "exts": ["iso", "psn"], "dirs": ["PS3_GAME/USRDIR/EBOOT.BIN", "USRDIR/EBOOT.BIN"]},
     "megadrive": {"ss": [1], "exts": ["md", "gen", "bin", "zip"]},
     "segacd": {"ss": [20], "exts": ["chd", "cue"]},
+    "gamegear": {"ss": [21], "exts": ["bin", "gg", "zip", "7z"]},
     "saturn": {"ss": [22], "exts": ["chd", "cue", "ccd", "mds", "iso"]},
     "dreamcast": {"ss": [23], "exts": ["chd", "gdi", "cdi", "cue"]},
     "xbox": {"ss": [32], "exts": ["iso", "xiso", "chd"]}

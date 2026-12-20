@@ -188,7 +188,8 @@
       "author": "Magnominus (the Arqulation org)",
       "systems": [
         "megadrive",
-        "segacd"
+        "segacd",
+        "gamegear"
       ],
       "github": "Arqulation/arqGEN",
       "tag": "v1.0",

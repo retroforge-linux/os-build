@@ -241,7 +241,7 @@ grep -qx 'psx=duckstation' "$LAUNCH_CONF" && ok "launch.conf maps psx to ducksta
   && ok "duckstation: an AppImage, its real binary (not AppRun)" || bad "duckstation emulator.json format/binary: $(jget "$DS_DEF" format) $(jget "$DS_DEF" binary)"
 [ "$(jget "$DS_DEF" args)" = '["-batch", "-fullscreen", "--", "{rom}"]' ] \
   && ok "duckstation args: -batch (back to OGUI on close), -- before the ROM" || bad "duckstation args: $(jget "$DS_DEF" args)"
-for row in gb=arqgba gbc=arqgba gba=arqgba nes=arqnes snes=arqsnes n64=arqn64 megadrive=arqgen segacd=arqgen; do
+for row in gb=arqgba gbc=arqgba gba=arqgba nes=arqnes snes=arqsnes n64=arqn64 megadrive=arqgen segacd=arqgen gamegear=arqgen; do
   grep -qx "$row" "$LAUNCH_CONF" && ok "launch.conf maps ${row%=*} to ${row#*=} (the Arqulation standalones)" \
     || bad "launch.conf does not map $row"
 done
@@ -558,7 +558,7 @@ grep -qE '^target_devices: \[\]$' "$ROOT/rootfs/overlay/etc/inputplumber/devices
 has() { grep -qxF -- "$2" "$SEED_DIR/$1" && ok "$1: $3" || bad "$1 lacks '$2' ($3)"; }
 lacks() { grep -qE -- "$2" "$SEED_DIR/$1" && bad "$1: $3" || ok "$1: no $3"; }
 # The Arqulation standalones (gb, gbc, gba: arqGBA; nes: arqNES; snes: arqSNES; n64: arqN64;
-# megadrive, segacd: arqGEN):
+# megadrive, segacd, gamegear: arqGEN):
 # one frontend (Arqulators' app), each with its own binary and settings folder. Full screen, the Quit hotkey on F4 for Guide+Start,
 # twice; the flat ~/bios; saves and states in ~/saves/<system>, ~/states/<system>: seeded for the main
 # system, so Open on a fresh home starts there, and rewritten before every game only where the

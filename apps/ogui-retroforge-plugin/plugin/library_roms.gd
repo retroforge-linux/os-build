@@ -37,6 +37,7 @@ const SYSTEMS := {
 	"ps3": {"name": "PlayStation 3", "exts": ["iso", "psn"], "dirs": ["PS3_GAME/USRDIR/EBOOT.BIN", "USRDIR/EBOOT.BIN"]},
 	"megadrive": {"name": "Mega Drive", "exts": ["md", "gen", "bin", "zip"]},
 	"segacd": {"name": "Mega CD", "exts": ["chd", "cue"]},
+	"gamegear": {"name": "Game Gear", "exts": ["bin", "gg", "zip", "7z"]},
 	"saturn": {"name": "Saturn", "exts": ["chd", "cue", "ccd", "mds", "iso"]},
 	"dreamcast": {"name": "Dreamcast", "exts": ["chd", "gdi", "cdi", "cue"]},
 	"xbox": {"name": "Xbox", "exts": ["iso", "xiso", "chd"]},
