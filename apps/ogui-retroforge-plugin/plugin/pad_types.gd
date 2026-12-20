@@ -2,9 +2,10 @@ extends RefCounted
 ## InputPlumber's virtual pad, as the plugin needs to know it: which joypad Godot sees is it (the
 ## on-screen keyboard's vibration, osk_haptics.gd), and which pad a Steam or store game gets (Game
 ## settings > Controller, game_settings_page.gd). Every board presents a DualSense Edge (InputPlumber
-## target ds5-edge) since 2026-12-17; a game set to Xbox 360 gets the Xbox 360 pad (xb360) while it
-## runs and until the next game (OGUI patch 0099). No OGUI types: a stock Godot runs it
-## (tests/test-plugin.sh).
+## target ds5-edge) since 2026-12-17, which emulators keep. A Steam or store game gets the Xbox 360 pad
+## (xb360) while it runs, unless set to DualSense (OGUI patches 0099, 0100): since 2026-12-20, when
+## the Edge gave XInput-only, older-SDL and Rewired games no input. No OGUI types: a stock Godot runs
+## it (tests/test-plugin.sh).
 
 ## InputPlumber's pads as Godot's SDL driver reports them (Input.get_joy_info, decimal strings), vendor
 ## -> products: the ds5-edge target (Sony 054c:0df2 = 1356:3570); the xb360 one (Microsoft 045e:028e =
@@ -15,10 +16,10 @@ const PADS := {"1356": ["3570"], "1118": ["654", "2816"]}
 
 ## Where a game's pad is kept: OGUI's own per-game gamepad type, section "game.<its name>", the key
 ## OGUI's per-game Gamepad Settings saves too and LaunchManager applies (patch 0099). None: the
-## board's own pad, the DualSense Edge.
+## default, the Xbox 360 pad for a Steam or store game (patch 0100).
 const CONTROLLER_KEY := "gamepad_profile_target"
-## Game settings > Controller's items: [value, label]. "" erases the key: the board's own pad.
-const CONTROLLERS := [["", "DualSense"], ["xb360", "Xbox 360"]]
+## Game settings > Controller's items: [value, label]. "" erases the key: the default, Xbox 360.
+const CONTROLLERS := [["", "Xbox 360"], ["ds5-edge", "DualSense"]]
 ## The other types OGUI's Gamepad Settings can save there (its Gamepad Type), as the row shows them.
 const CONTROLLER_LABELS := {"ds5-edge": "DualSense", "ds5": "DualSense", "xb360": "Xbox 360",
 	"xbox-elite": "Xbox One Elite", "xbox-series": "Xbox Series", "deck": "Steam Deck",
@@ -42,10 +43,10 @@ static func section(game_name: String) -> String:
 	return "game." + game_name.to_lower()
 
 
-## The Controller row's value for what is saved: "" for nothing or the board's own (a DualSense
-## Edge), else the type.
+## The Controller row's value for what is saved: "" for nothing or the default's own type (Xbox 360,
+## saved before it was the default), else the type.
 static func choice(saved: String) -> String:
-	return "" if saved in ["", "ds5-edge"] else saved
+	return "" if saved in ["", "xb360"] else saved
 
 
 ## The Controller row's items, [value, label] each, for what is saved: a type OGUI's own settings

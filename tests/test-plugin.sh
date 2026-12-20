@@ -1081,10 +1081,11 @@ PY5
 
 # Game settings > Controller (D2): a Steam or store game's own row, after Run on fast cores, saving
 # OGUI's per-game gamepad type (pad_types.gd) in the section of the launch item that runs it, which
-# LaunchManager applies when the game has the screen (OGUI patch 0099); Default erases it. Never a ROM's.
+# LaunchManager applies when the game has the screen (OGUI patch 0099); Default erases it, and OGUI
+# patch 0100 gives such a game the Xbox 360 pad. Never a ROM's.
 # The plugin clears the Xbox types OGUI saved before 2026-12-17 once, as it starts.
 python3 - "$SRC/game_settings_page.gd" "$SRC/plugin.gd" "$ROOT/packages/opengamepadui/source.pin" <<'PYCTL' \
-  && ok "Game settings: a Controller row (Default (DualSense), Xbox 360) for Steam and store games, kept in OGUI's per-game gamepad type" \
+  && ok "Game settings: a Controller row (Default (Xbox 360), DualSense) for Steam and store games, kept in OGUI's per-game gamepad type" \
   || bad "game_settings_page.gd has no Controller row, it is not OGUI's per-game gamepad type, a ROM gets it, or the old Xbox types are not cleared"
 import sys
 s, plugin, pin = (open(p).read() for p in sys.argv[1:4])
@@ -1109,6 +1110,7 @@ assert ready.index("_migrate_pad_types()") < ready.index("add_library(roms)")
 migrate = plugin[plugin.index("func _migrate_pad_types("):plugin.index("func unload(")]
 assert "PadTypes.migrate(config)" in migrate and "_ogui_settings.save()" in migrate
 assert "0099-launch-manager-a-games-own-gamepad-type-and-the-gamepads-own-for-the-rest.patch" in pin
+assert "0100-launch-manager-pc-games-get-the-xbox-360-pad-by-default.patch" in pin
 PYCTL
 
 # =================================================================================================
@@ -1206,11 +1208,11 @@ func _init() -> void:
 	check("ids as ints are read the same", PadTypes.is_ours({"vendor_id": 1356, "product_id": 3570}), true)
 	check("a joypad with no ids is not", PadTypes.is_ours({}), false)
 	check("a game's section is OGUI's, by its launch item's name", PadTypes.section("Hades II"), "game.hades ii")
-	check("nothing saved: the row says the board's own", PadTypes.choice(""), "")
-	check("a DualSense Edge saved (OGUI's Gamepad Settings): the board's own too", PadTypes.choice("ds5-edge"), "")
-	check("Xbox 360 saved: Xbox 360", PadTypes.choice("xb360"), "xb360")
-	check("the row: DualSense, then Xbox 360", PadTypes.items(""), [["", "DualSense"], ["xb360", "Xbox 360"]])
-	check("a Steam Deck pad OGUI's settings saved stays offered, by name", PadTypes.items("deck"), [["", "DualSense"], ["xb360", "Xbox 360"], ["deck", "Steam Deck"]])
+	check("nothing saved: the row says the default", PadTypes.choice(""), "")
+	check("Xbox 360 saved (before it was the default): the default too", PadTypes.choice("xb360"), "")
+	check("a DualSense Edge saved: DualSense", PadTypes.choice("ds5-edge"), "ds5-edge")
+	check("the row: Xbox 360 (the default), then DualSense", PadTypes.items(""), [["", "Xbox 360"], ["ds5-edge", "DualSense"]])
+	check("a Steam Deck pad OGUI's settings saved stays offered, by name", PadTypes.items("deck"), [["", "Xbox 360"], ["ds5-edge", "DualSense"], ["deck", "Steam Deck"]])
 	var config := ConfigFile.new()
 	config.set_value("input", "gamepad_profile_target", "xb360")
 	config.set_value("input", "gamepad_profile", "/home/player/.local/share/opengamepadui/data/gamepad/profiles/global_default.json")

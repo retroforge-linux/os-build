@@ -18,10 +18,10 @@ extends ScrollContainer
 ## the build it runs.
 ## For both, the graphics API of a Unity, Unreal or Godot game built with more than one
 ## (python/graphics_api.py), Run on fast cores ("cpus": on, python/fastcores.py; how is Settings >
-## Games > Fast cores only), and Controller: the pad the game sees, the handheld's own DualSense Edge
-## (Default) or an Xbox 360 pad for a game that misbehaves with a DualSense (user decision
-## 2026-12-17, .claude/plans/ds5-gamepad.plan.md D2). Kept in OGUI's own settings, the per-game
-## gamepad type OGUI patch 0099 applies when the game has the screen (pad_types.gd), not by
+## Games > Fast cores only), and Controller: the pad the game sees, an Xbox 360 pad (Default since
+## 2026-12-20, OGUI patch 0100: the DualSense Edge gave XInput-only, older-SDL and Rewired games no
+## input) or the handheld's own DualSense Edge for a game made for it. Kept in OGUI's own settings, the
+## per-game gamepad type OGUI patch 0099 applies when the game has the screen (pad_types.gd), not by
 ## retroforge-steam-direct or the store: no ROM gets it, since the emulators' seeds name the DualSense.
 ## "Run on fast cores": the emulator's default (Main menu > Apps), On or Off for this game
 ## (CPUS=big / all in the game's conf, which retroforge-launch reads; launch_args.gd). "Screen size"
@@ -108,7 +108,7 @@ const API_STEAM := " When Steam itself starts the game, only with Proton-CachyOS
 const GAME_CPUS_ABOUT := "On: this game runs on the fast CPU cores. Helps a game the CPU holds back; uses more power. Whether it may spill onto the slow cores when the fast ones are busy is one switch for all games: Settings > Games > Fast cores only. Default: Off."
 const GAME_CPUS_STEAM := " When the game starts from this library."
 const PadTypes := preload("pad_types.gd")
-const CONTROLLER_ABOUT := "The pad this game sees. DualSense: the handheld's own, a DualSense Edge (its back buttons too). Xbox 360: for a game that misbehaves with a DualSense (no input, buttons mixed up). It changes when the game next has the screen: a running game sees one pad unplugged and the other plugged in. Default: DualSense."
+const CONTROLLER_ABOUT := "The pad this game sees. Xbox 360: the pad every game knows, with Xbox buttons. DualSense: the handheld's own, a DualSense Edge with its back buttons and motion, for a game made for it (PlayStation buttons). It changes when the game next has the screen: a running game sees one pad unplugged and the other plugged in. Default: Xbox 360."
 const API_LABELS := {"d3d11": "DirectX 11", "d3d12": "DirectX 12", "vulkan": "Vulkan", "opengl": "OpenGL"}
 const STORE_TOOL := "/usr/lib/retroforge/store"
 const STORE_LIBRARY_IDS := ["retroforge-gog", "retroforge-epic"]
@@ -393,7 +393,7 @@ func _fill_game_rows() -> void:
 
 
 ## Controller, for a Steam or store game: the type saved in OGUI's settings for the launch item that
-## runs it (the copy the Store row picks), "DualSense" when none. select() does not emit item_selected,
+## runs it (the copy the Store row picks), the default (Xbox 360) when none. select() does not emit item_selected,
 ## so loading never saves.
 func _fill_controller() -> void:
 	var launch: LibraryLaunchItem = _steam_item if _steam_app > 0 else _store_item
@@ -421,7 +421,7 @@ func _on_controller_selected(index: int) -> void:
 		_ogui_settings.erase_section_key(_controller_section, PadTypes.CONTROLLER_KEY)
 	else:
 		_ogui_settings.set_value(_controller_section, PadTypes.CONTROLLER_KEY, value)
-	logger.info("%s: controller %s" % [_controller_section, value if value != "" else "the board's own (DualSense)"])
+	logger.info("%s: controller %s" % [_controller_section, value if value != "" else "the default (Xbox 360)"])
 
 
 ## The Store row: one item per store the game is owned in, the one it starts from selected.

@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 20 Dec 2026 12:00:00 +0000
+Subject: [PATCH] feat(LaunchManager): Steam, GOG and Epic games get the Xbox
+ 360 pad unless set otherwise
+
+A Steam, GOG or Epic game without a gamepad type of its own now gets the
+Xbox 360 pad instead of the device's own. XInput-only Windows games and
+Rewired games take no other pad, and every game then shows Xbox buttons.
+Emulators and other apps keep the device's own.
+---
+ core/global/launch_manager.gd           |  2 ++
+ core/systems/launcher/gamepad_target.gd | 11 +++++++++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/core/global/launch_manager.gd b/core/global/launch_manager.gd
+index 533f7c9..ba93b2c 100644
+--- a/core/global/launch_manager.gd
++++ b/core/global/launch_manager.gd
+@@ -607,6 +607,8 @@ func set_app_gamepad_profile(app: RunningApp) -> void:
+ 		var section := ".".join(["game", app.launch_item.name.to_lower()])
+ 		profile_path = settings_manager.get_value(section, "gamepad_profile", "") as String
+ 		profile_gamepad = settings_manager.get_value(section, "gamepad_profile_target", "") as String
++		if profile_gamepad.is_empty():
++			profile_gamepad = GamepadTarget.default_for(app.launch_item._provider_id)
+ 	else:
+ 		logger.debug("No app available to set gamepad profile")
+ 	# A profile that is gone is passed over. Asked for, nothing was loaded and the focus profile
+diff --git a/core/systems/launcher/gamepad_target.gd b/core/systems/launcher/gamepad_target.gd
+index 7182f07..7f84b2c 100644
+--- a/core/systems/launcher/gamepad_target.gd
++++ b/core/systems/launcher/gamepad_target.gd
+@@ -8,6 +8,11 @@ extends RefCounted
+ const GAMEPAD_PATH := "target/gamepad"
+ ## Gamepads that come without a touchpad of their own: a touchpad target goes beside them.
+ const WITHOUT_TOUCHPAD := ["xb360", "xbox-series", "xbox-elite", "gamepad", "hori-steam"]
++## The libraries whose games are PC games (Steam, GOG, Epic). Without a type of their own they get
++## the Xbox 360 pad: XInput-only Windows games and Rewired games take no other, and every game shows
++## Xbox buttons. Other apps, emulators among them, keep the device's own.
++const PC_GAME_LIBRARIES := ["retroforge-steam", "retroforge-gog", "retroforge-epic"]
++const PC_GAME_GAMEPAD := "xb360"
+ 
+ 
+ ## The gamepad type among a device's target devices (CompositeDevice.get_target_devices()), or "".
+@@ -28,6 +33,12 @@ static func remember(own: Dictionary, path: String, targets: Array) -> void:
+ 		own[path] = type
+ 
+ 
++## The type a game gets when it has none of its own: the Xbox 360 pad for a PC game (its launch
++## item's library, `library_id`), else "" (the device's own).
++static func default_for(library_id: String) -> String:
++	return PC_GAME_GAMEPAD if library_id in PC_GAME_LIBRARIES else ""
++
++
+ ## The gamepad type a device gets: the game's own (`game_type`), else the device's own (`own_type`),
+ ## else what it has now (`current_type`). "" when none is known: its targets stay as they are.
+ static func for_game(game_type: String, own_type: String, current_type: String) -> String:
+-- 
+2.56.1
+

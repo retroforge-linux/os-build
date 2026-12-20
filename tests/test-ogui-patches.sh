@@ -53,6 +53,8 @@
 #     own type (Game settings > Controller: Xbox 360) when it has one, else the device's own, as
 #     OpenGamepadUI first saw it. Read only beside a profile of the game's own, the Controller row did
 #     nothing; kept from the game before, one game on Xbox 360 left every game after it there.
+#   - 0100 GamepadTarget.default_for: a Steam, GOG or Epic game without a type of its own gets the Xbox
+#     360 pad (the DualSense Edge gave XInput-only and Rewired games no input); other apps none.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1158,6 +1160,54 @@ func _init() -> void:
 	quit(1 if failed else 0)
 GD
   out="$(HOME="$T/home" XDG_CONFIG_HOME="$T/config" timeout 60 "$GODOT" --headless --path "$P99" --script res://gamepad_target_test.gd 2>&1)"; rc=$?
+  printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+  n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+  PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+  if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+    bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR|error' | head -3)"
+  fi
+fi
+
+CASE="PC games get the Xbox 360 pad (0100)"
+P0100="$PATCHES/0100-launch-manager-pc-games-get-the-xbox-360-pad-by-default.patch"
+if [ ! -f "$P0100" ]; then
+  bad "missing $P0100"
+elif [ -z "$GODOT" ]; then
+  printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
+else
+  P100="$T/p100"; mkdir -p "$P100/core/systems/launcher"
+  added_file "$P0099" core/systems/launcher/gamepad_target.gd > "$P100/core/systems/launcher/gamepad_target.gd"
+  (cd "$P100" && git apply --include=core/systems/launcher/gamepad_target.gd "$P0100") \
+    && ok "it applies to 0099's gamepad_target.gd" || bad "it does not apply to 0099's gamepad_target.gd"
+  grep -q '^+			profile_gamepad = GamepadTarget.default_for(app.launch_item._provider_id)$' "$P0100" \
+    && ok "a game without a type of its own gets its library's default" || bad "LaunchManager does not ask default_for"
+  cp "$P100/core/systems/launcher/gamepad_target.gd" "$P100/gamepad_target.gd"
+  printf 'config_version=5\n[application]\nconfig/name="ogui-patches-test"\n' > "$P100/project.godot"
+  cat > "$P100/default_test.gd" <<GD
+extends SceneTree
+
+const GamepadTarget := preload("res://gamepad_target.gd")
+var failed := 0
+
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+
+func _init() -> void:
+	for library in ["retroforge-steam", "retroforge-gog", "retroforge-epic"]:
+		check(library + ": the Xbox 360 pad", GamepadTarget.default_for(library), "xb360")
+	check("an emulator's game: none (the device's own)", GamepadTarget.default_for("retroforge-roms"), "")
+	check("an app with no library: none", GamepadTarget.default_for(""), "")
+	check("a Steam game with no type: the Xbox 360 pad over the Edge", GamepadTarget.for_game(GamepadTarget.default_for("retroforge-steam"), "ds5-edge", "ds5-edge"), "xb360")
+	check("an emulator after it: the device's own back", GamepadTarget.for_game(GamepadTarget.default_for("retroforge-roms"), "ds5-edge", "xb360"), "ds5-edge")
+	quit(1 if failed else 0)
+GD
+  out="$(HOME="$T/home" XDG_CONFIG_HOME="$T/config" timeout 60 "$GODOT" --headless --path "$P100" --script res://default_test.gd 2>&1)"; rc=$?
   printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
   n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
   PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
