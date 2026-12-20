@@ -502,13 +502,15 @@ for want in 200260:FEX_X87REDUCEDPRECISION=0 12100:FEX_X87REDUCEDPRECISION=0 297
 done
 genv "${NOSOC[@]}" 5550 "$GF"
 [ "$RC" = 0 ] && [ "$OUT" = "{}" ] && [ -z "$ERR" ] && ok "a game on no list: nothing, nothing said" || bad "rc=$RC out=$OUT err=$ERR"
-for id in 1145350 1004640 292030 3035570; do
+for id in 1145350 1004640 292030; do
   genv RETROFORGE_DEVICE_ENV="$T/denv-SM8250" "$id" "$GF"; a="$OUT"
   genv RETROFORGE_DEVICE_ENV="$T/denv-SM8650" "$id" "$GF"; b="$OUT"
   genv "${NOSOC[@]}" "$id" "$GF"; c="$OUT"
   [ "$a" = '{"VKD3D_FEATURE_LEVEL": "12_0"}' ] && [ "$b" = "{}" ] && [ "$c" = "{}" ] \
     && ok "app $id: feature level 12_0 on an SM8250 (no sparse images), not on an SM8650 or a board that does not say" || bad "app $id: $a | $b | $c"
 done
+genv RETROFORGE_DEVICE_ENV="$T/denv-SM8250" 3035570 "$GF"
+[ "$OUT" = "{}" ] && ok "Assassin's Creed Mirage: no feature level forced on an SM8250 (our vkd3d-proton grants it)" || bad "out=$OUT"
 mkdir -p "$GF/Proj/Binaries/Win64"; : >"$GF/Proj/Binaries/Win64/Install_PSPC_SDK_Runtime.bat"
 genv "${NOSOC[@]}" 5550 "$GF"
 [ "$OUT" = '{"FEX_X87REDUCEDPRECISION": "0"}' ] && grep -q "app 5550: FEX_X87REDUCEDPRECISION=0" <<<"$ERR" \
