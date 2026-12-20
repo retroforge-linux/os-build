@@ -64,7 +64,7 @@ index 533f7c9..fd43841 100644
  
  # Removes the given PID from our list of running apps
 diff --git a/core/systems/launcher/gamepad_target.gd b/core/systems/launcher/gamepad_target.gd
-index 7182f07..2de65fd 100644
+index 41c2ed0..8868431 100644
 --- a/core/systems/launcher/gamepad_target.gd
 +++ b/core/systems/launcher/gamepad_target.gd
 @@ -8,6 +8,11 @@ extends RefCounted
@@ -78,8 +78,8 @@ index 7182f07..2de65fd 100644
 +const PC_GAME_GAMEPAD := "xb360"
  
  
- ## The gamepad type among a device's target devices (CompositeDevice.get_target_devices()), or "".
-@@ -28,6 +33,22 @@ static func remember(own: Dictionary, path: String, targets: Array) -> void:
+ ## The gamepad type among a device's target devices, or "". CompositeDevice.get_target_devices() lists
+@@ -34,6 +39,22 @@ static func remember(own: Dictionary, path: String, targets: Array) -> void:
  		own[path] = type
  
  
