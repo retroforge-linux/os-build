@@ -45,8 +45,8 @@
 #         200 ms reply window and the game's EVIOCSFF fails with EPERM. Other sources (hidraw,
 #         iio) and targets (Deck, DualSense, ...) keep polling. Drop once upstream carries it.
 #         THE DUALSENSE TARGET every board presents since 2026-12-17 is one that polls: every 4 ms
-#         (src/input/target/mod.rs), ~250 wakeups/s in games and at rest, where the xb360 target
-#         slept. Making it wait as xpad does needs the UHID device's fd, and uhid-virt 0.0.8 (the
+#         (src/input/target/mod.rs), ~250 wakeups/s in emulators and at rest, where the xb360
+#         target, which Steam, GOG and Epic games get since 2026-12-20 (OGUI 0100), sleeps. Making it wait as xpad does needs the UHID device's fd, and uhid-virt 0.0.8 (the
 #         newest) keeps it private (no AsRawFd/AsFd on UHIDDevice): an uhid-virt change upstream, or
 #         a vendored copy, comes first. Measure it on hardware (0005's method) before deciding.
 #   0006  ours, building on upstream PR #590 (giodotblue: FastRPC discovery, the `fastrpc:` source
@@ -69,7 +69,8 @@
 #   0007  ours, for upstream: gyro aiming. A device profile's `gyro` block turns the gyroscope
 #         into the right stick, the left stick or the mouse, as Steam Input's gyro as joystick and
 #         gyro as mouse do, added to the real stick (composite_device/gyro_aim.rs). Always on, or
-#         with a button held, held to turn it off, or pressed to toggle it; a turn is taken about
+#         with a button held, held to turn it off, or pressed to toggle it (a toggle stays on
+#         through OGUI's menu profile, which has no gyro block, and back); a turn is taken about
 #         gravity (player space), so a handheld held upright turns instead of steering. OGUI patch
 #         0101 writes the block from a game's Game settings > Gyro rows. With 0006 the source of
 #         the gyro on Qualcomm boards. User request 2026-12-20: motion like a Steam Deck's.

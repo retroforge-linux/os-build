@@ -17,7 +17,7 @@ A game without them loads its profile as before.
  create mode 100644 core/systems/launcher/gyro_settings.gd
 
 diff --git a/core/global/launch_manager.gd b/core/global/launch_manager.gd
-index ba93b2c..d3c1ad2 100644
+index fd43841..2f807fc 100644
 --- a/core/global/launch_manager.gd
 +++ b/core/global/launch_manager.gd
 @@ -74,6 +74,7 @@ var _input_manager: InputManager
@@ -75,7 +75,7 @@ index ba93b2c..d3c1ad2 100644
  
  		# Set the target gamepad if one was specified
  		if not gamepad.is_empty():
-@@ -831,6 +834,26 @@ func _with_guide_layer(profile_path: String) -> String:
+@@ -842,6 +845,26 @@ func _with_guide_layer(profile_path: String) -> String:
  	return guided
  
  

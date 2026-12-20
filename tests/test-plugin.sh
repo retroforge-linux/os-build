@@ -1084,11 +1084,11 @@ PY5
 # LaunchManager applies when the game has the screen (OGUI patch 0099); Default erases it, and OGUI
 # patch 0100 gives such a game the Xbox 360 pad. Never a ROM's.
 # The plugin clears the Xbox types OGUI saved before 2026-12-17 once, as it starts.
-python3 - "$SRC/game_settings_page.gd" "$SRC/plugin.gd" "$ROOT/packages/opengamepadui/source.pin" <<'PYCTL' \
+python3 - "$SRC/game_settings_page.gd" "$SRC/plugin.gd" "$ROOT/packages/opengamepadui/source.pin" "$ROOT/packages/opengamepadui/patches/0100-launch-manager-pc-games-get-the-xbox-360-pad-by-default.patch" "$SRC/pad_types.gd" <<'PYCTL' \
   && ok "Game settings: a Controller row (Default (Xbox 360), DualSense) for Steam and store games, kept in OGUI's per-game gamepad type" \
   || bad "game_settings_page.gd has no Controller row, it is not OGUI's per-game gamepad type, a ROM gets it, or the old Xbox types are not cleared"
-import sys
-s, plugin, pin = (open(p).read() for p in sys.argv[1:4])
+import re, sys
+s, plugin, pin, p0100, pad_types = (open(p).read() for p in sys.argv[1:6])
 assert "const PadTypes := preload(\"pad_types.gd\")" in s
 build = s[s.index("func _build_page("):s.index("func _rom_dropdown(")]
 assert build.index('_game_cpus = _game_dropdown("Run on fast cores"') < build.index('_controller.title = "Controller"')
@@ -1109,6 +1109,12 @@ ready = plugin[plugin.index("func _ready("):plugin.index("func _migrate_pad_type
 assert ready.index("_migrate_pad_types()") < ready.index("add_library(roms)")
 migrate = plugin[plugin.index("func _migrate_pad_types("):plugin.index("func unload(")]
 assert "PadTypes.migrate(config)" in migrate and "_ogui_settings.save()" in migrate
+assert "PadTypes.migrated(config)" in migrate, "the plugin skips migrate() only once both steps ran"
+# PC games are the same libraries everywhere: OGUI 0100's, pad_types.gd's, the rows'
+def libraries(text, name):
+    return re.findall(r'"([^"]+)"', re.search(r'const %s := \[([^\]]*)\]' % name, text).group(1))
+assert libraries(p0100, "PC_GAME_LIBRARIES") == libraries(pad_types, "PC_GAME_LIBRARIES"), "0100 and pad_types.gd name other PC libraries"
+assert [re.search(r'const STEAM_LIBRARY_ID := "([^"]+)"', s).group(1)] + libraries(s, "STORE_LIBRARY_IDS") == libraries(pad_types, "PC_GAME_LIBRARIES"), "the rows' libraries are not the PC ones"
 assert "0099-launch-manager-a-games-own-gamepad-type-and-the-gamepads-own-for-the-rest.patch" in pin
 assert "0100-launch-manager-pc-games-get-the-xbox-360-pad-by-default.patch" in pin
 PYCTL
@@ -1172,12 +1178,14 @@ fi
 # =================================================================================================
 # pad_types.gd on a stock Godot: which joypad is InputPlumber's pad, for the on-screen keyboard's buzz
 # (osk_haptics.gd). The DualSense Edge every board presents since 2026-12-17 (Sony 054c:0df2), the Xbox
-# 360 pad a game set to it leaves behind (045e:028e) and an old image's Elite (045e:0b00); never a Play
+# 360 pad a PC game has while it runs (045e:028e) and an old image's Elite (045e:0b00); never a Play
 # Together guest's Series pad (045e:0b13) or a plain DualSense (054c:0ce6), as Godot's get_joy_info
-# reports them (decimal strings). And Game settings > Controller (D2 of .claude/plans/ds5-gamepad.plan.md):
-# OGUI's per-game gamepad type, in the section of the game's launch item; DualSense (the board's own)
-# erases it; a type OGUI's own Gamepad Settings saved stays offered; the Xbox types saved before
-# 2026-12-17 (OGUI wrote the pad's type beside every profile it saved) go once, a later Xbox 360 stays.
+# reports them (decimal strings). And Game settings > Controller: OGUI's per-game gamepad type, in the
+# section of the game's launch item; Default (Xbox 360, OGUI 0100) erases it and DualSense saves
+# ds5-edge; a type OGUI's own Gamepad Settings saved stays offered; the Xbox types saved before
+# 2026-12-17 and the DualSense Edges saved before 2026-12-20 (OGUI wrote the pad's type beside every
+# profile it saved, the default of the day) go once each, a type set later stays. And which running
+# game can use the motion sensors: not a PC game on the Xbox 360 pad with gyro aiming off.
 CASE="pad types"
 GODOT="${RETROFORGE_GODOT:-$(command -v godot || true)}"
 grep -q '^const PadTypes := preload("pad_types.gd")$' "$SRC/osk_haptics.gd" && grep -q 'if PadTypes.is_ours(Input.get_joy_info(id)):' "$SRC/osk_haptics.gd" \
@@ -1222,16 +1230,36 @@ func _init() -> void:
 	config.set_value("game.hollow knight", "gamepad_profile_target", "ds5-edge")
 	config.set_value("game.hollow knight", "gamepad_profile", "/x.json")
 	config.set_value("display", "gamepad_profile_target", "xb360")
-	check("migrate: the global and every game's old Xbox type go", PadTypes.migrate(config), 3)
+	config.set_value("game.celeste", "gamepad_profile_target", "ds5")
+	config.set_value("input", "gamepad_profile_target", "xb360")
+	check("not migrated yet", PadTypes.migrated(config), false)
+	check("migrate: the global and every game's old Xbox type go, and the games' DualSense Edges", PadTypes.migrate(config), 4)
+	check("migrated: both steps", PadTypes.migrated(config), true)
 	check("migrate: those keys are gone, the rest of the sections kept",
 		[config.has_section_key("input", "gamepad_profile_target"), config.has_section_key("input", "gamepad_profile"),
-		config.has_section_key("game.hades", "gamepad_profile_target"), config.has_section_key("game.braid", "gamepad_profile_target")],
-		[false, true, false, false])
-	check("migrate: another type and a DualSense stay, and a section that is no game's is not read",
-		[config.get_value("game.megabonk", "gamepad_profile_target"), config.get_value("game.hollow knight", "gamepad_profile_target"),
-		config.get_value("display", "gamepad_profile_target")], ["deck", "ds5-edge", "xb360"])
+		config.has_section_key("game.hades", "gamepad_profile_target"), config.has_section_key("game.braid", "gamepad_profile_target"),
+		config.has_section_key("game.hollow knight", "gamepad_profile_target"), config.has_section_key("game.hollow knight", "gamepad_profile")],
+		[false, true, false, false, false, true])
+	check("migrate: another type and a plain DualSense stay, and a section that is no game's is not read",
+		[config.get_value("game.megabonk", "gamepad_profile_target"), config.get_value("game.celeste", "gamepad_profile_target"),
+		config.get_value("display", "gamepad_profile_target")], ["deck", "ds5", "xb360"])
 	config.set_value("game.hades", "gamepad_profile_target", "xb360")
-	check("migrate: once; a game set to Xbox 360 after it keeps it", [PadTypes.migrate(config), config.get_value("game.hades", "gamepad_profile_target")], [0, "xb360"])
+	config.set_value("game.hollow knight", "gamepad_profile_target", "ds5-edge")
+	check("migrate: once; a game set to Xbox 360 or DualSense after it keeps it",
+		[PadTypes.migrate(config), config.get_value("game.hades", "gamepad_profile_target"), config.get_value("game.hollow knight", "gamepad_profile_target")], [0, "xb360", "ds5-edge"])
+	var only_first := ConfigFile.new()
+	only_first.set_value("retroforge", PadTypes.MIGRATED_KEY, true)
+	only_first.set_value("game.hades", "gamepad_profile_target", "ds5-edge")
+	only_first.set_value("input", "gamepad_profile_target", "ds5-edge")
+	check("an image that ran the first step: only the second runs, on games only",
+		[PadTypes.migrated(only_first), PadTypes.migrate(only_first), only_first.has_section_key("game.hades", "gamepad_profile_target"), only_first.get_value("input", "gamepad_profile_target")],
+		[false, 1, false, "ds5-edge"])
+	check("motion: an emulator's game uses it", PadTypes.uses_motion("retroforge-roms", "", ""), true)
+	check("motion: an app with no library uses it", PadTypes.uses_motion("", "", ""), true)
+	check("motion: a Steam game on the Xbox 360 pad with Gyro off does not", PadTypes.uses_motion("retroforge-steam", "", ""), false)
+	check("motion: nor one with Xbox 360 saved", PadTypes.uses_motion("retroforge-gog", "xb360", ""), false)
+	check("motion: a PC game aiming with the gyro does", PadTypes.uses_motion("retroforge-epic", "", "right_stick"), true)
+	check("motion: a PC game set to DualSense does", PadTypes.uses_motion("retroforge-steam", "ds5-edge", ""), true)
 	quit(1 if failed else 0)
 GD
   out="$(timeout 300 "$GODOT" --headless --script "$T/pad_types_test.gd" 2>&1)"; rc=$?
@@ -1291,16 +1319,19 @@ func check(what: String, got, want) -> void:
 		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
 
 func _init() -> void:
-	var pocket_max := ["Gamepad:Button:South", "Gamepad:Button:LeftPaddle1", "Gamepad:Button:RightPaddle1", "Gyroscope:Center", "Accelerometer:Center"]
+	var pocket_max := ["Gamepad:Button:South", "Gamepad:Button:LeftPaddle2", "Gamepad:Button:RightPaddle2", "Gyroscope:Center", "Accelerometer:Center"]
 	check("a pad with a gyro has one", GyroAim.has_gyro(pocket_max), true)
 	check("a pad without one has none", GyroAim.has_gyro(["Gamepad:Button:South"]), false)
-	check("its back buttons, in order", GyroAim.back_buttons(pocket_max), [["LeftPaddle1", "the left back button"], ["RightPaddle1", "the right back button"]])
+	check("its back buttons (M1/M2 are Paddle2, capability_maps.d), in order", GyroAim.back_buttons(pocket_max), [["LeftPaddle2", "the left back button"], ["RightPaddle2", "the right back button"]])
+	var micro2 := ["Gamepad:Button:LeftPaddle1", "Gamepad:Button:RightPaddle1", "Gamepad:Button:LeftPaddle2", "Gamepad:Button:RightPaddle2", "Gyroscope:Center"]
+	check("back buttons first, then the extra ones (the Micro 2's LC/RC, Paddle1)", GyroAim.back_buttons(micro2).map(func(b): return b[1]),
+		["the left back button", "the right back button", "the left extra button", "the right extra button"])
 	check("no back buttons: Gyro on is Always only", GyroAim.activation_items([]), [["", "Always"]])
 	var items := GyroAim.activation_items(GyroAim.back_buttons(pocket_max))
 	check("each back button held, held off, and toggled", items.size(), 7)
-	check("the first button held", items[1], ["hold|LeftPaddle1", "While holding the left back button"])
-	check("held to turn it off", items[2], ["hold_off|LeftPaddle1", "Off while holding the left back button"])
-	check("toggled", items[3], ["toggle|LeftPaddle1", "Press the left back button to turn it on and off"])
+	check("the first button held", items[1], ["hold|LeftPaddle2", "While holding the left back button"])
+	check("held to turn it off", items[2], ["hold_off|LeftPaddle2", "Off while holding the left back button"])
+	check("toggled", items[3], ["toggle|LeftPaddle2", "Press the left back button to turn it on and off"])
 	check("nothing saved: Always", GyroAim.activation_choice("", ""), "")
 	check("always saved: Always", GyroAim.activation_choice("always", "LeftPaddle1"), "")
 	check("a hold saved", GyroAim.activation_choice("hold", "RightPaddle1"), "hold|RightPaddle1")

@@ -10,17 +10,18 @@ gyro as mouse. The gyro is added to the real stick instead of replacing
 it, past a small dead zone, and once it moves at least past a game's own
 stick dead zone. It can be always on, on while a button is held, off
 while it is held, or toggled by a button. When it stops, the stick goes
-back to its real value and the mouse stops.
+back to its real value and the mouse stops. A toggled gyro stays on through
+a profile without one, as a menu loads, and back to the same toggle.
 
 Turning is taken about the way the accelerometer says is up (player
 space), so a handheld held upright turns rather than steers.
 ---
  .../schema/device_profile_v1.json             |  47 +++
  src/config/mod.rs                             |  32 ++
- src/input/composite_device/gyro_aim.rs        | 350 ++++++++++++++++++
- src/input/composite_device/gyro_aim_test.rs   | 303 +++++++++++++++
+ src/input/composite_device/gyro_aim.rs        | 363 ++++++++++++++++++
+ src/input/composite_device/gyro_aim_test.rs   | 327 ++++++++++++++++
  src/input/composite_device/mod.rs             |  34 ++
- 5 files changed, 766 insertions(+)
+ 5 files changed, 803 insertions(+)
  create mode 100644 src/input/composite_device/gyro_aim.rs
  create mode 100644 src/input/composite_device/gyro_aim_test.rs
 
@@ -134,10 +135,10 @@ index 543f6b9..5bc76f0 100644
  impl DeviceProfile {
 diff --git a/src/input/composite_device/gyro_aim.rs b/src/input/composite_device/gyro_aim.rs
 new file mode 100644
-index 0000000..e13a30d
+index 0000000..82200ec
 --- /dev/null
 +++ b/src/input/composite_device/gyro_aim.rs
-@@ -0,0 +1,350 @@
+@@ -0,0 +1,363 @@
 +//! Gyro aiming: a device profile's `gyro` settings turn the gyroscope into a stick or the mouse, as
 +//! Steam Input's "gyro as joystick" and "gyro as mouse" do. The gyro is added to the real stick
 +//! rather than replacing it, and it can be always on, on while a button is held, off while it is
@@ -259,7 +260,8 @@ index 0000000..e13a30d
 +pub struct GyroAim {
 +    settings: Option<GyroAimSettings>,
 +    held: bool,
-+    toggled: bool,
++    /// The toggle button that has turned the gyro on, if one has
++    toggled: Option<GamepadButton>,
 +    /// The last real value of the stick the gyro goes to, as the targets got it
 +    real_stick: (f64, f64),
 +    /// What the gyro adds now: stick units, or pixels per second for the mouse
@@ -275,6 +277,7 @@ index 0000000..e13a30d
 +    /// the old settings were doing (the stick back to its real value, the mouse stopped).
 +    pub fn load(&mut self, config: Option<&GyroAimConfig>) -> Vec<NativeEvent> {
 +        let reset = self.reset_output();
++        let loaded = config.is_some();
 +        self.settings = match config.map(GyroAimSettings::from_config) {
 +            Some(Ok(settings)) => Some(settings),
 +            Some(Err(e)) => {
@@ -284,7 +287,15 @@ index 0000000..e13a30d
 +            None => None,
 +        };
 +        self.held = false;
-+        self.toggled = false;
++        // A gyro toggled on stays on through a profile without gyro aiming and back to the same
++        // toggle: OpenGamepadUI loads its own profile whenever its menu opens over a game, and the
++        // game's again when it closes. Other gyro settings start it off.
++        let same_toggle = self.settings.as_ref().is_some_and(|settings| {
++            settings.activation == GyroActivation::Toggle && settings.button == self.toggled
++        });
++        if loaded && !same_toggle {
++            self.toggled = None;
++        }
 +        reset
 +    }
 +
@@ -302,7 +313,7 @@ index 0000000..e13a30d
 +            GyroActivation::Always => true,
 +            GyroActivation::Hold => self.held,
 +            GyroActivation::HoldOff => !self.held,
-+            GyroActivation::Toggle => self.toggled,
++            GyroActivation::Toggle => self.toggled.is_some() && self.toggled == settings.button,
 +        }
 +    }
 +
@@ -318,7 +329,10 @@ index 0000000..e13a30d
 +                let was_active = self.is_active();
 +                let pressed = event.pressed();
 +                if settings.activation == GyroActivation::Toggle && pressed && !self.held {
-+                    self.toggled = !self.toggled;
++                    self.toggled = match self.toggled {
++                        Some(_) => None,
++                        None => settings.button.clone(),
++                    };
 +                }
 +                self.held = pressed;
 +                if was_active && !self.is_active() {
@@ -490,10 +504,10 @@ index 0000000..e13a30d
 +}
 diff --git a/src/input/composite_device/gyro_aim_test.rs b/src/input/composite_device/gyro_aim_test.rs
 new file mode 100644
-index 0000000..b7862b1
+index 0000000..7deb780
 --- /dev/null
 +++ b/src/input/composite_device/gyro_aim_test.rs
-@@ -0,0 +1,303 @@
+@@ -0,0 +1,327 @@
 +#[cfg(test)]
 +mod tests {
 +    use crate::{
@@ -715,6 +729,30 @@ index 0000000..b7862b1
 +        assert!(!aim.is_active());
 +        assert_eq!(out.len(), 1, "turned off: the mouse stops");
 +        assert!(close(xy(&out[0]), (0.0, 0.0)));
++    }
++
++    #[test]
++    fn toggle_kept_through_the_menu() {
++        let toggle = "output: mouse\nactivation: toggle\nbutton: LeftPaddle1\n";
++        let mut aim = aim(toggle);
++        aim.source_event(&button(GamepadButton::LeftPaddle1, true));
++        aim.source_event(&button(GamepadButton::LeftPaddle1, false));
++        assert!(aim.is_active());
++        // OpenGamepadUI's menu profile has no gyro block, then the game's comes back
++        aim.load(None);
++        assert!(!aim.is_active(), "no gyro aiming in the menu");
++        aim.load(Some(&config(toggle)));
++        assert!(aim.is_active(), "still toggled on back in the game");
++        // Another toggle button, or another activation, starts it off
++        aim.load(Some(&config("output: mouse\nactivation: toggle\nbutton: RightPaddle1\n")));
++        assert!(!aim.is_active());
++        aim.load(Some(&config(toggle)));
++        assert!(!aim.is_active(), "a toggle the other settings ended stays off");
++        aim.source_event(&button(GamepadButton::LeftPaddle1, true));
++        assert!(aim.is_active());
++        aim.load(Some(&config("output: mouse\nactivation: hold\nbutton: LeftPaddle1\n")));
++        aim.load(Some(&config(toggle)));
++        assert!(!aim.is_active());
 +    }
 +
 +    #[test]

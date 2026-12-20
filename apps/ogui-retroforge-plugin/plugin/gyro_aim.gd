@@ -17,9 +17,12 @@ const INVERT_Y := "gyro_invert_y"
 
 ## The Gyro row: [value of OUTPUT, label]; "" erases it, the default: off.
 const MODES := [["", "Off"], ["right_stick", "Right stick"], ["left_stick", "Left stick"], ["mouse", "Mouse"]]
-## The back buttons InputPlumber may have, as it names them, and as the rows name them.
-const BACK_BUTTONS := [["LeftPaddle1", "the left back button"], ["RightPaddle1", "the right back button"],
-	["LeftPaddle2", "the second left back button"], ["RightPaddle2", "the second right back button"]]
+## The buttons InputPlumber may have that games do without, as it names them and as the rows name
+## them. The boards send their back buttons to Paddle2, the DualSense Edge's back paddles (Pocket Max
+## M1/M2, the Micro 2's), and their extra face buttons to Paddle1, the Edge's Fn buttons (the Micro 2's
+## and the Evo's LC/RC): capability_maps.d.
+const BACK_BUTTONS := [["LeftPaddle2", "the left back button"], ["RightPaddle2", "the right back button"],
+	["LeftPaddle1", "the left extra button"], ["RightPaddle1", "the right extra button"]]
 ## The Gyro sensitivity row: [value of SENSITIVITY, label]; "" erases it, the default: 1.
 const SENSITIVITIES := [["0.5", "Low"], ["", "Medium"], ["1.5", "High"], ["2", "Very high"]]
 ## The Invert gyro row: [invert_x, invert_y, label].

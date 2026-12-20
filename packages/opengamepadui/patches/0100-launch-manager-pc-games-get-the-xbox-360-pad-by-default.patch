@@ -8,13 +8,20 @@ A Steam, GOG or Epic game without a gamepad type of its own now gets the
 Xbox 360 pad instead of the device's own. XInput-only Windows games and
 Rewired games take no other pad, and every game then shows Xbox buttons.
 Emulators and other apps keep the device's own.
+
+When a game stops with the menus in front, every device goes back to its
+own type, so the next app starts on the pad it keeps. Gamepad Settings
+shows a game's default type and saves one only when it is picked: saving
+the pad in place gave every game whose settings were opened in the menus
+the device's own type for good.
 ---
- core/global/launch_manager.gd           |  2 ++
- core/systems/launcher/gamepad_target.gd | 11 +++++++++++
- 2 files changed, 13 insertions(+)
+ core/global/launch_manager.gd               | 18 ++++++++++++++++++
+ core/systems/launcher/gamepad_target.gd     | 21 +++++++++++++++++++++
+ core/ui/card_ui/gamepad/gamepad_settings.gd | 16 ++++++++++++++--
+ 3 files changed, 53 insertions(+), 2 deletions(-)
 
 diff --git a/core/global/launch_manager.gd b/core/global/launch_manager.gd
-index 533f7c9..ba93b2c 100644
+index 533f7c9..fd43841 100644
 --- a/core/global/launch_manager.gd
 +++ b/core/global/launch_manager.gd
 @@ -607,6 +607,8 @@ func set_app_gamepad_profile(app: RunningApp) -> void:
@@ -26,8 +33,38 @@ index 533f7c9..ba93b2c 100644
  	else:
  		logger.debug("No app available to set gamepad profile")
  	# A profile that is gone is passed over. Asked for, nothing was loaded and the focus profile
+@@ -707,6 +709,17 @@ func set_focus_profile() -> void:
+ 		_load_profile(device, FOCUS_PROFILE)
+ 
+ 
++## Puts every device that a game gave another gamepad type back on its own (gamepad_target.gd).
++func _restore_own_gamepads() -> void:
++	for device: CompositeDevice in input_plumber.get_composite_devices():
++		var own := str(_own_gamepads.get(device.dbus_path, ""))
++		if own.is_empty() or own == GamepadTarget.current(device.get_target_devices()):
++			continue
++		var target_devices := GamepadTarget.target_devices(own)
++		logger.info("Setting target devices back to the device's own: ", target_devices)
++		device.set_target_devices(target_devices)
++
++
+ ## Loads `path` on `device`, through profile_filter when one is set.
+ func _load_profile(device: CompositeDevice, path: String) -> void:
+ 	if profile_filter.is_valid():
+@@ -902,6 +915,11 @@ func _on_app_state_changed(from: RunningApp.STATE, to: RunningApp.STATE, app: Ru
+ 		state_machine.remove_state(in_game_state)
+ 		state_machine.remove_state(in_game_menu_state)
+ 		all_apps_stopped.emit()
++	# A game's gamepad type ends with it. Back in the menus every device is its own type again, so
++	# whatever starts next (an emulator, PortMaster's gptokeyb, a launcher's pad mappings) opens
++	# the gamepad it keeps. Before, the last game's type stayed until another game had the focus.
++	if _ogui_focused:
++		_restore_own_gamepads()
+ 
+ 
+ # Removes the given PID from our list of running apps
 diff --git a/core/systems/launcher/gamepad_target.gd b/core/systems/launcher/gamepad_target.gd
-index 7182f07..7f84b2c 100644
+index 7182f07..2de65fd 100644
 --- a/core/systems/launcher/gamepad_target.gd
 +++ b/core/systems/launcher/gamepad_target.gd
 @@ -8,6 +8,11 @@ extends RefCounted
@@ -42,7 +79,7 @@ index 7182f07..7f84b2c 100644
  
  
  ## The gamepad type among a device's target devices (CompositeDevice.get_target_devices()), or "".
-@@ -28,6 +33,12 @@ static func remember(own: Dictionary, path: String, targets: Array) -> void:
+@@ -28,6 +33,22 @@ static func remember(own: Dictionary, path: String, targets: Array) -> void:
  		own[path] = type
  
  
@@ -52,9 +89,74 @@ index 7182f07..7f84b2c 100644
 +	return PC_GAME_GAMEPAD if library_id in PC_GAME_LIBRARIES else ""
 +
 +
++## default_for a library item, from its launch items' libraries (LibraryLaunchItem._provider_id): the
++## Xbox 360 pad when one of them is a PC game's.
++static func default_for_item(launch_items: Array) -> String:
++	for launch_item in launch_items:
++		var type := default_for(str(launch_item.get("_provider_id")))
++		if not type.is_empty():
++			return type
++	return ""
++
++
  ## The gamepad type a device gets: the game's own (`game_type`), else the device's own (`own_type`),
  ## else what it has now (`current_type`). "" when none is known: its targets stay as they are.
  static func for_game(game_type: String, own_type: String, current_type: String) -> String:
+diff --git a/core/ui/card_ui/gamepad/gamepad_settings.gd b/core/ui/card_ui/gamepad/gamepad_settings.gd
+index d1cfc18..f6b3429 100644
+--- a/core/ui/card_ui/gamepad/gamepad_settings.gd
++++ b/core/ui/card_ui/gamepad/gamepad_settings.gd
+@@ -24,6 +24,11 @@ var library_item: LibraryItem
+ var gamepad_types := ["Xbox 360", "XBox One Elite", "DualSense Edge", "Steam Deck", "Horipad Steam Controller"]
+ var gamepad_types_icons := ["XBox 360", "Xbox One", "PS5", "Steam Deck", "Steam Deck"] #From res://assets/gamepad/icon_mappings
+ var gamepad_type_selected := 0
++## Whether the gamepad type was picked in the dropdown since these settings opened: only then is it
++## saved as the game's own. Saving the type in place made every game whose settings were opened in
++## the menus a DualSense game, and a PC game's default Xbox 360 pad (gamepad_target.gd) never applied.
++var _gamepad_type_picked := false
++const GamepadTarget := preload("res://core/systems/launcher/gamepad_target.gd")
+ var mapping_elements: Dictionary = {}
+ var logger := Log.get_logger("GamepadSettings", Log.LEVEL.INFO)
+ 
+@@ -62,6 +67,7 @@ func _ready() -> void:
+ 
+ 	var on_gamepad_selected := func(item_selected: int):
+ 		self.gamepad_type_selected = item_selected
++		self._gamepad_type_picked = true
+ 		if self.profile:
+ 			var gamepad_type := self.get_selected_target_gamepad()
+ 			self.profile_gamepad = InputPlumberProfile.get_target_device_string(gamepad_type)
+@@ -145,6 +151,7 @@ func _on_state_entered(_from: State) -> void:
+ 	# Set the library item, if one exists
+ 	self.library_item = null
+ 	self.profile = null
++	self._gamepad_type_picked = false
+ 	if gamepad_state.has_meta("item"):
+ 		self.library_item = gamepad_state.get_meta("item") as LibraryItem
+ 
+@@ -172,7 +179,11 @@ func _on_state_entered(_from: State) -> void:
+ 	else:
+ 		self.profile_label.text = self.library_item.name
+ 		profile_path = settings_manager.get_library_value(self.library_item, "gamepad_profile", "") as String
+-		# Check if we have a profile target, otherwise use the currently set one
++		# Check if we have a profile target, otherwise the one the game gets by default (a PC game's
++		# Xbox 360 pad), otherwise use the currently set one
++		var default_gamepad := GamepadTarget.default_for_item(self.library_item.launch_items)
++		if not default_gamepad.is_empty():
++			self.profile_gamepad = default_gamepad
+ 		self.profile_gamepad = settings_manager.get_library_value(self.library_item, "gamepad_profile_target", self.profile_gamepad) as String
+ 
+ 	self.profile = _load_profile(profile_path)
+@@ -693,7 +704,8 @@ func _save_profile() -> void:
+ 	# Update the game settings to use this gamepad profile
+ 	var section := "game.{0}".format([library_item.name.to_lower()])
+ 	settings_manager.set_value(section, "gamepad_profile", path)
+-	settings_manager.set_value(section, "gamepad_profile_target", self.profile_gamepad)
++	if _gamepad_type_picked:
++		settings_manager.set_value(section, "gamepad_profile_target", self.profile_gamepad)
+ 	logger.debug("Saved gamepad profile to: " + path)
+ 	notify.text = "Gamepad profile saved"
+ 	notification_manager.show(notify)
 -- 
 2.56.1
 

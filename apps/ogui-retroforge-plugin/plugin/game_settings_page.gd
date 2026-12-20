@@ -110,7 +110,7 @@ const GAME_CPUS_STEAM := " When the game starts from this library."
 const PadTypes := preload("pad_types.gd")
 const GyroAim := preload("gyro_aim.gd")
 const GYRO_ABOUT := "Aims with the handheld's motion, as Steam Input does: turning and tilting it moves the right stick, the left stick or the mouse. Right stick suits most games; Mouse is the most precise, but some games then show keyboard buttons. Default: Off."
-const GYRO_ON_ABOUT := "When the gyro aims: always, or with a back button: while it is held, except while it is held, or each press turning it on or off. On the Xbox 360 pad the game never sees the back buttons."
+const GYRO_ON_ABOUT := "When the gyro aims: always, or with one of the handheld's back or extra buttons: while it is held, except while it is held, or each press turning it on or off. On the Xbox 360 pad the game never sees those buttons."
 const GYRO_SPEED_ABOUT := "How far the aim moves for a turn of the handheld. Default: Medium."
 const GYRO_INVERT_ABOUT := "Turns the gyro's up and down, or its left and right, the other way. Default: Off."
 const CONTROLLER_ABOUT := "The pad this game sees. Xbox 360: the pad every game knows, with Xbox buttons. DualSense: the handheld's own, a DualSense Edge with its back buttons and motion, for a game made for it (PlayStation buttons). It changes when the game next has the screen: a running game sees one pad unplugged and the other plugged in. Default: Xbox 360."
@@ -145,7 +145,7 @@ var _driver: Control
 var _api: Control
 var _game_cpus: Control  # Run on fast cores, for a Steam or store game
 var _controller: Control  # Controller (OGUI's per-game gamepad type), for a Steam or store game
-var _controller_values: Array = []  # what each of its items saves ("" erases: the board's own pad)
+var _controller_values: Array = []  # what each of its items saves ("" erases: the default, Xbox 360)
 var _controller_section := ""  # the OGUI settings section the row saves to
 var _input_plumber := load("res://core/systems/input/input_plumber.tres") as InputPlumberInstance
 var _gyro: Control  # Gyro (gyro_aim.gd), in the Controller row's section, for a pad with a gyro

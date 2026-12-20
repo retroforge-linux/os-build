@@ -30,6 +30,14 @@ const CONTROLLER_LABELS := {"ds5-edge": "DualSense", "ds5": "DualSense", "xb360"
 const OLD_TYPES := ["xb360", "xbox-elite"]
 ## The setting that says migrate() has run (OGUI's settings, section "retroforge").
 const MIGRATED_KEY := "gamepad_types_ds5"
+## A game's DualSense Edge saved before 2026-12-20 was the default of the day, the board's own pad
+## (OGUI's Gamepad Settings saved the pad in place beside every profile). Since then it means a game
+## set to DualSense over a PC game's Xbox 360 default, so those go too, once (migrate()).
+const DEFAULT_TYPES := ["ds5-edge"]
+const DEFAULT_MIGRATED_KEY := "gamepad_types_pc"
+## The libraries of PC games, which get the Xbox 360 pad by default (OGUI patch 0100's
+## PC_GAME_LIBRARIES; tests/test-plugin.sh checks the two match).
+const PC_GAME_LIBRARIES := ["retroforge-steam", "retroforge-gog", "retroforge-epic"]
 
 
 ## Whether a joypad (Input.get_joy_info) is InputPlumber's pad (PADS).
@@ -59,18 +67,35 @@ static func items(saved: String) -> Array:
 	return out
 
 
-## Once: the types saved before 2026-12-17 (OLD_TYPES) are erased from OGUI's settings, the global
-## one and every game's, so those games get the board's DualSense Edge. A game set to Xbox 360 after
-## that keeps it. Returns how many went (0 when it has run before).
+## Whether migrate() has run, both of its steps.
+static func migrated(config: ConfigFile) -> bool:
+	return config.get_value("retroforge", MIGRATED_KEY, false) and config.get_value("retroforge", DEFAULT_MIGRATED_KEY, false)
+
+
+## Once each: the types saved before 2026-12-17 (OLD_TYPES) are erased from OGUI's settings, the global
+## one and every game's, and the DualSense Edges games saved before 2026-12-20 (DEFAULT_TYPES), so those
+## games get their default pad: a PC game the Xbox 360 one, anything else the board's own. A type set
+## after that stays. Returns how many went (0 when both have run before).
 static func migrate(config: ConfigFile) -> int:
-	if config.get_value("retroforge", MIGRATED_KEY, false):
+	return _erase_once(config, MIGRATED_KEY, OLD_TYPES, true) + _erase_once(config, DEFAULT_MIGRATED_KEY, DEFAULT_TYPES, false)
+
+
+static func _erase_once(config: ConfigFile, done_key: String, types: Array, with_global: bool) -> int:
+	if config.get_value("retroforge", done_key, false):
 		return 0
 	var erased := 0
 	for name in config.get_sections():
-		if name != "input" and not name.begins_with("game."):
+		if not name.begins_with("game.") and not (with_global and name == "input"):
 			continue
-		if config.has_section_key(name, CONTROLLER_KEY) and str(config.get_value(name, CONTROLLER_KEY)) in OLD_TYPES:
+		if config.has_section_key(name, CONTROLLER_KEY) and str(config.get_value(name, CONTROLLER_KEY)) in types:
 			config.erase_section_key(name, CONTROLLER_KEY)
 			erased += 1
-	config.set_value("retroforge", MIGRATED_KEY, true)
+	config.set_value("retroforge", done_key, true)
 	return erased
+
+
+## Whether a running game can use the motion sensors: all but a PC game (its launch item's library,
+## `library_id`) on the Xbox 360 pad (`saved_type` "" or xb360) with gyro aiming off (`gyro_output`
+## ""). That pad has no motion device, so only gyro aiming (InputPlumber 0007) reads them there.
+static func uses_motion(library_id: String, saved_type: String, gyro_output: String) -> bool:
+	return not library_id in PC_GAME_LIBRARIES or choice(saved_type) != "" or gyro_output != ""

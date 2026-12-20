@@ -50,11 +50,13 @@
 #     again, df in the background: rebuilt at each show, they stalled the settings list as the focus
 #     passed Disks (Air X). Kept too long, a swapped or formatted SD card would show the old card's.
 #   - 0099 GamepadTarget: which gamepad a composite device presents while a game has the focus. A game's
-#     own type (Game settings > Controller: Xbox 360) when it has one, else the device's own, as
+#     own type (Game settings > Controller: DualSense) when it has one, else the device's own, as
 #     OpenGamepadUI first saw it. Read only beside a profile of the game's own, the Controller row did
 #     nothing; kept from the game before, one game on Xbox 360 left every game after it there.
 #   - 0100 GamepadTarget.default_for: a Steam, GOG or Epic game without a type of its own gets the Xbox
-#     360 pad (the DualSense Edge gave XInput-only and Rewired games no input); other apps none.
+#     360 pad (the DualSense Edge gave XInput-only and Rewired games no input); other apps none. When
+#     a game stops with the menus in front every device goes back to its own type, and OGUI's Gamepad
+#     Settings saves a game's type only when one is picked (patch lines only: they need OGUI's types).
 #   - 0101 GyroSettings.block: a game's gyro_* settings as the InputPlumber profile's `gyro` block
 #     (InputPlumber patch 0007), which LaunchManager adds to the profile it loads (*_gyro.json).
 set -uo pipefail
@@ -1183,6 +1185,16 @@ else
     && ok "it applies to 0099's gamepad_target.gd" || bad "it does not apply to 0099's gamepad_target.gd"
   grep -q '^+			profile_gamepad = GamepadTarget.default_for(app.launch_item._provider_id)$' "$P0100" \
     && ok "a game without a type of its own gets its library's default" || bad "LaunchManager does not ask default_for"
+  # The restore runs after the stopped app has left the running list and, with no app left, after
+  # the in-game state went (its exit loads the focus profile), so the menus are in front by then.
+  awk '/^@@ .*func _on_app_state_changed/{f=1} f&&/^\+	if _ogui_focused:$/{getline; if ($0 ~ /^\+		_restore_own_gamepads\(\)$/) print "ok"; exit}' "$P0100" | grep -q ok \
+    && ok "a stopped game's devices go back to their own type with the menus in front" || bad "nothing puts the devices back on their own type when a game stops"
+  grep -q '^+		if own.is_empty() or own == GamepadTarget.current(device.get_target_devices()):$' "$P0100" \
+    && ok "only a device on another type is set again" || bad "_restore_own_gamepads sets devices already on their own type"
+  grep -q '^+	if _gamepad_type_picked:$' "$P0100" && grep -q '^-	settings_manager.set_value(section, "gamepad_profile_target", self.profile_gamepad)$' "$P0100" \
+    && ok "Gamepad Settings saves a game's type only when one is picked" || bad "Gamepad Settings saves the pad in place as the game's type"
+  grep -q '^+		var default_gamepad := GamepadTarget.default_for_item(self.library_item.launch_items)$' "$P0100" \
+    && ok "Gamepad Settings shows a game's default type" || bad "Gamepad Settings shows the pad in place for a game with no type"
   cp "$P100/core/systems/launcher/gamepad_target.gd" "$P100/gamepad_target.gd"
   printf 'config_version=5\n[application]\nconfig/name="ogui-patches-test"\n' > "$P100/project.godot"
   cat > "$P100/default_test.gd" <<GD
@@ -1207,6 +1219,9 @@ func _init() -> void:
 	check("an app with no library: none", GamepadTarget.default_for(""), "")
 	check("a Steam game with no type: the Xbox 360 pad over the Edge", GamepadTarget.for_game(GamepadTarget.default_for("retroforge-steam"), "ds5-edge", "ds5-edge"), "xb360")
 	check("an emulator after it: the device's own back", GamepadTarget.for_game(GamepadTarget.default_for("retroforge-roms"), "ds5-edge", "xb360"), "ds5-edge")
+	check("a library item with a Steam launch item: the Xbox 360 pad", GamepadTarget.default_for_item([{"_provider_id": "retroforge-roms"}, {"_provider_id": "retroforge-steam"}]), "xb360")
+	check("a library item of ROMs only: none", GamepadTarget.default_for_item([{"_provider_id": "retroforge-roms"}]), "")
+	check("a library item with no launch items: none", GamepadTarget.default_for_item([]), "")
 	quit(1 if failed else 0)
 GD
   out="$(HOME="$T/home" XDG_CONFIG_HOME="$T/config" timeout 60 "$GODOT" --headless --path "$P100" --script res://default_test.gd 2>&1)"; rc=$?

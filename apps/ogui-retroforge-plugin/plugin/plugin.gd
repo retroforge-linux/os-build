@@ -271,14 +271,15 @@ func _ready() -> void:
 
 
 ## Once, before any game starts: the Xbox pad types OGUI saved before every board's pad was a
-## DualSense Edge (2026-12-17) go, so those games get the DualSense (pad_types.gd migrate).
+## DualSense Edge (2026-12-17) go, and the DualSense Edges saved before PC games got the Xbox 360 pad
+## (2026-12-20), so those games get their default pad (pad_types.gd migrate).
 func _migrate_pad_types() -> void:
 	var config = _ogui_settings.get("_config")
-	if not config is ConfigFile or config.get_value("retroforge", PadTypes.MIGRATED_KEY, false):
+	if not config is ConfigFile or PadTypes.migrated(config):
 		return
 	var erased := PadTypes.migrate(config)
 	_ogui_settings.save()
-	logger.info("every board's pad is a DualSense Edge: %d saved Xbox pad type(s) cleared" % erased)
+	logger.info("%d saved pad type(s) cleared: those games get their default pad" % erased)
 
 
 func unload() -> void:

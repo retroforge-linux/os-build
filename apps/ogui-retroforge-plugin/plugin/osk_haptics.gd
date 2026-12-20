@@ -28,8 +28,8 @@ const PULSE := {"light": [0.45, 0.035], "medium": [0.65, 0.045], "strong": [0.9,
 const ENTER_SCALE := 1.5
 const SHIFT_SCALE := 0.75
 ## InputPlumber's pad, which joypad Godot sees is it (pad_types.gd): the DualSense Edge every board
-## presents, or the Xbox 360 pad a game set to it leaves until the next game. A Play Together guest's
-## pad is not ours to buzz.
+## presents, or the Xbox 360 pad a PC game has while it runs (the keyboard can open over it). A Play
+## Together guest's pad is not ours to buzz.
 const PadTypes := preload("pad_types.gd")
 
 var settings := load("res://core/global/settings_manager.tres") as SettingsManager

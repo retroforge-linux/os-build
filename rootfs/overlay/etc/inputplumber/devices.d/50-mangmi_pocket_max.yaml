@@ -31,8 +31,8 @@
 # src/input/target/xpad.rs gives paddles, until Megabonk's Rewired (Linux), which has no definition
 # for the Elite 2, showed a dead D-pad and an inverted stick (Air X, RP5, 2026-12-11); then the Xbox
 # 360 pad (xb360, 2026-12-12), which every library knows but which carries no paddles, motion or
-# touchpad. A game that misbehaves on a DualSense gets the 360 pad back on its own: Game settings >
-# Controller (OpenGamepadUI's per-game gamepad_profile_target, its patch 0099).
+# touchpad. Steam, GOG and Epic games still get the 360 pad while they run (OpenGamepadUI patch 0100),
+# unless set to DualSense in Game settings > Controller (its per-game gamepad_profile_target, 0099).
 #
 # THE KEYBOARD TARGET IS GONE, and that follows from the `...` button moving to gamepad QuickAccess
 # (2026-09-06, settled by a press on an AYN Thor Lite running upstream's ret1). It was here for

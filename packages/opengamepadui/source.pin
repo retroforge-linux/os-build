@@ -511,7 +511,7 @@
 #         config's; core/systems/launcher/gamepad_target.gd). Before, the type was read only beside a
 #         per-game profile, and a game without one kept whatever type the game before had set: one
 #         game on Xbox 360 left every game after it there. The plugin's Game settings > Controller row
-#         (DualSense / Xbox 360, every board a DualSense Edge since 2026-12-17) needs both.
+#         (Default, the Xbox 360 pad for a PC game since 0100 / DualSense) needs both.
 #   0100  ours, RetroForge-only: the power menu gets Android and Bootloader buttons after Shutdown,
 #         behind a separator: reboots with "android" / "bootloader" as the reboot argument, as
 #         `systemctl reboot --reboot-argument=...` gives it, which the device tree's reboot-mode
@@ -523,7 +523,11 @@
 #         (gamepad_target.gd's default_for, by the launch item's library). On the Pocket Max
 #         (2026-12-20) the DualSense Edge gave XInput-only games (Stealth Inc 2), an older SDL2
 #         (Hades), older Rewired (Moving Out) and Rewired on Linux (West of Loathing) no input or half
-#         of it; the Xbox 360 pad worked in all of them. Emulators keep the device's own.
+#         of it; the Xbox 360 pad worked in all of them. Emulators keep the device's own. When a
+#         game stops with the menus in front, every device goes back to its own type, so what starts
+#         next (an emulator, PortMaster's gptokeyb, a launcher's pad mappings) opens the pad it
+#         keeps. OGUI's Gamepad Settings shows a game's default type and saves one only when it is
+#         picked: saving the pad in place gave a game the device's own type for good.
 #   0101  ours: a game's gyro aiming (its gyro_* settings, the plugin's Game settings > Gyro rows)
 #         becomes the `gyro` block of the InputPlumber profile LaunchManager loads for it, saved
 #         beside that profile as *_gyro.json (core/systems/launcher/gyro_settings.gd). InputPlumber

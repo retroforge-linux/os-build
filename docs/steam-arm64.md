@@ -1347,6 +1347,8 @@ paths (VR streaming, pairing over the Frame's own hotspot, echo cancellation) sw
   and forwards gyro, trackpads and paddles. The handheld's own controls reach Steam as InputPlumber's
   virtual DualSense Edge (since 2026-12-17; an Xbox 360 pad before), whose hidraw node those rules
   open to Steam too, so Steam Input reads its paddles and, where a board has a source, its motion.
+  Steam, GOG and Epic games launched from OGUI get an Xbox 360 pad instead while they run (OGUI
+  patch 0100, 2026-12-20), with Game settings > Gyro for gyro aiming (InputPlumber patch 0007).
 - **Hardware decode.** The client decodes H.264/HEVC through its own stateful V4L2 decoder
   (`CV4L2Accel`): it probes `/dev/video-dec0..99` and `/dev/video0..99` for a mem2mem device, so
   iris (every SoC; SM6115 and SM4450 since 2026-11-23 through `kernel/patches/1280`, venus before)
