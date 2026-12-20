@@ -108,6 +108,11 @@ const API_STEAM := " When Steam itself starts the game, only with Proton-CachyOS
 const GAME_CPUS_ABOUT := "On: this game runs on the fast CPU cores. Helps a game the CPU holds back; uses more power. Whether it may spill onto the slow cores when the fast ones are busy is one switch for all games: Settings > Games > Fast cores only. Default: Off."
 const GAME_CPUS_STEAM := " When the game starts from this library."
 const PadTypes := preload("pad_types.gd")
+const GyroAim := preload("gyro_aim.gd")
+const GYRO_ABOUT := "Aims with the handheld's motion, as Steam Input does: turning and tilting it moves the right stick, the left stick or the mouse. Right stick suits most games; Mouse is the most precise, but some games then show keyboard buttons. Default: Off."
+const GYRO_ON_ABOUT := "When the gyro aims: always, or with a back button: while it is held, except while it is held, or each press turning it on or off. On the Xbox 360 pad the game never sees the back buttons."
+const GYRO_SPEED_ABOUT := "How far the aim moves for a turn of the handheld. Default: Medium."
+const GYRO_INVERT_ABOUT := "Turns the gyro's up and down, or its left and right, the other way. Default: Off."
 const CONTROLLER_ABOUT := "The pad this game sees. Xbox 360: the pad every game knows, with Xbox buttons. DualSense: the handheld's own, a DualSense Edge with its back buttons and motion, for a game made for it (PlayStation buttons). It changes when the game next has the screen: a running game sees one pad unplugged and the other plugged in. Default: Xbox 360."
 const API_LABELS := {"d3d11": "DirectX 11", "d3d12": "DirectX 12", "vulkan": "Vulkan", "opengl": "OpenGL"}
 const STORE_TOOL := "/usr/lib/retroforge/store"
@@ -142,6 +147,12 @@ var _game_cpus: Control  # Run on fast cores, for a Steam or store game
 var _controller: Control  # Controller (OGUI's per-game gamepad type), for a Steam or store game
 var _controller_values: Array = []  # what each of its items saves ("" erases: the board's own pad)
 var _controller_section := ""  # the OGUI settings section the row saves to
+var _input_plumber := load("res://core/systems/input/input_plumber.tres") as InputPlumberInstance
+var _gyro: Control  # Gyro (gyro_aim.gd), in the Controller row's section, for a pad with a gyro
+var _gyro_on: Control  # Gyro on: always or a back button; these three show while Gyro is on
+var _gyro_speed: Control
+var _gyro_invert: Control
+var _gyro_on_values: Array = []  # what each Gyro on item saves (GyroAim.activation_items())
 var _values := {}  # a row's key -> what each of its items saves
 var _picked := {}  # a row's key -> the index selected, put back when a change is refused or cancelled
 var _builds := {}  # "build" -> the build ("linux", "windows") each item is
@@ -258,6 +269,21 @@ func _build_page() -> void:
 	_controller.visible = false
 	_controller.item_selected.connect(_on_controller_selected)
 	_rows.add_child(_controller)
+	# Gyro aiming: OGUI's settings too, the game's section, which OGUI patch 0101 puts in the profile
+	_gyro = _gyro_row("Gyro", GYRO_ABOUT, _on_gyro_selected)
+	_gyro_on = _gyro_row("Gyro on", GYRO_ON_ABOUT, _on_gyro_on_selected)
+	_gyro_speed = _gyro_row("Gyro sensitivity", GYRO_SPEED_ABOUT, _on_gyro_speed_selected)
+	_gyro_invert = _gyro_row("Invert gyro", GYRO_INVERT_ABOUT, _on_gyro_invert_selected)
+
+
+func _gyro_row(title: String, description: String, selected: Callable) -> Control:
+	var row = dropdown_scene.instantiate()
+	row.title = title
+	row.description = description
+	row.visible = false
+	row.item_selected.connect(selected)
+	_rows.add_child(row)
+	return row
 
 
 func _rom_dropdown(rows: Node, title: String, description: String, selected: Callable) -> Control:
@@ -339,6 +365,7 @@ func _on_game_settings_entered(_from: State) -> void:
 		row.visible = _item != null
 	_fill_game_rows()
 	_fill_controller()  # after: _fill_game_rows hides the helper's rows until its answer
+	_fill_gyro()  # after: it saves to the Controller row's section
 	if button.visible != show:
 		button.visible = show
 		_recalculate(button.get_parent())
@@ -422,6 +449,76 @@ func _on_controller_selected(index: int) -> void:
 	else:
 		_ogui_settings.set_value(_controller_section, PadTypes.CONTROLLER_KEY, value)
 	logger.info("%s: controller %s" % [_controller_section, value if value != "" else "the default (Xbox 360)"])
+
+
+## Gyro, for a Steam or store game on a pad with a gyro (gyro_aim.gd): its gyro aiming, saved in
+## the Controller row's section. Gyro on offers the back buttons the pad has. The rows after Gyro show
+## only while it is on. select() does not emit item_selected, so loading never saves.
+func _fill_gyro() -> void:
+	var capabilities := []
+	for device in _input_plumber.get_composite_devices():
+		capabilities.append_array(Array(device.capabilities))
+	_gyro.visible = _controller_section != "" and GyroAim.has_gyro(capabilities)
+	for row in [_gyro, _gyro_on, _gyro_speed, _gyro_invert]:
+		row.clear()
+	_gyro_on_values.clear()
+	if not _gyro.visible:
+		_show_gyro_rows()
+		return
+	var section := _controller_section
+	var modes: Array = GyroAim.MODES.map(func(item: Array) -> String: return item[0])
+	for item in GyroAim.MODES:
+		_gyro.add_item("Default (Off)" if item[0] == "" else item[1])
+	_gyro.select(maxi(0, modes.find(str(_ogui_settings.get_value(section, GyroAim.OUTPUT, "")))))
+	for item in GyroAim.activation_items(GyroAim.back_buttons(capabilities)):
+		_gyro_on_values.append(item[0])
+		_gyro_on.add_item(item[1])
+	var activation := GyroAim.activation_choice(str(_ogui_settings.get_value(section, GyroAim.ACTIVATION, "")),
+		str(_ogui_settings.get_value(section, GyroAim.BUTTON, "")))
+	_gyro_on.select(maxi(0, _gyro_on_values.find(activation)))
+	var speeds: Array = GyroAim.SENSITIVITIES.map(func(item: Array) -> String: return item[0])
+	for item in GyroAim.SENSITIVITIES:
+		_gyro_speed.add_item("Default (%s)" % item[1] if item[0] == "" else item[1])
+	_gyro_speed.select(maxi(0, speeds.find(str(_ogui_settings.get_value(section, GyroAim.SENSITIVITY, "")))))
+	for item in GyroAim.INVERTS:
+		_gyro_invert.add_item("Default (Off)" if item[2] == "Off" else item[2])
+	_gyro_invert.select(GyroAim.invert_index(_ogui_settings.get_value(section, GyroAim.INVERT_X, false) == true,
+		_ogui_settings.get_value(section, GyroAim.INVERT_Y, false) == true))
+	_show_gyro_rows()
+
+
+func _show_gyro_rows() -> void:
+	var on: bool = _gyro.visible and _gyro.selected > 0
+	for row in [_gyro_on, _gyro_speed, _gyro_invert]:
+		row.visible = on
+	_focus_group.recalculate_focus()
+
+
+func _on_gyro_selected(index: int) -> void:
+	if _controller_section == "" or index < 0 or index >= GyroAim.MODES.size():
+		return
+	GyroAim.save_value(_ogui_settings, _controller_section, GyroAim.OUTPUT, GyroAim.MODES[index][0])
+	logger.info("%s: gyro %s" % [_controller_section, GyroAim.MODES[index][1]])
+	_show_gyro_rows()
+
+
+func _on_gyro_on_selected(index: int) -> void:
+	if _controller_section == "" or index < 0 or index >= _gyro_on_values.size():
+		return
+	GyroAim.save_activation(_ogui_settings, _controller_section, _gyro_on_values[index])
+
+
+func _on_gyro_speed_selected(index: int) -> void:
+	if _controller_section == "" or index < 0 or index >= GyroAim.SENSITIVITIES.size():
+		return
+	GyroAim.save_value(_ogui_settings, _controller_section, GyroAim.SENSITIVITY, GyroAim.SENSITIVITIES[index][0])
+
+
+func _on_gyro_invert_selected(index: int) -> void:
+	if _controller_section == "" or index < 0 or index >= GyroAim.INVERTS.size():
+		return
+	GyroAim.save_value(_ogui_settings, _controller_section, GyroAim.INVERT_X, GyroAim.INVERTS[index][0])
+	GyroAim.save_value(_ogui_settings, _controller_section, GyroAim.INVERT_Y, GyroAim.INVERTS[index][1])
 
 
 ## The Store row: one item per store the game is owned in, the one it starts from selected.

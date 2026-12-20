@@ -66,7 +66,14 @@
 #         rotation, the one per-board input once the vendor registry is applied (Air X, Pocket Max,
 #         KONKR Pocket FIT ELITE). Verified on the Pocket Max through ds5-edge: accel on all three
 #         axes, gyro yaw.
+#   0007  ours, for upstream: gyro aiming. A device profile's `gyro` block turns the gyroscope
+#         into the right stick, the left stick or the mouse, as Steam Input's gyro as joystick and
+#         gyro as mouse do, added to the real stick (composite_device/gyro_aim.rs). Always on, or
+#         with a button held, held to turn it off, or pressed to toggle it; a turn is taken about
+#         gravity (player space), so a handheld held upright turns instead of steering. OGUI patch
+#         0101 writes the block from a game's Game settings > Gyro rows. With 0006 the source of
+#         the gyro on Qualcomm boards. User request 2026-12-20: motion like a Steam Deck's.
 name: inputplumber
 pkgbuild_local: PKGBUILD
-patches: 0001-feat-Input-Layers-add-input-layers-to-map-button-com.patch 0002-feat-Input-Layers-emit-events-when-a-layer-activatio.patch 0003-fix-Input-Layers-release-layer-outputs-before-loadin.patch 0004-fix-DBus-threshold-axis-and-trigger-input-a-profile-translated.patch 0005-perf-wait-for-input-instead-of-polling-source-and-target-devices.patch 0006-feat-SSC-Qualcomm-Sensor-Core-accelerometer-and-gyro.patch
+patches: 0001-feat-Input-Layers-add-input-layers-to-map-button-com.patch 0002-feat-Input-Layers-emit-events-when-a-layer-activatio.patch 0003-fix-Input-Layers-release-layer-outputs-before-loadin.patch 0004-fix-DBus-threshold-axis-and-trigger-input-a-profile-translated.patch 0005-perf-wait-for-input-instead-of-polling-source-and-target-devices.patch 0006-feat-SSC-Qualcomm-Sensor-Core-accelerometer-and-gyro.patch 0007-feat-Gyro-a-device-profile-can-aim-with-the-gyro-as-a-stick-or-the-mouse.patch
 pkgrel_suffix: 1

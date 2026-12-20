@@ -1,0 +1,154 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 20 Dec 2026 12:00:00 +0000
+Subject: [PATCH] feat(LaunchManager): a game's gyro aiming goes into the
+ profile it loads
+
+A game's gyro settings (gyro_output, gyro_activation, gyro_button,
+gyro_sensitivity, gyro_invert_x and gyro_invert_y in its settings
+section) become the `gyro` block of the InputPlumber profile loaded
+while it has the focus, saved beside that profile as *_gyro.json.
+InputPlumber then turns the gyro into a stick or the mouse for it.
+A game without them loads its profile as before.
+---
+ core/global/launch_manager.gd          | 31 ++++++++++++++++---
+ core/systems/launcher/gyro_settings.gd | 41 ++++++++++++++++++++++++++
+ 2 files changed, 68 insertions(+), 4 deletions(-)
+ create mode 100644 core/systems/launcher/gyro_settings.gd
+
+diff --git a/core/global/launch_manager.gd b/core/global/launch_manager.gd
+index ba93b2c..d3c1ad2 100644
+--- a/core/global/launch_manager.gd
++++ b/core/global/launch_manager.gd
+@@ -74,6 +74,7 @@ var _input_manager: InputManager
+ const OguiIdCache := preload("res://core/systems/launcher/ogui_id_cache.gd")
+ const DeclaredProfile := preload("res://core/systems/launcher/declared_profile.gd")
+ const GamepadTarget := preload("res://core/systems/launcher/gamepad_target.gd")
++const GyroSettings := preload("res://core/systems/launcher/gyro_settings.gd")
+ ## Each composite device's own gamepad type (DBus path -> type), as first seen (gamepad_target.gd)
+ var _own_gamepads := {}
+ const FocusOffers := preload("res://core/systems/launcher/focus_offers.gd")
+@@ -603,12 +604,14 @@ func set_app_gamepad_profile(app: RunningApp) -> void:
+ 	# gamepads to use them.
+ 	var profile_path := ""
+ 	var profile_gamepad := ""
++	var gyro := {}
+ 	if app and app.launch_item:
+ 		var section := ".".join(["game", app.launch_item.name.to_lower()])
+ 		profile_path = settings_manager.get_value(section, "gamepad_profile", "") as String
+ 		profile_gamepad = settings_manager.get_value(section, "gamepad_profile_target", "") as String
+ 		if profile_gamepad.is_empty():
+ 			profile_gamepad = GamepadTarget.default_for(app.launch_item._provider_id)
++		gyro = GyroSettings.block(func(key: String): return settings_manager.get_value(section, key, ""))
+ 	else:
+ 		logger.debug("No app available to set gamepad profile")
+ 	# A profile that is gone is passed over. Asked for, nothing was loaded and the focus profile
+@@ -618,7 +621,7 @@ func set_app_gamepad_profile(app: RunningApp) -> void:
+ 		profile_path = ""
+ 	if not profile_path.is_empty():
+ 		logger.debug("Using profile '" + profile_path + "' with gamepad type '" + profile_gamepad + "'")
+-		set_gamepad_profile(profile_path, profile_gamepad)
++		set_gamepad_profile(profile_path, profile_gamepad, gyro)
+ 		return
+ 
+ 	# Then the profile the game's launcher declared, which also covers an app OpenGamepadUI did
+@@ -631,11 +634,11 @@ func set_app_gamepad_profile(app: RunningApp) -> void:
+ 		return
+ 
+ 	logger.debug("Using global gamepad profile")
+-	set_gamepad_profile("", profile_gamepad)
++	set_gamepad_profile("", profile_gamepad, gyro)
+ 
+ 
+ ## Sets the gamepad profile for the running app with the given profile
+-func set_gamepad_profile(profile_path: String, target_gamepad: String = "") -> void:
++func set_gamepad_profile(profile_path: String, target_gamepad: String = "", gyro: Dictionary = {}) -> void:
+ 	# A game's profile waits until the game has focus
+ 	if _ogui_focused:
+ 		set_focus_profile()
+@@ -683,7 +686,7 @@ func set_gamepad_profile(profile_path: String, target_gamepad: String = "") -> v
+ 
+ 		var modified := InputPlumber.save_target_modified_profile(profile_path, gamepad)
+ 		if not modified.is_empty():
+-			_load_profile(device, _with_guide_layer(modified))
++			_load_profile(device, _with_gyro(_with_guide_layer(modified), gyro))
+ 
+ 		# Set the target gamepad if one was specified
+ 		if not gamepad.is_empty():
+@@ -831,6 +834,26 @@ func _with_guide_layer(profile_path: String) -> String:
+ 	return guided
+ 
+ 
++## The profile at `profile_path` with the game's gyro aiming (GyroSettings.block()), saved beside it as
++## *_gyro.json, or `profile_path` itself when the game has none.
++func _with_gyro(profile_path: String, gyro: Dictionary) -> String:
++	if gyro.is_empty():
++		return profile_path
++	var profile = JSON.parse_string(FileAccess.get_file_as_string(profile_path))
++	if not profile is Dictionary:
++		logger.warn("Unable to parse " + profile_path + ", the game's gyro aiming is left out")
++		return profile_path
++	profile["gyro"] = gyro
++	var with_gyro := profile_path.trim_suffix(".json") + "_gyro.json"
++	var file := FileAccess.open(with_gyro, FileAccess.WRITE)
++	if not file:
++		logger.error("Unable to save " + with_gyro + ", the game's gyro aiming is left out")
++		return profile_path
++	file.store_string(JSON.stringify(_whole_numbers_as_ints(profile), "\t"))
++	logger.info("Gyro aiming for this game: " + str(gyro))
++	return with_gyro
++
++
+ ## The value with every whole-number float turned back into an int. JSON.parse_string reads every
+ ## number as a float and JSON.stringify writes 1.0 back, and InputPlumber refuses the whole profile
+ ## ("Failed to parse file") when an integer field holds one: its `version` is an integer, so a
+diff --git a/core/systems/launcher/gyro_settings.gd b/core/systems/launcher/gyro_settings.gd
+new file mode 100644
+index 0000000..9881bf9
+--- /dev/null
++++ b/core/systems/launcher/gyro_settings.gd
+@@ -0,0 +1,41 @@
++extends RefCounted
++
++## A game's gyro aiming: the keys in the game's settings section (the RetroForge plugin's Game
++## settings > Gyro rows write them) and the `gyro` block LaunchManager adds to the InputPlumber
++## profile it loads for the game (InputPlumber's gyro aiming, composite_device/gyro_aim.rs).
++
++## Where the gyro goes: right_stick, left_stick or mouse. Unset: no gyro aiming.
++const OUTPUT := "gyro_output"
++## When it acts: always (unset), hold, hold_off or toggle, with BUTTON.
++const ACTIVATION := "gyro_activation"
++## The gamepad button ACTIVATION uses, as InputPlumber names it (e.g. LeftPaddle1).
++const BUTTON := "gyro_button"
++## A multiplier, 1 when unset.
++const SENSITIVITY := "gyro_sensitivity"
++const INVERT_X := "gyro_invert_x"
++const INVERT_Y := "gyro_invert_y"
++
++const OUTPUTS := ["right_stick", "left_stick", "mouse"]
++const ACTIVATIONS := ["always", "hold", "hold_off", "toggle"]
++
++
++## The profile's `gyro` block for a game's settings, read with `value_of` (key -> value, "" when the
++## key is unset), or {} when the game has no gyro aiming.
++static func block(value_of: Callable) -> Dictionary:
++	var output := str(value_of.call(OUTPUT))
++	if not output in OUTPUTS:
++		return {}
++	var out := {"output": output}
++	var activation := str(value_of.call(ACTIVATION))
++	var button := str(value_of.call(BUTTON))
++	if activation in ACTIVATIONS and activation != "always" and not button.is_empty():
++		out["activation"] = activation
++		out["button"] = button
++	var sensitivity := str(value_of.call(SENSITIVITY))
++	if sensitivity.is_valid_float() and float(sensitivity) > 0.0:
++		out["sensitivity"] = float(sensitivity)
++	if str(value_of.call(INVERT_X)) == "true":
++		out["invert_x"] = true
++	if str(value_of.call(INVERT_Y)) == "true":
++		out["invert_y"] = true
++	return out
+-- 
+2.56.1
+

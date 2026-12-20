@@ -1,0 +1,881 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 20 Dec 2026 12:00:00 +0000
+Subject: [PATCH] feat(Gyro): a device profile can aim with the gyro, as a
+ stick or the mouse
+
+A profile's new `gyro` block turns the gyroscope into the right stick,
+the left stick or the mouse, like Steam Input's gyro as joystick and
+gyro as mouse. The gyro is added to the real stick instead of replacing
+it, past a small dead zone, and once it moves at least past a game's own
+stick dead zone. It can be always on, on while a button is held, off
+while it is held, or toggled by a button. When it stops, the stick goes
+back to its real value and the mouse stops.
+
+Turning is taken about the way the accelerometer says is up (player
+space), so a handheld held upright turns rather than steers.
+---
+ .../schema/device_profile_v1.json             |  47 +++
+ src/config/mod.rs                             |  32 ++
+ src/input/composite_device/gyro_aim.rs        | 350 ++++++++++++++++++
+ src/input/composite_device/gyro_aim_test.rs   | 303 +++++++++++++++
+ src/input/composite_device/mod.rs             |  34 ++
+ 5 files changed, 766 insertions(+)
+ create mode 100644 src/input/composite_device/gyro_aim.rs
+ create mode 100644 src/input/composite_device/gyro_aim_test.rs
+
+diff --git a/rootfs/usr/share/inputplumber/schema/device_profile_v1.json b/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
+index ef30c3b..f24b580 100644
+--- a/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
++++ b/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
+@@ -56,6 +56,9 @@
+           "items": {
+             "$ref": "#/definitions/Layer"
+           }
++        },
++        "gyro": {
++          "$ref": "#/definitions/Gyro"
+         }
+       },
+       "required": [
+@@ -65,6 +68,50 @@
+         "version"
+       ]
+     },
++    "Gyro": {
++      "type": "object",
++      "description": "Gyro aiming: the gyroscope as a stick or the mouse, as Steam Input's gyro settings",
++      "additionalProperties": false,
++      "properties": {
++        "output": {
++          "type": "string",
++          "enum": ["right_stick", "left_stick", "mouse"]
++        },
++        "activation": {
++          "type": "string",
++          "description": "always (the default), hold (while button is held), hold_off (except while it is held) or toggle (each press of button)",
++          "enum": ["always", "hold", "hold_off", "toggle"]
++        },
++        "button": {
++          "type": "string",
++          "description": "The gamepad button activation uses, e.g. LeftPaddle1"
++        },
++        "sensitivity": {
++          "type": "number",
++          "description": "A multiplier: 1 moves a stick all the way at 180 deg/s and the mouse 20 pixels per degree",
++          "exclusiveMinimum": 0
++        },
++        "invert_x": {
++          "type": "boolean"
++        },
++        "invert_y": {
++          "type": "boolean"
++        },
++        "deadzone": {
++          "type": "number",
++          "description": "Rotation below this, in deg/s, is ignored (1.5 by default)",
++          "minimum": 0
++        },
++        "anti_deadzone": {
++          "type": "number",
++          "description": "The smallest stick deflection the gyro gives once it moves (0.15 by default)",
++          "minimum": 0,
++          "maximum": 0.9
++        }
++      },
++      "required": ["output"],
++      "title": "Gyro"
++    },
+     "Mapping": {
+       "title": "Mapping",
+       "type": "object",
+diff --git a/src/config/mod.rs b/src/config/mod.rs
+index 543f6b9..5bc76f0 100644
+--- a/src/config/mod.rs
++++ b/src/config/mod.rs
+@@ -46,6 +46,38 @@ pub struct DeviceProfile {
+     /// Named sets of mappings that override the base mappings while active
+     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+     pub layers: Vec<ProfileLayer>,
++    /// Gyro aiming: the gyroscope as a stick or the mouse (composite_device/gyro_aim.rs)
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub gyro: Option<GyroAimConfig>,
++}
++
++/// A profile's gyro aiming, as Steam Input's gyro settings: where the gyro goes, when it acts and
++/// how much it moves.
++#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
++#[serde(rename_all = "snake_case")]
++pub struct GyroAimConfig {
++    /// One of `right_stick`, `left_stick` or `mouse`
++    pub output: String,
++    /// One of `always` (the default), `hold` (while `button` is held), `hold_off` (except while it
++    /// is held) or `toggle` (each press of `button` turns it on or off)
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub activation: Option<String>,
++    /// The gamepad button `activation` uses, e.g. `LeftPaddle1`
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub button: Option<String>,
++    /// A multiplier: 1.0 moves a stick all the way at 180 deg/s and the mouse 20 pixels per degree
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub sensitivity: Option<f64>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub invert_x: Option<bool>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub invert_y: Option<bool>,
++    /// Rotation below this, in deg/s, is ignored (1.5 by default)
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub deadzone: Option<f64>,
++    /// The smallest stick deflection the gyro gives once it moves, 0.0-0.9 (0.15 by default)
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub anti_deadzone: Option<f64>,
+ }
+ 
+ impl DeviceProfile {
+diff --git a/src/input/composite_device/gyro_aim.rs b/src/input/composite_device/gyro_aim.rs
+new file mode 100644
+index 0000000..e13a30d
+--- /dev/null
++++ b/src/input/composite_device/gyro_aim.rs
+@@ -0,0 +1,350 @@
++//! Gyro aiming: a device profile's `gyro` settings turn the gyroscope into a stick or the mouse, as
++//! Steam Input's "gyro as joystick" and "gyro as mouse" do. The gyro is added to the real stick
++//! rather than replacing it, and it can be always on, on while a button is held, off while it is
++//! held, or toggled by it.
++
++use std::str::FromStr;
++
++use crate::{
++    config::GyroAimConfig,
++    input::{
++        capability::{Capability, Gamepad, GamepadAxis, GamepadButton, Mouse, Source},
++        event::{native::NativeEvent, value::InputValue},
++    },
++};
++
++/// Degrees per second of rotation that move a stick all the way at sensitivity 1.
++const STICK_FULL_DEG_S: f64 = 180.0;
++/// Mouse pixels per degree of rotation at sensitivity 1.
++const MOUSE_PIXELS_PER_DEG: f64 = 20.0;
++/// Rotation below this many degrees per second is ignored (hand tremor and gyro drift).
++const DEFAULT_DEADZONE_DEG_S: f64 = 1.5;
++/// The smallest stick deflection the gyro gives once it moves at all, past a game's own stick
++/// deadzone (Steam Input's output anti-deadzone).
++const DEFAULT_ANTI_DEADZONE: f64 = 0.15;
++/// How much of each accelerometer sample the gravity estimate takes (100 Hz: about 0.2 s).
++const GRAVITY_SMOOTHING: f64 = 0.05;
++/// Player space's yaw relax factor (JoyShockMapper): a turn is taken from the yaw and roll axes
++/// together, up to this much of the turn about gravity, so holding the pad at an angle still turns.
++const YAW_RELAX: f64 = 1.41;
++
++/// Where the gyro goes.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub enum GyroOutput {
++    LeftStick,
++    RightStick,
++    Mouse,
++}
++
++/// When the gyro acts.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub enum GyroActivation {
++    Always,
++    /// While the button is held
++    Hold,
++    /// Except while the button is held
++    HoldOff,
++    /// A press turns it on, the next one off
++    Toggle,
++}
++
++/// A profile's gyro settings, checked and in the units the mixer uses.
++#[derive(Debug, Clone, PartialEq)]
++pub struct GyroAimSettings {
++    pub output: GyroOutput,
++    pub activation: GyroActivation,
++    pub button: Option<GamepadButton>,
++    pub sensitivity: f64,
++    pub invert_x: bool,
++    pub invert_y: bool,
++    pub deadzone_deg_s: f64,
++    pub anti_deadzone: f64,
++}
++
++impl GyroAimSettings {
++    /// The settings for a profile's `gyro` block, or an error naming what is wrong with it.
++    pub fn from_config(config: &GyroAimConfig) -> Result<Self, String> {
++        let output = match config.output.as_str() {
++            "left_stick" => GyroOutput::LeftStick,
++            "right_stick" => GyroOutput::RightStick,
++            "mouse" => GyroOutput::Mouse,
++            other => return Err(format!("unknown gyro output `{other}`")),
++        };
++        let activation = match config.activation.as_deref().unwrap_or("always") {
++            "always" => GyroActivation::Always,
++            "hold" => GyroActivation::Hold,
++            "hold_off" => GyroActivation::HoldOff,
++            "toggle" => GyroActivation::Toggle,
++            other => return Err(format!("unknown gyro activation `{other}`")),
++        };
++        let button = match config.button.as_deref() {
++            Some(name) => Some(
++                GamepadButton::from_str(name).map_err(|_| format!("unknown gyro button `{name}`"))?,
++            ),
++            None => None,
++        };
++        if activation != GyroActivation::Always && button.is_none() {
++            return Err("a gyro activation other than `always` needs a button".to_string());
++        }
++        let sensitivity = config.sensitivity.unwrap_or(1.0);
++        if !(sensitivity.is_finite() && sensitivity > 0.0) {
++            return Err(format!("gyro sensitivity must be above 0, not {sensitivity}"));
++        }
++        Ok(Self {
++            output,
++            activation,
++            button,
++            sensitivity,
++            invert_x: config.invert_x.unwrap_or(false),
++            invert_y: config.invert_y.unwrap_or(false),
++            deadzone_deg_s: config.deadzone.unwrap_or(DEFAULT_DEADZONE_DEG_S).max(0.0),
++            anti_deadzone: config
++                .anti_deadzone
++                .unwrap_or(DEFAULT_ANTI_DEADZONE)
++                .clamp(0.0, 0.9),
++        })
++    }
++
++    fn stick_axis(&self) -> Option<GamepadAxis> {
++        match self.output {
++            GyroOutput::LeftStick => Some(GamepadAxis::LeftStick),
++            GyroOutput::RightStick => Some(GamepadAxis::RightStick),
++            GyroOutput::Mouse => None,
++        }
++    }
++}
++
++/// The mixer's state: the settings, the button, the real stick and what the gyro adds to it.
++#[derive(Debug, Default)]
++pub struct GyroAim {
++    settings: Option<GyroAimSettings>,
++    held: bool,
++    toggled: bool,
++    /// The last real value of the stick the gyro goes to, as the targets got it
++    real_stick: (f64, f64),
++    /// What the gyro adds now: stick units, or pixels per second for the mouse
++    gyro: (f64, f64),
++    /// What the gyro last sent, so a still device sends nothing new
++    sent: Option<(f64, f64)>,
++    /// Gravity as the accelerometer sees it (m/s², smoothed): which way is up, for player space
++    gravity: Option<(f64, f64, f64)>,
++}
++
++impl GyroAim {
++    /// Takes a profile's gyro settings (None: no gyro aiming). Returns the events that undo what
++    /// the old settings were doing (the stick back to its real value, the mouse stopped).
++    pub fn load(&mut self, config: Option<&GyroAimConfig>) -> Vec<NativeEvent> {
++        let reset = self.reset_output();
++        self.settings = match config.map(GyroAimSettings::from_config) {
++            Some(Ok(settings)) => Some(settings),
++            Some(Err(e)) => {
++                log::warn!("Ignoring the profile's gyro settings: {e}");
++                None
++            }
++            None => None,
++        };
++        self.held = false;
++        self.toggled = false;
++        reset
++    }
++
++    /// The settings in use, if any.
++    pub fn settings(&self) -> Option<&GyroAimSettings> {
++        self.settings.as_ref()
++    }
++
++    /// Whether the gyro acts now.
++    pub fn is_active(&self) -> bool {
++        let Some(settings) = self.settings.as_ref() else {
++            return false;
++        };
++        match settings.activation {
++            GyroActivation::Always => true,
++            GyroActivation::Hold => self.held,
++            GyroActivation::HoldOff => !self.held,
++            GyroActivation::Toggle => self.toggled,
++        }
++    }
++
++    /// An event from a source device, before the profile translates it. Returns the events to
++    /// write to the targets now: the stick or mouse for a gyro sample, and the undo when the
++    /// button turns the gyro off. The event itself goes on as usual.
++    pub fn source_event(&mut self, event: &NativeEvent) -> Vec<NativeEvent> {
++        let Some(settings) = self.settings.clone() else {
++            return vec![];
++        };
++        match event.as_capability() {
++            Capability::Gamepad(Gamepad::Button(button)) if settings.button.as_ref() == Some(&button) => {
++                let was_active = self.is_active();
++                let pressed = event.pressed();
++                if settings.activation == GyroActivation::Toggle && pressed && !self.held {
++                    self.toggled = !self.toggled;
++                }
++                self.held = pressed;
++                if was_active && !self.is_active() {
++                    return self.reset_output();
++                }
++                vec![]
++            }
++            Capability::Accelerometer(_) => {
++                if let InputValue::Vector3 { x, y, z } = event.get_value() {
++                    let sample = (x.unwrap_or(0.0), y.unwrap_or(0.0), z.unwrap_or(0.0));
++                    self.gravity = Some(match self.gravity {
++                        Some(g) => (
++                            g.0 + (sample.0 - g.0) * GRAVITY_SMOOTHING,
++                            g.1 + (sample.1 - g.1) * GRAVITY_SMOOTHING,
++                            g.2 + (sample.2 - g.2) * GRAVITY_SMOOTHING,
++                        ),
++                        None => sample,
++                    });
++                }
++                vec![]
++            }
++            Capability::Gyroscope(_) => {
++                let InputValue::Vector3 { x, y, z } = event.get_value() else {
++                    return vec![];
++                };
++                if !self.is_active() {
++                    return self.reset_output();
++                }
++                // rad/s in the DualSense's frame: x right, y out of its face (the screen), z toward
++                // its bottom edge. Turning right (about up) must move right; pitching up (a
++                // positive x, the top edge coming toward the player) must look up.
++                let gyro = (x.unwrap_or(0.0), y.unwrap_or(0.0), z.unwrap_or(0.0));
++                let yaw = -player_space_yaw(gyro, self.gravity).to_degrees();
++                let pitch = -gyro.0.to_degrees();
++                let mut h = deadzoned(yaw, settings.deadzone_deg_s) * settings.sensitivity;
++                let mut v = deadzoned(pitch, settings.deadzone_deg_s) * settings.sensitivity;
++                if settings.invert_x {
++                    h = -h;
++                }
++                if settings.invert_y {
++                    v = -v;
++                }
++                self.gyro = match settings.output {
++                    GyroOutput::Mouse => (h * MOUSE_PIXELS_PER_DEG, v * MOUSE_PIXELS_PER_DEG),
++                    GyroOutput::LeftStick | GyroOutput::RightStick => stick_contribution(
++                        h / STICK_FULL_DEG_S,
++                        v / STICK_FULL_DEG_S,
++                        settings.anti_deadzone,
++                    ),
++                };
++                if self.sent == Some(self.gyro) {
++                    return vec![];
++                }
++                self.sent = Some(self.gyro);
++                match settings.output {
++                    GyroOutput::Mouse => vec![mouse_event(self.gyro)],
++                    _ => vec![self.stick_event(&settings)],
++                }
++            }
++            _ => vec![],
++        }
++    }
++
++    /// A translated event on its way to the targets: the real value of the gyro's stick is kept,
++    /// and while the gyro acts the event carries the sum of the two.
++    pub fn mix(&mut self, event: &mut NativeEvent) {
++        let Some(settings) = self.settings.clone() else {
++            return;
++        };
++        let Some(axis) = settings.stick_axis() else {
++            return;
++        };
++        if event.as_capability() != Capability::Gamepad(Gamepad::Axis(axis)) {
++            return;
++        }
++        let InputValue::Vector2 { x, y } = event.get_value() else {
++            return;
++        };
++        if let Some(x) = x {
++            self.real_stick.0 = x;
++        }
++        if let Some(y) = y {
++            self.real_stick.1 = y;
++        }
++        if self.is_active() && self.gyro != (0.0, 0.0) {
++            *event = self.stick_event(&settings);
++        }
++    }
++
++    /// The events that take away what the gyro adds, and forget it.
++    fn reset_output(&mut self) -> Vec<NativeEvent> {
++        let Some(settings) = self.settings.clone() else {
++            return vec![];
++        };
++        if self.gyro == (0.0, 0.0) && matches!(self.sent, None | Some((0.0, 0.0))) {
++            return vec![];
++        }
++        self.gyro = (0.0, 0.0);
++        self.sent = Some((0.0, 0.0));
++        match settings.output {
++            GyroOutput::Mouse => vec![mouse_event((0.0, 0.0))],
++            _ => vec![self.stick_event(&settings)],
++        }
++    }
++
++    fn stick_event(&self, settings: &GyroAimSettings) -> NativeEvent {
++        let axis = settings.stick_axis().unwrap_or(GamepadAxis::RightStick);
++        let x = (self.real_stick.0 + self.gyro.0).clamp(-1.0, 1.0);
++        let y = (self.real_stick.1 + self.gyro.1).clamp(-1.0, 1.0);
++        NativeEvent::new(
++            Capability::Gamepad(Gamepad::Axis(axis)),
++            InputValue::Vector2 {
++                x: Some(x),
++                y: Some(y),
++            },
++        )
++    }
++}
++
++/// The turn left (positive, rad/s) in player space: about the way gravity says is up, taken from
++/// the yaw and roll axes (JoyShockMapper's player space), so it is the same turn whether the pad
++/// lies flat or a handheld is held upright, where its own yaw axis points at the player and would
++/// steer. Without an accelerometer reading yet: the pad's own yaw.
++fn player_space_yaw(gyro: (f64, f64, f64), gravity: Option<(f64, f64, f64)>) -> f64 {
++    let Some(g) = gravity else {
++        return gyro.1;
++    };
++    let length = (g.0 * g.0 + g.1 * g.1 + g.2 * g.2).sqrt();
++    if length < 1.0 {
++        return gyro.1;
++    }
++    let (gy, gz) = (g.1 / length, g.2 / length);
++    let world_yaw = gyro.1 * gy + gyro.2 * gz;
++    let turn = (gyro.1 * gyro.1 + gyro.2 * gyro.2).sqrt();
++    world_yaw.signum() * (world_yaw.abs() * YAW_RELAX).min(turn)
++}
++
++/// `value` past a dead zone of `deadzone`, without a jump at its edge.
++fn deadzoned(value: f64, deadzone: f64) -> f64 {
++    if value.abs() <= deadzone {
++        0.0
++    } else {
++        value - deadzone * value.signum()
++    }
++}
++
++/// A stick deflection for (h, v) in full-stick units: at least `anti_deadzone` once it moves, at
++/// most 1, the direction kept.
++fn stick_contribution(h: f64, v: f64, anti_deadzone: f64) -> (f64, f64) {
++    let magnitude = (h * h + v * v).sqrt();
++    if magnitude == 0.0 {
++        return (0.0, 0.0);
++    }
++    let out = (anti_deadzone + (1.0 - anti_deadzone) * magnitude).min(1.0);
++    (h / magnitude * out, v / magnitude * out)
++}
++
++/// A mouse speed in pixels per second. Translated from the gyro: the mouse target takes only a
++/// translated motion as a speed, and an untranslated one as a move of that many pixels.
++fn mouse_event(velocity: (f64, f64)) -> NativeEvent {
++    NativeEvent::new_translated(
++        Capability::Gyroscope(Source::Center),
++        Capability::Mouse(Mouse::Motion),
++        InputValue::Vector2 {
++            x: Some(velocity.0),
++            y: Some(velocity.1),
++        },
++    )
++}
+diff --git a/src/input/composite_device/gyro_aim_test.rs b/src/input/composite_device/gyro_aim_test.rs
+new file mode 100644
+index 0000000..b7862b1
+--- /dev/null
++++ b/src/input/composite_device/gyro_aim_test.rs
+@@ -0,0 +1,303 @@
++#[cfg(test)]
++mod tests {
++    use crate::{
++        config::{DeviceProfile, GyroAimConfig},
++        input::{
++            capability::{Capability, Gamepad, GamepadAxis, GamepadButton, Mouse, Source},
++            composite_device::gyro_aim::{GyroActivation, GyroAim, GyroOutput},
++            event::{native::NativeEvent, value::InputValue},
++        },
++    };
++
++    fn config(yaml: &str) -> GyroAimConfig {
++        serde_yaml::from_str(yaml).expect("parse gyro config")
++    }
++
++    fn aim(yaml: &str) -> GyroAim {
++        let mut aim = GyroAim::default();
++        assert!(aim.load(Some(&config(yaml))).is_empty());
++        aim
++    }
++
++    /// A gyro sample in deg/s, as yaw and pitch (x pitch, y yaw, rad/s on the wire)
++    fn gyro(yaw_deg_s: f64, pitch_deg_s: f64) -> NativeEvent {
++        NativeEvent::new(
++            Capability::Gyroscope(Source::Center),
++            InputValue::Vector3 {
++                x: Some(pitch_deg_s.to_radians()),
++                y: Some(yaw_deg_s.to_radians()),
++                z: Some(0.0),
++            },
++        )
++    }
++
++    fn button(name: GamepadButton, pressed: bool) -> NativeEvent {
++        NativeEvent::new(Capability::Gamepad(Gamepad::Button(name)), InputValue::Bool(pressed))
++    }
++
++    fn stick(axis: GamepadAxis, x: f64, y: f64) -> NativeEvent {
++        NativeEvent::new(
++            Capability::Gamepad(Gamepad::Axis(axis)),
++            InputValue::Vector2 {
++                x: Some(x),
++                y: Some(y),
++            },
++        )
++    }
++
++    fn xy(event: &NativeEvent) -> (f64, f64) {
++        match event.get_value() {
++            InputValue::Vector2 { x, y } => (x.unwrap(), y.unwrap()),
++            v => panic!("not a vector2: {v:?}"),
++        }
++    }
++
++    fn close(a: (f64, f64), b: (f64, f64)) -> bool {
++        (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6
++    }
++
++    #[test]
++    fn no_settings_no_gyro() {
++        let mut aim = GyroAim::default();
++        assert!(aim.source_event(&gyro(-90.0, 0.0)).is_empty());
++        let mut event = stick(GamepadAxis::RightStick, 0.5, 0.0);
++        aim.mix(&mut event);
++        assert!(close(xy(&event), (0.5, 0.0)));
++    }
++
++    #[test]
++    fn settings_parse() {
++        let aim = aim("output: right_stick\nactivation: hold\nbutton: LeftPaddle1\nsensitivity: 1.5\ninvert_y: true\n");
++        let settings = aim.settings().unwrap();
++        assert_eq!(settings.output, GyroOutput::RightStick);
++        assert_eq!(settings.activation, GyroActivation::Hold);
++        assert_eq!(settings.button, Some(GamepadButton::LeftPaddle1));
++        assert_eq!(settings.sensitivity, 1.5);
++        assert!(settings.invert_y && !settings.invert_x);
++    }
++
++    #[test]
++    fn bad_settings_are_ignored() {
++        for yaml in [
++            "output: right_ear\n",
++            "output: mouse\nactivation: sometimes\n",
++            "output: mouse\nactivation: hold\n",
++            "output: mouse\nactivation: hold\nbutton: NoSuchButton\n",
++            "output: mouse\nsensitivity: 0\n",
++        ] {
++            let mut aim = GyroAim::default();
++            aim.load(Some(&config(yaml)));
++            assert!(aim.settings().is_none(), "{yaml}");
++        }
++    }
++
++    #[test]
++    fn a_profile_takes_a_gyro_block() {
++        let profile: DeviceProfile = DeviceProfile::from_yaml(
++            "version: 1\nkind: DeviceProfile\nname: t\nmapping: []\ngyro:\n  output: mouse\n".to_string(),
++        )
++        .unwrap();
++        assert_eq!(profile.gyro.unwrap().output, "mouse");
++        let without = DeviceProfile::from_yaml("version: 1\nkind: DeviceProfile\nname: t\nmapping: []\n".to_string()).unwrap();
++        assert!(without.gyro.is_none());
++    }
++
++    #[test]
++    fn turning_right_moves_the_right_stick_right() {
++        let mut aim = aim("output: right_stick\nanti_deadzone: 0\ndeadzone: 0\n");
++        let out = aim.source_event(&gyro(-90.0, 0.0));
++        assert_eq!(out.len(), 1);
++        assert_eq!(out[0].as_capability(), Capability::Gamepad(Gamepad::Axis(GamepadAxis::RightStick)));
++        // 90 deg/s of 180 for a full stick
++        assert!(close(xy(&out[0]), (0.5, 0.0)));
++        // tilting the top away (positive pitch) looks up: negative y
++        let out = aim.source_event(&gyro(0.0, 90.0));
++        assert!(close(xy(&out[0]), (0.0, -0.5)));
++    }
++
++    #[test]
++    fn the_left_stick_too() {
++        let mut aim = aim("output: left_stick\nanti_deadzone: 0\ndeadzone: 0\n");
++        let out = aim.source_event(&gyro(-180.0, 0.0));
++        assert_eq!(out[0].as_capability(), Capability::Gamepad(Gamepad::Axis(GamepadAxis::LeftStick)));
++        assert!(close(xy(&out[0]), (1.0, 0.0)));
++    }
++
++    #[test]
++    fn deadzone_and_anti_deadzone() {
++        let mut aim = aim("output: right_stick\n");
++        // inside the 1.5 deg/s dead zone: nothing added
++        let out = aim.source_event(&gyro(-1.0, 0.0));
++        assert!(close(xy(&out[0]), (0.0, 0.0)));
++        // past it, at least the 0.15 anti-deadzone
++        let out = aim.source_event(&gyro(-3.0, 0.0));
++        let (x, _) = xy(&out[0]);
++        assert!(x > 0.15 && x < 0.16, "{x}");
++        // and never past a full stick
++        let out = aim.source_event(&gyro(-2000.0, 0.0));
++        assert!(close(xy(&out[0]), (1.0, 0.0)));
++    }
++
++    #[test]
++    fn sensitivity_and_invert() {
++        let mut aim = aim("output: right_stick\nanti_deadzone: 0\ndeadzone: 0\nsensitivity: 2\ninvert_x: true\ninvert_y: true\n");
++        let out = aim.source_event(&gyro(-45.0, 45.0));
++        assert!(close(xy(&out[0]), (-0.5, 0.5)));
++    }
++
++    #[test]
++    fn the_gyro_adds_to_the_real_stick() {
++        let mut aim = aim("output: right_stick\nanti_deadzone: 0\ndeadzone: 0\n");
++        let mut real = stick(GamepadAxis::RightStick, 0.25, 0.5);
++        aim.mix(&mut real);
++        assert!(close(xy(&real), (0.25, 0.5)), "no gyro yet: the real stick as it is");
++        let out = aim.source_event(&gyro(-90.0, 0.0));
++        assert!(close(xy(&out[0]), (0.75, 0.5)));
++        // the real stick moves while the gyro acts: the target gets the sum
++        let mut real = stick(GamepadAxis::RightStick, 0.75, 0.0);
++        aim.mix(&mut real);
++        assert!(close(xy(&real), (1.0, 0.0)));
++        // the other stick is left alone
++        let mut left = stick(GamepadAxis::LeftStick, 0.3, 0.3);
++        aim.mix(&mut left);
++        assert!(close(xy(&left), (0.3, 0.3)));
++        // the gyro stops: the stick goes back to the real value
++        let out = aim.source_event(&gyro(0.0, 0.0));
++        assert!(close(xy(&out[0]), (0.75, 0.0)));
++    }
++
++    #[test]
++    fn a_still_device_sends_nothing_new() {
++        let mut aim = aim("output: right_stick\n");
++        assert_eq!(aim.source_event(&gyro(0.0, 0.0)).len(), 1);
++        assert!(aim.source_event(&gyro(0.0, 0.0)).is_empty());
++        assert!(aim.source_event(&gyro(0.5, 0.5)).is_empty(), "inside the dead zone");
++        assert_eq!(aim.source_event(&gyro(-30.0, 0.0)).len(), 1);
++    }
++
++    #[test]
++    fn hold_to_aim() {
++        let mut aim = aim("output: right_stick\nactivation: hold\nbutton: LeftPaddle1\n");
++        assert!(!aim.is_active());
++        assert!(aim.source_event(&gyro(-90.0, 0.0)).is_empty(), "not held: nothing");
++        assert!(aim.source_event(&button(GamepadButton::LeftPaddle1, true)).is_empty());
++        assert!(aim.is_active());
++        let out = aim.source_event(&gyro(-90.0, 0.0));
++        assert!(xy(&out[0]).0 > 0.5);
++        // let go: the stick goes back to the real one at once
++        let out = aim.source_event(&button(GamepadButton::LeftPaddle1, false));
++        assert_eq!(out.len(), 1);
++        assert!(close(xy(&out[0]), (0.0, 0.0)));
++        assert!(aim.source_event(&gyro(-90.0, 0.0)).is_empty());
++        // another button does nothing
++        aim.source_event(&button(GamepadButton::RightPaddle1, true));
++        assert!(!aim.is_active());
++    }
++
++    #[test]
++    fn off_while_held() {
++        let mut aim = aim("output: right_stick\nactivation: hold_off\nbutton: RightPaddle1\n");
++        assert!(aim.is_active());
++        assert_eq!(aim.source_event(&gyro(-90.0, 0.0)).len(), 1);
++        let out = aim.source_event(&button(GamepadButton::RightPaddle1, true));
++        assert!(!aim.is_active());
++        assert!(close(xy(&out[0]), (0.0, 0.0)));
++        aim.source_event(&button(GamepadButton::RightPaddle1, false));
++        assert!(aim.is_active());
++    }
++
++    #[test]
++    fn toggle() {
++        let mut aim = aim("output: mouse\nactivation: toggle\nbutton: LeftPaddle1\n");
++        assert!(!aim.is_active());
++        aim.source_event(&button(GamepadButton::LeftPaddle1, true));
++        assert!(aim.is_active());
++        aim.source_event(&button(GamepadButton::LeftPaddle1, false));
++        assert!(aim.is_active(), "the release keeps it on");
++        aim.source_event(&gyro(-10.0, 0.0));
++        let out = aim.source_event(&button(GamepadButton::LeftPaddle1, true));
++        assert!(!aim.is_active());
++        assert_eq!(out.len(), 1, "turned off: the mouse stops");
++        assert!(close(xy(&out[0]), (0.0, 0.0)));
++    }
++
++    #[test]
++    fn mouse() {
++        let mut aim = aim("output: mouse\ndeadzone: 0\n");
++        let out = aim.source_event(&gyro(-10.0, 5.0));
++        assert_eq!(out[0].as_capability(), Capability::Mouse(Mouse::Motion));
++        assert!(out[0].is_translated(), "a speed, not a move: the mouse target takes only translated motion as one");
++        // 20 pixels per degree: pixels per second
++        assert!(close(xy(&out[0]), (200.0, -100.0)));
++        let mut real = stick(GamepadAxis::RightStick, 0.5, 0.0);
++        aim.mix(&mut real);
++        assert!(close(xy(&real), (0.5, 0.0)), "the mouse leaves the sticks alone");
++    }
++
++    fn accel(x: f64, y: f64, z: f64) -> NativeEvent {
++        NativeEvent::new(
++            Capability::Accelerometer(Source::Center),
++            InputValue::Vector3 {
++                x: Some(x),
++                y: Some(y),
++                z: Some(z),
++            },
++        )
++    }
++
++    /// A gyro sample as rad/s on the three axes, in deg/s
++    fn gyro3(x: f64, y: f64, z: f64) -> NativeEvent {
++        NativeEvent::new(
++            Capability::Gyroscope(Source::Center),
++            InputValue::Vector3 {
++                x: Some(x.to_radians()),
++                y: Some(y.to_radians()),
++                z: Some(z.to_radians()),
++            },
++        )
++    }
++
++    #[test]
++    fn a_handheld_held_upright_turns_in_player_space() {
++        let mut aim = aim("output: right_stick\nanti_deadzone: 0\ndeadzone: 0\n");
++        // upright: its face toward the player, its bottom edge (z) down, so up is -z
++        assert!(aim.source_event(&accel(0.0, 0.0, -9.8)).is_empty());
++        // turning right is a turn clockwise seen from above: about up, negative, so +z
++        let out = aim.source_event(&gyro3(0.0, 0.0, 90.0));
++        assert!(close(xy(&out[0]), (0.5, 0.0)), "{:?}", xy(&out[0]));
++        // turning the screen like a steering wheel (about its own yaw axis) does not turn
++        let out = aim.source_event(&gyro3(0.0, 90.0, 0.0));
++        assert!(close(xy(&out[0]), (0.0, 0.0)), "{:?}", xy(&out[0]));
++    }
++
++    #[test]
++    fn a_pad_lying_flat_turns_about_its_own_yaw() {
++        let mut aim = aim("output: right_stick\nanti_deadzone: 0\ndeadzone: 0\n");
++        aim.source_event(&accel(0.0, 9.8, 0.0));
++        let out = aim.source_event(&gyro3(0.0, -90.0, 0.0));
++        assert!(close(xy(&out[0]), (0.5, 0.0)), "{:?}", xy(&out[0]));
++    }
++
++    #[test]
++    fn held_at_an_angle_a_turn_is_still_a_full_turn() {
++        let mut aim = aim("output: right_stick\nanti_deadzone: 0\ndeadzone: 0\n");
++        // tilted 45 degrees back: up is between its face and its top edge
++        let c = 9.8 * std::f64::consts::FRAC_1_SQRT_2;
++        aim.source_event(&accel(0.0, c, -c));
++        // a 90 deg/s turn right about up splits onto the y and z axes
++        let r = 90.0 * std::f64::consts::FRAC_1_SQRT_2;
++        let out = aim.source_event(&gyro3(0.0, -r, r));
++        assert!(close(xy(&out[0]), (0.5, 0.0)), "{:?}", xy(&out[0]));
++    }
++
++    #[test]
++    fn a_new_profile_undoes_the_old_ones_output() {
++        let mut aim = aim("output: mouse\ndeadzone: 0\n");
++        aim.source_event(&gyro(-10.0, 0.0));
++        let undo = aim.load(None);
++        assert_eq!(undo.len(), 1);
++        assert!(close(xy(&undo[0]), (0.0, 0.0)));
++        assert!(aim.settings().is_none());
++        assert!(aim.source_event(&gyro(-10.0, 0.0)).is_empty());
++    }
++}
+diff --git a/src/input/composite_device/mod.rs b/src/input/composite_device/mod.rs
+index b808bfe..0704783 100644
+--- a/src/input/composite_device/mod.rs
++++ b/src/input/composite_device/mod.rs
+@@ -1,5 +1,8 @@
+ pub mod client;
+ pub mod command;
++pub mod gyro_aim;
++#[cfg(test)]
++pub mod gyro_aim_test;
+ pub mod layers;
+ pub mod layers_test;
+ pub mod targets;
+@@ -103,6 +106,8 @@ pub struct CompositeDevice {
+     /// State of the profile's input layers: what is active, what they produced,
+     /// and what removing a layer obliges this device to undo.
+     layers: layers::LayerState,
++    /// Gyro aiming from the profile's `gyro` settings: the gyro added to a stick, or the mouse
++    gyro_aim: gyro_aim::GyroAim,
+     /// List of input capabilities that can be translated by the capability map
+     translatable_capabilities: Vec<Capability>,
+     /// List of currently "pressed" actions used to translate multiple input
+@@ -203,6 +208,7 @@ impl CompositeDevice {
+             device_profile_path: None,
+             device_profile_config_map: HashMap::new(),
+             layers: layers::LayerState::default(),
++            gyro_aim: gyro_aim::GyroAim::default(),
+             translatable_capabilities: Vec::new(),
+             translatable_active_inputs: Vec::new(),
+             translated_recent_events: HashSet::new(),
+@@ -978,6 +984,10 @@ impl CompositeDevice {
+         // Track the delay for chord events.
+         let mut sleep_time = 0;
+ 
++        // Gyro aiming (the profile's `gyro`): what it moves is written beside the event, which goes
++        // on as usual
++        let aimed = self.gyro_aim.source_event(&event);
++
+         // Translate the event using the device profile.
+         let source_cap = event.as_capability();
+         let mut events = if self.device_profile.is_some() {
+@@ -997,6 +1007,15 @@ impl CompositeDevice {
+             vec![event]
+         };
+ 
++        // The gyro's stick carries the real stick plus the gyro while it acts; a gyro sample's own
++        // stick or mouse event is written on its own, never as part of a chord
++        for event in events.iter_mut() {
++            self.gyro_aim.mix(event);
++        }
++        for event in aimed {
++            self.write_event(event).await?;
++        }
++
+         // Check if we need to reverse the event list.
+         if events.len() > 1 {
+             //log::trace!("Got chord: {events:?}");
+@@ -1971,6 +1990,21 @@ impl CompositeDevice {
+         self.device_profile = profile;
+         self.device_profile_path = profile_path;
+         self.layers.load_profile(self.device_profile.as_ref());
++        // The new profile's gyro aiming; what the old one was doing is undone through the
++        // command queue (this is not async)
++        let undo = self
++            .gyro_aim
++            .load(self.device_profile.as_ref().and_then(|p| p.gyro.as_ref()));
++        if !undo.is_empty() {
++            let tx = self.tx.clone();
++            tokio::task::spawn(async move {
++                for event in undo {
++                    if let Err(e) = tx.send(CompositeCommand::WriteEvent(event)).await {
++                        log::error!("Failed to send gyro reset event: {e:?}");
++                    }
++                }
++            });
++        }
+ 
+         let Some(profile) = self.device_profile.as_ref() else {
+             log::debug!("Unloaded device profile");
+-- 
+2.56.1
+

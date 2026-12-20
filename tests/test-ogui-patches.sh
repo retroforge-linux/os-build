@@ -55,6 +55,8 @@
 #     nothing; kept from the game before, one game on Xbox 360 left every game after it there.
 #   - 0100 GamepadTarget.default_for: a Steam, GOG or Epic game without a type of its own gets the Xbox
 #     360 pad (the DualSense Edge gave XInput-only and Rewired games no input); other apps none.
+#   - 0101 GyroSettings.block: a game's gyro_* settings as the InputPlumber profile's `gyro` block
+#     (InputPlumber patch 0007), which LaunchManager adds to the profile it loads (*_gyro.json).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1213,6 +1215,66 @@ GD
   PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
   if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
     bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR|error' | head -3)"
+  fi
+fi
+
+CASE="a game's gyro aiming (0101)"
+P0101="$PATCHES/0101-launch-manager-a-games-gyro-aiming-goes-into-its-profile.patch"
+if [ ! -f "$P0101" ]; then
+  bad "missing $P0101"
+else
+  grep -q '^+		gyro = GyroSettings.block(func(key: String): return settings_manager.get_value(section, key, ""))$' "$P0101" \
+    && ok "the game's section is read for its gyro" || bad "LaunchManager does not read the game's gyro settings"
+  grep -q '^+			_load_profile(device, _with_gyro(_with_guide_layer(modified), gyro))$' "$P0101" \
+    && ok "the gyro goes into the profile loaded, after the Guide layer" || bad "the gyro block is not added to the loaded profile"
+  grep -q '^+		set_gamepad_profile(profile_path, profile_gamepad, gyro)$' "$P0101" && grep -q '^+	set_gamepad_profile("", profile_gamepad, gyro)$' "$P0101" \
+    && ok "with the game's own profile and with the global one" || bad "one of the profile paths drops the gyro"
+  if [ -z "$GODOT" ]; then
+    printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
+  else
+    P101="$T/p101"; mkdir -p "$P101"
+    added_file "$P0101" core/systems/launcher/gyro_settings.gd > "$P101/gyro_settings.gd"
+    printf 'config_version=5\n[application]\nconfig/name="ogui-patches-test"\n' > "$P101/project.godot"
+    cat > "$P101/gyro_test.gd" <<GD
+extends SceneTree
+
+const GyroSettings := preload("res://gyro_settings.gd")
+var failed := 0
+
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+
+func block(values: Dictionary) -> Dictionary:
+	return GyroSettings.block(func(key: String): return values.get(key, ""))
+
+
+func _init() -> void:
+	check("no settings: no gyro", block({}), {})
+	check("an unknown output: no gyro", block({"gyro_output": "nose"}), {})
+	check("right stick, always", block({"gyro_output": "right_stick"}), {"output": "right_stick"})
+	check("held with a back button", block({"gyro_output": "mouse", "gyro_activation": "hold", "gyro_button": "LeftPaddle1"}),
+		{"output": "mouse", "activation": "hold", "button": "LeftPaddle1"})
+	check("an activation without a button is always", block({"gyro_output": "mouse", "gyro_activation": "toggle"}), {"output": "mouse"})
+	check("always with a button stays always", block({"gyro_output": "left_stick", "gyro_activation": "always", "gyro_button": "RightPaddle1"}), {"output": "left_stick"})
+	check("sensitivity and inverts, as OGUI's settings keep them", block({"gyro_output": "right_stick", "gyro_sensitivity": "1.5", "gyro_invert_y": true, "gyro_invert_x": false}),
+		{"output": "right_stick", "sensitivity": 1.5, "invert_y": true})
+	check("a sensitivity saved as a number", block({"gyro_output": "right_stick", "gyro_sensitivity": 2.0}), {"output": "right_stick", "sensitivity": 2.0})
+	check("a bad sensitivity is left out", block({"gyro_output": "right_stick", "gyro_sensitivity": "fast"}), {"output": "right_stick"})
+	quit(1 if failed else 0)
+GD
+    out="$(HOME="$T/home" XDG_CONFIG_HOME="$T/config" timeout 60 "$GODOT" --headless --path "$P101" --script res://gyro_test.gd 2>&1)"; rc=$?
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+    PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+    if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR|error' | head -3)"
+    fi
   fi
 fi
 

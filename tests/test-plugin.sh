@@ -1242,6 +1242,95 @@ GD
 fi
 
 # =================================================================================================
+# Gyro aiming (gyro_aim.gd): Game settings > Gyro, Gyro on, Gyro sensitivity and Invert gyro for a
+# Steam or store game on a pad with a gyro, kept in the Controller row's section under the keys OGUI
+# patch 0101 turns into the profile's `gyro` block (InputPlumber patch 0007 aims). Off by default; Gyro
+# on offers the pad's own back buttons, held, held to turn it off, or pressed to toggle it.
+CASE="gyro aiming"
+python3 - "$SRC/game_settings_page.gd" "$SRC/gyro_aim.gd" "$ROOT/packages/opengamepadui/patches/0101-launch-manager-a-games-gyro-aiming-goes-into-its-profile.patch" "$ROOT/packages/opengamepadui/source.pin" "$ROOT/packages/inputplumber/source.pin" <<'PYGYRO' \
+  && ok "Game settings: Gyro rows for a Steam or store game with a gyro, saved under OGUI 0101's keys" \
+  || bad "the Gyro rows are missing, are not the Controller row's section, or their keys are not OGUI 0101's"
+import re, sys
+page, gyro, p0101, ogui_pin, ip_pin = (open(p).read() for p in sys.argv[1:6])
+assert 'const GyroAim := preload("gyro_aim.gd")' in page
+build = page[page.index("func _build_page("):page.index("func _rom_dropdown(")]
+for title, handler in [("Gyro", "_on_gyro_selected"), ("Gyro on", "_on_gyro_on_selected"),
+                       ("Gyro sensitivity", "_on_gyro_speed_selected"), ("Invert gyro", "_on_gyro_invert_selected")]:
+    assert '_gyro_row("%s", ' % title in build and handler in build, title
+assert build.index('_controller.title = "Controller"') < build.index('_gyro_row("Gyro", ')
+entered = page[page.index("func _on_game_settings_entered("):page.index("## The Steam or store game's own choices")]
+assert entered.index("_fill_controller()") < entered.index("_fill_gyro()")
+fill = page[page.index("func _fill_gyro("):page.index("func _show_gyro_rows(")]
+assert '_gyro.visible = _controller_section != "" and GyroAim.has_gyro(capabilities)' in fill
+assert "GyroAim.activation_items(GyroAim.back_buttons(capabilities))" in fill
+show = page[page.index("func _show_gyro_rows("):page.index("func _on_gyro_selected(")]
+assert "_gyro.visible and _gyro.selected > 0" in show
+# The plugin's keys are OGUI 0101's (gyro_settings.gd, as the patch adds it)
+added = "\n".join(l[1:] for l in p0101.split("+++ b/core/systems/launcher/gyro_settings.gd", 1)[1].splitlines() if l.startswith("+"))
+for key in ["OUTPUT", "ACTIVATION", "BUTTON", "SENSITIVITY", "INVERT_X", "INVERT_Y"]:
+    ours = re.search(r'^const %s := "([^"]+)"' % key, gyro, re.M).group(1)
+    theirs = re.search(r'^const %s := "([^"]+)"' % key, added, re.M).group(1)
+    assert ours == theirs, (key, ours, theirs)
+assert "0101-launch-manager-a-games-gyro-aiming-goes-into-its-profile.patch" in ogui_pin
+assert "0007-feat-Gyro-a-device-profile-can-aim-with-the-gyro-as-a-stick-or-the-mouse.patch" in ip_pin
+PYGYRO
+if [ -z "$GODOT" ]; then
+  printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
+else
+  cat >"$T/gyro_aim_test.gd" <<GD
+extends SceneTree
+
+const GyroAim := preload("$SRC/gyro_aim.gd")
+var failed := 0
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+func _init() -> void:
+	var pocket_max := ["Gamepad:Button:South", "Gamepad:Button:LeftPaddle1", "Gamepad:Button:RightPaddle1", "Gyroscope:Center", "Accelerometer:Center"]
+	check("a pad with a gyro has one", GyroAim.has_gyro(pocket_max), true)
+	check("a pad without one has none", GyroAim.has_gyro(["Gamepad:Button:South"]), false)
+	check("its back buttons, in order", GyroAim.back_buttons(pocket_max), [["LeftPaddle1", "the left back button"], ["RightPaddle1", "the right back button"]])
+	check("no back buttons: Gyro on is Always only", GyroAim.activation_items([]), [["", "Always"]])
+	var items := GyroAim.activation_items(GyroAim.back_buttons(pocket_max))
+	check("each back button held, held off, and toggled", items.size(), 7)
+	check("the first button held", items[1], ["hold|LeftPaddle1", "While holding the left back button"])
+	check("held to turn it off", items[2], ["hold_off|LeftPaddle1", "Off while holding the left back button"])
+	check("toggled", items[3], ["toggle|LeftPaddle1", "Press the left back button to turn it on and off"])
+	check("nothing saved: Always", GyroAim.activation_choice("", ""), "")
+	check("always saved: Always", GyroAim.activation_choice("always", "LeftPaddle1"), "")
+	check("a hold saved", GyroAim.activation_choice("hold", "RightPaddle1"), "hold|RightPaddle1")
+	var config := ConfigFile.new()
+	GyroAim.save_value(config, "game.hades", GyroAim.OUTPUT, "right_stick")
+	GyroAim.save_activation(config, "game.hades", "toggle|RightPaddle1")
+	GyroAim.save_value(config, "game.hades", GyroAim.SENSITIVITY, "1.5")
+	GyroAim.save_value(config, "game.hades", GyroAim.INVERT_Y, true)
+	check("saved under OGUI 0101's keys", [config.get_value("game.hades", "gyro_output"), config.get_value("game.hades", "gyro_activation"),
+		config.get_value("game.hades", "gyro_button"), config.get_value("game.hades", "gyro_sensitivity"), config.get_value("game.hades", "gyro_invert_y")],
+		["right_stick", "toggle", "RightPaddle1", "1.5", true])
+	GyroAim.save_activation(config, "game.hades", "")
+	GyroAim.save_value(config, "game.hades", GyroAim.SENSITIVITY, "")
+	GyroAim.save_value(config, "game.hades", GyroAim.INVERT_Y, false)
+	GyroAim.save_value(config, "game.hades", GyroAim.OUTPUT, "")
+	check("the defaults erase their keys (an unset key twice is fine)", config.has_section("game.hades"), false)
+	GyroAim.save_value(config, "game.hades", GyroAim.INVERT_X, false)
+	check("the invert row: off, up and down, left and right, both", [GyroAim.invert_index(false, false), GyroAim.invert_index(false, true), GyroAim.invert_index(true, false), GyroAim.invert_index(true, true)], [0, 1, 2, 3])
+	check("Gyro is off by default", GyroAim.MODES[0], ["", "Off"])
+	check("sensitivity Medium is the default", GyroAim.SENSITIVITIES[1], ["", "Medium"])
+	quit(1 if failed else 0)
+GD
+  out="$(timeout 300 "$GODOT" --headless --script "$T/gyro_aim_test.gd" 2>&1)"; rc=$?
+  printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+  PASS=$((PASS + $(printf '%s\n' "$out" | grep -c '^  ok ')))
+  FAIL=$((FAIL + $(printf '%s\n' "$out" | grep -c '^  FAIL ')))
+  [ "$rc" = 0 ] || [ "$(printf '%s\n' "$out" | grep -c '^  FAIL ')" != 0 ] || { FAIL=$((FAIL+1)); printf '  FAIL %s -- godot exited %s\n%s\n' "$CASE" "$rc" "$out" | tail -5; }
+fi
+
+# =================================================================================================
 # OGUI keys its library by item name across every provider: two ROMs with the same name became one
 # card and the second ROM was lost; a rescan never dropped a deleted ROM. rom_names.gd has no OGUI
 # types, so a stock Godot runs it (RETROFORGE_GODOT=<godot 4 binary>, or godot on PATH; skipped without).
