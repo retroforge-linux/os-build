@@ -1314,7 +1314,7 @@ func _init() -> void:
 	check("launch.conf: last system=emulator line wins, like retroforge-launch",
 		LaunchArgs.emulator_for("psx", launch_conf), "other")
 	check("launch.conf: an unmapped system has no emulator",
-		LaunchArgs.emulator_for("gc", launch_conf), "")
+		LaunchArgs.emulator_for("gamecube", launch_conf), "")
 	# The icon retroforge-emu / retroforge-launch copy out of an AppImage (emu_icon.py), for OGUI's
 	# loading screen.
 	var emus := "$T/emus"
@@ -2195,7 +2195,7 @@ func test_rom_watch() -> void:
 	write(roms + "/ps2/J.iso", "j")
 	check("rescan: a system folder created later is watched", [watch.poll(false), watch.poll(false)], [false, true])
 	watch.mark_loaded()
-	write(roms + "/gc/G.iso", "g")
+	write(roms + "/gamecube/G.iso", "g")
 	write(roms + "/psx/sub/D.chd", "d")
 	check("rescan: other folders and subfolders are not ROMs", [watch.poll(false), watch.poll(false)], [false, false])
 	write(roms + "/psx/E.chd", "e")

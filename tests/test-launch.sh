@@ -241,7 +241,7 @@ grep -qx 'psx=duckstation' "$LAUNCH_CONF" && ok "launch.conf maps psx to ducksta
   && ok "duckstation: an AppImage, its real binary (not AppRun)" || bad "duckstation emulator.json format/binary: $(jget "$DS_DEF" format) $(jget "$DS_DEF" binary)"
 [ "$(jget "$DS_DEF" args)" = '["-batch", "-fullscreen", "--", "{rom}"]' ] \
   && ok "duckstation args: -batch (back to OGUI on close), -- before the ROM" || bad "duckstation args: $(jget "$DS_DEF" args)"
-for row in gb=arqgba gbc=arqgba gba=arqgba nes=arqnes snes=arqsnes n64=arqn64 md=arqgen segacd=arqgen; do
+for row in gb=arqgba gbc=arqgba gba=arqgba nes=arqnes snes=arqsnes n64=arqn64 megadrive=arqgen segacd=arqgen; do
   grep -qx "$row" "$LAUNCH_CONF" && ok "launch.conf maps ${row%=*} to ${row#*=} (the Arqulation standalones)" \
     || bad "launch.conf does not map $row"
 done
@@ -359,8 +359,8 @@ dlini() { awk -v sec="[$2]" -v key="$3" '$0 == sec {in_s=1; next} /^\[/ {in_s=0}
 [ "$(dlini Dolphin.ini Core GFXBackend)" = Vulkan ] && ok "dolphin seed: Vulkan (Dolphin's Linux default is OpenGL)" || bad "dolphin seed is not on Vulkan"
 [ "$(dlini Dolphin.ini Analytics PermissionAsked)" = True ] && [ "$(dlini Dolphin.ini Analytics Enabled)" = False ] \
   && ok "dolphin seed: analytics asked and off (no opt-in dialog)" || bad "dolphin seed would open the analytics dialog"
-[ "$(dlini Dolphin.ini General ISOPath0)" = /home/player/roms/gc ] && [ "$(dlini Dolphin.ini General ISOPath1)" = /home/player/roms/wii ] \
-  && [ "$(dlini Dolphin.ini General NANDRootPath)" = /home/player/saves/wii ] && [ "$(dlini Dolphin.ini Core GCIFolderAPath)" = /home/player/saves/gc ] \
+[ "$(dlini Dolphin.ini General ISOPath0)" = /home/player/roms/gamecube ] && [ "$(dlini Dolphin.ini General ISOPath1)" = /home/player/roms/wii ] \
+  && [ "$(dlini Dolphin.ini General NANDRootPath)" = /home/player/saves/wii ] && [ "$(dlini Dolphin.ini Core GCIFolderAPath)" = /home/player/saves/gamecube ] \
   && ok "dolphin seed: games, Wii NAND and GameCube cards in the shared layout" || bad "dolphin seed folders do not match the layout"
 dev="$(dlini GCPadNew.ini GCPad1 Device)"
 [ "$dev" = "SDL/0/DualSense Edge Wireless Controller" ] && [ "$(dlini WiimoteNew.ini Wiimote1 Device)" = "$dev" ] && [ "$(dlini Hotkeys.ini Hotkeys Device)" = "$dev" ] \
@@ -557,13 +557,13 @@ grep -qE '^target_devices: \[\]$' "$ROOT/rootfs/overlay/etc/inputplumber/devices
   && ok "Play Together guests' pads stay Sunshine's own (no InputPlumber target)" || bad "10-retroforge-sunshine-ignore.yaml gives guests a target"
 has() { grep -qxF -- "$2" "$SEED_DIR/$1" && ok "$1: $3" || bad "$1 lacks '$2' ($3)"; }
 lacks() { grep -qE -- "$2" "$SEED_DIR/$1" && bad "$1: $3" || ok "$1: no $3"; }
-# The Arqulation standalones (gb, gbc, gba: arqGBA; nes: arqNES; snes: arqSNES; n64: arqN64; md, segacd:
-# arqGEN):
+# The Arqulation standalones (gb, gbc, gba: arqGBA; nes: arqNES; snes: arqSNES; n64: arqN64;
+# megadrive, segacd: arqGEN):
 # one frontend (Arqulators' app), each with its own binary and settings folder. Full screen, the Quit hotkey on F4 for Guide+Start,
 # twice; the flat ~/bios; saves and states in ~/saves/<system>, ~/states/<system>: seeded for the main
 # system, so Open on a fresh home starts there, and rewritten before every game only where the
 # frontend runs more than one system (arqGBA, arqGEN).
-for row in arqgba:gba arqsnes:snes arqn64:n64 arqgen:md arqnes:nes; do
+for row in arqgba:gba arqsnes:snes arqn64:n64 arqgen:megadrive arqnes:nes; do
   e=${row%%:*} sys=${row#*:}
   has $e/frontend.cfg 'fullscreen = true' "seeded full screen"
   has $e/frontend.cfg 'quit_twice = true' "quit asks for a second press"
@@ -1261,7 +1261,7 @@ rm -rf "$HOME/.config/fake"; reset_logs; RETROFORGE_EMU_DATA_DIR="$INST" start_l
   && ok "system_settings: {system} in the file name too, a section made, '=' by default" \
   || bad "system_settings with {system} in the path: $(cat "$HOME/.config/fake/psx.ini" 2>/dev/null | tr '\n' '|')"
 touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null; reset_logs
-printf '# arqgba rewrites me\nscale = 3\nsave_folder = "/home/player/saves/md"\nstate_folder = "/home/player/states/gb"\nvolume = 80\n' > "$SS_CFG"
+printf '# arqgba rewrites me\nscale = 3\nsave_folder = "/home/player/saves/megadrive"\nstate_folder = "/home/player/states/gb"\nvolume = 80\n' > "$SS_CFG"
 RETROFORGE_EMU_DATA_DIR="$INST" start_launcher; wait_for emu_up
 [ "$(cat "$SS_CFG")" = "$(printf '# arqgba rewrites me\nscale = 3\nsave_folder = "/home/player/saves/psx"\nstate_folder = "/home/player/states/psx"\nvolume = 80')" ] \
   && ok "system_settings: a value the player (or the last game) left is replaced in place, every other line kept" \
@@ -1282,7 +1282,7 @@ wait_for emu_up && grep -q "warning: duckstation: could not write psx's settings
 touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null; reset_logs; rm -rf "$HOME/.config/fake"
 # system_args: one emulator, several systems it must be told about (e.g. --system "Mega Drive").
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["args"] = ["-f", "{rom}"]; d["install"] = []
-d["system_args"] = {"psx": ["--system", "Play Station", "--saves={system}"], "md": ["--system", "Mega Drive"]}
+d["system_args"] = {"psx": ["--system", "Play Station", "--saves={system}"], "megadrive": ["--system", "Mega Drive"]}
 json.dump(d, open(sys.argv[2], "w"))' "$DS_DEF" "$INST/duckstation/emulator.json"
 reset_logs; RETROFORGE_EMU_DATA_DIR="$INST" start_launcher; wait_for emu_up
 [ "$(sed -n 's/^arg=//p' "$T/emu.log" | tr '\n' '|')" = "--system|Play Station|--saves=psx|-f|$ROM|" ] \
@@ -1290,7 +1290,7 @@ reset_logs; RETROFORGE_EMU_DATA_DIR="$INST" start_launcher; wait_for emu_up
   || bad "system_args: $(sed -n 's/^arg=//p' "$T/emu.log" | tr '\n' '|')"
 touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null; reset_logs
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["args"] = ["-f", "{rom}"]; d["install"] = []
-d["system_args"] = {"md": ["--system", "Mega Drive"]}; json.dump(d, open(sys.argv[2], "w"))' "$DS_DEF" "$INST/duckstation/emulator.json"
+d["system_args"] = {"megadrive": ["--system", "Mega Drive"]}; json.dump(d, open(sys.argv[2], "w"))' "$DS_DEF" "$INST/duckstation/emulator.json"
 reset_logs; RETROFORGE_EMU_DATA_DIR="$INST" start_launcher; wait_for emu_up
 [ "$(sed -n 's/^arg=//p' "$T/emu.log" | tr '\n' '|')" = "-f|$ROM|" ] \
   && ok "system_args: a system without an entry gets none" || bad "system_args (none): $(sed -n 's/^arg=//p' "$T/emu.log" | tr '\n' '|')"
@@ -1713,8 +1713,8 @@ hakux = {"lines": {"xbox": 480}, "scale": {"arg": "scale", "default": "1"}}
 ok = (w.display_lines(hakux, "xbox", ["{rom}", "scale=3"], None, "/nonexistent", warn) == 1440
       and w.display_lines(hakux, "xbox", ["{rom}"], None, "/nonexistent", warn) == 480
       and w.display_lines(hakux, "ps2", ["scale=3"], None, "/nonexistent", warn) is None)
-fly = {"lines": {"dc": 480}, "scale": {"file": "main", "section": "config", "key": "rend.Resolution", "per": 480, "default": "480"}}
-ok = ok and w.display_lines(fly, "dc", [], {"main": {"path": "nope.cfg", "format": "ini"}}, "/nonexistent", warn) == 480
+fly = {"lines": {"dreamcast": 480}, "scale": {"file": "main", "section": "config", "key": "rend.Resolution", "per": 480, "default": "480"}}
+ok = ok and w.display_lines(fly, "dreamcast", [], {"main": {"path": "nope.cfg", "format": "ini"}}, "/nonexistent", warn) == 480
 sys.exit(not ok)
 PY
 

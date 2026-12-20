@@ -20,7 +20,7 @@
   "gamepad_profile": "guide-hotkeys.yaml",
   "window_size": {
     "lines": {
-      "gc": 528,
+      "gamecube": 528,
       "wii": 528
     },
     "scale": {

@@ -10,7 +10,7 @@
     "n64": {"ss": [14], "exts": ["z64", "n64", "v64", "zip", "7z"]},
     "nds": {"ss": [15], "exts": ["nds", "zip", "7z"]},
     "3ds": {"ss": [17], "exts": ["3ds", "cci", "cxi", "3dsx", "zcci", "zcxi", "z3dsx"]},
-    "gc": {"ss": [13], "exts": ["iso", "gcm", "gcz", "rvz", "ciso", "wia"]},
+    "gamecube": {"ss": [13], "exts": ["iso", "gcm", "gcz", "rvz", "ciso", "wia"]},
     "wii": {"ss": [16], "exts": ["iso", "wbfs", "rvz", "gcz", "ciso", "wia"]},
     "wiiu": {"ss": [18], "exts": ["wua", "wud", "wux", "rpx"]},
     "switch": {"ss": [225], "exts": ["xci", "nsp", "nca", "nso", "nro", "nsz", "xcz", "nup"]},
@@ -18,10 +18,10 @@
     "ps2": {"ss": [58], "exts": ["chd", "iso", "cso", "zso", "gz", "cue"]},
     "psp": {"ss": [61], "exts": ["iso", "cso", "chd", "pbp"]},
     "ps3": {"ss": [59], "exts": ["iso", "psn"], "dirs": ["PS3_GAME/USRDIR/EBOOT.BIN", "USRDIR/EBOOT.BIN"]},
-    "md": {"ss": [1], "exts": ["md", "gen", "bin", "zip"]},
+    "megadrive": {"ss": [1], "exts": ["md", "gen", "bin", "zip"]},
     "segacd": {"ss": [20], "exts": ["chd", "cue"]},
     "saturn": {"ss": [22], "exts": ["chd", "cue", "ccd", "mds", "iso"]},
-    "dc": {"ss": [23], "exts": ["chd", "gdi", "cdi", "cue"]},
+    "dreamcast": {"ss": [23], "exts": ["chd", "gdi", "cdi", "cue"]},
     "xbox": {"ss": [32], "exts": ["iso", "xiso", "chd"]}
   }
 }

@@ -17,8 +17,8 @@
 #                                                  "{system}" (the card's system) anywhere in an arg;
 #                                                  none for an app no system runs (chiaki-ng)
 #    "gui_args": ["-bigpicture"],                  --gui's command line (no "{rom}")
-#    "system_args": {"md": ["--system", "Mega Drive"]},  put before args when the card's system has
-#                                                  an entry (one emulator, several systems it must
+#    "system_args": {"megadrive":                  put before args when the card's system has
+#                    ["--system", "Mega Drive"]},  an entry (one emulator, several systems it must
 #                                                  be told about); "{system}" allowed
 #    "system_requires": {"segacd": [{"any": ["bios/a.bin", "bios/b.bin"]}],   files under $HOME a
 #                        "snes": [{"any": ["emulators/x/data/c.bin"],        game of that system

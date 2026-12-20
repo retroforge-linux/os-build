@@ -510,17 +510,17 @@ for what, entry in (("a path outside home", {"path": "/etc/passwd"}),
 CASE = "per-system settings folders"
 # ClownMDEmu: -u ~/.config/clownmdemu/<system>, one configuration.ini per system.
 PS = load(PER_SYSTEM)
-MD, CD = (f"{HOME}/.config/fake/{s}/settings.ini" for s in ("md", "segacd"))
+MD, CD = (f"{HOME}/.config/fake/{s}/settings.ini" for s in ("megadrive", "segacd"))
 for p in (MD, CD):
     write(p, BASE)
 warnings.clear()
-eo.apply(PS, HOME, STATE, "x", {"aspect": "4:3"}, {}, warn, systems=["md", "segacd"], system="md")
+eo.apply(PS, HOME, STATE, "x", {"aspect": "4:3"}, {}, warn, systems=["megadrive", "segacd"], system="megadrive")
 check("emulator level: written in every system's folder",
       [eo.ini_get(read(p), "Display", "AspectRatio") for p in (MD, CD)], ["4:3", "4:3"])
-eo.apply(PS, HOME, STATE, "x", {"aspect": "16:9"}, {}, warn, systems=["md", "segacd"], system=None)
+eo.apply(PS, HOME, STATE, "x", {"aspect": "16:9"}, {}, warn, systems=["megadrive", "segacd"], system=None)
 check("Open (no system): the emulator level still reaches every folder",
       [eo.ini_get(read(p), "Display", "AspectRatio") for p in (MD, CD)], ["16:9", "16:9"])
-eo.apply(PS, HOME, STATE, "x", {"aspect": "4:3"}, {"aspect": "16:9"}, warn, systems=["md", "segacd"], system="segacd")
+eo.apply(PS, HOME, STATE, "x", {"aspect": "4:3"}, {"aspect": "16:9"}, warn, systems=["megadrive", "segacd"], system="segacd")
 check("game level: only the run's system", [eo.ini_get(read(p), "Display", "AspectRatio") for p in (MD, CD)],
       ["4:3", "16:9"])
 eo.restore(HOME, STATE, "x", warn)
@@ -530,8 +530,8 @@ before = [read(p) for p in (MD, CD)]
 eo.apply(PS, HOME, STATE, "x", {}, {"aspect": "16:9"}, warn, systems=[], system=None)
 check("no system known at all: nothing written, no journal", ([read(p) for p in (MD, CD)], os.path.exists(JOURNAL)),
       (before, False))
-check("a system that is not an id never becomes a path", eo.expand_path("a/{system}/b", ["md", "../x", "a/b"]), ["a/md/b"])
-check("a path without '{system}' is itself", eo.expand_path("a/b", ["md"]), ["a/b"])
+check("a system that is not an id never becomes a path", eo.expand_path("a/{system}/b", ["megadrive", "../x", "a/b"]), ["a/megadrive/b"])
+check("a path without '{system}' is itself", eo.expand_path("a/b", ["megadrive"]), ["a/b"])
 
 # ================================================================================================
 CASE = "an option for some systems"

@@ -58,7 +58,7 @@
       "name": "Dolphin",
       "author": "The Dolphin team; AppImage by pkgforge-dev",
       "systems": [
-        "gc",
+        "gamecube",
         "wii"
       ],
       "github": "pkgforge-dev/Dolphin-emu-AppImage",
@@ -94,7 +94,7 @@
       "name": "Flycast",
       "author": "flyinghead and the Flycast team; AppImage by pkgforge-dev",
       "systems": [
-        "dc"
+        "dreamcast"
       ],
       "github": "pkgforge-dev/Flycast-AppImage-Enhanced",
       "tag": "2.7@2026-12-02_1796196824",
@@ -187,7 +187,7 @@
       "name": "arqGEN",
       "author": "Magnominus (the Arqulation org)",
       "systems": [
-        "md",
+        "megadrive",
         "segacd"
       ],
       "github": "Arqulation/arqGEN",
