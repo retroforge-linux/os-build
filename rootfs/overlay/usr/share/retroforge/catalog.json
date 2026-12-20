@@ -132,8 +132,8 @@
       "author": "Magnominus (the Arqulation org)",
       "systems": [
         "gb",
-        "gbc",
-        "gba"
+        "gba",
+        "gbc"
       ],
       "github": "Arqulation/arqGBA",
       "tag": "v2.3",
@@ -187,13 +187,13 @@
       "name": "arqGEN",
       "author": "Magnominus (the Arqulation org)",
       "systems": [
-        "megadrive",
-        "segacd",
         "gamegear",
         "genesis",
+        "mastersystem",
         "megacd",
+        "megadrive",
         "sega32x",
-        "mastersystem"
+        "segacd"
       ],
       "github": "Arqulation/arqGEN",
       "tag": "v1.0",

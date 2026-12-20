@@ -12,40 +12,40 @@ const LaunchArgs := preload("launch_args.gd")
 const GameDirs := preload("game_dirs.gd")
 const RomRoots := preload("rom_roots.gd")
 
-## Systems the image can launch, in tab order (by maker, then by age). Tab label, and the file
+## Systems the image can launch, in tab order (alphabetical by folder name). Tab label, and the file
 ## extensions that are a game. An .m3u playlist wins over the disc images it lists, so a multi-disc
 ## game is one card. "dirs": the files that make a subfolder a game (game_dirs.gd): a PS3 disc dump
 ## is a folder, and the folder is what RPCS3 boots. Ports are PortMaster's: each port it installs is
 ## a launch script, <Name>.sh, in ~/roms/ports (PortMaster's own folder sits beside them; its
 ## PortMaster.sh is one level down, so it is never a card).
 const SYSTEMS := {
+	"3ds": {"name": "Nintendo 3DS", "exts": ["3ds", "cci", "cxi", "3dsx", "zcci", "zcxi", "z3dsx"]},
+	"dreamcast": {"name": "Dreamcast", "exts": ["chd", "gdi", "cdi", "cue"]},
+	"gamecube": {"name": "GameCube", "exts": ["iso", "gcm", "gcz", "rvz", "ciso", "wia"]},
+	"gamegear": {"name": "Game Gear", "exts": ["bin", "gg", "zip", "7z"]},
 	"gb": {"name": "Game Boy", "exts": ["gb", "zip", "7z"]},
-	"gbc": {"name": "Game Boy Color", "exts": ["gbc", "gb", "zip", "7z"]},
 	"gba": {"name": "Game Boy Advance", "exts": ["gba", "zip", "7z"]},
-	"nes": {"name": "NES", "exts": ["nes", "unf", "unif", "zip", "7z"]},
-	"snes": {"name": "Super Nintendo", "exts": ["sfc", "smc", "zip"]},
+	"gbc": {"name": "Game Boy Color", "exts": ["gbc", "gb", "zip", "7z"]},
+	"genesis": {"name": "Genesis", "exts": ["md", "gen", "bin", "sg", "smd", "zip", "7z"]},
+	"mastersystem": {"name": "Master System", "exts": ["sms", "bin", "zip", "7z"]},
+	"megacd": {"name": "Mega CD", "exts": ["chd", "cue", "iso", "m3u"]},
+	"megadrive": {"name": "Mega Drive", "exts": ["md", "gen", "bin", "zip"]},
 	"n64": {"name": "Nintendo 64", "exts": ["z64", "n64", "v64", "zip", "7z"]},
 	"nds": {"name": "Nintendo DS", "exts": ["nds", "zip", "7z"]},
-	"3ds": {"name": "Nintendo 3DS", "exts": ["3ds", "cci", "cxi", "3dsx", "zcci", "zcxi", "z3dsx"]},
-	"gamecube": {"name": "GameCube", "exts": ["iso", "gcm", "gcz", "rvz", "ciso", "wia"]},
+	"nes": {"name": "NES", "exts": ["nes", "unf", "unif", "zip", "7z"]},
+	"ports": {"name": "Ports", "exts": ["sh"]},
+	"ps2": {"name": "PlayStation 2", "exts": ["chd", "iso", "cso", "zso", "gz", "cue"]},
+	"ps3": {"name": "PlayStation 3", "exts": ["iso", "psn"], "dirs": ["PS3_GAME/USRDIR/EBOOT.BIN", "USRDIR/EBOOT.BIN"]},
+	"psp": {"name": "PSP", "exts": ["iso", "cso", "chd", "pbp"]},
+	"psx": {"name": "PlayStation", "exts": ["chd", "cue", "pbp", "m3u", "iso"]},
+	"saturn": {"name": "Saturn", "exts": ["chd", "cue", "ccd", "mds", "iso"]},
+	"sega32x": {"name": "32X", "exts": ["32x", "smd", "bin", "md", "zip", "7z"]},
+	"segacd": {"name": "Sega CD", "exts": ["chd", "cue"]},
+	"snes": {"name": "Super Nintendo", "exts": ["sfc", "smc", "zip"]},
+	"switch": {"name": "Switch", "exts": ["xci", "nsp", "nca", "nso", "nro", "nsz", "xcz", "nup"]},
 	"wii": {"name": "Wii", "exts": ["iso", "wbfs", "rvz", "gcz", "ciso", "wia"]},
 	"wiiu": {"name": "Wii U", "exts": ["wua", "wud", "wux", "rpx"]},
-	"switch": {"name": "Switch", "exts": ["xci", "nsp", "nca", "nso", "nro", "nsz", "xcz", "nup"]},
-	"psx": {"name": "PlayStation", "exts": ["chd", "cue", "pbp", "m3u", "iso"]},
-	"ps2": {"name": "PlayStation 2", "exts": ["chd", "iso", "cso", "zso", "gz", "cue"]},
-	"psp": {"name": "PSP", "exts": ["iso", "cso", "chd", "pbp"]},
-	"ps3": {"name": "PlayStation 3", "exts": ["iso", "psn"], "dirs": ["PS3_GAME/USRDIR/EBOOT.BIN", "USRDIR/EBOOT.BIN"]},
-	"megadrive": {"name": "Mega Drive", "exts": ["md", "gen", "bin", "zip"]},
-	"segacd": {"name": "Sega CD", "exts": ["chd", "cue"]},
-	"gamegear": {"name": "Game Gear", "exts": ["bin", "gg", "zip", "7z"]},
-	"genesis": {"name": "Genesis", "exts": ["md", "gen", "bin", "sg", "smd", "zip", "7z"]},
-	"megacd": {"name": "Mega CD", "exts": ["chd", "cue", "iso", "m3u"]},
-	"sega32x": {"name": "32X", "exts": ["32x", "smd", "bin", "md", "zip", "7z"]},
-	"mastersystem": {"name": "Master System", "exts": ["sms", "bin", "zip", "7z"]},
-	"saturn": {"name": "Saturn", "exts": ["chd", "cue", "ccd", "mds", "iso"]},
-	"dreamcast": {"name": "Dreamcast", "exts": ["chd", "gdi", "cdi", "cue"]},
 	"xbox": {"name": "Xbox", "exts": ["iso", "xiso", "chd"]},
-	"ports": {"name": "Ports", "exts": ["sh"]},
 }
 
 
