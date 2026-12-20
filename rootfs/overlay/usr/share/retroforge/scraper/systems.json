@@ -21,6 +21,10 @@
     "megadrive": {"ss": [1], "exts": ["md", "gen", "bin", "zip"]},
     "segacd": {"ss": [20], "exts": ["chd", "cue"]},
     "gamegear": {"ss": [21], "exts": ["bin", "gg", "zip", "7z"]},
+    "genesis": {"ss": [1], "exts": ["md", "gen", "bin", "sg", "smd", "zip", "7z"]},
+    "megacd": {"ss": [20], "exts": ["chd", "cue", "iso", "m3u"]},
+    "sega32x": {"ss": [19], "exts": ["32x", "smd", "bin", "md", "zip", "7z"]},
+    "mastersystem": {"ss": [2], "exts": ["sms", "bin", "zip", "7z"]},
     "saturn": {"ss": [22], "exts": ["chd", "cue", "ccd", "mds", "iso"]},
     "dreamcast": {"ss": [23], "exts": ["chd", "gdi", "cdi", "cue"]},
     "xbox": {"ss": [32], "exts": ["iso", "xiso", "chd"]}

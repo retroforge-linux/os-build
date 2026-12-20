@@ -490,8 +490,8 @@ def run(argv):
             paths = [r["any"][0] for r in missing]
             fail("missing-files", emulator, f"Open needs ~/{' and ~/'.join(paths)} (not found)", " ".join(paths))
         fail_requirement(emulator, "Open", missing[0] if missing else None)
-    # One emulator can serve several systems (arqGEN: megadrive, segacd, gamegear; arqGBA: gb, gbc,
-    # gba) with per-system folders, on its command line or in its settings file.
+    # One emulator can serve several systems (arqGEN: megadrive, segacd, gamegear and more; arqGBA:
+    # gb, gbc, gba) with per-system folders, on its command line or in its settings file.
     # A stub ROM boots what its first line names (after the not-installed check: that message wins).
     boot = stub_boot_target(emulator, rom, definition["stub"]) if rom is not None else None
     args = ([boot if a == ROM else a.replace(SYSTEM, system)

@@ -189,7 +189,11 @@
       "systems": [
         "megadrive",
         "segacd",
-        "gamegear"
+        "gamegear",
+        "genesis",
+        "megacd",
+        "sega32x",
+        "mastersystem"
       ],
       "github": "Arqulation/arqGEN",
       "tag": "v1.0",

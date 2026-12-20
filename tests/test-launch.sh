@@ -241,7 +241,8 @@ grep -qx 'psx=duckstation' "$LAUNCH_CONF" && ok "launch.conf maps psx to ducksta
   && ok "duckstation: an AppImage, its real binary (not AppRun)" || bad "duckstation emulator.json format/binary: $(jget "$DS_DEF" format) $(jget "$DS_DEF" binary)"
 [ "$(jget "$DS_DEF" args)" = '["-batch", "-fullscreen", "--", "{rom}"]' ] \
   && ok "duckstation args: -batch (back to OGUI on close), -- before the ROM" || bad "duckstation args: $(jget "$DS_DEF" args)"
-for row in gb=arqgba gbc=arqgba gba=arqgba nes=arqnes snes=arqsnes n64=arqn64 megadrive=arqgen segacd=arqgen gamegear=arqgen; do
+for row in gb=arqgba gbc=arqgba gba=arqgba nes=arqnes snes=arqsnes n64=arqn64 megadrive=arqgen segacd=arqgen gamegear=arqgen genesis=arqgen megacd=arqgen \
+    sega32x=arqgen mastersystem=arqgen; do
   grep -qx "$row" "$LAUNCH_CONF" && ok "launch.conf maps ${row%=*} to ${row#*=} (the Arqulation standalones)" \
     || bad "launch.conf does not map $row"
 done
@@ -558,7 +559,7 @@ grep -qE '^target_devices: \[\]$' "$ROOT/rootfs/overlay/etc/inputplumber/devices
 has() { grep -qxF -- "$2" "$SEED_DIR/$1" && ok "$1: $3" || bad "$1 lacks '$2' ($3)"; }
 lacks() { grep -qE -- "$2" "$SEED_DIR/$1" && bad "$1: $3" || ok "$1: no $3"; }
 # The Arqulation standalones (gb, gbc, gba: arqGBA; nes: arqNES; snes: arqSNES; n64: arqN64;
-# megadrive, segacd, gamegear: arqGEN):
+# megadrive, genesis, segacd, megacd, sega32x, mastersystem, gamegear: arqGEN):
 # one frontend (Arqulators' app), each with its own binary and settings folder. Full screen, the Quit hotkey on F4 for Guide+Start,
 # twice; the flat ~/bios; saves and states in ~/saves/<system>, ~/states/<system>: seeded for the main
 # system, so Open on a fresh home starts there, and rewritten before every game only where the
@@ -591,9 +592,10 @@ for emu, (binary, folder) in want.items():
         assert "system_settings" not in d, emu
     assert all(a["file"] == cfg for a in d["achievements"]), emu
     assert "SDL_NO_SIGNAL_HANDLERS" not in d["env"], emu
-    assert set(d.get("system_requires", {})) == ({"segacd"} if emu == "arqgen" else set()), emu
+    assert set(d.get("system_requires", {})) == ({"segacd", "megacd"} if emu == "arqgen" else set()), emu
 d = json.load(open(os.path.join(sys.argv[1], "arqgen", "emulator.json")))
 assert d["system_requires"]["segacd"] == [{"any": ["bios/bios_CD_U.bin", "bios/bios_CD_E.bin", "bios/bios_CD_J.bin"]}]
+assert d["system_requires"]["megacd"] == d["system_requires"]["segacd"]
 PY
 # Dual-screen boards: DSperate's bottom-screen window and Azahar's separate windows go to the second
 # panel (gamescope 0041, by the title in their emulator.json secondary_window_title). DSperate's one

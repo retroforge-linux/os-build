@@ -21,7 +21,7 @@ gamescope, with RetroForge's own plugin and patches on top. From there:
   | arqGBA | Game Boy, Game Boy Color, Game Boy Advance |
   | arqNES | NES |
   | arqSNES | SNES |
-  | arqGEN | Mega Drive, Mega-CD, Game Gear |
+  | arqGEN | Mega Drive/Genesis, Mega-CD/Sega CD, 32X, Master System, Game Gear |
   | arqN64 | Nintendo 64 |
   | DuckStation | PlayStation |
   | ARMSX2 | PlayStation 2 |
