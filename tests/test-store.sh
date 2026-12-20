@@ -17,7 +17,12 @@
 # umu-database cached at install and fetched again only when a day old (kept when that fails), or turns
 # protonfixes off when the player did, and the Steam app id in that umu id as its SteamAppId, SteamGameId
 # and STEAM_COMPAT_APP_ID (0 without one); RetroForge's own fixes (game-fixes.json) set their INI keys in the
-# prefix before the game starts, keeping the file's other lines, and go off with protonfixes. With Steam's
+# prefix before the game starts, keeping the file's other lines, and go off with protonfixes. A Windows
+# build's first launch runs, once per prefix and before the saves, what its store's client would have set
+# up: a GOG build's runtimes (fetched at install into one folder for every game, at a launch when one is
+# missing; never .NET Framework) and then its script interpreter, temp_executable or support commands; an
+# Epic game's prerequisite installer. A failed step is said and tried 3 times, and never keeps the game
+# from starting; a TERM during one stops it and starts no game. With Steam's
 # FEX tool and a downloaded x86 guest, a GOG game's Linux build is the one installed (a Linux-only game
 # is listed then), into a folder of its own id, and runs start.sh with the guest's bash under that FEX,
 # the guest held for the run, with no prefix, Proton or cloud saves. Xbox Cloud Gaming lists the Game Pass
@@ -263,6 +268,12 @@ elif a[0] == "install":
     else:
         os.makedirs(os.path.join(base, app, "Bin"), exist_ok=True)
         installed[app] = {"app_name": app, "install_path": os.path.join(base, app), "is_dlc": False}
+        if os.environ.get("FAKE_EPIC_PREREQ"):  # the manifest's prerequisite, as legendary 0.21.1 records it
+            redist = os.path.join(base, app, "Engine", "Extras", "Redist", "en-us")
+            os.makedirs(redist, exist_ok=True)
+            open(os.path.join(redist, "UE4PrereqSetup_x64.exe"), "w").write("x" * 10)
+            installed[app]["prereq_info"] = {"ids": ["UE4"], "name": "UE4 Prerequisites",
+                                             "path": "engine\\Extras\\Redist\\en-us\\UE4PrereqSetup_x64.exe", "args": "/quiet /norestart"}
         json.dump(installed, open(inst, "w"))
 elif a[0] == "uninstall":
     installed.pop(a[1], None)
@@ -301,7 +312,24 @@ elif a[0] == "info" and a[a.index("--os") + 1] == "linux":
     print(json.dumps({"folder_name": "UnknownGame" if a[1] == "3" else f"Game {a[1]}", "versionName": "1.0 linux"}))
 elif a[0] == "info":
     print(json.dumps({"folder_name": "Game One" if a[1] == "1" else f"Game {a[1]}", "buildId": os.environ.get("FAKE_GOG_BUILD", "b1"),
-                      "versionEtag": "e1"}))
+                      "versionEtag": "e1", "versionName": "1.2"}))
+elif a[0] == "redist":  # GOG's dependency repository: the installers under __redist, a manifest naming what is there
+    path, ids = a[a.index("--path") + 1], a[a.index("--ids") + 1].split(",")
+    if os.environ.get("FAKE_REDIST_FAIL"):
+        print("[REDIST] ERROR: could not reach content-system.gog.com", file=sys.stderr)
+        sys.exit(1)
+    print("[PROGRESS] INFO: = Progress: 50.00 1/2, Running for: 00:00:01, ETA: 00:00:01", file=sys.stderr, flush=True)
+    import shutil
+    repo = json.load(open(os.path.join(os.path.dirname(CALLS), "gog-redist-repo.json")))
+    have = [d["dependencyId"] for d in repo if d["dependencyId"] in ids and d["executable"]["path"].startswith("__redist")]
+    for d in repo:
+        folder = os.path.join(path, "__redist", d["dependencyId"])
+        if d["dependencyId"] in have:
+            os.makedirs(folder, exist_ok=True)
+            open(os.path.join(path, d["executable"]["path"]), "w").close()
+        else:  # one the list leaves out goes
+            shutil.rmtree(folder, ignore_errors=True)
+    json.dump({"depots": repo, "build_id": "r1", "HGLInstalled": have}, open(os.path.join(path, ".gogdl-redist-manifest"), "w"))
 elif a[0] == "download" and os.environ.get("FAKE_DL_FAIL"):
     print("[DOWNLOAD] ERROR: connection reset", file=sys.stderr)
     sys.exit(1)
@@ -323,7 +351,15 @@ elif a[0] == "download":
     open(os.path.join(d, "BIN", "game.exe"), "w").close()
     m = os.path.join(os.environ["GOGDL_CONFIG_PATH"], "heroic_gogdl", "manifests")  # as gogdl keeps one a game
     os.makedirs(m, exist_ok=True)
-    open(os.path.join(m, a[1]), "w").write("{}")
+    metas = os.path.join(os.path.dirname(CALLS), "gog-manifests.json")  # GOG's build meta of a game, else {}
+    meta = (json.load(open(metas)) if os.path.exists(metas) else {}).get(a[1], {})
+    json.dump(meta, open(os.path.join(m, a[1]), "w"))
+    support = a[a.index("--support") + 1] if "--support" in a else ""
+    files = [f"{p['productId']}/{p['temp_executable']}" for p in meta.get("products", []) if p.get("temp_executable")]
+    files += [f"{c['gameID']}/{c['executable'].lstrip('/')}" for c in meta.get("product", {}).get("support_commands", [])]
+    for f in files:  # the support files gogdl puts in --support, under their product
+        os.makedirs(os.path.dirname(os.path.join(support, f)), exist_ok=True)
+        open(os.path.join(support, f), "w").close()
 elif a[0] == "save-sync":
     if os.environ.get("FAKE_CONFLICT"):
         print("[SAVES] WARNING: Files in conflict force downloading or uploading of files", file=sys.stderr)
@@ -354,6 +390,11 @@ if "wineboot" in sys.argv:
     pfx = os.path.join(os.environ["STEAM_COMPAT_DATA_PATH"], "pfx")
     os.makedirs(pfx, exist_ok=True)
     open(os.path.join(pfx, "user.reg"), "w").close()
+elif "--verb=run" in sys.argv:  # a first-launch set-up step
+    if os.environ.get("FAKE_SETUP_SLEEP"):
+        open(os.path.join(os.path.dirname(CALLS), "setup.pid"), "w").write(str(os.getpid()))
+        __import__("time").sleep(float(os.environ["FAKE_SETUP_SLEEP"]))
+    sys.exit(int(os.environ.get("FAKE_SETUP_RC", "0")))
 sys.exit(int(os.environ.get("FAKE_GAME_RC", "0")))
 ''')
 PROTON = os.path.join(FAKE, "proton-x")
@@ -1212,6 +1253,197 @@ launches = [c for c in calls() if c[0] == "legendary" and "launch" in c]
 ok(len(launches) == 1 and "--offline" not in launches[0] and "--skip-version-check" in launches[0],
    "online when the player turned it on for the game", str(launches))
 os.remove(choices)
+
+# ---- first launch: what the store's client would have set up (the store's FIRST LAUNCH) ------------
+CASE = "first launch gog"
+REDIST = os.path.join(DATA, "gog-redist")
+json.dump([{"dependencyId": i, "readableName": n, "manifest": "m-" + i, "executable": {"path": p, "arguments": args}}
+           for i, n, p, args in (("MSVC2017", "Visual C++ Redist 2017", "__redist/MSVC2017/VC_redist.x86.exe", "/install /quiet /norestart"),
+                                 ("MSVC2008", "Visual C++ Redist 2008", "__redist/MSVC2008/vcredist_x86.exe", "/q"),
+                                 ("DirectX", "DirectX 9.0c", "__redist/DirectX/DXSETUP.exe", "/silent"),
+                                 ("dotNet4", ".NET 4.0", "__redist/dotNet4/dotNetFx40_Full_x86_x64.exe", "/q /norestart"),
+                                 ("DOSBox074", "DOX Box 74", "", ""),
+                                 ("XNA_40", "XNA 4.0", "__redist/XNA_40/xnafx40_redist.msi", "/qn"),
+                                 ("ISI", "Install Script Interpreter", "__redist/ISI/scriptinterpreter.exe", ""))],
+          open(os.path.join(FAKE, "gog-redist-repo.json"), "w"))
+# 5: Galaxy 2 scripts and runtimes (one .NET Framework, one installed into the game's folder, an MSI), a DLC
+# not installed; 6: a temp_executable and DirectX; 7: a build from before Galaxy 2, its support_commands.
+json.dump({"5": {"version": 2, "buildId": "b1", "scriptInterpreter": True, "dependencies": ["MSVC2017", "dotNet4", "DOSBox074", "XNA_40"],
+                 "products": [{"productId": "5", "name": "Five"}, {"productId": "55", "name": "Five: DLC"}]},
+           "6": {"version": 2, "dependencies": ["DirectX", "NoSuchRuntime"], "products": [{"productId": "6", "temp_executable": "setup_helper.exe"}]},
+           "7": {"version": 1, "product": {"timestamp": "77", "depots": [{"redist": "MSVC2008"}, {"size": 1}], "support_commands": [
+               {"languages": ["Neutral"], "executable": "/fix.exe", "gameID": "7"},
+               {"languages": ["Deutsch"], "executable": "/de.exe", "gameID": "7"}]}}},
+          open(os.path.join(FAKE, "gog-manifests.json"), "w"))
+
+
+def setup_runs(cs):
+    """The set-up steps' programs and arguments: the runner's calls with Proton's run verb, not the
+    prefix's wineboot ([..., "--", proton, "run", program, args..., then the runner's 8 fields])."""
+    return [c[c.index("run") + 1:-8] for c in cs if c[0] == "runner" and "--verb=run" in c and "wineboot" not in c]
+
+
+def redists(cs):
+    return [c[c.index("--ids") + 1] for c in cs if c[0] == "gogdl" and "redist" in c]
+
+
+def winp(path):
+    return "Z:" + path.replace("/", "\\")
+
+
+def record(gid):
+    return read_record(os.path.join(DATA, "prefixes", f"gog-{gid}", "pfx", "retroforge-store-setup.json"))
+
+
+def read_record(path):
+    try:
+        return json.load(open(path))["steps"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+reset_calls()
+r = store("gog", "install", "5")
+p = percents(r.stdout)
+ok(r.returncode == 0 and p == sorted(p) and p[-1] == 100, "installed, N% as it goes", r.stdout + r.stderr)
+ok(redists(calls()) == ["DOSBox074,ISI,MSVC2017,XNA_40"],
+   "the install fetches the runtimes it names, and the script interpreter, not .NET Framework", str(redists(calls())))
+red = [c for c in calls() if c[0] == "gogdl" and "redist" in c]
+ok(red and red[0][red[0].index("--path") + 1] == REDIST and os.path.isfile(os.path.join(REDIST, "__redist", "ISI", "scriptinterpreter.exe")),
+   "into one folder for every game", str(red))
+ok(json.load(open(os.path.join(DATA, "gog-installed.json")))["5"]["version"] == "1.2", "the build's version is recorded")
+reset_calls()
+r = store("gog", "launch", "5")
+cs = calls()
+game5 = os.path.join(DATA, "games", "gog", "Game 5")
+want = [[os.path.join(REDIST, "__redist", "MSVC2017", "VC_redist.x86.exe"), "/install", "/quiet", "/norestart"],
+        ["msiexec", "/i", winp(os.path.join(REDIST, "__redist", "XNA_40", "xnafx40_redist.msi")), "/qn"],
+        [os.path.join(REDIST, "__redist", "ISI", "scriptinterpreter.exe"), "/VERYSILENT", f"/DIR={winp(game5)}",
+         "/Language=English", "/LANG=English", "/ProductId=5", "/galaxyclient", "/buildId=b1", "/versionName=1.2",
+         "/lang-code=en-US", f"/supportDir={winp(os.path.join(DATA, 'gog-support', '5'))}", "/nodesktopshorctut", "/nodesktopshortcut"]]
+ok(setup_runs(cs) == want, "its runtimes (an MSI through msiexec), then GOG's script interpreter for the game, not its DLC",
+   json.dumps(setup_runs(cs), indent=1))
+order = ["boot" if "wineboot" in c else "step" if "--verb=run" in c else "game" if c[0] == "runner" else "sync"
+         for c in cs if c[0] == "runner" or (c[0] == "gogdl" and "save-sync" in c and "--skip-upload" in c)]
+ok(order == ["boot", "step", "step", "step", "sync", "game"] and r.returncode == 0,
+   "after the prefix's set-up, before the saves and the game", str(order))
+steps = [c for c in cs if c[0] == "runner" and "--verb=run" in c and "wineboot" not in c]
+ok(steps and all(c[-8].get("PROTONFIXES_DISABLE") == "1" and c[-8].get("UMU_ID") for c in steps)
+   and steps[0][-4] == os.path.dirname(want[0][0]) and steps[2][-4] == game5,
+   "each through Proton's run verb with no fixes, from the program's folder (the script's: the game's)", str([c[-8:] for c in steps]))
+ok(not redists(cs), "nothing fetched at the launch: the install did")
+rec5 = record("5")
+ok(rec5 and len(rec5) == 3 and all(v["result"] == "ok" and v["tries"] == 1 for v in rec5.values()), "kept in the prefix", str(rec5))
+reset_calls()
+store("gog", "launch", "5")
+ok(setup_runs(calls()) == [] and game_run(calls()), "not again at the next launch")
+
+os.remove(os.path.join(DATA, "prefixes", "gog-5", "pfx", "retroforge-store-setup.json"))
+for n in range(1, 4):
+    reset_calls()
+    r = store("gog", "launch", "5", env={"FAKE_SETUP_RC": "3"})
+    ok(len(setup_runs(calls())) == 3 and game_run(calls()) and "failed (exit 3); the game starts anyway" in r.stderr,
+       f"a step that fails is said, and the game starts (try {n})", r.stderr[-400:])
+reset_calls()
+store("gog", "launch", "5")
+ok(setup_runs(calls()) == [] and all(v["tries"] == 3 for v in record("5").values()), "after 3 tries, not again", str(record("5")))
+os.remove(os.path.join(DATA, "prefixes", "gog-5", "pfx", "retroforge-store-setup.json"))
+reset_calls()
+r = store("gog", "launch", "5", env={"FAKE_SETUP_SLEEP": "30", "RETROFORGE_STORE_SETUP_WAIT": "1"})
+ok(len(setup_runs(calls())) == 3 and "failed (no end in 1 s)" in r.stderr and game_run(calls()),
+   "one with no end in its time is stopped, and the game starts", r.stderr[-400:])
+os.remove(os.path.join(DATA, "prefixes", "gog-5", "pfx", "retroforge-store-setup.json"))
+store("gog", "launch", "5")
+reset_calls()
+r = store("gog", "update", "5", env={"FAKE_GOG_BUILD": "b2"})
+reset_calls()
+store("gog", "launch", "5")
+runs = setup_runs(calls())
+ok(r.returncode == 0 and len(runs) == 1 and runs[0][0].endswith("scriptinterpreter.exe") and "/buildId=b2" in runs[0],
+   "a new build runs its script again, not the runtimes", json.dumps(runs))
+
+os.remove(os.path.join(DATA, "prefixes", "gog-5", "pfx", "retroforge-store-setup.json"))
+pid_file = os.path.join(FAKE, "setup.pid")
+if os.path.exists(pid_file):
+    os.remove(pid_file)
+reset_calls()
+proc = subprocess.Popen([sys.executable, STORE, "gog", "launch", "5"], env=dict(BASE_ENV, FAKE_SETUP_SLEEP="30"),
+                        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+for _ in range(200):
+    if os.path.exists(pid_file) and open(pid_file).read():
+        break
+    time.sleep(0.05)
+proc.terminate()
+out, err = proc.communicate(timeout=60)
+step_pid = int(open(pid_file).read() or 0) if os.path.exists(pid_file) else 0
+try:
+    os.kill(step_pid, 0)
+    step_alive = step_pid != 0
+except OSError:
+    step_alive = False
+ok(proc.returncode == 1 and not game_run(calls()) and "the game is not started" in err and not step_alive,
+   "the launch ended during a step (OGUI's TERM): the step is stopped, no game", err[-300:])
+
+CASE = "first launch gog: runtimes fetched at the launch"
+reset_calls()
+r = store("gog", "install", "6", env={"FAKE_REDIST_FAIL": "1"})
+ok(r.returncode == 0 and "its first launch tries again" in r.stderr, "a fetch that fails does not fail the install", r.stderr[-300:])
+reset_calls()
+r = store("gog", "launch", "6")
+cs = calls()
+ok(redists(cs) == ["DOSBox074,DirectX,ISI,MSVC2017,NoSuchRuntime,XNA_40"], "the launch fetches them, for every installed game", str(redists(cs)))
+ok(setup_runs(cs) == [[os.path.join(REDIST, "__redist", "DirectX", "DXSETUP.exe"), "/silent"],
+                      [os.path.join(DATA, "gog-support", "6", "6", "setup_helper.exe"), "/VERYSILENT",
+                       f"/DIR={winp(os.path.join(DATA, 'games', 'gog', 'Game 6'))}", "/Language=english", "/LANG=english",
+                       "/lang-code=en-US", "/ProductId=6", "/galaxyclient", "/buildId=b1", "/versionName=1.2",
+                       "/nodesktopshorctut", "/nodesktopshortcut"]],
+   "then DirectX, then the game's temp_executable from its support files", json.dumps(setup_runs(cs), indent=1))
+reset_calls()
+store("gog", "launch", "6")
+ok(not redists(calls()) and setup_runs(calls()) == [],
+   "a runtime GOG's repository does not have is not fetched again at each launch", str(redists(calls())))
+reset_calls()
+store("gog", "install", "7", env={"FAKE_REDIST_FAIL": "1"})
+reset_calls()
+r = store("gog", "launch", "7", env={"FAKE_REDIST_FAIL": "1"})
+runs = setup_runs(calls())
+ok(len(redists(calls())) == 1 and "not set up this time: MSVC2008" in r.stderr and game_run(calls())
+   and runs == [[os.path.join(DATA, "gog-support", "7", "7", "fix.exe"), "/VERYSILENT",
+                 f"/DIR={winp(os.path.join(DATA, 'games', 'gog', 'Game 7'))}", "/Language=english", "/LANG=english",
+                 "/ProductId=7", "/galaxyclient", "/buildId=77", "/versionName=1.2", "/nodesktopshorctut", "/nodesktopshortcut"]],
+   "offline: a build from before Galaxy 2 runs its English or neutral support command, the game starts, the runtime waits",
+   r.stderr[-400:] + json.dumps(runs))
+ok(not any("vcredist" in k or "MSVC2008" in k for k in (record("7") or {})), "and the runtime is not counted as tried", str(record("7")))
+reset_calls()
+store("gog", "launch", "7")
+runs = setup_runs(calls())
+ok(runs == [[os.path.join(REDIST, "__redist", "MSVC2008", "vcredist_x86.exe"), "/q"]], "online again: the runtime, once", json.dumps(runs))
+
+CASE = "first launch gog: uninstall"
+store("gog", "uninstall", "5")
+store("gog", "uninstall", "6")
+ok(os.path.isdir(REDIST), "the runtimes stay while an installed game names one")
+store("gog", "uninstall", "7")
+ok(not os.path.exists(REDIST), "and go with the last one that does")
+os.remove(os.path.join(FAKE, "gog-manifests.json"))
+
+CASE = "first launch epic"
+store("epic", "install", "Prereq", env={"FAKE_EPIC_PREREQ": "1"})
+reset_calls()
+r = store("epic", "launch", "Prereq")
+redist_dir = os.path.join(DATA, "games", "epic", "Prereq", "Engine", "Extras", "Redist", "en-us")
+steps = [c for c in calls() if c[0] == "runner" and "--verb=run" in c and "wineboot" not in c]
+ok(setup_runs(calls()) == [[os.path.join(redist_dir, "UE4PrereqSetup_x64.exe"), "/quiet", "/norestart"]]
+   and steps[0][-4] == redist_dir and game_run(calls()),
+   "the prerequisite installer the game's manifest names (found ignoring case), from its folder, then the game",
+   r.stderr[-300:] + str(setup_runs(calls())))
+reset_calls()
+store("epic", "launch", "Prereq")
+ok(setup_runs(calls()) == [], "once")
+store("epic", "uninstall", "Prereq")
+reset_calls()
+store("epic", "launch", "Fortnite2")
+ok(setup_runs(calls()) == [] and game_run(calls()), "a game without one: nothing")
 
 CASE = "protonfixes"
 UMU_CACHE = os.path.join(DATA, "umu-database.csv")

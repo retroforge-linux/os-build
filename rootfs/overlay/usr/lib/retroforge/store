@@ -13,7 +13,8 @@
 #   store <gog|epic|xbox> art          the listed games' covers into the cards' cache (ART below)
 #   store <gog|epic> install <id>      N% lines; exit 0 once installed
 #   store <gog|epic> uninstall <id>
-#   store <gog|epic> launch <id>       saves down, the game, saves up; the game's exit status
+#   store <gog|epic> launch <id>       what its store's client would have set up (FIRST LAUNCH), saves down,
+#                                      the game, saves up; the game's exit status
 #   store xbox launch <id>             becomes Chromium on the game's stream (XBOX below)
 #   store <gog|epic> game <id> [set KEY VALUE]
 #                                      print (JSON) an installed game's own choices (Game settings >
@@ -157,7 +158,8 @@
 # TEST SEAMS (tests/test-store.sh, tests/test-store-browser.sh): RETROFORGE_STORE_DATA (for <data>/retroforge/stores),
 # RETROFORGE_STORE_PINS, RETROFORGE_STORE_TOOL_<NAME> (a tool's command, instead of the set-up one),
 # RETROFORGE_STEAM_ROOT, RETROFORGE_STEAM_COMPAT_TOOLS, RETROFORGE_STORE_RUNTIME (a runtime folder),
-# RETROFORGE_STEAM_FEX (Steam's FEX tool folder), RETROFORGE_STEAM_X86_GUEST_HELPER, RETROFORGE_STEAM_X86_GUEST_DIR,
+# RETROFORGE_STORE_SETUP_WAIT (s, a first-launch step's time), RETROFORGE_STEAM_FEX (Steam's FEX tool folder),
+# RETROFORGE_STEAM_X86_GUEST_HELPER, RETROFORGE_STEAM_X86_GUEST_DIR,
 # RETROFORGE_STORE_RUN (a command run with the game's command line instead of it), RETROFORGE_STORE_CHROMIUM
 # (a browser command instead of the set-up Chromium), RETROFORGE_STORE_SCALE (its scale instead of the
 # screen's), RETROFORGE_STORE_API (a server every https:// request goes to instead,
@@ -1191,6 +1193,154 @@ def prepare_prefix(store, gid):
                    preexec_fn=game_child)
 
 
+# FIRST LAUNCH. What a store's own client does once a game is installed, and neither tool does (gogdl only
+# downloads; legendary says "Automatic installation not available on Linux"), done in the game's prefix
+# before its first launch, as Heroic does it (its gog/setup.ts and legendary/setup.ts):
+#   GOG: the runtimes the build's manifest names (its dependencies: VC++, DirectX, PhysX, XNA, OpenAL,
+#     .NET Core and Desktop Runtime...), from GOG's shared repository: an install (and an update) fetches
+#     those of every installed Windows build into <data>/gog-redist (`gogdl redist`, which drops what the
+#     list leaves out; uninstalling the last game that names one removes the folder), and a launch fetches
+#     them when one is missing (a game installed before this, or a fetch that failed). Then the build's
+#     scripts: with scriptInterpreter, GOG's script interpreter (the repository's ISI) for the game's
+#     product, which does what its installer would have (registry keys, folders, its own installers from
+#     the support files gogdl put in <data>/gog-support/<id>); else the product's temp_executable from those
+#     support files; for a build from before Galaxy 2 (manifest version 1), its support_commands. Not .NET
+#     Framework (dotNet35, dotNet4x): Microsoft's installers fail or run for minutes under Wine, and
+#     Proton's Wine Mono covers most .NET games (2026-12-19). umu-protonfixes' GOG default does none of
+#     this; its per-game fixes stay as they are.
+#   Epic: the prerequisite installer the game's manifest names (legendary's prereq_info). umu-protonfixes'
+#     Epic default already installs VC++ 2022 and adds the com.epicgames.launcher key, at every launch with
+#     fixes on, as Heroic's set-up does.
+# Each step is one Proton run in the runtime, as the prefix's set-up is (`--verb=run`, protonfixes off),
+# waited for; the game's waitforexitandrun then also waits for what a step left running. What ran is kept
+# in the prefix (SETUP_RECORD), per step: a runtime by its id and GOG's manifest of it (a new one runs
+# again), a script by its product and the build (an update runs it again, as Galaxy does), a prerequisite
+# by its path, arguments and size. A step done is not run again; one that failed (an exit status, or no
+# end in SETUP_WAIT s, when it is stopped) is said, and tried again at the next launches, SETUP_TRIES times
+# in all. Nothing here keeps the game from starting, except OGUI ending the launch meanwhile (TERM): that
+# ends the step, and no game starts. TEST SEAM: RETROFORGE_STORE_SETUP_WAIT.
+SETUP_RECORD = "retroforge-store-setup.json"
+SETUP_WAIT = float(os.environ.get("RETROFORGE_STORE_SETUP_WAIT", "900"))
+SETUP_TRIES = 3
+GOG_REDIST = os.path.join(DATA, "gog-redist")
+GOG_ISI = "ISI"
+NET_FRAMEWORK = re.compile(r"dotnet(35|4)\w*", re.I)  # not dotNetCore318, dotNetDesktopRuntime60...
+
+
+class LaunchEnded(Exception):
+    """OGUI ended the launch (TERM) before the game started."""
+
+
+def win_path(path):
+    """A folder or file as a program in the prefix names it: Wine's drive Z: is the root."""
+    return "Z:" + path.replace("/", "\\")
+
+
+def setup_args(text):
+    """A Windows command line's arguments, split as a shell would but keeping backslashes."""
+    try:
+        return shlex.split(text.replace("\\", "\\\\"))
+    except ValueError:  # an unbalanced quote (GOG's MSVC2005 nests them): split at spaces
+        return text.split()
+
+
+def stop_group(proc):
+    """TERM to a set-up step's processes, KILL to those left 10 s later."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=10)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def run_setup(argv, env, cwd, stderr=False):
+    """argv waited for (a set-up step, or the runtimes' fetch at a launch): "ok", "exit N" (with the
+    last line it logged, with stderr), "no end in N s" (then stopped) or "not started: ..."; LaunchEnded
+    when OGUI ends the launch meanwhile, the step stopped."""
+    try:
+        proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE if stderr else None, text=True, start_new_session=True,
+                                preexec_fn=game_child)
+    except OSError as err:
+        return f"not started: {err}"
+
+    def end(_sig, _frame):
+        raise LaunchEnded()
+    handlers = {sig: signal.signal(sig, end) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    try:
+        _out, err = proc.communicate(timeout=SETUP_WAIT)
+        if proc.returncode == 0:
+            return "ok"
+        last = (err or "").strip().splitlines()[-1:]
+        return f"exit {proc.returncode}" + (f" ({last[0]})" if last else "")
+    except subprocess.TimeoutExpired:
+        stop_group(proc)
+        return f"no end in {SETUP_WAIT:g} s"
+    except LaunchEnded:
+        stop_group(proc)
+        raise
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+
+
+def first_launch(store, gid, game_dir):
+    """The game's set-up steps not done in its prefix yet, run (FIRST LAUNCH). Raises LaunchEnded;
+    anything else is only said."""
+    name = f"{store.name} {gid}"
+    steps = store.setup_steps(gid)
+    record_path = os.path.join(prefix_path(store.name, gid), SETUP_RECORD)
+    record = read_json(record_path, {})
+    done = record.get("steps") if isinstance(record, dict) and isinstance(record.get("steps"), dict) else {}
+
+    def todo(steps):
+        out = []
+        for key, label, argv, cwd in steps:
+            old = done.get(key) if isinstance(done.get(key), dict) else {}
+            tries = old.get("tries") if isinstance(old.get("tries"), int) else 0
+            if old.get("result") != "ok" and tries < SETUP_TRIES:
+                out.append((key, label, argv, cwd, tries))
+        return out
+    pending = todo(steps)
+    if any(argv is None for _key, _label, argv, _cwd, _tries in pending) and hasattr(store, "fetch_runtimes"):
+        try:
+            store.fetch_runtimes()
+        except Failed as err:
+            log(f"{name}: the runtimes it names could not be fetched ({err}): those are set up at a later launch")
+        steps = store.setup_steps(gid)
+        pending = todo(steps)
+    missing = [label for _key, label, argv, _cwd, _tries in pending if argv is None]
+    if missing:
+        log(f"{name}: not downloaded, so not set up this time: {', '.join(missing)}")
+    pending = [p for p in pending if p[2] is not None]
+    if not pending:
+        return
+    runtime, proton = runtime_dir(), proton_dir(store.name, gid)
+    env = dict(os.environ, STEAM_COMPAT_DATA_PATH=os.path.dirname(prefix_path(store.name, gid)),
+               STEAM_COMPAT_TOOL_PATHS=f"{proton}:{runtime}", STEAM_COMPAT_CLIENT_INSTALL_PATH=os.path.join(DATA, "steam-client"),
+               STEAM_COMPAT_INSTALL_PATH=game_dir, STEAM_COMPAT_LIBRARY_PATHS=os.path.dirname(game_dir.rstrip("/")),
+               SteamAppId="0", SteamGameId="0", **protonfixes_env(store.name, gid, fixes=False))
+    seam = os.environ.get("RETROFORGE_STORE_RUN")
+    log(f"{name}: setting it up as {store.title}'s client would: {', '.join(p[1] for p in pending)}")
+    for key, label, argv, cwd, tries in pending:
+        began = time.monotonic()
+        result = run_setup(([seam] if seam else []) + [os.path.join(runtime, "_v2-entry-point"), "--verb=run", "--",
+                                                       os.path.join(proton, "proton"), "run"] + argv, env, cwd)
+        log(f"{name}: {label}: " + ("done" if result == "ok" else f"failed ({result}); the game starts anyway")
+            + f" ({time.monotonic() - began:.0f} s)")
+        done[key] = {"result": result, "tries": tries + 1, "time": int(time.time())}
+        keys = {s[0] for s in steps}  # a step the game no longer has is forgotten
+        try:  # after each step: a launch ended during the next one keeps what this one did
+            write_private(record_path, json.dumps({"steps": {k: v for k, v in done.items() if k in keys}}, indent=1))
+        except OSError as err:
+            log(f"{name}: what its set-up did is not kept ({err}): it runs again next time")
+
+
 class Epic:
     """The Epic Games Store, through legendary. Its own config folder (LEGENDARY_CONFIG_PATH) holds
     user.json (the tokens) and installed.json. legendary exits 0 also when a command failed, so a
@@ -1385,6 +1535,24 @@ class Epic:
             raise Failed("it is not installed")
         folder = inst["install_path"]
         return folder, os.path.join(folder, str(inst.get("executable", "")).replace("\\", "/"))
+
+    def setup_steps(self, gid):
+        """The game's first-launch set-up (FIRST LAUNCH): the prerequisite installer its manifest names
+        (legendary's prereq_info, which legendary runs only on Windows), keyed by its path, arguments
+        and size; [] without one."""
+        inst = self.installed().get(gid) or {}
+        pre = inst.get("prereq_info")
+        if not isinstance(pre, dict) or not pre.get("path") or not inst.get("install_path"):
+            return []
+        program = Gog._file(inst["install_path"], str(pre["path"]))
+        try:
+            size = os.path.getsize(program)
+        except OSError:
+            log(f"epic {gid}: its prerequisite installer {pre['path']} is not in its folder")
+            return []
+        args = str(pre.get("args") or "")
+        return [(f"prerequisite {pre['path']} {args} {size}", str(pre.get("name") or os.path.basename(program)),
+                 [program] + setup_args(args), os.path.dirname(program))]
 
     @staticmethod
     def platform(_gid):
@@ -1655,9 +1823,11 @@ class Gog:
             base, extra, done = os.path.join(GAMES, self.name), ["--support", support], f"goggame-{gid}.info"
         os.makedirs(base, mode=0o700, exist_ok=True)
         log(f"gog {gid}: installing its {platform.title()} build")
+        # A Windows build on the first 90% of the bar, the runtimes it names (FIRST LAUNCH) on the rest.
         code, error = follow(self.tool, ["--auth-config-path", self.auth, "download", gid, "--platform", platform,
                                          "--path", base] + extra + ["--lang", "en-US", "--skip-dlcs", "--max-workers", MAX_WORKERS],
-                             r"= Progress: (\d+(?:\.\d+)?) ", progress, env=self.env)
+                             r"= Progress: (\d+(?:\.\d+)?) ",
+                             progress if platform == "linux" else lambda d, t: progress(d * 9, t * 10), env=self.env)
         path = os.path.join(base, folder)
         if code != 0 or not os.path.isfile(os.path.join(path, done)):
             raise Failed(error.split(": ", 1)[-1] if error else f"gogdl download exited {code}")
@@ -1669,9 +1839,16 @@ class Gog:
             # (left behind, a later Windows install would take its files as there and fetch only changes)
             self._remove_build(gid, old, manifest=platform != "windows")
         records[gid] = {"path": path, "support": support if platform == "windows" else "", "platform": platform,
-                        "build": self.build_of(info),
+                        "build": self.build_of(info), "version": str(info.get("versionName", "")),
                         "etag": info.get("versionEtag", ""), "lang": "en-US"}
         write_private(self.records, json.dumps(records))
+        if platform == "windows":
+            try:
+                self.fetch_runtimes(lambda d, t: progress(t * 9 + d, t * 10))
+            except Failed as err:  # the game is in: its first launch fetches them
+                log(f"gog {gid}: the runtimes it names are not downloaded ({err}): its first launch tries again")
+        elif not self.runtime_ids():  # a Windows build replaced by its Linux one was the last to name one
+            shutil.rmtree(GOG_REDIST, ignore_errors=True)
 
     @staticmethod
     def linux_base(gid):
@@ -1689,6 +1866,8 @@ class Gog:
             raise Failed("it is not installed")
         self._remove_build(gid, rec)
         write_private(self.records, json.dumps(records))
+        if not self.runtime_ids():  # no installed game names a runtime: they all go (else at the next download)
+            shutil.rmtree(GOG_REDIST, ignore_errors=True)
 
     def discard(self, gid):
         """What an install that never finished downloaded (Downloads, X on a paused install): a Linux
@@ -1753,6 +1932,128 @@ class Gog:
         """(install folder, the program it starts) of an installed game (no network)."""
         exe, _args, _workdir, path = self.launch_info(gid)
         return path, exe
+
+    def manifest(self, gid):
+        """gogdl's manifest of the game's Windows build (GOG's build meta, as gogdl keeps it), {} without one."""
+        data = read_json(os.path.join(self.env["GOGDL_CONFIG_PATH"], "heroic_gogdl", "manifests", gid), {})
+        return data if isinstance(data, dict) else {}
+
+    @staticmethod
+    def runtimes_named(manifest):
+        """The runtimes (GOG's dependency ids) a build's manifest names, in its order, without .NET
+        Framework (FIRST LAUNCH); the script interpreter last when the build has scripts."""
+        if manifest.get("version") == 1:
+            product = manifest.get("product") if isinstance(manifest.get("product"), dict) else {}
+            ids = [d.get("redist") for d in product.get("depots", []) if isinstance(d, dict)]
+        else:
+            ids = list(manifest.get("dependencies") or [])
+            if manifest.get("scriptInterpreter"):
+                ids.append(GOG_ISI)
+        return [i for i in dict.fromkeys(i for i in ids if isinstance(i, str) and i) if not NET_FRAMEWORK.fullmatch(i)]
+
+    def runtime_ids(self):
+        """Every runtime the installed Windows builds name, sorted: what <data>/gog-redist keeps."""
+        return sorted({i for gid, rec in self.installed().items() if rec.get("platform", "windows") == "windows"
+                       for i in self.runtimes_named(self.manifest(gid))})
+
+    def fetch_runtimes(self, progress=None):
+        """The runtimes every installed Windows build names into <data>/gog-redist (`gogdl redist`, which
+        drops those the list leaves out), with progress as an install's (its N% lines); else waited for
+        as a set-up step is (run_setup: LaunchEnded). Failed when gogdl fails. Under a lock: an install
+        and a launch may both fetch."""
+        ids = self.runtime_ids()
+        if not ids:
+            shutil.rmtree(GOG_REDIST, ignore_errors=True)
+            return
+        args = ["--auth-config-path", self.auth, "redist", "--ids", ",".join(ids), "--path", GOG_REDIST,
+                "--max-workers", MAX_WORKERS]
+        os.makedirs(os.path.join(DATA, "locks"), exist_ok=True)
+        with open(os.path.join(DATA, "locks", "gog-redist.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            log(f"gog: fetching the runtimes the installed games name: {', '.join(ids)}")
+            if progress:
+                code, error = follow(self.tool, args, r"= Progress: (\d+(?:\.\d+)?) ", progress, env=self.env)
+                result = "ok" if code == 0 else f"exit {code}: {error}"
+            else:
+                cmd = tool_command(self.tool)
+                if not cmd:
+                    raise NotReady(f"{self.tool} is not set up")
+                result = run_setup(cmd + args, self.env, DATA, stderr=True)
+        if result != "ok":
+            raise Failed(f"gogdl redist: {result}")
+
+    def setup_steps(self, gid):
+        """The game's first-launch set-up (FIRST LAUNCH): [(key, label, program and arguments, folder)],
+        the program None for a runtime not downloaded. [] for a Linux build."""
+        rec = self.installed().get(gid) or {}
+        if rec.get("platform", "windows") != "windows":
+            return []
+        manifest, game = self.manifest(gid), rec["path"]
+        support = rec.get("support") or os.path.join(DATA, "gog-support", gid)
+        repo = read_json(os.path.join(GOG_REDIST, ".gogdl-redist-manifest"), {})
+        repo = repo if isinstance(repo, dict) else {}
+        depots = {d.get("dependencyId"): d for d in repo.get("depots", []) if isinstance(d, dict)}
+        fetched = set(repo.get("HGLInstalled") or [])
+        steps = []
+        for dep in self.runtimes_named(manifest):
+            depot = depots.get(dep) or {}
+            if depots and not depot:
+                continue  # one GOG's repository does not have: nothing to fetch, at this launch or later ones
+            exe = (depot.get("executable") or {}) if isinstance(depot.get("executable"), dict) else {}
+            path = str(exe.get("path") or "")
+            if depot and not path.startswith("__redist"):
+                continue  # a runtime gogdl installs into the game's folder (DOSBox...), or one with no installer
+            program = self._file(GOG_REDIST, path) if path else ""
+            if dep == GOG_ISI:
+                continue  # run as the scripts' program below
+            if dep not in fetched or not os.path.isfile(program):
+                steps.append((f"runtime {dep}", dep, None, GOG_REDIST))
+                continue
+            args = setup_args(str(exe.get("arguments") or ""))
+            argv = (["msiexec", "/i", win_path(program)] if program.lower().endswith(".msi") else [program]) + args
+            steps.append((f"runtime {dep} {depot.get('manifest', '')}", str(depot.get("readableName") or dep), argv,
+                          os.path.dirname(program)))
+        build, version = str(rec.get("build", "")), str(rec.get("version", ""))
+        # The arguments GOG Galaxy gives these programs, as Heroic passes them (its gog/setup.ts), the
+        # language the install's (en-US). "nodesktopshorctut" is GOG's own spelling, passed with the right one.
+        no_shortcut = ["/nodesktopshorctut", "/nodesktopshortcut"]
+        if manifest.get("version") == 1:  # a build from before Galaxy 2: support_commands
+            product = manifest.get("product") if isinstance(manifest.get("product"), dict) else {}
+            stamp = str(product.get("timestamp", ""))
+            for cmd in product.get("support_commands") or []:
+                if not (isinstance(cmd, dict) and {"English", "Neutral"} & set(cmd.get("languages") or [])):
+                    continue
+                pid, exe = str(cmd.get("gameID", "")), str(cmd.get("executable", "")).lstrip("/\\")
+                program = self._file(support, f"{pid}/{exe}")
+                if exe and os.path.isfile(program):
+                    steps.append((f"support {pid} {exe} {stamp}", os.path.basename(program),
+                                  [program, "/VERYSILENT", f"/DIR={win_path(game)}", "/Language=english", "/LANG=english",
+                                   f"/ProductId={pid}", "/galaxyclient", f"/buildId={stamp}", f"/versionName={version}"]
+                                  + no_shortcut, game))
+            return steps
+        products = [p for p in manifest.get("products") or [] if isinstance(p, dict) and str(p.get("productId")) == gid]
+        if manifest.get("scriptInterpreter"):
+            path = str(((depots.get(GOG_ISI) or {}).get("executable") or {}).get("path") or "__redist/ISI/scriptinterpreter.exe")
+            isi = self._file(GOG_REDIST, path)
+            for p in products:
+                key, label = f"script {p['productId']} {build}", "GOG's install script"
+                if GOG_ISI not in fetched or not os.path.isfile(isi):
+                    steps.append((key, label, None, GOG_REDIST))
+                    continue
+                steps.append((key, label, [isi, "/VERYSILENT", f"/DIR={win_path(game)}", "/Language=English", "/LANG=English",
+                                           f"/ProductId={p['productId']}", "/galaxyclient", f"/buildId={build}",
+                                           f"/versionName={version}", "/lang-code=en-US", f"/supportDir={win_path(support)}"]
+                              + no_shortcut, game))
+        else:
+            for p in products:
+                exe = str(p.get("temp_executable") or "")
+                program = self._file(support, f"{p['productId']}/{exe}")
+                if exe and os.path.isfile(program):
+                    steps.append((f"setup {p['productId']} {exe} {build}", os.path.basename(program),
+                                  [program, "/VERYSILENT", f"/DIR={win_path(game)}", "/Language=english", "/LANG=english",
+                                   "/lang-code=en-US", f"/ProductId={p['productId']}", "/galaxyclient", f"/buildId={build}",
+                                   f"/versionName={version}"] + no_shortcut, game))
+        return steps
 
     @staticmethod
     def _file(root, rel):
@@ -2890,6 +3191,13 @@ def launch(store, gid):
     try:
         if not linux:
             prepare_prefix(store.name, gid)
+            try:
+                first_launch(store, gid, game_dir)
+            except LaunchEnded:
+                log(f"{store.name} {gid}: the launch was ended while it was set up: the game is not started")
+                return 1
+            except Exception as err:  # never a reason not to start the game
+                log(f"{store.name} {gid}: its first-launch set-up not run: {err!r}")
         store.sync_saves(gid, "down")
         synced = True
     except Failed as err:
