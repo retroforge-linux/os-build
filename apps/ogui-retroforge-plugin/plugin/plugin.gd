@@ -71,6 +71,7 @@ var _playtogether_screen: Control  # apps_screen.gd with playtogether_page.gd
 var _downloads_button: Control  # Main menu > Downloads
 var _downloads_screen: Control  # apps_screen.gd with downloads_page.gd
 var _game_settings_page: Control
+var _controller_page: Control
 var _hardware_card: Control
 ## Input boost (see _input): how long the UI renders every frame after the last input.
 const INPUT_BOOST_SECS := 1.5
@@ -167,6 +168,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	_add_emulators_screen()
 	_add_game_settings_page()
+	_add_controller_page()
 	_add_hardware_card()
 	_apply_render_mode()
 	_overlay = load(plugin_base.path_join("overlay_hiding.gd")).new().setup(get_tree())
@@ -300,6 +302,8 @@ func unload() -> void:
 			node.queue_free()
 	if is_instance_valid(_game_settings_page):
 		_game_settings_page.detach()
+	if is_instance_valid(_controller_page):
+		_controller_page.detach()
 	if _display:
 		_display.detach()
 	if _panel:
@@ -391,6 +395,20 @@ func _add_game_settings_page() -> void:
 		return
 	_game_settings_page = page
 	logger.info("Game settings > RetroForge added")
+
+
+## Game settings > Controller (controller_page.gd): a game's pad, gyro and button remapping, which
+## the Gamepad buttons open (OGUI patch 0103). Its button follows the RetroForge section's.
+func _add_controller_page() -> void:
+	var menu: Node = get_tree().root.find_child("GameSettingsMenu", true, false)
+	var page = load(plugin_base.path_join("controller_page.gd")).new()
+	var after: Control = _game_settings_page.button if is_instance_valid(_game_settings_page) else null
+	if not menu or not page.attach(menu, after):
+		page.free()
+		logger.warn("OGUI game settings layout not found; no Game settings > Controller")
+		return
+	_controller_page = page
+	logger.info("Game settings > Controller added")
 
 
 ## Main menu > Apps: an entry after Library, wired like OGUI's own (main_menu.tscn): it pushes

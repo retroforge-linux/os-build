@@ -1281,6 +1281,12 @@ func _init() -> void:
 		{"output": "right_stick", "sensitivity": 1.5, "invert_y": true})
 	check("a sensitivity saved as a number", block({"gyro_output": "right_stick", "gyro_sensitivity": 2.0}), {"output": "right_stick", "sensitivity": 2.0})
 	check("a bad sensitivity is left out", block({"gyro_output": "right_stick", "gyro_sensitivity": "fast"}), {"output": "right_stick"})
+	check("a tilt: the stick in InputPlumber's position mode", block({"gyro_output": "right_stick_tilt"}), {"output": "right_stick", "mode": "position"})
+	check("a tilt always on keeps the button that recentres", block({"gyro_output": "left_stick_tilt", "gyro_button": "LeftPaddle2"}),
+		{"output": "left_stick", "mode": "position", "button": "LeftPaddle2"})
+	check("a tilt held on a button", block({"gyro_output": "right_stick_tilt", "gyro_activation": "hold", "gyro_button": "RightPaddle2"}),
+		{"output": "right_stick", "mode": "position", "activation": "hold", "button": "RightPaddle2"})
+	check("a turn always on drops a stray button", block({"gyro_output": "mouse", "gyro_button": "LeftPaddle2"}), {"output": "mouse"})
 	quit(1 if failed else 0)
 GD
     out="$(HOME="$T/home" XDG_CONFIG_HOME="$T/config" timeout 60 "$GODOT" --headless --path "$P101" --script res://gyro_test.gd 2>&1)"; rc=$?
@@ -1291,6 +1297,28 @@ GD
       bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR|error' | head -3)"
     fi
   fi
+fi
+
+# 0103: the game page's, the running game card's and the quick bar's Gamepad buttons open the game's
+# Game settings at the plugin's Controller section (2026-12-20, user: one place for a game's pad, gyro
+# and remapping); OGUI's gamepad page stays for remapping without a pad type of its own, opaque over a
+# game, and Back from it keeps Game settings' game and section.
+CASE="the Gamepad buttons open Game settings > Controller (0103)"
+P0103="$PATCHES/0103-game-settings-the-gamepad-buttons-open-the-games-controller-section.patch"
+if [ ! -f "$P0103" ]; then
+  bad "missing $P0103"
+else
+  [ "$(grep -c 'set_meta("section", "controller")' "$P0103")" -eq 3 ] \
+    && ok "all three Gamepad buttons ask for the Controller section" || bad "a Gamepad button does not ask for the Controller section"
+  [ "$(grep -c '^+var gamepad_state := load("res://assets/state/states/game_settings.tres") as State$' "$P0103")" -eq 2 ] \
+    && grep -q '^+state = ExtResource("19_b21vy")$' "$P0103" \
+    && ok "and push Game settings, not OGUI's gamepad page" || bad "a Gamepad button still pushes OGUI's gamepad page"
+  grep -q '^+	gamepad_type_dropdown.visible = false$' "$P0103" && grep -q '^-modulate = Color(1, 1, 1, 0.698039)$' "$P0103" \
+    && ok "the remapping page has no pad type of its own and is opaque over a game" || bad "the remapping page keeps its pad type or its 70% panel"
+  grep -q '^+	if _from == gamepad_settings_state:$' "$P0103" && grep -q '^+	if _to == gamepad_settings_state:$' "$P0103" \
+    && ok "Back from remapping keeps Game settings' game and section" || bad "Game settings forgets its game when remapping opens"
+  grep -q '^+	in_game_panel.visible = menu_state_machine.has_state(in_game_state)$' "$P0103" \
+    && ok "Game settings has a backdrop over a running game" || bad "Game settings shows the game through its gaps"
 fi
 
 echo

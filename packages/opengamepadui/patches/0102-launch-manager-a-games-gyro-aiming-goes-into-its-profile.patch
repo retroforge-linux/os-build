@@ -10,10 +10,14 @@ section) become the `gyro` block of the InputPlumber profile loaded
 while it has the focus, saved beside that profile as *_gyro.json.
 InputPlumber then turns the gyro into a stick or the mouse for it.
 A game without them loads its profile as before.
+
+A *_tilt output is the stick in InputPlumber's position mode, where
+the handheld's tilt holds it; always on, its button sets the centre
+again while it is held.
 ---
- core/global/launch_manager.gd          | 31 ++++++++++++++++---
- core/systems/launcher/gyro_settings.gd | 41 ++++++++++++++++++++++++++
- 2 files changed, 68 insertions(+), 4 deletions(-)
+ core/global/launch_manager.gd          | 31 +++++++++++++---
+ core/systems/launcher/gyro_settings.gd | 50 ++++++++++++++++++++++++++
+ 2 files changed, 77 insertions(+), 4 deletions(-)
  create mode 100644 core/systems/launcher/gyro_settings.gd
 
 diff --git a/core/global/launch_manager.gd b/core/global/launch_manager.gd
@@ -104,29 +108,33 @@ index fd43841..2f807fc 100644
  ## ("Failed to parse file") when an integer field holds one: its `version` is an integer, so a
 diff --git a/core/systems/launcher/gyro_settings.gd b/core/systems/launcher/gyro_settings.gd
 new file mode 100644
-index 0000000..9881bf9
+index 0000000..b62f8b1
 --- /dev/null
 +++ b/core/systems/launcher/gyro_settings.gd
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,50 @@
 +extends RefCounted
 +
 +## A game's gyro aiming: the keys in the game's settings section (the RetroForge plugin's Game
 +## settings > Gyro rows write them) and the `gyro` block LaunchManager adds to the InputPlumber
 +## profile it loads for the game (InputPlumber's gyro aiming, composite_device/gyro_aim.rs).
 +
-+## Where the gyro goes: right_stick, left_stick or mouse. Unset: no gyro aiming.
++## Where the gyro goes: right_stick, left_stick or mouse, which it moves as it turns, or
++## right_stick_tilt or left_stick_tilt, a stick the handheld's tilt holds where it points
++## (InputPlumber's position mode). Unset: no gyro aiming.
 +const OUTPUT := "gyro_output"
 +## When it acts: always (unset), hold, hold_off or toggle, with BUTTON.
 +const ACTIVATION := "gyro_activation"
-+## The gamepad button ACTIVATION uses, as InputPlumber names it (e.g. LeftPaddle1).
++## The gamepad button ACTIVATION uses, as InputPlumber names it (e.g. LeftPaddle1). With a tilt
++## output always on, the button that sets the tilt's centre again while it is held.
 +const BUTTON := "gyro_button"
 +## A multiplier, 1 when unset.
 +const SENSITIVITY := "gyro_sensitivity"
 +const INVERT_X := "gyro_invert_x"
 +const INVERT_Y := "gyro_invert_y"
 +
-+const OUTPUTS := ["right_stick", "left_stick", "mouse"]
++const OUTPUTS := ["right_stick", "left_stick", "mouse", "right_stick_tilt", "left_stick_tilt"]
 +const ACTIVATIONS := ["always", "hold", "hold_off", "toggle"]
++const TILT := "_tilt"
 +
 +
 +## The profile's `gyro` block for a game's settings, read with `value_of` (key -> value, "" when the
@@ -135,11 +143,16 @@ index 0000000..9881bf9
 +	var output := str(value_of.call(OUTPUT))
 +	if not output in OUTPUTS:
 +		return {}
-+	var out := {"output": output}
++	var tilt := output.ends_with(TILT)
++	var out := {"output": output.trim_suffix(TILT)}
++	if tilt:
++		out["mode"] = "position"
 +	var activation := str(value_of.call(ACTIVATION))
 +	var button := str(value_of.call(BUTTON))
 +	if activation in ACTIVATIONS and activation != "always" and not button.is_empty():
 +		out["activation"] = activation
++		out["button"] = button
++	elif tilt and not button.is_empty():
 +		out["button"] = button
 +	var sensitivity := str(value_of.call(SENSITIVITY))
 +	if sensitivity.is_valid_float() and float(sensitivity) > 0.0:

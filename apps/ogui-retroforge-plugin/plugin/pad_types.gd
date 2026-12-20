@@ -1,9 +1,9 @@
 extends RefCounted
 ## InputPlumber's virtual pad, as the plugin needs to know it: which joypad Godot sees is it (the
 ## on-screen keyboard's vibration, osk_haptics.gd), and which pad a Steam or store game gets (Game
-## settings > Controller, game_settings_page.gd). Every board presents a DualSense Edge (InputPlumber
+## settings > Controller, controller_page.gd). Every board presents a DualSense Edge (InputPlumber
 ## target ds5-edge) since 2026-12-17, which emulators keep. A Steam or store game gets the Xbox 360 pad
-## (xb360) while it runs, unless set to DualSense (OGUI patches 0099, 0101): since 2026-12-20, when
+## (xb360) while it runs, unless set to another (OGUI patches 0099, 0101): since 2026-12-20, when
 ## the Edge gave XInput-only, older-SDL and Rewired games no input. No OGUI types: a stock Godot runs
 ## it (tests/test-plugin.sh).
 
@@ -18,10 +18,14 @@ const PADS := {"1356": ["3570"], "1118": ["654", "2816"]}
 ## OGUI's per-game Gamepad Settings saves too and LaunchManager applies (patch 0099). None: the
 ## default, the Xbox 360 pad for a Steam or store game (patch 0101).
 const CONTROLLER_KEY := "gamepad_profile_target"
-## Game settings > Controller's items: [value, label]. "" erases the key: the default, Xbox 360.
-const CONTROLLERS := [["", "Xbox 360"], ["ds5-edge", "DualSense"]]
-## The other types OGUI's Gamepad Settings can save there (its Gamepad Type), as the row shows them.
-const CONTROLLER_LABELS := {"ds5-edge": "DualSense", "ds5": "DualSense", "xb360": "Xbox 360",
+## Game settings > Controller's items: [value, label], every pad InputPlumber offers but its 8BitDo
+## (its sticks misbehaved in the 2026-12-20 tests): user decision 2026-12-20, the full list. "" erases
+## the key: the default, Xbox 360. DualSense is the plain one, which games' older SDLs know (Hades);
+## the Edge adds its back buttons.
+const CONTROLLERS := [["", "Xbox 360"], ["xbox-elite", "Xbox One Elite"], ["xbox-series", "Xbox Series"],
+	["ds5", "DualSense"], ["ds5-edge", "DualSense Edge"], ["hori-steam", "Horipad Steam"], ["deck", "Steam Deck"]]
+## Every type the row names, a saved one it does not offer too (deck-uhid, which OGUI can save).
+const CONTROLLER_LABELS := {"ds5-edge": "DualSense Edge", "ds5": "DualSense", "xb360": "Xbox 360",
 	"xbox-elite": "Xbox One Elite", "xbox-series": "Xbox Series", "deck": "Steam Deck",
 	"deck-uhid": "Steam Deck", "hori-steam": "Horipad Steam"}
 ## Types saved before every board was a DualSense Edge: OGUI saved the pad's type of the day beside

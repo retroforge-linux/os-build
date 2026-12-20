@@ -1,0 +1,283 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 20 Dec 2026 23:40:00 +0000
+Subject: [PATCH] feat(Game Settings): the Gamepad buttons open the game's
+ Controller section
+
+The game page's, the running game card's and the quick bar's Gamepad
+buttons open the game's Game settings at the RetroForge plugin's
+Controller section, which keeps its pad, its gyro and its button
+remapping, instead of OpenGamepadUI's gamepad page with a pad type of
+its own. Two places set the same pad with different lists.
+
+That page stays for remapping: its pad type is hidden and its icons
+follow the pad the game gets, and Back from it returns to the same
+game and section. Over a game it is opaque now, as Game settings is
+too: the game showed through its 70% panel.
+---
+ core/ui/card_ui/gamepad/gamepad_settings.gd   | 16 ++++++++++++++--
+ core/ui/card_ui/gamepad/gamepad_settings.tscn |  1 -
+ core/ui/card_ui/launch/game_launch_menu.gd    |  4 ++++
+ core/ui/card_ui/launch/game_launch_menu.tscn  |  5 ++---
+ core/ui/card_ui/launch/game_settings.gd       | 14 ++++++++++++++
+ core/ui/card_ui/launch/game_settings.tscn     | 19 +++++++++++++++++++
+ .../card_ui/navigation/running_game_card.gd   |  5 ++++-
+ .../card_ui/navigation/running_game_card.tscn |  2 +-
+ core/ui/card_ui/quick_bar/quick_bar_menu.gd   |  5 ++++-
+ core/ui/card_ui/quick_bar/quick_bar_menu.tscn |  2 +-
+ 10 files changed, 63 insertions(+), 10 deletions(-)
+
+diff --git a/core/ui/card_ui/gamepad/gamepad_settings.gd b/core/ui/card_ui/gamepad/gamepad_settings.gd
+index f6b3429..05fdd0b 100644
+--- a/core/ui/card_ui/gamepad/gamepad_settings.gd
++++ b/core/ui/card_ui/gamepad/gamepad_settings.gd
+@@ -76,6 +76,9 @@ func _ready() -> void:
+ 			logger.debug("No profile, unable to set gamepad type.")
+ 		self._update_mapping_elements()
+ 	gamepad_type_dropdown.item_selected.connect(on_gamepad_selected)
++	# A game's pad is picked on its Game settings > Controller (the RetroForge plugin), and the
++	# global one is the handheld's own: this page remaps buttons, with the icons of that pad
++	gamepad_type_dropdown.visible = false
+ 
+ 	# Load the default profile for every attached gamepad
+ 	var profile_path = settings_manager.get_value("input", "gamepad_profile", "")
+@@ -442,6 +445,7 @@ func _update_mapping_elements() -> void:
+ 				break
+ 			i += 1
+ 		gamepad_type_dropdown.select(idx)
++		self.gamepad_type_selected = idx
+ 
+ 	# Reset the button text
+ 	for node in mapping_elements.values():
+@@ -600,9 +604,17 @@ func get_selected_target_gamepad() -> InputPlumberProfile.TargetDevice:
+ 
+ 
+ ## Returns the name of the gamepad icon map to use for target capabilities
++## (The pad the profile is for, as InputPlumber names it: the hidden dropdown lists only some
++## of them, and a plain DualSense or an Xbox Series pad would show Xbox 360 icons.)
+ func get_selected_target_gamepad_icon_map() -> String:
+-	var selected_target_icon_map := self.gamepad_types_icons[self.gamepad_type_dropdown.selected] as String
+-	return selected_target_icon_map
++	match self.profile_gamepad:
++		"ds5", "ds5-edge":
++			return "PS5"
++		"xbox-elite", "xbox-series":
++			return "Xbox One"
++		"deck", "deck-uhid", "hori-steam":
++			return "Steam Deck"
++	return "XBox 360"
+ 
+ 
+ ## Returns the gamepad type text for the given InputPlumber gamepad string
+diff --git a/core/ui/card_ui/gamepad/gamepad_settings.tscn b/core/ui/card_ui/gamepad/gamepad_settings.tscn
+index 18da279..5bc875d 100644
+--- a/core/ui/card_ui/gamepad/gamepad_settings.tscn
++++ b/core/ui/card_ui/gamepad/gamepad_settings.tscn
+@@ -71,7 +71,6 @@ theme_override_constants/margin_bottom = 15
+ 
+ [node name="InGamePanel" type="PanelContainer" parent="MarginContainer" unique_id=1420176501]
+ unique_name_in_owner = true
+-modulate = Color(1, 1, 1, 0.698039)
+ layout_mode = 2
+ 
+ [node name="MainContainer" type="MarginContainer" parent="." unique_id=2037191144]
+diff --git a/core/ui/card_ui/launch/game_launch_menu.gd b/core/ui/card_ui/launch/game_launch_menu.gd
+index 29ba8c9..e2b82d9 100644
+--- a/core/ui/card_ui/launch/game_launch_menu.gd
++++ b/core/ui/card_ui/launch/game_launch_menu.gd
+@@ -36,6 +36,7 @@ var _opened: LibraryItem
+ @onready var delete_button := $%DeleteButton as CardIconButton
+ @onready var location_menu := $%InstallLocationDialog as InstallLocationDialog
+ @onready var options_menu := $%InstallOptionsDialog as InstallOptionDialog
++@onready var gamepad_button := $%GamepadButton as Control
+ 
+ ## A small button beside Play while the game's library says an update waits (has_update): it
+ ## updates the game through InstallManager. Asked twice a second, not every frame.
+@@ -51,6 +52,9 @@ func _ready() -> void:
+ 	launcher_state.state_exited.connect(_on_state_exited)
+ 	launch_button.button_up.connect(_on_launch)
+ 	delete_button.button_up.connect(_on_uninstall)
++	# Gamepad opens this game's Game settings at its Controller section (the RetroForge plugin's):
++	# its pad, its gyro and its button remapping are kept there
++	gamepad_button.button_down.connect(func(): game_settings_state.set_meta("section", "controller"))
+ 	update_button = (load("res://core/ui/components/card_icon_button.tscn") as PackedScene).instantiate()
+ 	update_button.name = "UpdateButton"
+ 	update_button.custom_minimum_size = Vector2(28, 28)
+diff --git a/core/ui/card_ui/launch/game_launch_menu.tscn b/core/ui/card_ui/launch/game_launch_menu.tscn
+index 92e128a..3c0e7c4 100644
+--- a/core/ui/card_ui/launch/game_launch_menu.tscn
++++ b/core/ui/card_ui/launch/game_launch_menu.tscn
+@@ -1,4 +1,4 @@
+-[gd_scene load_steps=24 format=3 uid="uid://bcdk1lj6enq3l"]
++[gd_scene load_steps=23 format=3 uid="uid://bcdk1lj6enq3l"]
+ 
+ [ext_resource type="Script" uid="uid://dw7ew4ukeejlm" path="res://core/ui/card_ui/launch/game_launch_menu.gd" id="1_u3ehs"]
+ [ext_resource type="Texture2D" uid="uid://d1mksukdkqorr" path="res://assets/images/placeholder-grid-banner.png" id="2_oae7b"]
+@@ -14,7 +14,6 @@
+ [ext_resource type="PackedScene" uid="uid://c71ayw7pcw6u6" path="res://core/ui/components/card_button.tscn" id="14_3h1st"]
+ [ext_resource type="PackedScene" uid="uid://cr83fmlociwko" path="res://core/ui/components/card_icon_button.tscn" id="15_f3ktw"]
+ [ext_resource type="PackedScene" uid="uid://b76dvfuouhlwd" path="res://core/systems/state/state_updater.tscn" id="15_lat8h"]
+-[ext_resource type="Resource" uid="uid://cx8u1y5j7vyss" path="res://assets/state/states/gamepad_settings.tres" id="17_7ydn0"]
+ [ext_resource type="PackedScene" uid="uid://b4u8djfdc4kea" path="res://core/ui/components/install_location_dialog.tscn" id="18_j25yi"]
+ [ext_resource type="Resource" uid="uid://3vw3bk76d88w" path="res://assets/state/states/game_settings.tres" id="19_b21vy"]
+ [ext_resource type="PackedScene" uid="uid://18axsy5my1x6" path="res://core/ui/components/install_options_dialog.tscn" id="19_k020t"]
+@@ -194,7 +193,7 @@ texture = ExtResource("5_ewj68")
+ 
+ [node name="StateUpdater" parent="CenterContainer/HBoxContainer/ExtraMenu/MarginContainer/HBoxContainer/GamepadButton" instance=ExtResource("15_lat8h")]
+ state_machine = ExtResource("4_aqvfw")
+-state = ExtResource("17_7ydn0")
++state = ExtResource("19_b21vy")
+ on_signal = "player_button_up"
+ 
+ [node name="VSeparator" type="VSeparator" parent="CenterContainer/HBoxContainer/ExtraMenu/MarginContainer/HBoxContainer"]
+diff --git a/core/ui/card_ui/launch/game_settings.gd b/core/ui/card_ui/launch/game_settings.gd
+index b41ab13..d76331d 100644
+--- a/core/ui/card_ui/launch/game_settings.gd
++++ b/core/ui/card_ui/launch/game_settings.gd
+@@ -2,6 +2,11 @@ extends Control
+ 
+ var settings_state_machine := preload("res://assets/state/state_machines/game_settings_state_machine.tres") as StateMachine
+ var game_settings_state := preload("res://assets/state/states/game_settings.tres") as State
++var menu_state_machine := load("res://assets/state/state_machines/menu_state_machine.tres") as StateMachine
++var in_game_state := load("res://assets/state/states/in_game.tres") as State
++## The button remapping a game's Controller section opens (the RetroForge plugin's): Back from it
++## comes here again, to the same game and section
++var gamepad_settings_state := load("res://assets/state/states/gamepad_settings.tres") as State
+ var library_item: LibraryItem
+ 
+ @onready var game_name_label := $%GameNameLabel as Label
+@@ -9,6 +14,7 @@ var library_item: LibraryItem
+ @onready var section_label := $%SectionLabel
+ @onready var buttons_focus_group := $%FocusGroup as FocusGroup
+ @onready var content_container := $MarginContainer/HBoxContainer/ContentContainer as Control
++@onready var in_game_panel := $%InGamePanel as Control
+ 
+ 
+ # Called when the node enters the scene tree for the first time.
+@@ -19,6 +25,11 @@ func _ready() -> void:
+ 
+ 
+ func _on_state_entered(_from: State) -> void:
++	# Over a running game (its Gamepad button, its card's): a backdrop, so the game does not show
++	# through the gaps between the panels
++	in_game_panel.visible = menu_state_machine.has_state(in_game_state)
++	if _from == gamepad_settings_state:
++		return
+ 	if game_settings_state.has_meta("item"):
+ 		library_item = game_settings_state.get_meta("item") as LibraryItem
+ 	elif "item" in game_settings_state.data:
+@@ -39,9 +50,12 @@ func _on_state_entered(_from: State) -> void:
+ 
+ 
+ func _on_state_exited(_to: State) -> void:
++	if _to == gamepad_settings_state:
++		return
+ 	settings_state_machine.pop_state()
+ 	game_settings_state.data.erase("item")
+ 	game_settings_state.remove_meta("item")
++	game_settings_state.remove_meta("section")
+ 
+ 
+ func _on_settings_state_changed(_from: State, to: State) -> void:
+diff --git a/core/ui/card_ui/launch/game_settings.tscn b/core/ui/card_ui/launch/game_settings.tscn
+index b74faa1..7d6d919 100644
+--- a/core/ui/card_ui/launch/game_settings.tscn
++++ b/core/ui/card_ui/launch/game_settings.tscn
+@@ -51,6 +51,25 @@ on_signal = "state_entered"
+ fade_out_signal = "state_exited"
+ on_signal = "state_entered"
+ 
++[node name="InGameMargin" type="MarginContainer" parent="."]
++layout_mode = 1
++anchors_preset = 15
++anchor_right = 1.0
++anchor_bottom = 1.0
++grow_horizontal = 2
++grow_vertical = 2
++mouse_filter = 2
++theme_override_constants/margin_left = 15
++theme_override_constants/margin_top = 15
++theme_override_constants/margin_right = 15
++theme_override_constants/margin_bottom = 15
++
++[node name="InGamePanel" type="PanelContainer" parent="InGameMargin"]
++unique_name_in_owner = true
++visible = false
++layout_mode = 2
++mouse_filter = 2
++
+ [node name="MarginContainer" type="MarginContainer" parent="."]
+ layout_mode = 1
+ anchors_preset = 15
+diff --git a/core/ui/card_ui/navigation/running_game_card.gd b/core/ui/card_ui/navigation/running_game_card.gd
+index 762ca62..24504dd 100644
+--- a/core/ui/card_ui/navigation/running_game_card.gd
++++ b/core/ui/card_ui/navigation/running_game_card.gd
+@@ -19,7 +19,9 @@ var menu_state_machine := load("res://assets/state/state_machines/menu_state_mac
+ var popup_state_machine := load("res://assets/state/state_machines/popup_state_machine.tres") as StateMachine
+ var in_game_state := load("res://assets/state/states/in_game.tres") as State
+ var button_scene := load("res://core/ui/components/card_button.tscn") as PackedScene
+-var gamepad_state := load("res://assets/state/states/gamepad_settings.tres") as State
++## The Gamepad button opens the running game's Game settings at its Controller section (the
++## RetroForge plugin's), where its pad, its gyro and its button remapping are
++var gamepad_state := load("res://assets/state/states/game_settings.tres") as State
+ 
+ @export_category("Card")
+ @export var is_toggled := false:
+@@ -241,6 +243,7 @@ func _on_gampad_button_pressed() -> void:
+ 	if running_app and running_app.launch_item:
+ 		library_item = LibraryItem.new_from_launch_item(running_app.launch_item)
+ 	gamepad_state.set_meta("item", library_item)
++	gamepad_state.set_meta("section", "controller")
+ 
+ 
+ func _notification(what: int) -> void:
+diff --git a/core/ui/card_ui/navigation/running_game_card.tscn b/core/ui/card_ui/navigation/running_game_card.tscn
+index a189bfe..427df1d 100644
+--- a/core/ui/card_ui/navigation/running_game_card.tscn
++++ b/core/ui/card_ui/navigation/running_game_card.tscn
+@@ -11,7 +11,7 @@
+ [ext_resource type="PackedScene" uid="uid://8m20p2s0v5gb" path="res://core/systems/input/focus_group.tscn" id="5_smmwr"]
+ [ext_resource type="PackedScene" uid="uid://b76dvfuouhlwd" path="res://core/systems/state/state_updater.tscn" id="6_s452c"]
+ [ext_resource type="PackedScene" uid="uid://c71ayw7pcw6u6" path="res://core/ui/components/card_button.tscn" id="8_ixs6g"]
+-[ext_resource type="Resource" uid="uid://cx8u1y5j7vyss" path="res://assets/state/states/gamepad_settings.tres" id="8_nyd1y"]
++[ext_resource type="Resource" uid="uid://3vw3bk76d88w" path="res://assets/state/states/game_settings.tres" id="8_nyd1y"]
+ [ext_resource type="Resource" uid="uid://bcr6c0281lb5b" path="res://assets/state/state_machines/menu_state_machine.tres" id="13_aslkr"]
+ [ext_resource type="Resource" uid="uid://cadriyl38ny5y" path="res://assets/state/state_machines/popup_state_machine.tres" id="15_70rxc"]
+ [ext_resource type="Resource" uid="uid://cr544el0cqjlm" path="res://assets/state/state_machines/global_state_machine.tres" id="15_p4kr0"]
+diff --git a/core/ui/card_ui/quick_bar/quick_bar_menu.gd b/core/ui/card_ui/quick_bar/quick_bar_menu.gd
+index be7452d..87da1ee 100644
+--- a/core/ui/card_ui/quick_bar/quick_bar_menu.gd
++++ b/core/ui/card_ui/quick_bar/quick_bar_menu.gd
+@@ -9,7 +9,9 @@ const qb_card_scene := preload("res://core/ui/card_ui/quick_bar/qb_card.tscn")
+ var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
+ var quick_bar_menu_state := preload("res://assets/state/states/quick_bar_menu.tres") as State
+ var qb_focus := preload("res://core/ui/card_ui/quick_bar/quick_bar_menu_focus.tres") as FocusStack
+-var gamepad_state := load("res://assets/state/states/gamepad_settings.tres") as State
++## The Gamepad button opens the running game's Game settings at its Controller section (the
++## RetroForge plugin's), where its pad, its gyro and its button remapping are
++var gamepad_state := load("res://assets/state/states/game_settings.tres") as State
+ 
+ @onready var viewport: VBoxContainer = $%Viewport
+ @onready var focus_group := $%FocusGroup as FocusGroup
+@@ -105,3 +107,4 @@ func add_child_menu(qb_item: Control, icon: Texture2D, focus_node: Control = nul
+ func _on_gampad_button_pressed() -> void:
+ 	var library_item := launch_manager.get_current_app_library_item()
+ 	gamepad_state.set_meta("item", library_item)
++	gamepad_state.set_meta("section", "controller")
+diff --git a/core/ui/card_ui/quick_bar/quick_bar_menu.tscn b/core/ui/card_ui/quick_bar/quick_bar_menu.tscn
+index 5d00aec..f9cc62e 100644
+--- a/core/ui/card_ui/quick_bar/quick_bar_menu.tscn
++++ b/core/ui/card_ui/quick_bar/quick_bar_menu.tscn
+@@ -20,7 +20,7 @@
+ [ext_resource type="Texture2D" uid="uid://c8pq5h4uim4pj" path="res://assets/ui/icons/game-controller.svg" id="15_0l0p5"]
+ [ext_resource type="PackedScene" uid="uid://dithv38oqgy58" path="res://core/ui/components/section_label.tscn" id="15_ip4q6"]
+ [ext_resource type="Texture2D" uid="uid://djy4rejy21s6g" path="res://icon.svg" id="16_5eydp"]
+-[ext_resource type="Resource" uid="uid://cx8u1y5j7vyss" path="res://assets/state/states/gamepad_settings.tres" id="16_74m7a"]
++[ext_resource type="Resource" uid="uid://3vw3bk76d88w" path="res://assets/state/states/game_settings.tres" id="16_74m7a"]
+ [ext_resource type="PackedScene" uid="uid://b0cyl6fdqxevn" path="res://core/systems/input/scroller_joystick.tscn" id="17_qgen2"]
+ [ext_resource type="Resource" uid="uid://dpc1o781f43ef" path="res://core/ui/card_ui/quick_bar/quick_bar_menu_focus.tres" id="18_4nxly"]
+ [ext_resource type="Resource" uid="uid://bcr6c0281lb5b" path="res://assets/state/state_machines/menu_state_machine.tres" id="18_lj3fv"]
+-- 
+2.56.1
+
