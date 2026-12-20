@@ -1102,7 +1102,9 @@ else
   printf 'config_version=5\n[application]\nconfig/name="ogui-patches-test"\n' > "$P99/project.godot"
   cat > "$P99/gamepad_target_test.gd" <<GD
 extends SceneTree
-# Targets as CompositeDevice.get_target_devices() lists them (InputPlumber 0.82.0).
+# Targets as CompositeDevice.get_target_devices() lists them: GamepadDevice, KeyboardDevice, MouseDevice
+# and DBusDevice objects (OpenGamepadUI's inputplumber extension) with dbus_path and device_type
+# properties. Not Dictionaries: a check written against those passed while the device never matched.
 
 const GamepadTarget := preload("res://gamepad_target.gd")
 var failed := 0
@@ -1116,16 +1118,27 @@ func check(what: String, got, want) -> void:
 		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
 
 
+class Target:
+	extends RefCounted
+	var dbus_path := ""
+	var device_type := ""
+
+	func _init(path: String, type: String) -> void:
+		dbus_path = path
+		device_type = type
+
+
 func _init() -> void:
 	var edge := [
-		{"name": "InputPlumber Keyboard", "device_type": "keyboard", "dbus_path": "/org/shadowblip/InputPlumber/devices/target/keyboard0"},
-		{"name": "DualSense Edge", "device_type": "ds5-edge", "dbus_path": "/org/shadowblip/InputPlumber/devices/target/gamepad0"},
+		Target.new("/org/shadowblip/InputPlumber/devices/target/keyboard0", "keyboard"),
+		Target.new("/org/shadowblip/InputPlumber/devices/target/gamepad0", "ds5-edge"),
 	]
-	var xbox := [{"name": "Xbox 360", "device_type": "xb360", "dbus_path": "/org/shadowblip/InputPlumber/devices/target/gamepad1"}]
+	var xbox := [Target.new("/org/shadowblip/InputPlumber/devices/target/gamepad1", "xb360")]
 	var dev := "/org/shadowblip/InputPlumber/CompositeDevice0"
 	check("the gamepad among the targets", GamepadTarget.current(edge), "ds5-edge")
 	check("no gamepad target: none", GamepadTarget.current([edge[0]]), "")
 	check("nothing listed: none", GamepadTarget.current([]), "")
+	check("an object without the properties: none", GamepadTarget.current([RefCounted.new()]), "")
 	var own := {}
 	GamepadTarget.remember(own, dev, edge)
 	check("the first look records the device's own", own, {dev: "ds5-edge"})

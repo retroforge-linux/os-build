@@ -114,10 +114,10 @@ index 3a70eeb..533f7c9 100644
  
 diff --git a/core/systems/launcher/gamepad_target.gd b/core/systems/launcher/gamepad_target.gd
 new file mode 100644
-index 0000000..7182f07
+index 0000000..41c2ed0
 --- /dev/null
 +++ b/core/systems/launcher/gamepad_target.gd
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,53 @@
 +extends RefCounted
 +
 +## Which gamepad a composite device presents while a game has the focus (LaunchManager): the game's
@@ -130,11 +130,17 @@ index 0000000..7182f07
 +const WITHOUT_TOUCHPAD := ["xb360", "xbox-series", "xbox-elite", "gamepad", "hori-steam"]
 +
 +
-+## The gamepad type among a device's target devices (CompositeDevice.get_target_devices()), or "".
++## The gamepad type among a device's target devices, or "". CompositeDevice.get_target_devices() lists
++## GamepadDevice, KeyboardDevice, MouseDevice and DBusDevice objects, read through their dbus_path and
++## device_type properties.
 +static func current(targets: Array) -> String:
 +	for target in targets:
-+		if target is Dictionary and str(target.get("dbus_path", "")).contains(GAMEPAD_PATH):
-+			return str(target.get("device_type", ""))
++		if not (target is Object and is_instance_valid(target)):
++			continue
++		var path = target.get("dbus_path")
++		if path != null and str(path).contains(GAMEPAD_PATH):
++			var type = target.get("device_type")
++			return "" if type == null else str(type)
 +	return ""
 +
 +
