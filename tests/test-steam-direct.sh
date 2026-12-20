@@ -1085,8 +1085,8 @@ direct "${BENV[@]}" RETROFORGE_STEAM_CONFLICT_WAIT=1 RETROFORGE_STEAM_ASK_DIR="$
   && ok "a conflict nobody answers: the game still starts on this device's saves, nothing goes up, and that is said" || bad "rc=$RC calls=$(cat "$T/steamcli.calls" 2>&1) err=$ERR"
 reset_built; : >"$T/sc.conflict"; answer_with remote
 direct "${BENV[@]}" "${CENV[@]}" -- run 5550; wait
-python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if (r["appid"], r["name"], r["local"], r["remote"], r["files"]) == (5550, "Test Game", 1000, 2000, 1) else 1)' "$T/ask/cloud-conflict.answer.req" \
-  && ok "the question names the game and both sides' newest times" || bad "req=$(cat "$T/ask/cloud-conflict.answer.req")"
+python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if (r["appid"], r["name"], r["local"], r["remote"], r["files"]) == (5550, "Test Game", 1000, 2000, 1) and isinstance(r["pid"], int) and r["token"].split("-")[1] == str(r["pid"]) else 1)' "$T/ask/cloud-conflict.answer.req" \
+  && ok "the question names the game, both sides' newest times and the pid that waits" || bad "req=$(cat "$T/ask/cloud-conflict.answer.req")"
 [ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ "$(cat "$T/save/slot1")" = theirs ] && [ "$(cat "$SB"/*-this-device/saves/slot1)" = mine ] \
   && grep -q -- "cloud sync 5550 --os windows --prefer remote" "$T/steamcli.calls" && [ "$(plain_syncs)" = 2 ] && [ ! -e "$T/ask/cloud-conflict.json" ] \
   && ok "Use Cloud: the Cloud's saves come down, this device's are kept aside, and the sync after the game runs" || bad "rc=$RC save=$(cat "$T/save/slot1") calls=$(cat "$T/steamcli.calls") err=$ERR"

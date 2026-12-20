@@ -585,8 +585,9 @@ def game_path(game, rel, build="windows"):
 # it, and an empty new prefix must not look newer than the Cloud) and after it, while steamcli is
 # signed in. A conflict (saves changed here and in the Cloud since the last sync) syncs nothing: before
 # the game, the player is asked (user, 2026-12-09, as Steam does): cloud-conflict.json in ASK_DIR
-# ({token, appid, name, local, remote, files}: the newest time of each side, Unix s) for the plugin's
-# dialog, which answers in cloud-conflict.answer ({token, side: local|remote}). Both copies are kept in
+# ({token, pid, appid, name, local, remote, files}: the newest time of each side, Unix s; pid this
+# process, so a question left behind by a launch that was ended is not asked) for the plugin's dialog,
+# which answers in cloud-conflict.answer ({token, side: local|remote}). Both copies are kept in
 # SAVE_BACKUPS/steam-<appid>/<time>-<this-device|cloud>/ first; "local" fetches the Cloud copy (to keep
 # it), puts this device's back and sends it up. No answer in CONFLICT_WAIT s: the game starts on this
 # device's saves and nothing is synced, logged. Nothing goes up after a sync that did not come down.
@@ -1357,7 +1358,7 @@ def ask(appid, name, files):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(answer)
         with open(request + ".tmp", "w", encoding="utf-8") as f:
-            json.dump({"token": token, "appid": appid, "name": name or f"App {appid}", "local": newest("local"),
+            json.dump({"token": token, "pid": os.getpid(), "appid": appid, "name": name or f"App {appid}", "local": newest("local"),
                        "remote": newest("remote"), "files": len(files)}, f)
         os.replace(request + ".tmp", request)
     except OSError as err:

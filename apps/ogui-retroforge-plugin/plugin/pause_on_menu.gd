@@ -25,8 +25,12 @@ extends RefCounted
 ## The on-screen keyboard is the exception: it types into the game (KeyboardContext.TYPE.X11), so
 ## the game runs while the keyboard is the popup on top, and a keyboard opened over a menu resumes
 ## it. Frozen behind the keyboard, a game never saw the keys (Air X, 2026-10-28).
+## The Steam Cloud save question (cloud_conflict.gd) runs the launch under it the same way:
+## retroforge-steam-direct waits for its answer, and frozen, its wait ran out and the answer was never
+## read.
 
 const GeneralBox := preload("general_box.gd")
+const CloudConflict := preload("cloud_conflict.gd")
 const SigninWindow := preload("signin_window.gd")
 const SECTION := "retroforge"
 const RUNNING_GAME_CARD := "res://core/ui/card_ui/navigation/running_game_card.gd"
@@ -86,17 +90,22 @@ func enabled() -> bool:
 	return settings.get_value(SECTION, KEY, true) as bool
 
 
+## The popups the game runs under: the keyboard, the Cloud save question.
+func _runs_under() -> Array[State]:
+	return [osk_state, CloudConflict.asking_state]
+
+
 func _on_in_game_exited(_to: State) -> void:
-	if popup_state_machine.current_state() == osk_state:
+	if popup_state_machine.current_state() in _runs_under():
 		return
 	_pause()
 
 
-## The keyboard on top: the game runs. Another popup on top of the keyboard: frozen again.
+## The keyboard or the Cloud question on top: the game runs. Another popup on top of one: frozen again.
 func _on_popup_changed(_from: State, to: State) -> void:
-	if to == osk_state:
+	if to in _runs_under():
 		resume()
-	elif to != null and _from == osk_state and global_state_machine.current_state() != in_game_state:
+	elif to != null and _from in _runs_under() and global_state_machine.current_state() != in_game_state:
 		_pause()
 
 

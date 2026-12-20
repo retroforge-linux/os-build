@@ -741,6 +741,28 @@ ok = ('const NAME := "RetroForge store sign-in"' in w
       and "retroforge-steam-keep" not in s and "KEEP" not in s and "is_steam_app()" not in s)
 sys.exit(0 if ok else 1)
 PY2
+# The Steam Cloud save question over a launching game takes the controller (MANGMI Pocket Max, 2026-12-20:
+# OGUI is in game from the launch on, the game's gamepad profile loaded): it is a popup on OGUI's popup
+# machine, the launch runs under it (frozen, steam-direct's wait ran out and the answer was never read),
+# and it goes when its steam-direct no longer waits. The "cloud question-ui" case runs it in OGUI.
+python3 - "$SRC/cloud_conflict.gd" "$SRC/pause_on_menu.gd" "$ROOT/rootfs/overlay/usr/bin/retroforge-steam-direct" <<'PYCQ' \
+  && ok "the Cloud save question is a popup over a launching game, the launch runs under it, and it goes with its launch" \
+  || bad "the Cloud save question over a game does not take the controller, freezes the launch, or outlives it"
+import sys
+c, p, d = (open(f).read() for f in sys.argv[1:4])
+ask = c[c.index("func _ask("):c.index("func _hold_input(")]
+look = c[c.index("func _look("):c.index("static func waits(")]
+close = c[c.index("func _close("):]
+ok = ("popup_state_machine.allowed_states.append(asking_state)" in c
+      and ask.index("if global_state_machine.has_state(in_game_state):") < ask.index("popup_state_machine.push_state(asking_state)") < ask.index("dialog.open(")
+      and "if waits(_req, req):" in look and "_withdraw()" in look
+      and 'DirAccess.dir_exists_absolute("/proc/%d" % pid)' in c
+      and "popup_state_machine.remove_state(asking_state)" in close
+      and 'const CloudConflict := preload("cloud_conflict.gd")' in p and "return [osk_state, CloudConflict.asking_state]" in p
+      and "if popup_state_machine.current_state() in _runs_under():" in p
+      and '"pid": os.getpid()' in d)
+sys.exit(0 if ok else 1)
+PYCQ
 # Steam games list, install and uninstall through `store steam` (steamcli), never Valve's client (removed
 # from the image, user 2026-12-10); signed out, steam-library's installed games, still launchable.
 python3 - "$SRC/library_steam.gd" <<'PY2' \
@@ -4582,6 +4604,170 @@ GD
       bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'SCRIPT ERROR|ERROR' | head -3)"
     fi
     rm -f "$OGUI_PROJECT/retroforge_steam_art_test.gd"
+  fi
+
+  # =================================================================================================
+  # The Steam Cloud save question during a launch (MANGMI Pocket Max, 2026-12-20: "the cloud save vs
+  # local save question doesn't get controller"): OGUI is in its in-game state from the launch on, with
+  # the game's gamepad profile loaded, so the dialog over the loading screen got no input. The real
+  # state machines, Dialog, LaunchManager and Pause game in menus; card_ui's popup -> global popup state
+  # wiring stood in for. The question is a popup over the game (OGUI's focus profile, A answers it), the
+  # launch runs under it, and it goes, unanswered, when no launch waits for it any more.
+  CASE="cloud question-ui"
+  if [ -z "$OGUI_PROJECT" ] || [ ! -f "$OGUI_PROJECT/project.godot" ]; then
+    printf '  skip %s -- no OGUI project (set RETROFORGE_OGUI_PROJECT)\n' "$CASE"
+  else
+    CQ="$T/cloud-question-ui"
+    mkdir -p "$CQ/home" "$CQ/run/retroforge"
+    cp "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
+    cat >"$OGUI_PROJECT/retroforge_cloud_question_test.gd" <<'GD'
+extends SceneTree
+
+var failed := 0
+var ask_dir := OS.get_environment("XDG_RUNTIME_DIR").path_join("retroforge")
+var global_sm := load("res://assets/state/state_machines/global_state_machine.tres") as StateMachine
+var popup_sm := load("res://assets/state/state_machines/popup_state_machine.tres") as StateMachine
+var in_game := load("res://assets/state/states/in_game.tres") as State
+var menu := load("res://assets/state/states/menu.tres") as State
+var popup := load("res://assets/state/states/popup.tres") as State
+var main_menu := load("res://assets/state/states/main_menu.tres") as State
+var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   cloud question-ui -- ", what)
+	else:
+		failed += 1
+		print("  FAIL cloud question-ui -- ", what, ": got ", got, ", want ", want)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func wait(sec: float) -> void:
+	await create_timer(sec).timeout
+
+## What steam-direct writes when it asks (its pid: `pid`).
+func ask(token: String, pid: int) -> void:
+	var f := FileAccess.open(ask_dir.path_join("cloud-conflict.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify({"token": token, "pid": pid, "appid": 3405340, "name": "Megabonk",
+		"local": 1766200000, "remote": 1766203600, "files": 3}))
+	f.close()
+
+func answer() -> Dictionary:
+	var path := ask_dir.path_join("cloud-conflict.answer")
+	var got = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
+	DirAccess.remove_absolute(path)
+	return got if got is Dictionary else {}
+
+## The controller's A with OGUI's focus profile loaded: ui_accept, pressed and let go.
+func press_a() -> void:
+	for pressed in [true, false]:
+		var ev := InputEventAction.new()
+		ev.action = "ui_accept"
+		ev.pressed = pressed
+		Input.parse_input_event(ev)
+		await process_frame
+		await process_frame
+
+func run() -> void:
+	# card_ui.gd: a popup on the popup machine puts the global machine in its popup state
+	popup_sm.state_changed.connect(func(_from: State, to: State) -> void:
+		if to:
+			global_sm.push_state(popup)
+		else:
+			global_sm.remove_state(popup))
+	var dialog: Dialog = load("res://core/ui/components/dialog.tscn").instantiate()
+	root.add_child(dialog)
+	var cloud = load("res://plugins/retroforge/cloud_conflict.gd").new().setup(self)
+	var asking: State = cloud.asking_state
+	var pause = load("res://plugins/retroforge/pause_on_menu.gd").new().setup(self)
+	check("the question's popup is one OGUI's popup machine takes", asking in popup_sm.allowed_states, true)
+	var game := RunningApp.new(LibraryLaunchItem.new(), ":1")
+	game.pid = OS.create_process("sleep", ["300"])
+	game.state = RunningApp.STATE.RUNNING
+	launch_manager._current_app = game
+	var asker := OS.create_process("sleep", ["300"])
+
+	# A launch: OGUI in game with the game's profile, then steam-direct asks.
+	global_sm.set_state([in_game])
+	check("launching: the game's gamepad profile, before any question", launch_manager._ogui_focused, false)
+	ask("t1", asker)
+	await wait(1.6)
+	check("the question is up over the launching game", [dialog.visible, dialog.label.text.begins_with("Megabonk: your saves changed")], [true, true])
+	check("as a popup: OGUI's popup state, its focus profile on the gamepads",
+		[popup_sm.current_state() == asking, global_sm.current_state() == popup, launch_manager._ogui_focused], [true, true, true])
+	check("the dialog's Use Steam Cloud has the focus", root.gui_get_focus_owner() == dialog.confirm_button, true)
+	check("Pause game in menus leaves the launch running under it", pause._paused == null, true)
+	popup_sm.push_state(main_menu)
+	check("the main menu over the question: frozen as under any menu", pause._paused == game, true)
+	popup_sm.pop_state()
+	check("the main menu closed: the question again, the launch running", [popup_sm.current_state() == asking, pause._paused == null], [true, true])
+	dialog.confirm_button.grab_focus()
+	await press_a()
+	check("A answers it: Use Steam Cloud", answer(), {"token": "t1", "side": "remote"})
+	check("answered: the game has the state and its gamepad profile back",
+		[popup_sm.has_state(asking), global_sm.current_state() == in_game, launch_manager._ogui_focused], [false, true, false])
+	await wait(0.6)
+	check("and the dialog is gone", dialog.visible, false)
+
+	# A menu's Resume clears the popups under the open question: it takes the controller back.
+	ask("t2", asker)
+	await wait(1.6)
+	popup_sm.clear_states()
+	check("the popups cleared under the question: the game has the controller", global_sm.current_state() == in_game, true)
+	await wait(1.3)
+	check("until the next look: the question on top again", [popup_sm.current_state() == asking, launch_manager._ogui_focused], [true, true])
+	dialog.cancel_button.button_up.emit()
+	check("Use this device", answer(), {"token": "t2", "side": "local"})
+	await wait(0.6)
+
+	# Questions nobody waits for any more go, unanswered, and give the game its controller back.
+	ask("t3", asker)
+	await wait(1.6)
+	check("a third question up", popup_sm.current_state() == asking, true)
+	DirAccess.remove_absolute(ask_dir.path_join("cloud-conflict.json"))
+	await wait(1.6)
+	check("steam-direct's wait ran out (its question gone): closed, the game's state and profile back",
+		[dialog.visible, popup_sm.has_state(asking), global_sm.current_state() == in_game, launch_manager._ogui_focused, answer()],
+		[false, false, true, false, {}])
+	var asker2 := OS.create_process("sleep", ["300"])
+	ask("t4", asker2)
+	await wait(1.6)
+	check("a fourth question up", [dialog.visible, popup_sm.current_state() == asking], [true, true])
+	OS.kill(asker2)
+	OS.is_process_running(asker2)  # reaps it
+	await wait(1.6)
+	check("the launch ended (steam-direct killed, its question left behind): closed",
+		[dialog.visible, popup_sm.has_state(asking), global_sm.current_state() == in_game, answer()], [false, false, true, {}])
+	await wait(1.2)
+	check("and that left-behind question is not asked again", dialog.visible, false)
+	ask("t5", 999999)
+	await wait(1.6)
+	check("a question whose steam-direct is gone is never asked", [dialog.visible, popup_sm.has_state(asking)], [false, false])
+
+	# Not in a game (the menus already have the controller): asked as before, no popup.
+	global_sm.set_state([menu])
+	ask("t6", asker)
+	await wait(1.6)
+	check("in the menus: asked, no popup pushed", [dialog.visible, popup_sm.has_state(asking)], [true, false])
+	dialog.confirm_button.button_up.emit()
+	check("and answered", answer(), {"token": "t6", "side": "remote"})
+
+	OS.kill(asker)
+	OS.kill(game.pid)
+	quit(failed)
+GD
+    out="$(cd "$OGUI_PROJECT" && HOME="$CQ/home" XDG_DATA_HOME="$CQ/home/.local/share" XDG_RUNTIME_DIR="$CQ/run" \
+      timeout 120 "$GODOT" --headless --path . --script res://retroforge_cloud_question_test.gd 2>&1)"; rc=$?
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    PASS=$((PASS + $(printf '%s\n' "$out" | grep -c '^  ok '))); n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"; FAIL=$((FAIL + n_bad))
+    if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'SCRIPT ERROR|ERROR' | head -3)"
+    fi
+    if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
+      bad "a script did not compile or failed: $(printf '%s\n' "$out" | grep -A2 'SCRIPT ERROR' | head -6)"
+    fi
+    rm -f "$OGUI_PROJECT/retroforge_cloud_question_test.gd"
   fi
 fi
 
