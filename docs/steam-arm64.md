@@ -394,15 +394,16 @@ Steam's dialog offers on a Steam Deck, as the client runs with `-steamdeck`: Win
 is known to need (`GAME_ENV` in `retroforge-steam-direct`), unless the player's environment has the
 variable already, which the log then says. By app id: Batman: Arkham City (200260) and GTA III (12100)
 `FEX_X87REDUCEDPRECISION=0`, Split/Second (297860) `FEX_JITFEATURES=enablex87fip`, Blasphemous (774361)
-`FEX_MONOHACKS=0`, Ratchet & Clank: Rift Apart (1895880) `VKD3D_SHADER_MODEL=6_0`, Final Fantasy VII
-Rebirth (2909400) and Kingdom Come: Deliverance II (1771300) `VKD3D_FEATURE_LEVEL=12_2`; Hades II
-(1145350), Final Fantasy Tactics - The Ivalice Chronicles (1004640) and The Witcher 3 (292030)
-`VKD3D_FEATURE_LEVEL=12_0` only on an Adreno 740 or older (every SoC class but SM8650 and SM8750), where
-Turnip has no sparse 2D images and vkd3d-proton reports 11_1. Assassin's Creed Mirage (3035570) had it
-too until our Proton's vkd3d-proton granted up to 12_2 on Turnip by itself (`patches/vkd3d-proton/0003`,
-revision 8): on the Pocket Max it stopped at "This GPU does not support DX12" without it on 2026-12-17,
-and reached its menus without it on revision 10 (2026-12-20), with tiled resources reported as the
-device has them (12_0 forced reports tier 2, which `0004`-`0005` then emulate).
+`FEX_MONOHACKS=0`, Ratchet & Clank: Rift Apart (1895880) `VKD3D_SHADER_MODEL=6_0`. No game gets a D3D12
+feature level forced: our Proton's vkd3d-proton grants up to 12_2 on Turnip by itself, with every cap as
+the device has it (`patches/vkd3d-proton/0003`, revision 8), where vkd3d-proton reported 11_1 on an
+Adreno 740 or older (no sparse 2D images). Until 2026-12-20 `VKD3D_FEATURE_LEVEL` was set for Final
+Fantasy VII Rebirth (2909400) and Kingdom Come: Deliverance II (1771300) at 12_2, and on those SoCs for
+Hades II (1145350), Final Fantasy Tactics - The Ivalice Chronicles (1004640), The Witcher 3 (292030) and
+Assassin's Creed Mirage (3035570) at 12_0. A forced level also reports the caps that come with it: 12_0
+reports tiled resources tier 2, which `0004`-`0005` then emulate. Mirage on the Pocket Max stopped at
+"This GPU does not support DX12" without it on 2026-12-17 (before revision 8), and reached its menus
+without it on revision 10 (2026-12-20); the others are not tested here.
 By a file up to three folders below the
 game's: `install_pspc_sdk_runtime.bat` (Sony's PlayStation PC SDK) `FEX_X87REDUCEDPRECISION=0`,
 `coreclr.dll` or `hostfxr.dll` (.NET) `DOTNET_EnableWriteXorExecute=0`. From armada's Proton game fixes

@@ -871,17 +871,8 @@ GAME_ENV = {
     297860: {"FEX_JITFEATURES": "enablex87fip"},  # Split/Second: its SecuROM stops with error 8016
     774361: {"FEX_MONOHACKS": "0"},               # Blasphemous: never leaves its title screen
     1895880: {"VKD3D_SHADER_MODEL": "6_0"},       # Ratchet & Clank: Rift Apart: GPU faults, speckles
-    2909400: {"VKD3D_FEATURE_LEVEL": "12_2"},     # Final Fantasy VII Rebirth: "DX12 is not supported"
-    1771300: {"VKD3D_FEATURE_LEVEL": "12_2"},     # Kingdom Come: Deliverance II: fails its start check
 }
-# On an Adreno 740 or older (these SoCs) Turnip has no sparse 2D images, so vkd3d-proton reports feature
-# level 11_1 and these games refuse to start; they need nothing 12_0 adds.
-NO_SPARSE_SOCS = ("SDM845", "SM4450", "SM6115", "SM7750", "SM8250", "SM8550")
-GAME_ENV_NO_SPARSE = {
-    1145350: {"VKD3D_FEATURE_LEVEL": "12_0"},  # Hades II
-    1004640: {"VKD3D_FEATURE_LEVEL": "12_0"},  # Final Fantasy Tactics - The Ivalice Chronicles
-    292030: {"VKD3D_FEATURE_LEVEL": "12_0"},   # The Witcher 3 (its DX12 build)
-}
+# No D3D12 feature level here: our Proton's vkd3d-proton grants up to 12_2 on Turnip (its patch 0003).
 GAME_ENV_FILES = {
     # Sony's PlayStation PC SDK: its x87 code needs exact results.
     "install_pspc_sdk_runtime.bat": {"FEX_X87REDUCEDPRECISION": "0"},
@@ -914,11 +905,9 @@ def game_files(game, names):
 
 
 def game_env(appid, game):
-    """The variables appid needs (GAME_ENV, GAME_ENV_NO_SPARSE, GAME_ENV_FILES), less those the player's
+    """The variables appid needs (GAME_ENV, GAME_ENV_FILES), less those the player's
     environment sets, which stay as they are; each said in the log."""
     wanted = dict(GAME_ENV.get(appid, {}))
-    if appid in GAME_ENV_NO_SPARSE and steam_tool.soc_class() in NO_SPARSE_SOCS:
-        wanted.update(GAME_ENV_NO_SPARSE.get(appid, {}))
     for name in sorted(game_files(game, set(GAME_ENV_FILES))):
         for key, value in GAME_ENV_FILES[name].items():
             wanted.setdefault(key, value)

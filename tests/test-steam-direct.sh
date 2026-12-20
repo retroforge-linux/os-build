@@ -489,12 +489,12 @@ direct "${BENV[@]}" "${FAST[@]}" -- run 5550
 direct "${BENV[@]}" -- game 5550 set cpus default
 
 CASE="built: what a game needs"
-# A Windows game's variables by app id (GAME_ENV), by SoC for D3D12's feature level (GAME_ENV_NO_SPARSE) and
-# by a file in its folder (GAME_ENV_FILES); one the player's environment sets stays theirs.
-for soc in SM8250 SM8650; do printf '#!/bin/sh\necho RETROFORGE_SOC_CLASS=%s\n' "$soc" >"$T/denv-$soc"; chmod +x "$T/denv-$soc"; done
+# A Windows game's variables by app id (GAME_ENV) and by a file in its folder (GAME_ENV_FILES); one the
+# player's environment sets stays theirs. No D3D12 feature level is forced, on any SoC.
+printf '#!/bin/sh\necho RETROFORGE_SOC_CLASS=SM8250\n' >"$T/denv-SM8250"; chmod +x "$T/denv-SM8250"
 NOSOC=(RETROFORGE_DEVICE_ENV="$T/none"); GF="$T/genv-game"; mkdir -p "$GF"
 for want in 200260:FEX_X87REDUCEDPRECISION=0 12100:FEX_X87REDUCEDPRECISION=0 297860:FEX_JITFEATURES=enablex87fip \
-            774361:FEX_MONOHACKS=0 1895880:VKD3D_SHADER_MODEL=6_0 2909400:VKD3D_FEATURE_LEVEL=12_2 1771300:VKD3D_FEATURE_LEVEL=12_2; do
+            774361:FEX_MONOHACKS=0 1895880:VKD3D_SHADER_MODEL=6_0; do
   id="${want%%:*}"; kv="${want#*:}"
   genv "${NOSOC[@]}" "$id" "$GF"
   [ "$RC" = 0 ] && [ "$OUT" = "{\"${kv%%=*}\": \"${kv#*=}\"}" ] && grep -q "app $id: $kv" <<<"$ERR" \
@@ -502,15 +502,12 @@ for want in 200260:FEX_X87REDUCEDPRECISION=0 12100:FEX_X87REDUCEDPRECISION=0 297
 done
 genv "${NOSOC[@]}" 5550 "$GF"
 [ "$RC" = 0 ] && [ "$OUT" = "{}" ] && [ -z "$ERR" ] && ok "a game on no list: nothing, nothing said" || bad "rc=$RC out=$OUT err=$ERR"
-for id in 1145350 1004640 292030; do
+for id in 1145350 1004640 292030 3035570 2909400 1771300; do
   genv RETROFORGE_DEVICE_ENV="$T/denv-SM8250" "$id" "$GF"; a="$OUT"
-  genv RETROFORGE_DEVICE_ENV="$T/denv-SM8650" "$id" "$GF"; b="$OUT"
   genv "${NOSOC[@]}" "$id" "$GF"; c="$OUT"
-  [ "$a" = '{"VKD3D_FEATURE_LEVEL": "12_0"}' ] && [ "$b" = "{}" ] && [ "$c" = "{}" ] \
-    && ok "app $id: feature level 12_0 on an SM8250 (no sparse images), not on an SM8650 or a board that does not say" || bad "app $id: $a | $b | $c"
+  [ "$a" = "{}" ] && [ "$c" = "{}" ] \
+    && ok "app $id: no D3D12 feature level forced, on an SM8250 (no sparse images) either (our vkd3d-proton grants it)" || bad "app $id: $a | $c"
 done
-genv RETROFORGE_DEVICE_ENV="$T/denv-SM8250" 3035570 "$GF"
-[ "$OUT" = "{}" ] && ok "Assassin's Creed Mirage: no feature level forced on an SM8250 (our vkd3d-proton grants it)" || bad "out=$OUT"
 mkdir -p "$GF/Proj/Binaries/Win64"; : >"$GF/Proj/Binaries/Win64/Install_PSPC_SDK_Runtime.bat"
 genv "${NOSOC[@]}" 5550 "$GF"
 [ "$OUT" = '{"FEX_X87REDUCEDPRECISION": "0"}' ] && grep -q "app 5550: FEX_X87REDUCEDPRECISION=0" <<<"$ERR" \
