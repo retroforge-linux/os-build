@@ -657,24 +657,29 @@ Needs kernel `0233`: before it, msm ignored deadlines once fence numbers wrapped
 Applies at fuzz 0 on top of 0003-0053; Turnip builds with it (arm64, no warnings). Not run on hardware. Test owed: Dolphin should boost, a game capped at 30 should
 keep today's GPU clock, an uncapped GPU-bound game should not lose fps.
 
-## Draws with long fragment shaders on the Adreno 650 (0055), added 2026-12-19
+## Draws with long fragment shaders on the Adreno 650 (0055), added 2026-12-19, reworked 2026-12-20
 
-- **0055-tu-event-between-draws-with-long-fragment-shaders-on-a650.patch** — ours, not posted upstream.
+- **0055-tu-emit-events-after-long-fragment-shaders-on-a650.patch** — ours, posted upstream as a draft (MR 47656).
   Issue #81: the Belmont's Curse demo on the Pocket Max takes SMMU faults (SP, TP) and hangs at
-  random. In the devcoredumps one of the A650's three shader processors still holds the previous
-  fragment shader's instruction cache layout and constants. Every case is two consecutive draws
-  whose fragment shaders add to 105 instrlen units or more; the common switches adding to about 62
-  never show it.
+  random. In the devcoredumps one of the A650's three shader processors still holds an earlier,
+  long fragment shader's instruction cache layout and constants after a switch.
 
-  Turnip emits a DEBUG_LABEL event before the second draw when the two shaders add to more than
-  `fs_switch_instrlen_sum` (64, A650 only; `FD_DEV_FEATURES=fs_switch_instrlen_sum=0` turns it
-  off). Why the event helps is not known. An early length write as in `tu_dispatch`, the stock
-  driver's packet order, plain register writes and a capped shader preload did not help.
+  Turnip now does what the stock Android driver does: once the device has used a fragment shader
+  of 42 instrlen units or more, it emits two DEBUG_LABEL events before every new program until the
+  device is destroyed. `fs_switch_label_instrlen` (42, A650 only); `FD_DEV_FEATURES=fs_switch_label_instrlen=0`
+  turns it off. The stock rule comes from libwrap captures of a test that switches between fragment
+  shaders of chosen lengths on the Pocket Max (stock Android 13, driver 0x8030d000;
+  `~/Documents/adreno-blob-captures/a650-pocketmax-android/vklongfs/`): 41 units never turns it on,
+  42 does; constants play no part; it outlasts render passes, command buffers, submits and idle; a
+  new VkDevice starts without it. In `vulkan.adreno.so` the two events are one constant written at
+  the start of the fragment program state, enabled per chip for A620, A621, A622, A650 and A660.
+  The first version emitted one event when the previous and the new shader added up to more than
+  64 units.
 
-  Replay of one captured submit, 3000 loops a run: clean in 9 of 9 runs with the event, in 1 of 18
-  without it or with it only after short shaders. gfxreconstruct replay of the game: 19 of 19
-  passes completed with it, 8 of 12 without, at the same fps. The event goes before 2.3% of draws.
-  8-minute runs of the game itself were clean both with and without it.
+  gfxreconstruct replay of the game: events on 7 of 7 passes completed with no fault, off 6 of 6
+  completed with one SP fault (one rerun of the earlier rule's A/B, where the event arms completed
+  19 of 19 and off 14 of 20). On a real frame the two events come before all 3266 program changes
+  and before none of the other 17232 draws; fps unchanged. A play test of the game is owed.
 
-  Not covered: GL, Turnip's clear and blit draws, other GPUs. What the stock driver does is not
-  known: its captures hold no fragment shader above 9 units. Applies at fuzz 0 on top of 0003-0054.
+  Not covered: GL, Turnip's clear and blit draws, the other chips the stock driver enables it for.
+  Applies at fuzz 0 on top of 0003-0054.
