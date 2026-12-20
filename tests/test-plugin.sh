@@ -1082,13 +1082,13 @@ PY5
 # Game settings > Controller (D2): a Steam or store game's own row, after Run on fast cores, saving
 # OGUI's per-game gamepad type (pad_types.gd) in the section of the launch item that runs it, which
 # LaunchManager applies when the game has the screen (OGUI patch 0099); Default erases it, and OGUI
-# patch 0100 gives such a game the Xbox 360 pad. Never a ROM's.
+# patch 0101 gives such a game the Xbox 360 pad. Never a ROM's.
 # The plugin clears the Xbox types OGUI saved before 2026-12-17 once, as it starts.
-python3 - "$SRC/game_settings_page.gd" "$SRC/plugin.gd" "$ROOT/packages/opengamepadui/source.pin" "$ROOT/packages/opengamepadui/patches/0100-launch-manager-pc-games-get-the-xbox-360-pad-by-default.patch" "$SRC/pad_types.gd" <<'PYCTL' \
+python3 - "$SRC/game_settings_page.gd" "$SRC/plugin.gd" "$ROOT/packages/opengamepadui/source.pin" "$ROOT/packages/opengamepadui/patches/0101-launch-manager-pc-games-get-the-xbox-360-pad-by-default.patch" "$SRC/pad_types.gd" <<'PYCTL' \
   && ok "Game settings: a Controller row (Default (Xbox 360), DualSense) for Steam and store games, kept in OGUI's per-game gamepad type" \
   || bad "game_settings_page.gd has no Controller row, it is not OGUI's per-game gamepad type, a ROM gets it, or the old Xbox types are not cleared"
 import re, sys
-s, plugin, pin, p0100, pad_types = (open(p).read() for p in sys.argv[1:6])
+s, plugin, pin, p0101, pad_types = (open(p).read() for p in sys.argv[1:6])
 assert "const PadTypes := preload(\"pad_types.gd\")" in s
 build = s[s.index("func _build_page("):s.index("func _rom_dropdown(")]
 assert build.index('_game_cpus = _game_dropdown("Run on fast cores"') < build.index('_controller.title = "Controller"')
@@ -1110,13 +1110,13 @@ assert ready.index("_migrate_pad_types()") < ready.index("add_library(roms)")
 migrate = plugin[plugin.index("func _migrate_pad_types("):plugin.index("func unload(")]
 assert "PadTypes.migrate(config)" in migrate and "_ogui_settings.save()" in migrate
 assert "PadTypes.migrated(config)" in migrate, "the plugin skips migrate() only once both steps ran"
-# PC games are the same libraries everywhere: OGUI 0100's, pad_types.gd's, the rows'
+# PC games are the same libraries everywhere: OGUI 0101's, pad_types.gd's, the rows'
 def libraries(text, name):
     return re.findall(r'"([^"]+)"', re.search(r'const %s := \[([^\]]*)\]' % name, text).group(1))
-assert libraries(p0100, "PC_GAME_LIBRARIES") == libraries(pad_types, "PC_GAME_LIBRARIES"), "0100 and pad_types.gd name other PC libraries"
+assert libraries(p0101, "PC_GAME_LIBRARIES") == libraries(pad_types, "PC_GAME_LIBRARIES"), "0101 and pad_types.gd name other PC libraries"
 assert [re.search(r'const STEAM_LIBRARY_ID := "([^"]+)"', s).group(1)] + libraries(s, "STORE_LIBRARY_IDS") == libraries(pad_types, "PC_GAME_LIBRARIES"), "the rows' libraries are not the PC ones"
 assert "0099-launch-manager-a-games-own-gamepad-type-and-the-gamepads-own-for-the-rest.patch" in pin
-assert "0100-launch-manager-pc-games-get-the-xbox-360-pad-by-default.patch" in pin
+assert "0101-launch-manager-pc-games-get-the-xbox-360-pad-by-default.patch" in pin
 PYCTL
 
 # =================================================================================================
@@ -1181,7 +1181,7 @@ fi
 # 360 pad a PC game has while it runs (045e:028e) and an old image's Elite (045e:0b00); never a Play
 # Together guest's Series pad (045e:0b13) or a plain DualSense (054c:0ce6), as Godot's get_joy_info
 # reports them (decimal strings). And Game settings > Controller: OGUI's per-game gamepad type, in the
-# section of the game's launch item; Default (Xbox 360, OGUI 0100) erases it and DualSense saves
+# section of the game's launch item; Default (Xbox 360, OGUI 0101) erases it and DualSense saves
 # ds5-edge; a type OGUI's own Gamepad Settings saved stays offered; the Xbox types saved before
 # 2026-12-17 and the DualSense Edges saved before 2026-12-20 (OGUI wrote the pad's type beside every
 # profile it saved, the default of the day) go once each, a type set later stays. And which running
@@ -1272,14 +1272,14 @@ fi
 # =================================================================================================
 # Gyro aiming (gyro_aim.gd): Game settings > Gyro, Gyro on, Gyro sensitivity and Invert gyro for a
 # Steam or store game on a pad with a gyro, kept in the Controller row's section under the keys OGUI
-# patch 0101 turns into the profile's `gyro` block (InputPlumber patch 0007 aims). Off by default; Gyro
+# patch 0102 turns into the profile's `gyro` block (InputPlumber patch 0007 aims). Off by default; Gyro
 # on offers the pad's own back buttons, held, held to turn it off, or pressed to toggle it.
 CASE="gyro aiming"
-python3 - "$SRC/game_settings_page.gd" "$SRC/gyro_aim.gd" "$ROOT/packages/opengamepadui/patches/0101-launch-manager-a-games-gyro-aiming-goes-into-its-profile.patch" "$ROOT/packages/opengamepadui/source.pin" "$ROOT/packages/inputplumber/source.pin" <<'PYGYRO' \
-  && ok "Game settings: Gyro rows for a Steam or store game with a gyro, saved under OGUI 0101's keys" \
-  || bad "the Gyro rows are missing, are not the Controller row's section, or their keys are not OGUI 0101's"
+python3 - "$SRC/game_settings_page.gd" "$SRC/gyro_aim.gd" "$ROOT/packages/opengamepadui/patches/0102-launch-manager-a-games-gyro-aiming-goes-into-its-profile.patch" "$ROOT/packages/opengamepadui/source.pin" "$ROOT/packages/inputplumber/source.pin" <<'PYGYRO' \
+  && ok "Game settings: Gyro rows for a Steam or store game with a gyro, saved under OGUI 0102's keys" \
+  || bad "the Gyro rows are missing, are not the Controller row's section, or their keys are not OGUI 0102's"
 import re, sys
-page, gyro, p0101, ogui_pin, ip_pin = (open(p).read() for p in sys.argv[1:6])
+page, gyro, p0102, ogui_pin, ip_pin = (open(p).read() for p in sys.argv[1:6])
 assert 'const GyroAim := preload("gyro_aim.gd")' in page
 build = page[page.index("func _build_page("):page.index("func _rom_dropdown(")]
 for title, handler in [("Gyro", "_on_gyro_selected"), ("Gyro on", "_on_gyro_on_selected"),
@@ -1293,13 +1293,13 @@ assert '_gyro.visible = _controller_section != "" and GyroAim.has_gyro(capabilit
 assert "GyroAim.activation_items(GyroAim.back_buttons(capabilities))" in fill
 show = page[page.index("func _show_gyro_rows("):page.index("func _on_gyro_selected(")]
 assert "_gyro.visible and _gyro.selected > 0" in show
-# The plugin's keys are OGUI 0101's (gyro_settings.gd, as the patch adds it)
-added = "\n".join(l[1:] for l in p0101.split("+++ b/core/systems/launcher/gyro_settings.gd", 1)[1].splitlines() if l.startswith("+"))
+# The plugin's keys are OGUI 0102's (gyro_settings.gd, as the patch adds it)
+added = "\n".join(l[1:] for l in p0102.split("+++ b/core/systems/launcher/gyro_settings.gd", 1)[1].splitlines() if l.startswith("+"))
 for key in ["OUTPUT", "ACTIVATION", "BUTTON", "SENSITIVITY", "INVERT_X", "INVERT_Y"]:
     ours = re.search(r'^const %s := "([^"]+)"' % key, gyro, re.M).group(1)
     theirs = re.search(r'^const %s := "([^"]+)"' % key, added, re.M).group(1)
     assert ours == theirs, (key, ours, theirs)
-assert "0101-launch-manager-a-games-gyro-aiming-goes-into-its-profile.patch" in ogui_pin
+assert "0102-launch-manager-a-games-gyro-aiming-goes-into-its-profile.patch" in ogui_pin
 assert "0007-feat-Gyro-a-device-profile-can-aim-with-the-gyro-as-a-stick-or-the-mouse.patch" in ip_pin
 PYGYRO
 if [ -z "$GODOT" ]; then
@@ -1340,7 +1340,7 @@ func _init() -> void:
 	GyroAim.save_activation(config, "game.hades", "toggle|RightPaddle1")
 	GyroAim.save_value(config, "game.hades", GyroAim.SENSITIVITY, "1.5")
 	GyroAim.save_value(config, "game.hades", GyroAim.INVERT_Y, true)
-	check("saved under OGUI 0101's keys", [config.get_value("game.hades", "gyro_output"), config.get_value("game.hades", "gyro_activation"),
+	check("saved under OGUI 0102's keys", [config.get_value("game.hades", "gyro_output"), config.get_value("game.hades", "gyro_activation"),
 		config.get_value("game.hades", "gyro_button"), config.get_value("game.hades", "gyro_sensitivity"), config.get_value("game.hades", "gyro_invert_y")],
 		["right_stick", "toggle", "RightPaddle1", "1.5", true])
 	GyroAim.save_activation(config, "game.hades", "")

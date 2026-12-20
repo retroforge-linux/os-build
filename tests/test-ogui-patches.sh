@@ -53,11 +53,11 @@
 #     own type (Game settings > Controller: DualSense) when it has one, else the device's own, as
 #     OpenGamepadUI first saw it. Read only beside a profile of the game's own, the Controller row did
 #     nothing; kept from the game before, one game on Xbox 360 left every game after it there.
-#   - 0100 GamepadTarget.default_for: a Steam, GOG or Epic game without a type of its own gets the Xbox
+#   - 0101 GamepadTarget.default_for: a Steam, GOG or Epic game without a type of its own gets the Xbox
 #     360 pad (the DualSense Edge gave XInput-only and Rewired games no input); other apps none. When
 #     a game stops with the menus in front every device goes back to its own type, and OGUI's Gamepad
 #     Settings saves a game's type only when one is picked (patch lines only: they need OGUI's types).
-#   - 0101 GyroSettings.block: a game's gyro_* settings as the InputPlumber profile's `gyro` block
+#   - 0102 GyroSettings.block: a game's gyro_* settings as the InputPlumber profile's `gyro` block
 #     (InputPlumber patch 0007), which LaunchManager adds to the profile it loads (*_gyro.json).
 set -uo pipefail
 
@@ -1172,28 +1172,28 @@ GD
   fi
 fi
 
-CASE="PC games get the Xbox 360 pad (0100)"
-P0100="$PATCHES/0100-launch-manager-pc-games-get-the-xbox-360-pad-by-default.patch"
-if [ ! -f "$P0100" ]; then
-  bad "missing $P0100"
+CASE="PC games get the Xbox 360 pad (0101)"
+P0101="$PATCHES/0101-launch-manager-pc-games-get-the-xbox-360-pad-by-default.patch"
+if [ ! -f "$P0101" ]; then
+  bad "missing $P0101"
 elif [ -z "$GODOT" ]; then
   printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
 else
   P100="$T/p100"; mkdir -p "$P100/core/systems/launcher"
   added_file "$P0099" core/systems/launcher/gamepad_target.gd > "$P100/core/systems/launcher/gamepad_target.gd"
-  (cd "$P100" && git apply --include=core/systems/launcher/gamepad_target.gd "$P0100") \
+  (cd "$P100" && git apply --include=core/systems/launcher/gamepad_target.gd "$P0101") \
     && ok "it applies to 0099's gamepad_target.gd" || bad "it does not apply to 0099's gamepad_target.gd"
-  grep -q '^+			profile_gamepad = GamepadTarget.default_for(app.launch_item._provider_id)$' "$P0100" \
+  grep -q '^+			profile_gamepad = GamepadTarget.default_for(app.launch_item._provider_id)$' "$P0101" \
     && ok "a game without a type of its own gets its library's default" || bad "LaunchManager does not ask default_for"
   # The restore runs after the stopped app has left the running list and, with no app left, after
   # the in-game state went (its exit loads the focus profile), so the menus are in front by then.
-  awk '/^@@ .*func _on_app_state_changed/{f=1} f&&/^\+	if _ogui_focused:$/{getline; if ($0 ~ /^\+		_restore_own_gamepads\(\)$/) print "ok"; exit}' "$P0100" | grep -q ok \
+  awk '/^@@ .*func _on_app_state_changed/{f=1} f&&/^\+	if _ogui_focused:$/{getline; if ($0 ~ /^\+		_restore_own_gamepads\(\)$/) print "ok"; exit}' "$P0101" | grep -q ok \
     && ok "a stopped game's devices go back to their own type with the menus in front" || bad "nothing puts the devices back on their own type when a game stops"
-  grep -q '^+		if own.is_empty() or own == GamepadTarget.current(device.get_target_devices()):$' "$P0100" \
+  grep -q '^+		if own.is_empty() or own == GamepadTarget.current(device.get_target_devices()):$' "$P0101" \
     && ok "only a device on another type is set again" || bad "_restore_own_gamepads sets devices already on their own type"
-  grep -q '^+	if _gamepad_type_picked:$' "$P0100" && grep -q '^-	settings_manager.set_value(section, "gamepad_profile_target", self.profile_gamepad)$' "$P0100" \
+  grep -q '^+	if _gamepad_type_picked:$' "$P0101" && grep -q '^-	settings_manager.set_value(section, "gamepad_profile_target", self.profile_gamepad)$' "$P0101" \
     && ok "Gamepad Settings saves a game's type only when one is picked" || bad "Gamepad Settings saves the pad in place as the game's type"
-  grep -q '^+		var default_gamepad := GamepadTarget.default_for_item(self.library_item.launch_items)$' "$P0100" \
+  grep -q '^+		var default_gamepad := GamepadTarget.default_for_item(self.library_item.launch_items)$' "$P0101" \
     && ok "Gamepad Settings shows a game's default type" || bad "Gamepad Settings shows the pad in place for a game with no type"
   cp "$P100/core/systems/launcher/gamepad_target.gd" "$P100/gamepad_target.gd"
   printf 'config_version=5\n[application]\nconfig/name="ogui-patches-test"\n' > "$P100/project.godot"
@@ -1233,22 +1233,22 @@ GD
   fi
 fi
 
-CASE="a game's gyro aiming (0101)"
-P0101="$PATCHES/0101-launch-manager-a-games-gyro-aiming-goes-into-its-profile.patch"
-if [ ! -f "$P0101" ]; then
-  bad "missing $P0101"
+CASE="a game's gyro aiming (0102)"
+P0102="$PATCHES/0102-launch-manager-a-games-gyro-aiming-goes-into-its-profile.patch"
+if [ ! -f "$P0102" ]; then
+  bad "missing $P0102"
 else
-  grep -q '^+		gyro = GyroSettings.block(func(key: String): return settings_manager.get_value(section, key, ""))$' "$P0101" \
+  grep -q '^+		gyro = GyroSettings.block(func(key: String): return settings_manager.get_value(section, key, ""))$' "$P0102" \
     && ok "the game's section is read for its gyro" || bad "LaunchManager does not read the game's gyro settings"
-  grep -q '^+			_load_profile(device, _with_gyro(_with_guide_layer(modified), gyro))$' "$P0101" \
+  grep -q '^+			_load_profile(device, _with_gyro(_with_guide_layer(modified), gyro))$' "$P0102" \
     && ok "the gyro goes into the profile loaded, after the Guide layer" || bad "the gyro block is not added to the loaded profile"
-  grep -q '^+		set_gamepad_profile(profile_path, profile_gamepad, gyro)$' "$P0101" && grep -q '^+	set_gamepad_profile("", profile_gamepad, gyro)$' "$P0101" \
+  grep -q '^+		set_gamepad_profile(profile_path, profile_gamepad, gyro)$' "$P0102" && grep -q '^+	set_gamepad_profile("", profile_gamepad, gyro)$' "$P0102" \
     && ok "with the game's own profile and with the global one" || bad "one of the profile paths drops the gyro"
   if [ -z "$GODOT" ]; then
     printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
   else
     P101="$T/p101"; mkdir -p "$P101"
-    added_file "$P0101" core/systems/launcher/gyro_settings.gd > "$P101/gyro_settings.gd"
+    added_file "$P0102" core/systems/launcher/gyro_settings.gd > "$P101/gyro_settings.gd"
     printf 'config_version=5\n[application]\nconfig/name="ogui-patches-test"\n' > "$P101/project.godot"
     cat > "$P101/gyro_test.gd" <<GD
 extends SceneTree

@@ -3,7 +3,7 @@ extends RefCounted
 ## on-screen keyboard's vibration, osk_haptics.gd), and which pad a Steam or store game gets (Game
 ## settings > Controller, game_settings_page.gd). Every board presents a DualSense Edge (InputPlumber
 ## target ds5-edge) since 2026-12-17, which emulators keep. A Steam or store game gets the Xbox 360 pad
-## (xb360) while it runs, unless set to DualSense (OGUI patches 0099, 0100): since 2026-12-20, when
+## (xb360) while it runs, unless set to DualSense (OGUI patches 0099, 0101): since 2026-12-20, when
 ## the Edge gave XInput-only, older-SDL and Rewired games no input. No OGUI types: a stock Godot runs
 ## it (tests/test-plugin.sh).
 
@@ -16,7 +16,7 @@ const PADS := {"1356": ["3570"], "1118": ["654", "2816"]}
 
 ## Where a game's pad is kept: OGUI's own per-game gamepad type, section "game.<its name>", the key
 ## OGUI's per-game Gamepad Settings saves too and LaunchManager applies (patch 0099). None: the
-## default, the Xbox 360 pad for a Steam or store game (patch 0100).
+## default, the Xbox 360 pad for a Steam or store game (patch 0101).
 const CONTROLLER_KEY := "gamepad_profile_target"
 ## Game settings > Controller's items: [value, label]. "" erases the key: the default, Xbox 360.
 const CONTROLLERS := [["", "Xbox 360"], ["ds5-edge", "DualSense"]]
@@ -35,7 +35,7 @@ const MIGRATED_KEY := "gamepad_types_ds5"
 ## set to DualSense over a PC game's Xbox 360 default, so those go too, once (migrate()).
 const DEFAULT_TYPES := ["ds5-edge"]
 const DEFAULT_MIGRATED_KEY := "gamepad_types_pc"
-## The libraries of PC games, which get the Xbox 360 pad by default (OGUI patch 0100's
+## The libraries of PC games, which get the Xbox 360 pad by default (OGUI patch 0101's
 ## PC_GAME_LIBRARIES; tests/test-plugin.sh checks the two match).
 const PC_GAME_LIBRARIES := ["retroforge-steam", "retroforge-gog", "retroforge-epic"]
 

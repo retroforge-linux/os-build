@@ -2,12 +2,12 @@ extends RefCounted
 ## Gyro aiming for a Steam or store game (Game settings > Gyro, game_settings_page.gd), as Steam
 ## Input's gyro settings: the gyro moves the right stick, the left stick or the mouse, always or with
 ## a back button (held, held to turn it off, or pressed to toggle it), at a sensitivity, inverted or
-## not. Kept in OGUI's settings, in the game's section, under the keys OGUI patch 0101 turns into the
+## not. Kept in OGUI's settings, in the game's section, under the keys OGUI patch 0102 turns into the
 ## `gyro` block of the profile it loads (core/systems/launcher/gyro_settings.gd); InputPlumber patch
 ## 0007 does the aiming. Off by default (user decision 2026-12-20). No OGUI types: a stock Godot runs
 ## it (tests/test-plugin.sh).
 
-## OGUI patch 0101's keys (gyro_settings.gd).
+## OGUI patch 0102's keys (gyro_settings.gd).
 const OUTPUT := "gyro_output"
 const ACTIVATION := "gyro_activation"
 const BUTTON := "gyro_button"

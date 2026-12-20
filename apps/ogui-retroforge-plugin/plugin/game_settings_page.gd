@@ -19,7 +19,7 @@ extends ScrollContainer
 ## For both, the graphics API of a Unity, Unreal or Godot game built with more than one
 ## (python/graphics_api.py), Run on fast cores ("cpus": on, python/fastcores.py; how is Settings >
 ## Games > Fast cores only), and Controller: the pad the game sees, an Xbox 360 pad (Default since
-## 2026-12-20, OGUI patch 0100: the DualSense Edge gave XInput-only, older-SDL and Rewired games no
+## 2026-12-20, OGUI patch 0101: the DualSense Edge gave XInput-only, older-SDL and Rewired games no
 ## input) or the handheld's own DualSense Edge for a game made for it. Kept in OGUI's own settings, the
 ## per-game gamepad type OGUI patch 0099 applies when the game has the screen (pad_types.gd), not by
 ## retroforge-steam-direct or the store: no ROM gets it, since the emulators' seeds name the DualSense.
@@ -269,7 +269,7 @@ func _build_page() -> void:
 	_controller.visible = false
 	_controller.item_selected.connect(_on_controller_selected)
 	_rows.add_child(_controller)
-	# Gyro aiming: OGUI's settings too, the game's section, which OGUI patch 0101 puts in the profile
+	# Gyro aiming: OGUI's settings too, the game's section, which OGUI patch 0102 puts in the profile
 	_gyro = _gyro_row("Gyro", GYRO_ABOUT, _on_gyro_selected)
 	_gyro_on = _gyro_row("Gyro on", GYRO_ON_ABOUT, _on_gyro_on_selected)
 	_gyro_speed = _gyro_row("Gyro sensitivity", GYRO_SPEED_ABOUT, _on_gyro_speed_selected)

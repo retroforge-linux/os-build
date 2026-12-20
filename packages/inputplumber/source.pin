@@ -46,7 +46,7 @@
 #         iio) and targets (Deck, DualSense, ...) keep polling. Drop once upstream carries it.
 #         THE DUALSENSE TARGET every board presents since 2026-12-17 is one that polls: every 4 ms
 #         (src/input/target/mod.rs), ~250 wakeups/s in emulators and at rest, where the xb360
-#         target, which Steam, GOG and Epic games get since 2026-12-20 (OGUI 0100), sleeps. Making it wait as xpad does needs the UHID device's fd, and uhid-virt 0.0.8 (the
+#         target, which Steam, GOG and Epic games get since 2026-12-20 (OGUI 0101), sleeps. Making it wait as xpad does needs the UHID device's fd, and uhid-virt 0.0.8 (the
 #         newest) keeps it private (no AsRawFd/AsFd on UHIDDevice): an uhid-virt change upstream, or
 #         a vendored copy, comes first. Measure it on hardware (0005's method) before deciding.
 #   0006  ours, building on upstream PR #590 (giodotblue: FastRPC discovery, the `fastrpc:` source
@@ -72,7 +72,7 @@
 #         with a button held, held to turn it off, or pressed to toggle it (a toggle stays on
 #         through OGUI's menu profile, which has no gyro block, and back); a turn is taken about
 #         gravity (player space), so a handheld held upright turns instead of steering. OGUI patch
-#         0101 writes the block from a game's Game settings > Gyro rows. With 0006 the source of
+#         0102 writes the block from a game's Game settings > Gyro rows. With 0006 the source of
 #         the gyro on Qualcomm boards. User request 2026-12-20: motion like a Steam Deck's.
 name: inputplumber
 pkgbuild_local: PKGBUILD
