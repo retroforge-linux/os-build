@@ -52,9 +52,9 @@
 #                 Once that release is installed, nothing is asked.
 #   sha512        OPTIONAL, only with tag: the tarball's sha512, used instead of its checksum file.
 #
-# Resolved on 2026-12-18: cachyos-11.0-20261204-slr-armv8-r8,
-# proton-cachyos-11.0-20261204-slr-armv8.1.tar.zst, 477595143 bytes, sha512 3b677dc6...261b96 (its .sha512),
-# sha256 1cde5e8a...1c7269 (GitHub's).
+# Resolved on 2026-12-20: cachyos-11.0-20261204-slr-armv8-r10,
+# proton-cachyos-11.0-20261204-slr-armv8.1.tar.zst, 477549228 bytes, sha512 17aa71f4...8b98ad (its .sha512),
+# sha256 48951110...21a6ee (GitHub's).
 name: proton-cachyos-arm64
 releases: https://api.github.com/repos/retroforge-linux/proton-cachyos-armv8/releases
 asset: proton-cachyos-*-slr-armv8.1.tar.zst

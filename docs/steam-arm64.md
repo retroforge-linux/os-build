@@ -1033,8 +1033,8 @@ Drafts, prereleases and assets still uploading are skipped. The tarball (~470 MB
 answer without an ARMv8.1 build, the installed release stays (exit 0, and the log says why); on a card
 with nothing installed yet, it fails (exit 1) and the row says so. A `tag:` in the pin holds one release
 instead (reproducible builds, or keeping players off a bad release), optionally with its `sha512:`;
-once that release is installed nothing is asked. On 2026-12-18 the channel resolves to
-`cachyos-11.0-20261204-slr-armv8-r8`.
+once that release is installed nothing is asked. On 2026-12-20 the channel resolves to
+`cachyos-11.0-20261204-slr-armv8-r10`.
 
 **One name.** Whatever the release, the tool is
 `~/.local/share/Steam/compatibilitytools.d/proton-cachyos-arm64-retroforge/`, and its
