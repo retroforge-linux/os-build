@@ -202,6 +202,28 @@ for m in "AYANEO Pocket DS" "AYANEO Pocket EVO" "AYANEO Pocket S 1K" "AYANEO Poc
     || bad "$m: RETROFORGE_FACE_LABELS is '$(value "$m" RETROFORGE_FACE_LABELS)'"
 done
 
+# =================================================================================================
+# Automatic GPU ceiling (powerstation 0005 through powerstation-start): every SM8250 board shares the
+# sm8250.dtsi GPU table (kernel 1120/1122, up to 905 MHz) and runs it automatically only up to 800.
+# Every model device-env knows is checked, by the SoC its profile names, so a new SM8250 board
+# without the line fails here.
+CASE="automatic GPU ceiling"
+n8250=0
+while IFS= read -r m; do
+  soc="$(value "$m" RETROFORGE_SOC_CLASS)"; cap="$(value "$m" RETROFORGE_GPU_AUTO_MAX_MHZ)"
+  if [ "$soc" = SM8250 ]; then
+    n8250=$((n8250+1))
+    [ "$cap" = 800 ] && ok "$m: automatic GPU clock tops out at 800 MHz" \
+      || bad "$m (SM8250): RETROFORGE_GPU_AUTO_MAX_MHZ is '$cap', not 800"
+  else
+    [ -z "$cap" ] && ok "$m ($soc): no automatic GPU ceiling" \
+      || bad "$m ($soc): RETROFORGE_GPU_AUTO_MAX_MHZ is '$cap'"
+  fi
+done < <(sed -n 's/^ *"\([^"]*\)") *profile=[a-z0-9-][a-z0-9-]* ;;$/\1/p' "$DEVENV")
+[ "$n8250" -ge 10 ] && ok "$n8250 SM8250 models checked" || bad "only $n8250 SM8250 models found in device-env"
+grep -qx "RETROFORGE_GPU_AUTO_MAX_MHZ=''" <<<"$(report "some board nobody knows")" \
+  && ok "an unknown board reports it, empty" || bad "an unknown board does not report RETROFORGE_GPU_AUTO_MAX_MHZ empty"
+
 
 echo
 echo "test-device-env.sh: $PASS passed, $FAIL failed"

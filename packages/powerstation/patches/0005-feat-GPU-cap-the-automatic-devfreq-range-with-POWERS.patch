@@ -1,0 +1,156 @@
+From 287551fe9fd3069a1140ef58081a34278a78c573 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 20 Dec 2026 09:38:19 -0800
+Subject: [PATCH] feat(GPU): cap the automatic devfreq range with
+ POWERSTATION_GPU_AUTO_MAX_MHZ
+
+A board whose devicetree lists GPU steps it should only run when someone
+asks for them can set POWERSTATION_GPU_AUTO_MAX_MHZ. With manual clock
+off, the range then tops out at the highest step at or below it, from
+startup on, and manual clock can still pick any step. Unset, nothing
+changes.
+---
+ src/performance/gpu/devfreq/devfreqgpu.rs | 96 ++++++++++++++++++++++-
+ 1 file changed, 92 insertions(+), 4 deletions(-)
+
+diff --git a/src/performance/gpu/devfreq/devfreqgpu.rs b/src/performance/gpu/devfreq/devfreqgpu.rs
+index 5e5f0ab..a882fe3 100644
+--- a/src/performance/gpu/devfreq/devfreqgpu.rs
++++ b/src/performance/gpu/devfreq/devfreqgpu.rs
+@@ -31,6 +31,11 @@ use crate::performance::gpu::{
+ 
+ const DEVFREQ_PATH: &str = "/sys/class/devfreq";
+ const HZ_PER_MHZ: f64 = 1_000_000.0;
++/// A ceiling for automatic clocking, in MHz: with manual clock off, the range tops out at the
++/// highest operating point at or below it instead of the highest one. Manual clock can still
++/// choose any operating point. For a board whose devicetree lists steps it should only run when
++/// someone asks for them.
++const AUTO_MAX_ENV: &str = "POWERSTATION_GPU_AUTO_MAX_MHZ";
+ 
+ #[derive(Debug, Clone)]
+ pub struct DevfreqGpu {
+@@ -42,6 +47,8 @@ pub struct DevfreqGpu {
+     /// The devfreq node that scales this GPU, e.g. /sys/class/devfreq/3d00000.gpu
+     pub devfreq: PathBuf,
+     pub manual_clock: bool,
++    /// The ceiling of the automatic range in Hz, from AUTO_MAX_ENV; `None` = the highest step.
++    pub auto_max_hz: Option<u64>,
+ }
+ 
+ impl DevfreqGpu {
+@@ -63,10 +70,41 @@ impl DevfreqGpu {
+             device,
+             devfreq,
+             manual_clock: false,
++            auto_max_hz: std::env::var(AUTO_MAX_ENV).ok().and_then(|text| {
++                let hz = parse_mhz(&text);
++                if hz.is_none() {
++                    log::warn!("Ignoring {AUTO_MAX_ENV}={text:?}: not a clock in MHz");
++                }
++                hz
++            }),
+         };
++        // With a ceiling, the governor would otherwise run up to the highest step until a client
++        // first turns manual clock off: start inside the automatic range.
++        if gpu.auto_max_hz.is_some() {
++            match gpu
++                .automatic_range()
++                .and_then(|(min, max)| gpu.set_range(min, max).map(|_| max))
++            {
++                Ok(max) => log::info!(
++                    "Automatic clock tops out at {} MHz ({AUTO_MAX_ENV})",
++                    max as f64 / HZ_PER_MHZ
++                ),
++                Err(err) => log::warn!(
++                    "Could not apply the automatic clock range: {}",
++                    String::from(err)
++                ),
++            }
++        }
+         Some(gpu)
+     }
+ 
++    /// The range the governor gets with manual clock off: every operating point, or those up to
++    /// the automatic ceiling.
++    fn automatic_range(&self) -> GPUResult<(u64, u64)> {
++        let freqs = self.frequencies()?;
++        Ok((freqs[0], automatic_top(&freqs, self.auto_max_hz)))
++    }
++
+     /// The operating points, in Hz, lowest first.
+     fn frequencies(&self) -> GPUResult<Vec<u64>> {
+         let text = fs::read_to_string(self.devfreq.join("available_frequencies"))?;
+@@ -236,12 +274,12 @@ impl GPUDevice for DevfreqGpu {
+         Ok(self.manual_clock)
+     }
+ 
+-    /// Enabling keeps the current range so the caller can narrow it; disabling
+-    /// hands the whole range back to the governor.
++    /// Enabling keeps the current range so the caller can narrow it, up to the
++    /// highest step; disabling hands the automatic range back to the governor.
+     async fn set_manual_clock(&mut self, enabled: bool) -> GPUResult<()> {
+         if !enabled {
+-            let freqs = self.frequencies()?;
+-            self.set_range(*freqs.first().unwrap(), *freqs.last().unwrap())?;
++            let (min, max) = self.automatic_range()?;
++            self.set_range(min, max)?;
+         }
+         self.manual_clock = enabled;
+         Ok(())
+@@ -317,3 +355,53 @@ fn identify(compatible: &[String]) -> (String, String, String) {
+     let vendor = first.split(',').next().unwrap_or_default().to_string();
+     (vendor, String::new(), first)
+ }
++
++/// A clock in MHz ("800", "800.0") in Hz; `None` for anything else.
++fn parse_mhz(text: &str) -> Option<u64> {
++    let mhz = text.trim().parse::<f64>().ok()?;
++    (mhz.is_finite() && mhz > 0.0).then(|| (mhz * HZ_PER_MHZ).round() as u64)
++}
++
++/// The top of the automatic range over `freqs` (lowest first): the highest operating point at or
++/// below `cap`, the lowest one when all are above it, the highest one without a cap.
++fn automatic_top(freqs: &[u64], cap: Option<u64>) -> u64 {
++    let highest = *freqs.last().unwrap();
++    match cap {
++        None => highest,
++        Some(cap) => freqs.iter().rev().copied().find(|f| *f <= cap).unwrap_or(freqs[0]),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{automatic_top, parse_mhz};
++
++    const FREQS: [u64; 5] = [305_000_000, 587_000_000, 800_000_000, 855_000_000, 905_000_000];
++
++    #[test]
++    fn automatic_top_without_a_cap_is_the_highest_step() {
++        assert_eq!(automatic_top(&FREQS, None), 905_000_000);
++    }
++
++    #[test]
++    fn automatic_top_stops_at_the_cap() {
++        assert_eq!(automatic_top(&FREQS, Some(800_000_000)), 800_000_000);
++        assert_eq!(automatic_top(&FREQS, Some(850_000_000)), 800_000_000);
++    }
++
++    #[test]
++    fn automatic_top_outside_the_steps() {
++        assert_eq!(automatic_top(&FREQS, Some(2_000_000_000)), 905_000_000);
++        assert_eq!(automatic_top(&FREQS, Some(100_000_000)), 305_000_000);
++    }
++
++    #[test]
++    fn parse_mhz_takes_a_clock_only() {
++        assert_eq!(parse_mhz("800"), Some(800_000_000));
++        assert_eq!(parse_mhz(" 800.0\n"), Some(800_000_000));
++        assert_eq!(parse_mhz(""), None);
++        assert_eq!(parse_mhz("0"), None);
++        assert_eq!(parse_mhz("-5"), None);
++        assert_eq!(parse_mhz("fast"), None);
++    }
++}
+-- 
+2.56.1
+

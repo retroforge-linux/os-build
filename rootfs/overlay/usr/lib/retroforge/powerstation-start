@@ -1,0 +1,13 @@
+#!/bin/bash
+# retroforge powerstation-start — PowerStation with the board's automatic GPU ceiling.
+#
+# PowerStation's devfreq backend (its patch 0005) reads POWERSTATION_GPU_AUTO_MAX_MHZ: with the
+# Performance menu's manual GPU clock off, and from startup, the GPU's range tops out at the highest
+# step at or below it, while a manual clock still reaches every step. The board profile sets it as
+# RETROFORGE_GPU_AUTO_MAX_MHZ (device-env; 800 on the SM8250 boards, whose GPU table goes to 905).
+# Unset or empty: PowerStation as upstream starts it. Run by powerstation.service's drop-in.
+eval "$(/usr/lib/retroforge/device-env)" || true
+if [[ -n "${RETROFORGE_GPU_AUTO_MAX_MHZ:-}" ]]; then
+    export POWERSTATION_GPU_AUTO_MAX_MHZ="$RETROFORGE_GPU_AUTO_MAX_MHZ"
+fi
+exec /usr/bin/powerstation "$@"

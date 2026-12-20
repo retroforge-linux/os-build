@@ -1,26 +1,21 @@
 From: sunshineinabox <aqemail@gmail.com>
-Subject: [PATCH] arm64: dts: qcom: sm8250: A650 GPU steps to 925 MHz
+Subject: [PATCH] arm64: dts: qcom: sm8250: A650 GPU steps to 905 MHz
 
-The rest of ROCKNIX's SM8250 9998-gpu-tuning ladder: 800, 855, 905
-and 925 MHz, at TURBO_L1 like 725 and 750, with the 587 MHz bandwidth
-vote and ACD at 0x802b5ffd. The governor reaches them on its own, as
-on ROCKNIX.
+Most of ROCKNIX's SM8250 9998-gpu-tuning ladder: 800, 855 and 905
+MHz, at TURBO_L1 like 725 and 750, with the 587 MHz bandwidth vote
+and ACD at 0x802b5ffd.
+
+ROCKNIX's top step, 925 MHz, is left out: the GPU hung within 35 s in
+every Megabonk run at 925 on a MANGMI Pocket Max, while runs at 905,
+855, 800 and 700 MHz played for 6 min each without a hang.
 
 ---
 --- a/arch/arm64/boot/dts/qcom/sm8250.dtsi
 +++ b/arch/arm64/boot/dts/qcom/sm8250.dtsi
-@@ -2976,6 +2976,38 @@
+@@ -2976,6 +2976,30 @@
  			gpu_opp_table: opp-table {
  				compatible = "operating-points-v2";
- 
-+				opp-925000000 {
-+					opp-hz = /bits/ 64 <925000000>;
-+					opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L1>;
-+					opp-supported-hw = <0xb>;
-+					qcom,opp-acd-level = <0x802b5ffd>;
-+					opp-peak-kBps = <8171875>;
-+				};
-+
+
 +				opp-905000000 {
 +					opp-hz = /bits/ 64 <905000000>;
 +					opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L1>;
