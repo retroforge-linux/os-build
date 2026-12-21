@@ -12,26 +12,37 @@ its own. Two places set the same pad with different lists.
 
 That page stays for remapping: its pad type is hidden and its icons
 follow the pad the game gets, and Back from it returns to the same
-game and section. Over a game it is opaque now, as Game settings is
-too: the game showed through its 70% panel.
+game and section. Over a game it has an opaque backdrop now, as Game
+settings does: its own looked for the game on the menu state machine,
+which never holds it, so it never showed and the game showed through.
 ---
- core/ui/card_ui/gamepad/gamepad_settings.gd   | 16 ++++++++++++++--
+ core/ui/card_ui/gamepad/gamepad_settings.gd   | 21 ++++++++++++++++---
  core/ui/card_ui/gamepad/gamepad_settings.tscn |  1 -
  core/ui/card_ui/launch/game_launch_menu.gd    |  4 ++++
  core/ui/card_ui/launch/game_launch_menu.tscn  |  5 ++---
- core/ui/card_ui/launch/game_settings.gd       | 14 ++++++++++++++
- core/ui/card_ui/launch/game_settings.tscn     | 19 +++++++++++++++++++
+ core/ui/card_ui/launch/game_settings.gd       | 14 +++++++++++++
+ core/ui/card_ui/launch/game_settings.tscn     | 19 +++++++++++++++++
  .../card_ui/navigation/running_game_card.gd   |  5 ++++-
  .../card_ui/navigation/running_game_card.tscn |  2 +-
  core/ui/card_ui/quick_bar/quick_bar_menu.gd   |  5 ++++-
  core/ui/card_ui/quick_bar/quick_bar_menu.tscn |  2 +-
- 10 files changed, 63 insertions(+), 10 deletions(-)
+ 10 files changed, 67 insertions(+), 11 deletions(-)
 
 diff --git a/core/ui/card_ui/gamepad/gamepad_settings.gd b/core/ui/card_ui/gamepad/gamepad_settings.gd
-index f6b3429..05fdd0b 100644
+index f6b3429..d568e3f 100644
 --- a/core/ui/card_ui/gamepad/gamepad_settings.gd
 +++ b/core/ui/card_ui/gamepad/gamepad_settings.gd
-@@ -76,6 +76,9 @@ func _ready() -> void:
+@@ -10,6 +10,9 @@ var launch_manager := load("res://core/global/launch_manager.tres") as LaunchMan
+ var notification_manager := load("res://core/global/notification_manager.tres") as NotificationManager
+ var settings_manager := load("res://core/global/settings_manager.tres") as SettingsManager
+ var global_state_machine := load("res://assets/state/state_machines/menu_state_machine.tres") as StateMachine
++## Where the in-game state is: global_state_machine is the menu one, which never holds it, so the
++## page's backdrop never showed over a game
++var game_state_machine := load("res://assets/state/state_machines/global_state_machine.tres") as StateMachine
+ var state_machine := load("res://assets/state/state_machines/gamepad_settings_state_machine.tres") as StateMachine
+ var input_plumber := load("res://core/systems/input/input_plumber.tres") as InputPlumberInstance
+ var input_icons := load("res://core/systems/input/input_icon_manager.tres") as InputIconManager
+@@ -76,6 +79,9 @@ func _ready() -> void:
  			logger.debug("No profile, unable to set gamepad type.")
  		self._update_mapping_elements()
  	gamepad_type_dropdown.item_selected.connect(on_gamepad_selected)
@@ -41,7 +52,16 @@ index f6b3429..05fdd0b 100644
  
  	# Load the default profile for every attached gamepad
  	var profile_path = settings_manager.get_value("input", "gamepad_profile", "")
-@@ -442,6 +445,7 @@ func _update_mapping_elements() -> void:
+@@ -105,7 +111,7 @@ func _ready() -> void:
+ ## Called when the gamepad settings state is entered
+ func _on_state_entered(_from: State) -> void:
+ 	# If the in-game state exists in the stack, display a background
+-	in_game_panel.visible = global_state_machine.has_state(in_game_state)
++	in_game_panel.visible = game_state_machine.has_state(in_game_state)
+ 	
+ 	# Ensure that InputPlumber is running
+ 	if not input_plumber.is_running():
+@@ -442,6 +448,7 @@ func _update_mapping_elements() -> void:
  				break
  			i += 1
  		gamepad_type_dropdown.select(idx)
@@ -49,7 +69,7 @@ index f6b3429..05fdd0b 100644
  
  	# Reset the button text
  	for node in mapping_elements.values():
-@@ -600,9 +604,17 @@ func get_selected_target_gamepad() -> InputPlumberProfile.TargetDevice:
+@@ -600,9 +607,17 @@ func get_selected_target_gamepad() -> InputPlumberProfile.TargetDevice:
  
  
  ## Returns the name of the gamepad icon map to use for target capabilities
@@ -131,14 +151,14 @@ index 92e128a..3c0e7c4 100644
  
  [node name="VSeparator" type="VSeparator" parent="CenterContainer/HBoxContainer/ExtraMenu/MarginContainer/HBoxContainer"]
 diff --git a/core/ui/card_ui/launch/game_settings.gd b/core/ui/card_ui/launch/game_settings.gd
-index b41ab13..d76331d 100644
+index b41ab13..f6dcc1b 100644
 --- a/core/ui/card_ui/launch/game_settings.gd
 +++ b/core/ui/card_ui/launch/game_settings.gd
 @@ -2,6 +2,11 @@ extends Control
  
  var settings_state_machine := preload("res://assets/state/state_machines/game_settings_state_machine.tres") as StateMachine
  var game_settings_state := preload("res://assets/state/states/game_settings.tres") as State
-+var menu_state_machine := load("res://assets/state/state_machines/menu_state_machine.tres") as StateMachine
++var global_state_machine := load("res://assets/state/state_machines/global_state_machine.tres") as StateMachine
 +var in_game_state := load("res://assets/state/states/in_game.tres") as State
 +## The button remapping a game's Controller section opens (the RetroForge plugin's): Back from it
 +## comes here again, to the same game and section
@@ -160,7 +180,7 @@ index b41ab13..d76331d 100644
  func _on_state_entered(_from: State) -> void:
 +	# Over a running game (its Gamepad button, its card's): a backdrop, so the game does not show
 +	# through the gaps between the panels
-+	in_game_panel.visible = menu_state_machine.has_state(in_game_state)
++	in_game_panel.visible = global_state_machine.has_state(in_game_state)
 +	if _from == gamepad_settings_state:
 +		return
  	if game_settings_state.has_meta("item"):

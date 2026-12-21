@@ -1317,8 +1317,11 @@ else
     && ok "the remapping page has no pad type of its own and is opaque over a game" || bad "the remapping page keeps its pad type or its 70% panel"
   grep -q '^+	if _from == gamepad_settings_state:$' "$P0103" && grep -q '^+	if _to == gamepad_settings_state:$' "$P0103" \
     && ok "Back from remapping keeps Game settings' game and section" || bad "Game settings forgets its game when remapping opens"
-  grep -q '^+	in_game_panel.visible = menu_state_machine.has_state(in_game_state)$' "$P0103" \
-    && ok "Game settings has a backdrop over a running game" || bad "Game settings shows the game through its gaps"
+  grep -q '^+	in_game_panel.visible = global_state_machine.has_state(in_game_state)$' "$P0103" \
+    && grep -q '^+	in_game_panel.visible = game_state_machine.has_state(in_game_state)$' "$P0103" \
+    && grep -q '^+var game_state_machine := load("res://assets/state/state_machines/global_state_machine.tres") as StateMachine$' "$P0103" \
+    && ok "both have a backdrop over a running game, found on the global state machine, where the game is" \
+    || bad "a backdrop looks for the game on the menu state machine, which never holds it: the game shows through"
 fi
 
 echo

@@ -538,7 +538,9 @@
 #         game's Game settings at the plugin's Controller section (pad type, gyro, Button remapping),
 #         not OGUI's gamepad page, which set the same pad from a shorter list (2026-12-20, user: one
 #         place). That page stays for remapping: pad type hidden, icons from the game's pad, opaque
-#         over a game, and Game settings gets the same backdrop (the game showed through its 70%).
+#         over a game, and Game settings gets the same backdrop. Its backdrop never showed: it looked
+#         for the in-game state on the menu state machine (its "global_state_machine" variable
+#         loads the menu one); the game is on the global one.
 #
 # 0020, 0028 and 0044 fixed the patch they follow and were folded into it (0017, 0026, 0019) on
 # 2026-11-11; their numbers stay unused so the others keep theirs.

@@ -25,7 +25,9 @@ const PadTypes := preload("pad_types.gd")
 const GyroAim := preload("gyro_aim.gd")
 const StoreChoice := preload("store_choice.gd")
 
-const CONTROLLER_ABOUT := "The pad this game sees. Xbox 360 is the one every game knows, with Xbox buttons. DualSense gives PlayStation buttons and motion to a game made for it; DualSense Edge adds its back buttons, which older games do not know (Hades). Changed while the game runs, it sees one pad unplugged and the other plugged in, and some games only notice after a restart. Default: Xbox 360."
+const CONTROLLER_ABOUT := "The pad this game sees. Xbox 360 is the one every game knows, with Xbox buttons. DualSense gives PlayStation buttons and motion to a game made for it; DualSense Edge adds its back buttons, which older games do not know (Hades). Default: Xbox 360."
+## While the game runs, first: a change reaches it at once (user, 2026-12-20: allowed, with a warning).
+const IN_GAME_WARNING := "The game is running: it gets the new pad as soon as you return to it, as one pad unplugged and another plugged in. Some games only notice after a restart."
 const GYRO_ABOUT := "Aims with the handheld's motion, as Steam Input does. Right stick, Left stick and Mouse move as the handheld turns: Right stick suits most games; Mouse is the most precise, but some games then show keyboard buttons or ignore it. A tilt holds the stick where the handheld points, for a cursor or crosshair a game moves with a stick (West of Loathing): its centre is how the handheld is held when the gyro turns on. Default: Off."
 const GYRO_ON_ABOUT := "When the gyro aims: always, or with one of the handheld's back or extra buttons: while it is held, except while it is held, or each press turning it on or off. With a tilt always on, holding the left back button sets the centre again. On the Xbox 360 pad the game never sees those buttons."
 const GYRO_SPEED_ABOUT := "How far the aim moves for a turn of the handheld. With a tilt, how far to tilt it for the stick's edge: Low about 30 degrees, Medium 20, High 12. Default: Medium."
@@ -34,6 +36,9 @@ const REMAP_ABOUT := "Changes what the handheld's buttons do in this game, with 
 const REMAP_ROM_ABOUT := "Changes what the handheld's buttons do in this game. Emulators get the handheld's own pad, a DualSense Edge, which their controls are set up for."
 
 var game_settings_state := load("res://assets/state/states/game_settings.tres") as State
+var global_state_machine := load("res://assets/state/state_machines/global_state_machine.tres") as StateMachine
+var in_game_state := load("res://assets/state/states/in_game.tres") as State
+var notification_manager := load("res://core/global/notification_manager.tres")
 var gamepad_settings_state := load("res://assets/state/states/gamepad_settings.tres") as State
 var settings_state_machine := load("res://assets/state/state_machines/game_settings_state_machine.tres") as StateMachine
 var menu_state_machine := load("res://assets/state/state_machines/menu_state_machine.tres") as StateMachine
@@ -63,6 +68,7 @@ var _gyro_invert: Control
 var _gyro_on_values: Array = []  # what each Gyro on item saves (GyroAim.activation_items())
 var _back_buttons: Array = []  # the pad's back buttons (GyroAim.back_buttons())
 var _remap: Control
+var _in_game := false  # Game settings opened over the running game
 
 
 ## Add the page and its button to OGUI's game settings screen, after `after` (the RetroForge
@@ -118,17 +124,18 @@ func _build_page() -> void:
 	_focus_group = focus_group_scene.instantiate() as FocusGroup
 	_focus_group.focus_stack = focus_stack
 	_rows.add_child(_focus_group)
+	# Controller, Button remapping, then the gyro rows (user, 2026-12-20)
 	_controller = _row("Controller", CONTROLLER_ABOUT, _on_controller_selected)
-	_gyro = _row("Gyro", GYRO_ABOUT, _on_gyro_selected)
-	_gyro_on = _row("Gyro on", GYRO_ON_ABOUT, _on_gyro_on_selected)
-	_gyro_speed = _row("Gyro sensitivity", GYRO_SPEED_ABOUT, _on_gyro_speed_selected)
-	_gyro_invert = _row("Invert gyro", GYRO_INVERT_ABOUT, _on_gyro_invert_selected)
 	_remap = setting_button_scene.instantiate()
 	_remap.text = "Button remapping"
 	_remap.button_text = "Remap"
 	_remap.description = REMAP_ABOUT
 	_remap.pressed.connect(_on_remap)
 	_rows.add_child(_remap)
+	_gyro = _row("Gyro", GYRO_ABOUT, _on_gyro_selected)
+	_gyro_on = _row("Gyro on", GYRO_ON_ABOUT, _on_gyro_on_selected)
+	_gyro_speed = _row("Gyro sensitivity", GYRO_SPEED_ABOUT, _on_gyro_speed_selected)
+	_gyro_invert = _row("Invert gyro", GYRO_INVERT_ABOUT, _on_gyro_invert_selected)
 	_focus_group.current_focus = _remap
 
 
@@ -179,6 +186,8 @@ func _on_game_settings_entered(from: State) -> void:
 	_card = item if item is LibraryItem else null
 	var launch := _pc_launch_item(_card)
 	_section = PadTypes.section(launch.name) if launch else ""
+	_in_game = global_state_machine.has_state(in_game_state)
+	_controller.description = (IN_GAME_WARNING + "\n" + CONTROLLER_ABOUT) if _in_game else CONTROLLER_ABOUT
 	_fill_controller()
 	_fill_gyro()
 	_remap.description = REMAP_ABOUT if _section != "" else REMAP_ROM_ABOUT
@@ -243,6 +252,9 @@ func _on_controller_selected(index: int) -> void:
 	else:
 		_ogui_settings.set_value(_section, PadTypes.CONTROLLER_KEY, value)
 	logger.info("%s: controller %s" % [_section, value if value != "" else "the default (Xbox 360)"])
+	if _in_game and _card:
+		notification_manager.show(Notification.new("%s gets the %s pad when you return to it. If it does not respond, restart the game." % [
+			_card.name, str(PadTypes.CONTROLLER_LABELS.get(value if value != "" else "xb360", value))]))
 
 
 ## Gyro, for a PC game on a pad with a gyro (gyro_aim.gd), saved in the Controller row's section.

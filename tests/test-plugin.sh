@@ -1094,7 +1094,9 @@ s, plugin, pin, p0101, pad_types, rf, p0103 = (open(p).read() for p in sys.argv[
 assert 'const PadTypes := preload("pad_types.gd")' in s and 'const SECTION := "controller"' in s
 build = s[s.index("func _build_page("):s.index("func _row(")]
 order = [build.index('_row("%s", ' % title) for title in ["Controller", "Gyro", "Gyro on", "Gyro sensitivity", "Invert gyro"]]
-assert order == sorted(order) and order[-1] < build.index('_remap.text = "Button remapping"')
+assert order == sorted(order) and order[0] < build.index('_remap.text = "Button remapping"') < order[1], "the rows: Controller, Button remapping, then the gyro"
+assert "_in_game = global_state_machine.has_state(in_game_state)" in s and "IN_GAME_WARNING" in s, "no warning when the pad changes in game"
+assert "if _in_game and _card:" in s[s.index("func _on_controller_selected("):s.index("## Gyro, for a PC game")], "a change in game says nothing"
 entered = s[s.index("func _on_game_settings_entered("):s.index("## This section shown")]
 assert entered.index("if from == gamepad_settings_state:") < entered.index("_fill_controller()") < entered.index("_fill_gyro()")
 assert '_section = PadTypes.section(launch.name) if launch else ""' in entered
