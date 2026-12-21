@@ -39,6 +39,7 @@ var game_settings_state := load("res://assets/state/states/game_settings.tres") 
 var global_state_machine := load("res://assets/state/state_machines/global_state_machine.tres") as StateMachine
 var in_game_state := load("res://assets/state/states/in_game.tres") as State
 var notification_manager := load("res://core/global/notification_manager.tres")
+var library_manager := load("res://core/global/library_manager.tres") as LibraryManager
 var gamepad_settings_state := load("res://assets/state/states/gamepad_settings.tres") as State
 var settings_state_machine := load("res://assets/state/state_machines/game_settings_state_machine.tres") as StateMachine
 var menu_state_machine := load("res://assets/state/state_machines/menu_state_machine.tres") as StateMachine
@@ -184,6 +185,10 @@ func _on_game_settings_entered(from: State) -> void:
 	var item = game_settings_state.get_meta("item") if game_settings_state.has_meta("item") \
 		else game_settings_state.data.get("item")
 	_card = item if item is LibraryItem else null
+	# Over a running game OGUI hands over LibraryItem.new_from_launch_item(), a name with no launch
+	# items, so no row found the game's store: the library's own item of that name has them.
+	if _card and _card.launch_items.is_empty() and library_manager.has_app(_card.name):
+		_card = library_manager.get_app_by_name(_card.name)
 	var launch := _pc_launch_item(_card)
 	_section = PadTypes.section(launch.name) if launch else ""
 	_in_game = global_state_machine.has_state(in_game_state)

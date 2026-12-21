@@ -1100,6 +1100,8 @@ assert "if _in_game and _card:" in s[s.index("func _on_controller_selected("):s.
 entered = s[s.index("func _on_game_settings_entered("):s.index("## This section shown")]
 assert entered.index("if from == gamepad_settings_state:") < entered.index("_fill_controller()") < entered.index("_fill_gyro()")
 assert '_section = PadTypes.section(launch.name) if launch else ""' in entered
+assert entered.index("_card = library_manager.get_app_by_name(_card.name)") < entered.index("var launch := _pc_launch_item(_card)"), \
+    "over a running game the page gets a launch-item-less LibraryItem: no pad or gyro rows"
 assert 'game_settings_state.remove_meta("section")' in entered and "_open.call_deferred()" in entered
 fill = s[s.index("func _fill_controller("):s.index("func _on_controller_selected(")]
 assert '_controller.visible = _section != ""' in fill
