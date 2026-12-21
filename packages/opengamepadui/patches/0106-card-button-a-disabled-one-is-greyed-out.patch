@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 21 Dec 2026 13:55:00 +0000
+Subject: [PATCH] fix(CardButton): a disabled one is greyed out
+
+A disabled CardButton ignored A, but it looked exactly like one that
+works, focused or not: Check for updates while it checks, a button
+whose game cannot pause, a setting the build cannot use. The theme's
+disabled look only reaches plain Buttons.
+
+A disabled CardButton is drawn at half opacity.
+---
+ core/ui/components/card_button.gd | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/core/ui/components/card_button.gd b/core/ui/components/card_button.gd
+--- a/core/ui/components/card_button.gd
++++ b/core/ui/components/card_button.gd
+@@ -9,8 +9,15 @@
+ signal button_down
+ signal player_button_down(metaname: String, dbus_path: String)
+ 
++const DISABLED_ALPHA := 0.5
++
+ @export_category("Button")
+-@export var disabled := false
++## Greyed out while disabled, as a disabled Button is: a disabled card button (Check for updates while
++## it checks, a setting a build cannot use) looked like one that works and did nothing on A.
++@export var disabled := false:
++	set(v):
++		disabled = v
++		modulate.a = DISABLED_ALPHA if v else 1.0
+ 
+ @export_category("Label")
+ @export var text := "Button":

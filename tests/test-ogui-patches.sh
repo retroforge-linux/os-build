@@ -1352,6 +1352,18 @@ else
   grep -q '^+	_name_label.visible = texture == null$' "$P0105" && grep -q '^+	logo.visible = texture != null$' "$P0105" \
     && grep -q '^+	if _name_label:$' "$P0105" \
     && ok "the name shows only with no logo, and goes while the next game's art loads" || bad "the name and the logo can show together, or an old name stays"
+# 0106: a disabled CardButton is greyed out (Mac VM, 2026-12-21: Scrape on a build with no ScreenScraper
+# login, Update now while signed out, looked like buttons that work and did nothing on A).
+CASE="a disabled card button is greyed out (0106)"
+P0106="$PATCHES/0106-card-button-a-disabled-one-is-greyed-out.patch"
+if [ ! -f "$P0106" ]; then
+  bad "missing $P0106"
+else
+  grep -q "^patches: .* 0106-card-button-a-disabled-one-is-greyed-out.patch" "$ROOT/packages/opengamepadui/source.pin" \
+    && ok "it is in the series" || bad "it is not in source.pin's series"
+  grep -q '^+@export var disabled := false:$' "$P0106" && grep -q '^+		modulate.a = DISABLED_ALPHA if v else 1.0$' "$P0106" \
+    && grep -q '^+const DISABLED_ALPHA := 0.5$' "$P0106" \
+    && ok "setting disabled dims the button, clearing it restores it" || bad "a disabled CardButton still looks enabled"
 fi
 
 echo
