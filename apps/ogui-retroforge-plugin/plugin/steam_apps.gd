@@ -9,6 +9,8 @@ extends RefCounted
 ## plugin needs besides: how a game is launched, its install's state from its app manifest, its art
 ## (a cache an old client left, else Valve's CDN), and what a rescan depends on.
 
+const Xdg := preload("xdg.gd")
+
 ## A game is started by retroforge-steam-direct (`launch steam://rungameid/<appid>`). OGUI takes the game's
 ## Steam app id from that argument (LibraryLaunchItem.get_app_id): its window focus and gamescope's
 ## STEAM_GAME go by it.
@@ -41,9 +43,7 @@ const ART_RETRY := 86400
 
 ## Steam's folder, where steamcli installs games: $XDG_DATA_HOME/Steam, else ~/.local/share/Steam.
 static func steam_root() -> String:
-	var data := OS.get_environment("XDG_DATA_HOME")
-	if data == "":
-		data = OS.get_environment("HOME").path_join(".local/share")
+	var data := Xdg.data_home()
 	return data.path_join("Steam")
 
 
@@ -178,9 +178,7 @@ static func art_path(root: String, appid: int, kind: int) -> String:
 
 ## Where fetched art is kept: $XDG_CACHE_HOME/retroforge/steam-art, else ~/.cache/...
 static func art_cache_dir() -> String:
-	var cache := OS.get_environment("XDG_CACHE_HOME")
-	if cache == "":
-		cache = OS.get_environment("HOME").path_join(".cache")
+	var cache := Xdg.cache_home()
 	return cache.path_join("retroforge/steam-art")
 
 

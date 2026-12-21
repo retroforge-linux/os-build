@@ -20,6 +20,8 @@ extends RefCounted
 ## instead, or the launch was ended (Exit game kills steam-direct, which leaves its question behind).
 ## Left open, it kept the controller away from the game that started anyway.
 
+const Xdg := preload("xdg.gd")
+
 const POLL := 1.0  # s between looks for a question, and at the open one
 
 ## The popup the question is while a game launches. Pause game in menus lets the launch run under it
@@ -54,8 +56,7 @@ func setup(tree: SceneTree) -> RefCounted:
 
 
 static func ask_dir() -> String:
-	var run := OS.get_environment("XDG_RUNTIME_DIR")
-	return (run if run != "" else "/tmp").path_join("retroforge")
+	return Xdg.runtime_dir().path_join("retroforge")
 
 
 func _look() -> void:

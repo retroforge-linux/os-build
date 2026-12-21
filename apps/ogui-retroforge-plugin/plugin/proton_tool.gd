@@ -10,6 +10,8 @@ extends RefCounted
 ## is looked up on every tick: the Apps page builds new rows at each visit). DXVK-Sarek is on in the
 ## tool only where the GPU needs it, which steam-compat-tools decides: nothing to choose here.
 
+const Xdg := preload("xdg.gd")
+
 const TOOL := "/usr/bin/retroforge-proton"
 const POLL := 0.5  # s between progress samples
 
@@ -101,9 +103,7 @@ func _progress(text: String) -> void:
 
 
 func _progress_file() -> String:
-	var data := OS.get_environment("XDG_DATA_HOME")
-	if data.is_empty():
-		data = OS.get_environment("HOME").path_join(".local/share")
+	var data := Xdg.data_home()
 	return data.path_join("retroforge/steam-compat-tools.progress")
 
 

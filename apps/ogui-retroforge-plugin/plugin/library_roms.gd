@@ -11,6 +11,7 @@ const RomNames := preload("rom_names.gd")
 const LaunchArgs := preload("launch_args.gd")
 const GameDirs := preload("game_dirs.gd")
 const RomRoots := preload("rom_roots.gd")
+const Xdg := preload("xdg.gd")
 
 ## Systems the image can launch, in tab order (alphabetical by folder name). Tab label, and the file
 ## extensions that are a game. An .m3u playlist wins over the disc images it lists, so a multi-disc
@@ -225,8 +226,7 @@ class LaunchFailure extends AppLifecycleHook:
 
 	## Same default as retroforge-launch: $XDG_RUNTIME_DIR/retroforge-launch.status.
 	static func status_path() -> String:
-		var run := OS.get_environment("XDG_RUNTIME_DIR")
-		return (run if run != "" else "/tmp").path_join("retroforge-launch.status")
+		return Xdg.runtime_dir().path_join("retroforge-launch.status")
 
 	func execute(item: LibraryLaunchItem) -> void:
 		var path := status_path()

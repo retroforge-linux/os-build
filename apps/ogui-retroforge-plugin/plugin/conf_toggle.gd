@@ -5,6 +5,7 @@ extends RefCounted
 ## holds; this adds the row, saves a change and puts the switch back when the save fails.
 
 const GeneralBox := preload("general_box.gd")
+const Xdg := preload("xdg.gd")
 
 var notification_manager := load("res://core/global/notification_manager.tres")
 var toggle_scene := load("res://core/ui/components/toggle.tscn") as PackedScene
@@ -26,9 +27,7 @@ func setup(scene_tree: SceneTree) -> RefCounted:
 
 ## ~/.config/retroforge/<file_name> ($XDG_CONFIG_HOME when set).
 static func conf_file(file_name: String) -> String:
-	var config := OS.get_environment("XDG_CONFIG_HOME")
-	if config == "":
-		config = OS.get_environment("HOME").path_join(".config")
+	var config := Xdg.config_home()
 	return config.path_join("retroforge").path_join(file_name)
 
 

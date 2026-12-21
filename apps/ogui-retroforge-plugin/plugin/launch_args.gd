@@ -10,6 +10,8 @@ extends RefCounted
 ##   - per game, Game settings > RetroForge: ~/.config/retroforge/games/<system>/<rom file>.conf.
 ## "Run on fast cores" is CPUS=big|all in either; no line in the game's conf = the emulator's default.
 
+const Xdg := preload("xdg.gd")
+
 const LAUNCH_CONF := "/etc/retroforge/launch.conf"
 const CPUS_VALUES := ["big", "all"]
 const SCREEN_KEY := "SCREEN"  # a game's games display size, WxH (retroforge-launch: window_size)
@@ -85,9 +87,7 @@ static func conf_with(conf: String, key: String, value: String) -> String:
 
 
 static func _config_dir() -> String:
-	var config := OS.get_environment("XDG_CONFIG_HOME")
-	if config == "":
-		config = OS.get_environment("HOME").path_join(".config")
+	var config := Xdg.config_home()
 	return config.path_join("retroforge")
 
 

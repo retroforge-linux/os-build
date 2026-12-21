@@ -30,6 +30,7 @@ extends ScrollContainer
 
 const Runner := preload("store_runner.gd")
 const InstallPause := preload("install_pause.gd")
+const Xdg := preload("xdg.gd")
 const POLL := 1.0
 const HISTORY := 30
 const SCHEDULE := "Steam, GOG and Epic games are checked for updates 15 minutes after the device starts, then every 6 hours, never while a game plays; with Install updates automatically on (Settings > Stores) they are installed too."
@@ -184,9 +185,7 @@ func _queue() -> Array:
 
 
 func _state_dir() -> String:
-	var dir := OS.get_environment("XDG_STATE_HOME")
-	if dir == "":
-		dir = OS.get_environment("HOME").path_join(".local/state")
+	var dir := Xdg.state_home()
 	return dir.path_join("retroforge")
 
 
@@ -203,17 +202,14 @@ func _update_running(status: Dictionary) -> bool:
 		return false
 	var pid := update_pid_path
 	if pid == "":
-		var run := OS.get_environment("XDG_RUNTIME_DIR")
-		pid = (run if run != "" else "/tmp").path_join("retroforge/update.pid")
+		pid = Xdg.runtime_dir().path_join("retroforge/update.pid")
 	return FileAccess.file_exists(pid)
 
 
 ## Whether a store whose games update is signed in: steamcli's login, GOG's or Epic's (the store
 ## helper's files: no tool run).
 func _signed_in() -> bool:
-	var config := OS.get_environment("XDG_CONFIG_HOME")
-	if config == "":
-		config = OS.get_environment("HOME").path_join(".config")
+	var config := Xdg.config_home()
 	var logins: Array = store_logins.duplicate()
 	if logins.is_empty():
 		logins = [steamcli_login if steamcli_login != "" else config.path_join("steamcli/credentials.json"),

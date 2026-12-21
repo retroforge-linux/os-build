@@ -20,6 +20,7 @@ const Runner := preload("store_runner.gd")
 const InstallPause := preload("install_pause.gd")
 const RomNames := preload("rom_names.gd")
 const BoxArt := preload("boxart_retroforge.gd")
+const Xdg := preload("xdg.gd")
 const HELPER := "/usr/lib/retroforge/steam-library"
 ## The "Sign in to Steam" card's provider_app_id: no Steam app id (those are numbers), so no install,
 ## update, art or Downloads entry is ever looked up for it.
@@ -120,9 +121,7 @@ static func sign_in_item() -> LibraryLaunchItem:
 func steamcli_signed_in() -> bool:
 	var path := steamcli_login
 	if path == "":
-		var config := OS.get_environment("XDG_CONFIG_HOME")
-		if config == "":
-			config = OS.get_environment("HOME").path_join(".config")
+		var config := Xdg.config_home()
 		path = config.path_join("steamcli/credentials.json")
 	return FileAccess.file_exists(path) and FileAccess.file_exists(store_tool)
 
@@ -307,9 +306,7 @@ func updates_waiting() -> Dictionary:
 func updates_file() -> String:
 	if updates_path != "":
 		return updates_path
-	var dir := OS.get_environment("XDG_STATE_HOME")
-	if dir == "":
-		dir = OS.get_environment("HOME").path_join(".local/state")
+	var dir := Xdg.state_home()
 	return dir.path_join("retroforge/steam-updates.json")
 
 

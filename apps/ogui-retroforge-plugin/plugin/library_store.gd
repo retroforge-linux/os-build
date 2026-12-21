@@ -13,6 +13,7 @@ extends Library
 const Runner := preload("store_runner.gd")
 const InstallPause := preload("install_pause.gd")
 const Spawn := preload("spawn.gd")
+const Xdg := preload("xdg.gd")
 const TOOL := "/usr/lib/retroforge/store"
 const BACKGROUND := "/usr/lib/retroforge/background"
 const TITLES := {"gog": "GOG", "epic": "Epic Games", "xbox": "Xbox Cloud Gaming"}
@@ -55,9 +56,7 @@ func _ready() -> void:
 func _on_app_stopped(app: RunningApp) -> void:
 	if not app.launch_item or app.launch_item._provider_id != library_id:
 		return
-	var data := OS.get_environment("XDG_DATA_HOME")
-	if data == "":
-		data = OS.get_environment("HOME").path_join(".local/share")
+	var data := Xdg.data_home()
 	var path := data.path_join("retroforge/stores/notices-" + store)
 	if not FileAccess.file_exists(path):
 		return
@@ -235,9 +234,7 @@ func check_updates() -> void:
 func updates_file() -> String:
 	if updates_path != "":
 		return updates_path
-	var dir := OS.get_environment("XDG_STATE_HOME")
-	if dir == "":
-		dir = OS.get_environment("HOME").path_join(".local/state")
+	var dir := Xdg.state_home()
 	return dir.path_join("retroforge/%s-updates.json" % store)
 
 
@@ -341,9 +338,7 @@ func discard(id: String, game: String) -> bool:
 
 ## Where fetched art is kept: $XDG_CACHE_HOME/retroforge/store-art, else ~/.cache/...
 static func art_cache_dir() -> String:
-	var cache := OS.get_environment("XDG_CACHE_HOME")
-	if cache == "":
-		cache = OS.get_environment("HOME").path_join(".cache")
+	var cache := Xdg.cache_home()
 	return cache.path_join("retroforge/store-art")
 
 

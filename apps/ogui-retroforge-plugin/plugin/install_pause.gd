@@ -15,6 +15,8 @@ extends RefCounted
 ## Kept in <state>/retroforge/downloads-paused.json: [{library, id, name, update, percent, at}], newest
 ## first. Static, so every script that preloads this shares one list, read from the file once.
 
+const Xdg := preload("xdg.gd")
+
 const FILE := "downloads-paused.json"
 
 ## Test seam: the file (else <state>/retroforge/FILE).
@@ -26,9 +28,7 @@ static var _loaded := false
 static func _file() -> String:
 	if path != "":
 		return path
-	var state := OS.get_environment("XDG_STATE_HOME")
-	if state == "":
-		state = OS.get_environment("HOME").path_join(".local/state")
+	var state := Xdg.state_home()
 	return state.path_join("retroforge").path_join(FILE)
 
 

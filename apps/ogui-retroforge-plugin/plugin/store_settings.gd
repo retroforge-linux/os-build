@@ -20,6 +20,7 @@ signal changed(store: String)
 
 const Runner := preload("store_runner.gd")
 const SigninWindow := preload("signin_window.gd")
+const Xdg := preload("xdg.gd")
 const TOOL := "/usr/lib/retroforge/store"
 const STORES := {"steam": "Steam", "gog": "GOG", "epic": "Epic Games", "xbox": "Xbox Cloud Gaming"}
 const QR_SIZE := 256  # px on screen, scaled with nearest filtering
@@ -119,9 +120,7 @@ func attach(box: Node) -> bool:
 func _update_settings_file() -> String:
 	if update_settings_path != "":
 		return update_settings_path
-	var config := OS.get_environment("XDG_CONFIG_HOME")
-	if config == "":
-		config = OS.get_environment("HOME").path_join(".config")
+	var config := Xdg.config_home()
 	return config.path_join("retroforge/update-settings.json")
 
 
