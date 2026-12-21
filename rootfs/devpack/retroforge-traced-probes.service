@@ -3,6 +3,8 @@ Description=Perfetto system probes: ftrace, process and system stats (developer 
 PartOf=retroforge-devtools.target
 Requires=retroforge-traced.service
 After=retroforge-traced.service
+# A skipped traced does not stop this one, so it needs the same check.
+ConditionPathExists=/usr/bin/tracebox
 
 [Service]
 ExecStart=/usr/bin/tracebox traced_probes

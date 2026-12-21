@@ -1,8 +1,10 @@
 [Unit]
 Description=Perfetto tracing service (developer tools)
 PartOf=retroforge-devtools.target
-# tracebox is in the pack.
+# tracebox is in the pack. A card without a pack for this image has none: skip, rather than fail
+# five times a boot on a missing ExecStart.
 After=retroforge-devtools-pack.service
+ConditionPathExists=/usr/bin/tracebox
 
 [Service]
 # Default sockets, /tmp/perfetto-producer and /tmp/perfetto-consumer, so Mesa in games and the

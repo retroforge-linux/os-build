@@ -143,6 +143,11 @@ grep -q '^Wants=.*retroforge-devtools-pack.service' "$TARGET" \
   && grep -qx 'After=retroforge-devtools-pack.service' "$ROOT/rootfs/devpack/retroforge-traced.service" \
   && ok "the target wants the pack, and traced starts after it is merged" \
   || bad "the target does not want the pack, or traced is not ordered after it"
+for u in retroforge-traced retroforge-traced-probes; do
+  grep -qx 'ConditionPathExists=/usr/bin/tracebox' "$ROOT/rootfs/devpack/$u.service" \
+    && ok "$u is skipped when no pack brought tracebox (no restart loop on a missing ExecStart)" \
+    || bad "$u starts without tracebox and fails five times a boot"
+done
 [ -z "$(find "$OVERLAY" \( -name 'devtools-pack' -o -name 'retroforge-devtools*' -o -name 'retroforge-traced*' \
          -o -name 'retroforge-pps-producer*' -o -name 'retroforge-trace' \) 2>/dev/null)" ] \
   && ok "the release overlay carries none of it" || bad "a developer-tools file is in rootfs/overlay"
