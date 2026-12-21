@@ -83,7 +83,7 @@ var _live := {}  # key -> the node whose text a poll changes
 var _timer: Timer
 var _busy := false  # an update-now / update-stop is running
 var _checking := false  # a `store check` is running
-var _hint: Control  # X: Clear all, in OGUI's bottom bar while Finished shows
+var _hint: Control  # Y: Clear all or Cancel, in OGUI's bottom bar (in a box of its own)
 var _deleting := {}  # "<library>:<id>" -> false while asked, true while its files are deleted
 var _bg_seen := 0  # the last background run (its finished time) whose games are in history
 
@@ -138,7 +138,7 @@ func _ready() -> void:
 ## InstallManager is OGUI's, and outlives this page (the plugin unloaded).
 func _exit_tree() -> void:
 	if is_instance_valid(_hint):
-		_hint.queue_free()
+		_hint.get_parent().queue_free()
 	if get_viewport().gui_focus_changed.is_connected(_on_focus_changed):
 		get_viewport().gui_focus_changed.disconnect(_on_focus_changed)
 	if popup_state_machine.state_changed.is_connected(_on_popup_changed):
@@ -751,21 +751,25 @@ func _show_hint() -> void:
 		and (not history.is_empty() if emulator_id == "done" else _focused_cancel() != null)
 	if not on:
 		if is_instance_valid(_hint):
-			_hint.visible = false
+			_hint.get_parent().visible = false
 		return
 	if not is_instance_valid(_hint):
 		var bar := get_tree().get_first_node_in_group("context_bar")
 		var row: Node = bar.get_node_or_null("MarginContainer/HBoxContainer/HBoxContainer") if bar else null
 		if row == null or input_icon_script == null:
 			return
+		# Shown and hidden through a box of its own: an InputIcon makes itself visible again at every
+		# change of input (a tap, then a button), which put Clear all on every page.
+		var box := HBoxContainer.new()
+		box.name = "RetroForgeClearAll"
+		row.add_child(box)
 		_hint = HBoxContainer.new()
 		_hint.set_script(input_icon_script)
-		_hint.name = "RetroForgeClearAll"
-		row.add_child(_hint)
+		box.add_child(_hint)
 		_hint.set("path", CLEAR_ACTION)
 	var x := _focused_x() if emulator_id == "now" else ""
 	_hint.set("text", x if x != "" else HINTS[emulator_id])
-	_hint.visible = true
+	_hint.get_parent().visible = true
 
 
 func _add(item_name: String, what: String, ok: bool, at: int) -> void:

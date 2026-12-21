@@ -4702,21 +4702,47 @@ func run() -> void:
 	await press("ui_accept")
 	await create_timer(0.3).timeout
 	var page = screen.page
-	check("Finished with history: Y's hint shows", is_instance_valid(page._hint) and page._hint.visible, true)
+	check("Finished with history: Y's hint shows", is_instance_valid(page._hint) and page._hint.is_visible_in_tree(), true)
 	var over := State.new()
 	if not popup_sm.allowed_states.is_empty() and not over in popup_sm.allowed_states:
 		popup_sm.allowed_states.append(over)
 	popup_sm.push_state(over)
 	await frames()
-	check("a popup over Finished: no hint", is_instance_valid(page._hint) and page._hint.visible, false)
+	check("a popup over Finished: no hint", is_instance_valid(page._hint) and page._hint.is_visible_in_tree(), false)
 	await press("ogui_west")
 	check("a popup over Finished: Y leaves the history", page.history.size(), 1)
 	popup_sm.remove_state(over)
 	await frames()
-	check("the popup gone: the hint is back", is_instance_valid(page._hint) and page._hint.visible, true)
+	check("the popup gone: the hint is back", is_instance_valid(page._hint) and page._hint.is_visible_in_tree(), true)
 	await press("ogui_west")
 	await create_timer(0.3).timeout
-	check("Y empties Finished, and the hint goes", [page.history.size(), page._hint.visible, where()], [0, false, "list"])
+	check("Y empties Finished, and the hint goes", [page.history.size(), page._hint.is_visible_in_tree(), where()], [0, false, "list"])
+	# Leaving Downloads for another menu through the main menu takes the hint away for good.
+	page.history.append({"name": "Hades", "what": "Installed", "ok": true, "at": 1})
+	page._refresh()
+	for c in screen._list.get_children():
+		if c.get("text") == "Finished":
+			c.grab_focus()
+	await frames()
+	await press("ui_accept")
+	await create_timer(0.3).timeout
+	check("Finished again: the hint shows", page._hint.is_visible_in_tree(), true)
+	popup_sm.push_state(over)
+	await frames()
+	var other := State.new()
+	menu_sm.push_state(other)
+	popup_sm.remove_state(over)
+	await create_timer(1.0).timeout
+	check("another menu chosen from the main menu: no hint", [screen.is_visible_in_tree(), page._hint.is_visible_in_tree()], [false, false])
+	# OGUI's InputIcon makes itself visible at every change of input (a tap, then a button): the hint
+	# came back in the bottom bar of every page.
+	var icons := load("res://core/systems/input/input_icon_manager.tres") as InputIconManager
+	icons.input_type_changed.emit(InputIconManager.InputType.KEYBOARD_MOUSE)
+	icons.input_type_changed.emit(InputIconManager.InputType.GAMEPAD)
+	await frames()
+	check("a tap, then a button: still no hint", page._hint.is_visible_in_tree(), false)
+	menu_sm.remove_state(other)
+	await create_timer(1.0).timeout
 	await press("ogui_east")
 	check("Back on the list closes the screen", menu_sm.current_state() == null, true)
 	quit(failed)
