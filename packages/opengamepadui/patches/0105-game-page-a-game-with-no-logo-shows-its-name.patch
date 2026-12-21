@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 21 Dec 2026 13:40:00 +0000
+Subject: [PATCH] fix(GameLaunchMenu): a game with no logo shows its name
+
+A game page shows the game's logo art under its banner and nothing else
+that names it. A game with no logo (a ROM nothing was scraped for) got
+an empty space there, so the page did not say which game it was, and L1
+and R1 step between games on it.
+
+With no logo, the game's name takes the logo's place, as a card with no
+art shows its name.
+---
+ core/ui/card_ui/launch/game_launch_menu.gd | 30 +++++++++++++++++++++++-----
+ 1 file changed, 25 insertions(+), 5 deletions(-)
+
+diff --git a/core/ui/card_ui/launch/game_launch_menu.gd b/core/ui/card_ui/launch/game_launch_menu.gd
+--- a/core/ui/card_ui/launch/game_launch_menu.gd
++++ b/core/ui/card_ui/launch/game_launch_menu.gd
+@@ -42,6 +42,9 @@
+ ## updates the game through InstallManager. Asked twice a second, not every frame.
+ var update_button: CardIconButton
+ var _update_asked := 0.0
++## The game's name where its logo goes, for a game with no logo art (a ROM nothing was scraped for):
++## the page showed nothing that said which game it was, and L1 and R1 step between games.
++var _name_label: Label
+ 
+ 
+ # Called when the node enters the scene tree for the first time.
+@@ -181,18 +184,19 @@ func _show_game() -> void:
+ 	# Set the launcher art to placeholders while we async load the right ones.
+ 	banner.texture = BoxArtManager.get_placeholder(BoxArtProvider.LAYOUT.BANNER)
+ 	logo.texture = BoxArtManager.get_placeholder(BoxArtProvider.LAYOUT.LOGO)
++	logo.visible = true
++	if _name_label:
++		_name_label.visible = false
+ 
+ 	# Play a loading animation while the art loads
+ 	loading.visible = true
+ 
+-	# Load the banner for the game
+-	var logo_texture = await (
+-		BoxArtManager.get_boxart_or_placeholder(library_item, BoxArtProvider.LAYOUT.LOGO)
+-	)
++	# Load the logo for the game, or show its name with none
++	var logo_texture: Texture2D = await BoxArtManager.get_boxart(library_item, BoxArtProvider.LAYOUT.LOGO)
+ 	# Another game may be shown by now (L1/R1): its own load sets the art
+ 	if launcher_state.data.get("item") != library_item:
+ 		return
+-	logo.texture = logo_texture
++	_show_logo(logo_texture, library_item.name)
+ 	var banner_texture = await (
+ 		BoxArtManager.get_boxart_or_placeholder(library_item, BoxArtProvider.LAYOUT.BANNER)
+ 	)
+@@ -438,3 +442,19 @@ func _on_uninstall() -> void:
+ 
+ 	# Start the uninstall
+ 	InstallManager.uninstall(uninstall_req)
++
++
++## The logo, or with none the game's name in its place, as a card without art shows its name.
++func _show_logo(texture: Texture2D, game_name: String) -> void:
++	logo.texture = texture if texture else BoxArtManager.get_placeholder(BoxArtProvider.LAYOUT.LOGO)
++	if not _name_label:
++		_name_label = Label.new()
++		_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
++		_name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
++		_name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
++		_name_label.custom_minimum_size = logo.custom_minimum_size
++		_name_label.add_theme_font_size_override("font_size", 44)
++		logo.add_sibling(_name_label)
++	_name_label.text = game_name
++	_name_label.visible = texture == null
++	logo.visible = texture != null

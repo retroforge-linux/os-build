@@ -1336,6 +1336,22 @@ else
     && ok "it is in the series, after 0103" || bad "it is not in source.pin's series after 0103"
   awk '/^@@ .*func _on_game_state_removed/{f=1} f&&/^\+	if not popups.is_empty\(\) and popups.all\(func\(s: State\) -> bool:$/{getline; if ($0 ~ /^\+			return s in \[main_menu_state, power_state, quick_bar_state\]\)?:$/) {getline; if ($0 ~ /^\+		popup_state_machine.clear_states\(\)$/) print "ok"}; exit}' "$P0104" | grep -q ok \
     && ok "when the last game ends, only those menus close" || bad "_on_game_state_removed does not close the main menu, or closes other popups too"
+# 0105: a game page whose game has no logo art shows the game's name in the logo's place (Mac VM,
+# 2026-12-21: a ROM with nothing scraped got a page that named no game, with L1/R1 stepping games).
+CASE="a game with no logo shows its name (0105)"
+P0105="$PATCHES/0105-game-page-a-game-with-no-logo-shows-its-name.patch"
+if [ ! -f "$P0105" ]; then
+  bad "missing $P0105"
+else
+  grep -q "^patches: .* 0105-game-page-a-game-with-no-logo-shows-its-name.patch" "$ROOT/packages/opengamepadui/source.pin" \
+    && ok "it is in the series" || bad "it is not in source.pin's series"
+  grep -q '^+	var logo_texture: Texture2D = await BoxArtManager.get_boxart(library_item, BoxArtProvider.LAYOUT.LOGO)$' "$P0105" \
+    && grep -q '^-		BoxArtManager.get_boxart_or_placeholder(library_item, BoxArtProvider.LAYOUT.LOGO)$' "$P0105" \
+    && grep -q '^+	_show_logo(logo_texture, library_item.name)$' "$P0105" \
+    && ok "the page asks for the logo itself, not its placeholder" || bad "the page still takes the empty placeholder for a missing logo"
+  grep -q '^+	_name_label.visible = texture == null$' "$P0105" && grep -q '^+	logo.visible = texture != null$' "$P0105" \
+    && grep -q '^+	if _name_label:$' "$P0105" \
+    && ok "the name shows only with no logo, and goes while the next game's art loads" || bad "the name and the logo can show together, or an old name stays"
 fi
 
 echo
