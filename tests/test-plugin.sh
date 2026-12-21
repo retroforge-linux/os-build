@@ -637,8 +637,8 @@ src, pkg = sys.argv[1], sys.argv[2]
 page = open(src + "/downloads_page.gd").read()
 pause = open(src + "/install_pause.gd").read()
 assert 'const InstallPause := preload("install_pause.gd")' in page
-assert '"button": "Pause"' in page and '"action": func() -> void: provider.pause_install(item)' in page
-assert '"cancel": (func() -> void: provider.cancel_install(item)) if can else null' in page
+assert '"button": "Pause"' in page and '"action": _stop.bind(key, "Pausing...", func() -> void: provider.pause_install(item)),' in page
+assert '"cancel": _stop.bind(key, "Cancelling...", func() -> void: provider.cancel_install(item)) if can and stopping == "" else null' in page
 assert '"text": "Paused"' in page and '"button": "Resume"' in page and 'else _unpause.bind(p["library"], p["id"])})' in page
 resume = page[page.index("func _resume("):page.index("func _unpause(")]
 assert "install_manager.update(req)" in resume and "install_manager.install(req)" in resume
@@ -652,6 +652,9 @@ for f in ("library_store.gd", "library_steam.gd"):
     assert "func can_pause(" in lib and "func is_paused(" in lib, f
     assert "InstallPause.add(library_id, item.provider_app_id, item.name, update, percent)" in pi and "cancel_install(item)" in pi, f
     assert "InstallPause.remove(library_id, item.provider_app_id)  # started again: no longer paused" in lib, f
+    # A cancelled run says cancelled on the game page's toast, not failed: kept until the next run starts
+    assert "func was_cancelled(item: LibraryLaunchItem) -> bool:\n\treturn _was_cancelled.has(item.provider_app_id)" in lib, f
+    assert "\t\t_was_cancelled[item.provider_app_id] = true" in lib and "\t_was_cancelled.erase(item.provider_app_id)" in lib, f
 # Paused installs (issue #81: "Need to add delete partial game ability"): X on a paused Steam or GOG install
 # is Delete (named in the bottom bar), asked first, then the library's discard; a paused update or Epic
 # install only leaves the list. Resume shows the percent it was paused at until the tool says how far it is.
@@ -679,6 +682,8 @@ assert '+		launch_button.text = tr("Pause") if _can_pause() else tr("Installing"
 assert '+		launch_button.text = tr("Resume") if _is_paused() else tr("Install")' in patch
 assert "+	launch_button.disabled = not _can_pause()" in patch and "+			_pausing_library().pause_install(launch_item)" in patch
 assert '+			verb = "paused"' in patch
+assert '+		elif provider.has_method("was_cancelled") and provider.was_cancelled(install_req.item):' in patch and '+			verb = "cancelled"' in patch
+assert '"cancelled" if cancelled else "failed"' in patch
 PYPAUSE
 # Delete a paused download from the game page and beside Resume too (user, 2026-12-17: "add the
 # bin/uninstall/remove icon next to the settings icon that will cancel the download and remove the files",
@@ -729,6 +734,21 @@ assert 'const FAILED := {"Installed": "Install failed", "Updated": "Update faile
 assert 'var what: String = h["what"] if h["ok"] else FAILED.get(h["what"], h["what"] + " failed")' in page
 assert '_add(str(game), "Updated", false, finished)' in page and '_remember(req.item.name, what, req.success)' in page
 PYFAILED
+# Pause or Cancel on the running install says so at once (Mac VM, 2026-12-21: gogdl took the store helper's
+# whole 20 s to stop, and the row kept "Installing... 0%" with Pause and Cancel live: Cancel looked broken).
+python3 - "$SRC" <<'PYSTOP' \
+  && ok "Downloads: Pause or Cancel on the running install shows Pausing.../Cancelling... at once, nothing more to press" \
+  || bad "Downloads: the running install's row says nothing while its store tool stops"
+import sys
+page = open(sys.argv[1] + "/downloads_page.gd").read()
+assert '"action": _stop.bind(key, "Pausing...", func() -> void: provider.pause_install(item)),' in page
+assert '"cancel": _stop.bind(key, "Cancelling...", func() -> void: provider.cancel_install(item)) if can and stopping == "" else null})' in page
+assert '"description": stopping if stopping != "" else said, "button": "Pause",' in page
+assert '"disabled": not can or stopping != "",' in page
+stop = page[page.index("func _stop("):]
+stop = stop[:stop.index("\nfunc ", 1)]
+assert "_refresh()" in stop and "_show_hint()" in stop and "stop.call()" in stop
+PYSTOP
 # A on a Downloads tab enters it only when it has a button (user, 2026-12-12: "if there is no button like
 # clear all or update then A should not work"): a text-only page left the focus on the list with the page
 # state pushed. A page that loses its last button with the focus in it hands the focus back to the list.

@@ -4,10 +4,11 @@ Subject: [PATCH] game page: Pause on the button while a store download runs, Res
 
 A store download (RetroForge's libraries: pause_install) can be paused from the
 game page: its button says Pause instead of a greyed-out Installing. Once paused
-it says Resume, which installs again from what is already on disk.
+it says Resume, which installs again from what is already on disk. The toast at
+the end says the install or update was paused or cancelled, not that it failed.
 ---
- core/ui/card_ui/launch/game_launch_menu.gd | 37 ++++++++++++++++++++++++++----
- 1 file changed, 33 insertions(+), 4 deletions(-)
+ core/ui/card_ui/launch/game_launch_menu.gd | 40 ++++++++++++++++++++++++++++----
+ 1 file changed, 36 insertions(+), 4 deletions(-)
 
 diff --git a/core/ui/card_ui/launch/game_launch_menu.gd b/core/ui/card_ui/launch/game_launch_menu.gd
 index b79b563..156be10 100644
@@ -71,22 +72,25 @@ index b79b563..156be10 100644
  	# If the app isn't installed, install it.
  	if not launch_item.installed:
  		_on_install()
-@@ -321,6 +347,8 @@ func _on_install() -> void:
+@@ -321,6 +347,10 @@ func _on_install() -> void:
  		if success:
  			verb = "completed"
  			install_req.item.installed = true
 +		elif provider.has_method("is_paused") and provider.is_paused(install_req.item):
 +			verb = "paused"
++		elif provider.has_method("was_cancelled") and provider.was_cancelled(install_req.item):
++			verb = "cancelled"
  		else:
  			verb = "failed"
  		var install_msg := Notification.new("Install " + verb + " for " + install_req.item.name)
-@@ -353,7 +381,8 @@ func _on_update() -> void:
+@@ -353,7 +383,9 @@ func _on_update() -> void:
  	var game := launch_item.name
  	var req := InstallManager.Request.new(library, launch_item)
  	req.completed.connect(func(success: bool):
 -		NotificationManager.show(Notification.new("Update " + ("completed" if success else "failed") + " for " + game)),
 +		var paused: bool = library.has_method("is_paused") and library.is_paused(req.item)
-+		NotificationManager.show(Notification.new("Update " + ("completed" if success else "paused" if paused else "failed") + " for " + game)),
++		var cancelled: bool = library.has_method("was_cancelled") and library.was_cancelled(req.item)
++		NotificationManager.show(Notification.new("Update " + ("completed" if success else "paused" if paused else "cancelled" if cancelled else "failed") + " for " + game)),
  		CONNECT_ONE_SHOT)
  	NotificationManager.show(Notification.new("Updating " + game))
  	InstallManager.update(req)

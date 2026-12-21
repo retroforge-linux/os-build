@@ -88,6 +88,11 @@ var _busy := false  # an update-now / update-stop is running
 var _checking := false  # a `store check` is running
 var _hint: Control  # Y: Clear all or Cancel, in OGUI's bottom bar (in a box of its own)
 var _deleting := {}  # "<library>:<id>" -> false while asked, true while its files are deleted
+## The running install the player paused or cancelled ("<provider>:<id>") and what its row says until it
+## stops. A store's tool can take 20 s to let go (store: SIGINT, SIGKILL after 20 s): the row kept saying
+## "Installing... 0%" with Pause and Cancel live, and Cancel looked like it did nothing.
+var _stopping_key := ""
+var _stopping_text := ""
 var _bg_seen := 0  # the last background run (its finished time) whose games are in history
 
 
@@ -277,10 +282,17 @@ func _view(id: String) -> Array:
 				verb = STEPS.get(step, verb)
 				var can: bool = provider != null and provider.has_method("can_pause") and provider.can_pause(item)
 				var said := "%s..." % verb if step == "setting_up" or step == "preparing" else "%s... %d%%" % [verb, int(req.progress * 100.0)]
+				var key := "%s:%s" % [item._provider_id, item.provider_app_id]
+				if _stopping_key != key:
+					_stopping_key = ""
+				var stopping := _stopping_text if _stopping_key == key else ""
 				rows.append({"key": "current", "kind": "row", "text": item.name, "art": item.name,
-					"description": said, "button": "Pause",
-					"disabled": not can, "action": func() -> void: provider.pause_install(item),
-					"cancel": (func() -> void: provider.cancel_install(item)) if can else null})
+					"description": stopping if stopping != "" else said, "button": "Pause",
+					"disabled": not can or stopping != "",
+					"action": _stop.bind(key, "Pausing...", func() -> void: provider.pause_install(item)),
+					"cancel": _stop.bind(key, "Cancelling...", func() -> void: provider.cancel_install(item)) if can and stopping == "" else null})
+			else:
+				_stopping_key = ""
 			var paused := _paused()
 			if not paused.is_empty():
 				rows.append({"key": "paused", "kind": "section", "text": "Paused"})
@@ -458,6 +470,16 @@ func _set_art(rect: TextureRect, game: String) -> void:
 
 
 ## The action of the latest read, not of the build: a row stays across polls.
+## Pause or Cancel on the running install: its row says so at once, with nothing more to press, until the
+## store's tool has stopped and the install leaves the list.
+func _stop(key: String, text: String, stop: Callable) -> void:
+	_stopping_key = key
+	_stopping_text = text
+	stop.call()
+	_refresh()
+	_show_hint()  # no Cancel on Y any more
+
+
 func _on_row_pressed(row: Control, meta := "action") -> void:
 	var action = row.get_meta(meta, null)
 	if action is Callable and action.is_valid():

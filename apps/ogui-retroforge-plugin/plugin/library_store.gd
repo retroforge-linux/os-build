@@ -30,6 +30,9 @@ var launch_manager := load("res://core/global/launch_manager.tres") as LaunchMan
 var notification_manager := load("res://core/global/notification_manager.tres")
 var _installs := {}  # provider_app_id -> Runner
 var _cancelled := {}  # provider_app_id -> true: Main menu > Downloads' Cancel, no failure shown
+## provider_app_id -> true: its last run was cancelled (or paused), what the game page's toast says
+## instead of "failed" (OGUI patch 0095). Cleared when the game's next run starts.
+var _was_cancelled := {}
 var _relist_pending := false
 ## Updates (as library_steam.gd's): the store helper's list of the installed games with one waiting.
 var updates_path := ""
@@ -261,6 +264,7 @@ func _run(item: LibraryLaunchItem, verb: String) -> bool:
 		return false
 	var was := InstallPause.percent_of(library_id, item.provider_app_id)
 	InstallPause.remove(library_id, item.provider_app_id)  # started again: no longer paused
+	_was_cancelled.erase(item.provider_app_id)
 	var runner := Runner.new()
 	runner.tool = tool
 	_installs[item.provider_app_id] = runner
@@ -273,6 +277,7 @@ func _run(item: LibraryLaunchItem, verb: String) -> bool:
 	_installs.erase(item.provider_app_id)
 	var code: int = result[0]
 	if _cancelled.erase(item.provider_app_id):
+		_was_cancelled[item.provider_app_id] = true
 		logger.info("%s: %s cancelled" % [item.name, verb])
 	elif code != 0:
 		logger.warn("store %s %s %s exited %d: %s" % [store, verb, item.provider_app_id, code, result[1]])
@@ -302,6 +307,11 @@ func can_pause(item: LibraryLaunchItem) -> bool:
 
 func is_paused(item: LibraryLaunchItem) -> bool:
 	return InstallPause.has(library_id, item.provider_app_id)
+
+
+## Whether the game's last install or update was cancelled: the game page's toast (OGUI patch 0095).
+func was_cancelled(item: LibraryLaunchItem) -> bool:
+	return _was_cancelled.has(item.provider_app_id)
 
 
 func pause_install(item: LibraryLaunchItem) -> void:
