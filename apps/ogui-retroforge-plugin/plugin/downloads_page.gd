@@ -44,6 +44,8 @@ const UPDATE_LIBRARIES := {"retroforge-steam": "Steam", "retroforge-gog": "GOG",
 ## ogui_north, is the search bar's).
 const CLEAR_ACTION := "ogui_west"
 const HINTS := {"now": "Cancel", "done": "Clear all"}
+## Finished's word for what did not work: "Update failed", not "Updated failed".
+const FAILED := {"Installed": "Install failed", "Updated": "Update failed", "Uninstalled": "Uninstall failed"}
 var input_icon_script := load("res://core/ui/components/input_icon.gd") as GDScript
 ## The main menu, the quick bar, dialogs and the on-screen keyboard: over the page, Y is theirs.
 var popup_state_machine := load("res://assets/state/state_machines/popup_state_machine.tres") as StateMachine
@@ -350,7 +352,7 @@ func _view(id: String) -> Array:
 					"button": "Clear all", "disabled": false, "action": clear_history})
 			for i in history.size():
 				var h: Dictionary = history[i]
-				var what: String = h["what"] if h["ok"] else h["what"] + " failed"
+				var what: String = h["what"] if h["ok"] else FAILED.get(h["what"], h["what"] + " failed")
 				rows.append({"key": "h%d" % i, "kind": "label", "text": "%s: %s, %s" % [h["name"], what, ago(h["at"], now)],
 					"art": h["name"]})
 			if rows.is_empty():

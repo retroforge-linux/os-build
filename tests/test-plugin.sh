@@ -713,6 +713,16 @@ found = [f"{f}: {m}" for f in sorted(glob.glob(sys.argv[1] + "/*.gd"))
 print("\n".join(found), file=sys.stderr)
 sys.exit(1 if found else 0)
 PYLETTER
+# Finished names what did not work as a noun ("Update failed"); "Updated failed" was shown.
+python3 - "$SRC" <<'PYFAILED' \
+  && ok "Downloads > Finished: a failed install, update or uninstall reads Install/Update/Uninstall failed" \
+  || bad "Downloads > Finished says \"Updated failed\" or \"Installed failed\""
+import sys
+page = open(sys.argv[1] + "/downloads_page.gd").read()
+assert 'const FAILED := {"Installed": "Install failed", "Updated": "Update failed", "Uninstalled": "Uninstall failed"}' in page
+assert 'var what: String = h["what"] if h["ok"] else FAILED.get(h["what"], h["what"] + " failed")' in page
+assert '_add(str(game), "Updated", false, finished)' in page and '_remember(req.item.name, what, req.success)' in page
+PYFAILED
 # A on a Downloads tab enters it only when it has a button (user, 2026-12-12: "if there is no button like
 # clear all or update then A should not work"): a text-only page left the focus on the list with the page
 # state pushed. A page that loses its last button with the focus in it hands the focus back to the list.
