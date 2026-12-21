@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 21 Dec 2026 22:00:00 +0000
+Subject: [PATCH] fix(home): the card before the focused one shows whole
+
+Home scrolled its row to half a card before the focused card, which left
+the card before it cut in half at the left edge of the screen.
+
+The row scrolls so the card before the focused one sits one gap from the
+left edge: the edge falls in the gap before it, so no card shows cut
+there. For the first card the row goes back to its start.
+---
+ core/ui/card_ui/home/cardui_home.gd | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/core/ui/card_ui/home/cardui_home.gd b/core/ui/card_ui/home/cardui_home.gd
+--- a/core/ui/card_ui/home/cardui_home.gd
++++ b/core/ui/card_ui/home/cardui_home.gd
+@@ -242,12 +242,23 @@ func _on_card_focused(item: LibraryItem, card: Control
+ 	_scroll_to(card)
+ 
+ 
++## Scrolls the row, smoothly, so the card before `node` shows whole at the left, one gap from the edge:
++## the edge falls in the gap before it, so no card shows cut there. For the first card the row goes back
++## to its start. Scrolled to half a card before `node`, the row left the card before it cut in half.
+ func _scroll_to(node: Control) -> void:
+-	# Smoothly scroll to the card using a tween
+ 	if tween:
+ 		tween.kill()
++	var target := node.position.x - node.size.x / 2
++	var before: Control = null
++	for child in container.get_children():
++		if not child is Control or child.name in ["StartSpacer", "EndSpacer"] or not child.visible:
++			continue
++		if child == node:
++			target = before.position.x - container.get_theme_constant("separation") if before else 0.0
++			break
++		before = child
+ 	tween = get_tree().create_tween()
+-	tween.tween_property(scroll_container, "scroll_horizontal", node.position.x - node.size.x/2, 0.15)
++	tween.tween_property(scroll_container, "scroll_horizontal", target, 0.15)
+ 
+ 
+ func _on_poster_boxart_loaded(texture: Texture2D, poster: TextureButton) -> void:

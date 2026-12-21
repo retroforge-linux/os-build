@@ -1571,6 +1571,19 @@ else
     && ok "its panel hangs up from that corner, on screen" || bad "the toast's panel hangs below the screen's bottom"
 fi
 
+# 0112: Home's row shows the card before the focused one whole (user, 2026-12-21: cut in half at the edge).
+CASE="Home: the card before the focused one shows whole (0112)"
+P0112="$PATCHES/0112-home-the-card-before-the-focused-one-shows-whole.patch"
+if [ ! -f "$P0112" ]; then
+  bad "missing $P0112"
+else
+  grep -q "^patches: .* 0112-home-the-card-before-the-focused-one-shows-whole.patch" "$ROOT/packages/opengamepadui/source.pin" \
+    && ok "it is in the series" || bad "it is not in source.pin's series"
+  grep -q '^+			target = before.position.x - container.get_theme_constant("separation") if before else 0.0$' "$P0112" \
+    && grep -q '^-	tween.tween_property(scroll_container, "scroll_horizontal", node.position.x - node.size.x/2, 0.15)$' "$P0112" \
+    && ok "the row scrolls to the card before, one gap from the edge, not half a card" || bad "Home still scrolls to half a card before the focused one"
+fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
