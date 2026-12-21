@@ -194,7 +194,9 @@
 #   0041  ours, for upstream: InputIconManager loaded all sixteen icon mappings, with their
 #         textures, three times while it was created, and each icon lookup loaded the device's
 #         mapping again (~3,000 of the 3,600 resources loaded at startup, MANGMI Air X). One pass
-#         collects both maps, and the mappings in use are held.
+#         collects both maps, and the mappings in use are held. As Resources (2026-12-21, Mac VM):
+#         held typed as InputIconMapping, the keyboard's InputIconKeyboardMapping loaded as null,
+#         and on keyboard input every button prompt (the bottom bar's too) went blank.
 #   0042  ours, for upstream: the Disks settings menu built a card per partition (~85 on a
 #         handheld's internal storage) as the card UI loaded and again when udisks2 settled: ~2 s
 #         on the main thread before the first frame (MANGMI Air X). Built when the menu is shown;

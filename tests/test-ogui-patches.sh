@@ -1364,6 +1364,19 @@ else
   grep -q '^+@export var disabled := false:$' "$P0106" && grep -q '^+		modulate.a = DISABLED_ALPHA if v else 1.0$' "$P0106" \
     && grep -q '^+const DISABLED_ALPHA := 0.5$' "$P0106" \
     && ok "setting disabled dims the button, clearing it restores it" || bad "a disabled CardButton still looks enabled"
+# 0041 holds the mappings it loads as Resources (Mac VM, 2026-12-21): typed InputIconMapping, the
+# keyboard's (an InputIconKeyboardMapping) loaded as null and every prompt went blank on keyboard input.
+CASE="icon mappings are held whatever their class (0041)"
+P0041="$PATCHES/0041-input-icon-manager-loads-each-mapping-once.patch"
+if [ ! -f "$P0041" ]; then
+  bad "missing $P0041"
+else
+  grep -q '^+func _load_mapping(path: String) -> Resource:$' "$P0041" && grep -q '^+		var mapping := load(path)$' "$P0041" \
+    && grep -q '^+			mapping = _load_mapping("res://assets/keyboard/icon_mappings/keyboard.tres")$' "$P0041" \
+    && ok "the keyboard's mapping loads through the same cache" || bad "the cache casts to InputIconMapping and drops the keyboard's mapping"
+  grep -q 'class_name InputIconKeyboardMapping' "$P0041" && bad "0041 changed the keyboard mapping's class" || true
+  [ "$(grep -c '^+.*_load_mapping(.*) as InputIconMapping$' "$P0041")" -eq 5 ] \
+    && ok "the gamepad lookups still get InputIconMappings" || bad "a gamepad lookup returns an untyped mapping"
 fi
 
 echo

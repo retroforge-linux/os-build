@@ -11,9 +11,12 @@ Then each icon lookup loaded the device's mapping anew, and as nothing
 held it, its textures with it. That was ~3,000 of the 3,600 resources
 loaded at startup on the MANGMI Air X. Now one pass collects both maps,
 and the mappings in use are held.
+
+The held mappings are Resources: the keyboard's is an
+InputIconKeyboardMapping, which is not an InputIconMapping.
 ---
- core/systems/input/input_icon_manager.gd | 58 ++++++++++++++++++++++++++++++-------------
- 1 file changed, 45 insertions(+), 13 deletions(-)
+ core/systems/input/input_icon_manager.gd | 59 ++++++++++++++++++++++++++++++++++++++++-------------
+ 1 file changed, 46 insertions(+), 13 deletions(-)
 
 diff --git a/core/systems/input/input_icon_manager.gd b/core/systems/input/input_icon_manager.gd
 --- a/core/systems/input/input_icon_manager.gd
@@ -47,12 +50,10 @@ diff --git a/core/systems/input/input_icon_manager.gd b/core/systems/input/input
  	
  	# Populate mapping of device names to mapping names
  	for mapping_name in self._mappings.keys():
-@@ -168,6 +174,25 @@
- 
- 	# Set input type to what's likely being used currently
+@@ -170,6 +176,25 @@
  	set_last_input_type(InputType.GAMEPAD)
-+
-+
+ 
+ 
 +## discover_mappings() and discover_device_mappings() in one pass over the mappings.
 +static func discover(mappings_dir: String) -> Array:
 +	var name_mappings := {}
@@ -70,18 +71,21 @@ diff --git a/core/systems/input/input_icon_manager.gd b/core/systems/input/input
 +		for dev_name: String in mapping.device_names:
 +			device_mappings[dev_name] = path
 +	return [name_mappings, device_mappings]
- 
- 
++
++
  ## Discover all input icon mappings from the specified path
-@@ -211,6 +236,17 @@
+ static func discover_mappings(mappings_dir: String) -> Dictionary:
+ 	var mappings := DirAccess.get_files_at(mappings_dir)
+@@ -211,6 +236,18 @@
  	return device_mappings
  
  
 +## A mapping in use, held. Its textures go when nothing holds it, and every icon lookup loaded it
-+## again, textures and all.
-+func _load_mapping(path: String) -> InputIconMapping:
++## again, textures and all. A Resource: the keyboard's is an InputIconKeyboardMapping, which is not
++## an InputIconMapping.
++func _load_mapping(path: String) -> Resource:
 +	if not path in _loaded:
-+		var mapping := load(path) as InputIconMapping
++		var mapping := load(path)
 +		if not mapping:
 +			return null
 +		_loaded[path] = mapping
@@ -91,20 +95,20 @@ diff --git a/core/systems/input/input_icon_manager.gd b/core/systems/input/input
  ## Refresh all icons
  func refresh():
  	# All it takes is to signal icons to refresh paths
-@@ -233,10 +269,10 @@
+@@ -233,10 +270,10 @@
  		var mapping_path := DEFAULT_MAPPING
  		if mapping_name in self._mappings:
  			mapping_path = self._mappings[mapping_name] as String
 -		var mapping := load(mapping_path) as InputIconMapping
-+		var mapping := _load_mapping(mapping_path)
++		var mapping := _load_mapping(mapping_path) as InputIconMapping
  		if not mapping:
  			logger.warn("Failed to load input icon mapping: " + mapping_path)
 -			mapping = load(DEFAULT_MAPPING) as InputIconMapping
-+			mapping = _load_mapping(DEFAULT_MAPPING)
++			mapping = _load_mapping(DEFAULT_MAPPING) as InputIconMapping
  		var texture := mapping.get_texture(path)
  		if texture == null:
  			logger.warn("No texture for '" + path + "' found in mapping: " + mapping.name)
-@@ -251,7 +287,7 @@
+@@ -251,7 +288,7 @@
  		InputType.GAMEPAD:
  			mapping = self.load_matching_mapping(device_name)
  		InputType.KEYBOARD_MOUSE:
@@ -113,13 +117,13 @@ diff --git a/core/systems/input/input_icon_manager.gd b/core/systems/input/input
  	if not mapping:
  		logger.warn("No mapping found for device: " + device_name)
  		return textures
-@@ -318,24 +354,20 @@
+@@ -318,24 +355,20 @@
  	#logger.debug("Devices with mappings: " + str(self._device_mappings))
  	if device_name in self._device_mappings:
  		var mapping_path := self._device_mappings[device_name] as String
 -		var mapping := load(mapping_path) as InputIconMapping
 -		return mapping
-+		return _load_mapping(mapping_path)
++		return _load_mapping(mapping_path) as InputIconMapping
  	
  	# Next, try to do a substring match
  	for pattern: String in self._device_mappings.keys():
@@ -128,7 +132,7 @@ diff --git a/core/systems/input/input_icon_manager.gd b/core/systems/input/input
  		var mapping_path := self._device_mappings[pattern] as String
 -		var mapping := load(mapping_path) as InputIconMapping
 -		return mapping
-+		return _load_mapping(mapping_path)
++		return _load_mapping(mapping_path) as InputIconMapping
  	
  	# Last resort, fallback to default icon mapping. No device yet (startup, before any
  	# input) is not worth a warning per icon.
@@ -137,7 +141,7 @@ diff --git a/core/systems/input/input_icon_manager.gd b/core/systems/input/input
 -	var mapping_path := DEFAULT_MAPPING
 -	var mapping := load(mapping_path) as InputIconMapping
 -	return mapping
-+	return _load_mapping(DEFAULT_MAPPING)
++	return _load_mapping(DEFAULT_MAPPING) as InputIconMapping
  
  
  ## Returns the mapping name for the given device name. The mapping name is the
