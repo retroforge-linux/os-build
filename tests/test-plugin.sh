@@ -4650,6 +4650,18 @@ func run() -> void:
 		b.position = p
 		b.size = Vector2(60, 30)
 		ui.add_child(b)
+	var bar := MarginContainer.new()  # OGUI's bottom bar, where the page puts Y's hint
+	bar.add_to_group("context_bar")
+	var margin := MarginContainer.new()
+	margin.name = "MarginContainer"
+	var hbox := HBoxContainer.new()
+	hbox.name = "HBoxContainer"
+	var row := HBoxContainer.new()
+	row.name = "HBoxContainer"
+	hbox.add_child(row)
+	margin.add_child(hbox)
+	bar.add_child(margin)
+	ui.add_child(bar)
 	var state := State.new()
 	screen = load("res://plugins/retroforge/apps_screen.gd").new()
 	screen.setup(state, load("res://plugins/retroforge/downloads_page.gd"), "Downloads", "RetroForgeDownloadsScreen")
@@ -4680,6 +4692,31 @@ func run() -> void:
 		await press("ogui_east")
 		await create_timer(0.3).timeout
 		check(tab + ": Back from the page: the list", [where(), screen._page_machine.current_state() == null], ["list", true])
+	# Y on Finished (Clear all) is the page's only while it is in front: a popup over it (the quick bar,
+	# the main menu) keeps Y, and the bottom bar's hint goes while it is open and once nothing is left.
+	var popup_sm := load("res://assets/state/state_machines/popup_state_machine.tres") as StateMachine
+	for c in screen._list.get_children():
+		if c.get("text") == "Finished":
+			c.grab_focus()
+	await frames()
+	await press("ui_accept")
+	await create_timer(0.3).timeout
+	var page = screen.page
+	check("Finished with history: Y's hint shows", is_instance_valid(page._hint) and page._hint.visible, true)
+	var over := State.new()
+	if not popup_sm.allowed_states.is_empty() and not over in popup_sm.allowed_states:
+		popup_sm.allowed_states.append(over)
+	popup_sm.push_state(over)
+	await frames()
+	check("a popup over Finished: no hint", is_instance_valid(page._hint) and page._hint.visible, false)
+	await press("ogui_west")
+	check("a popup over Finished: Y leaves the history", page.history.size(), 1)
+	popup_sm.remove_state(over)
+	await frames()
+	check("the popup gone: the hint is back", is_instance_valid(page._hint) and page._hint.visible, true)
+	await press("ogui_west")
+	await create_timer(0.3).timeout
+	check("Y empties Finished, and the hint goes", [page.history.size(), page._hint.visible, where()], [0, false, "list"])
 	await press("ogui_east")
 	check("Back on the list closes the screen", menu_sm.current_state() == null, true)
 	quit(failed)

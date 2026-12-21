@@ -40,10 +40,13 @@ const STEPS := {"preparing": "Preparing", "checking": "Checking files", "downloa
 const STEAM_LIBRARY := "retroforge-steam"
 ## The libraries whose games update (Xbox Cloud Gaming installs nothing).
 const UPDATE_LIBRARIES := {"retroforge-steam": "Steam", "retroforge-gog": "GOG", "retroforge-epic": "Epic Games"}
-## The gamepad button for Clear all on Finished and Cancel on Downloading: X (OGUI gives Y to its search bar).
+## The gamepad button for Clear all on Finished and Cancel on Downloading: Y (OGUI's ogui_west; X, its
+## ogui_north, is the search bar's).
 const CLEAR_ACTION := "ogui_west"
 const HINTS := {"now": "Cancel", "done": "Clear all"}
 var input_icon_script := load("res://core/ui/components/input_icon.gd") as GDScript
+## The main menu, the quick bar, dialogs and the on-screen keyboard: over the page, Y is theirs.
+var popup_state_machine := load("res://assets/state/state_machines/popup_state_machine.tres") as StateMachine
 
 signal activity_changed
 ## The page lost its last selectable row while it had the focus (the download it showed ended):
@@ -129,6 +132,7 @@ func _ready() -> void:
 			_timer.stop()
 		_show_hint())
 	get_viewport().gui_focus_changed.connect(_on_focus_changed)
+	popup_state_machine.state_changed.connect(_on_popup_changed)
 
 
 ## InstallManager is OGUI's, and outlives this page (the plugin unloaded).
@@ -137,6 +141,8 @@ func _exit_tree() -> void:
 		_hint.queue_free()
 	if get_viewport().gui_focus_changed.is_connected(_on_focus_changed):
 		get_viewport().gui_focus_changed.disconnect(_on_focus_changed)
+	if popup_state_machine.state_changed.is_connected(_on_popup_changed):
+		popup_state_machine.state_changed.disconnect(_on_popup_changed)
 	for pair in [[install_manager.install_started, _on_activity], [install_manager.install_queued, _on_activity],
 			[install_manager.install_completed, _on_install_completed],
 			[install_manager.uninstall_completed, _on_uninstall_completed]]:
@@ -365,6 +371,7 @@ func _refresh() -> void:
 	if shape != _shape:
 		_build(rows)
 		_shape = shape
+		_show_hint()
 		return
 	for r in rows:
 		var node = _live.get(r["key"])
@@ -685,10 +692,11 @@ func clear_history() -> void:
 	activity_changed.emit()
 
 
-## X on Finished is Clear all; on Downloading it cancels the focused row (the download, or a paused
-## game off the list). OGUI gives X nothing in its menus (only the on-screen keyboard's space).
+## Y on Finished is Clear all; on Downloading it cancels the focused row (the download, or a paused
+## game off the list). OGUI gives Y nothing in its menus (only the on-screen keyboard's space). A menu
+## open over the page keeps it: Y in the quick bar emptied Finished behind it.
 func _input(event: InputEvent) -> void:
-	if not emulator_id in HINTS or not is_visible_in_tree() or not event.is_action(CLEAR_ACTION):
+	if not emulator_id in HINTS or not _in_front() or not event.is_action(CLEAR_ACTION):
 		return
 	var osk := get_tree().get_first_node_in_group("osk")
 	if osk and osk.is_visible_in_tree():
@@ -699,17 +707,32 @@ func _input(event: InputEvent) -> void:
 	if emulator_id == "done":
 		clear_history()
 		return
-	var node: Node = get_viewport().gui_get_focus_owner()
-	while node != null and node != self and not node.has_meta("cancel"):
-		node = node.get_parent()
-	var cancel = node.get_meta("cancel", null) if node != null and node != self else null
-	if cancel is Callable and cancel.is_valid():
+	var cancel = _focused_cancel()
+	if cancel != null:
 		cancel.call()
 
 
 func _on_focus_changed(_node: Control) -> void:
 	if emulator_id == "now" and is_visible_in_tree():
 		_show_hint()
+
+
+func _on_popup_changed(_from: State, _to: State) -> void:
+	_show_hint()
+
+
+## Shown, with no popup over it: what Y is for.
+func _in_front() -> bool:
+	return is_visible_in_tree() and popup_state_machine.current_state() == null
+
+
+## The cancel of the focused row (the nearest node with the meta), or null: what Y does on Downloading.
+func _focused_cancel() -> Variant:
+	var node: Node = get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+	while node != null and node != self and not node.has_meta("cancel"):
+		node = node.get_parent()
+	var cancel = node.get_meta("cancel", null) if node != null and node != self else null
+	return cancel if cancel is Callable and cancel.is_valid() else null
 
 
 ## What X does on the focused row ("" when the row does not say): the nearest node with the meta.
@@ -720,10 +743,12 @@ func _focused_x() -> String:
 	return str(node.get_meta("x", "")) if node != null and node != self else ""
 
 
-## X's icon in OGUI's bottom bar (its context_bar group, beside Accept and Back) with what X does on the
-## page shown: Clear all on Finished, Cancel on Downloading (Delete on a paused Steam or GOG install).
+## Y's icon in OGUI's bottom bar (its context_bar group, beside Accept and Back) with what Y does on the
+## page in front: Clear all on Finished with something in it, Cancel on Downloading with a download or
+## paused game focused (Delete on a paused Steam or GOG install). None when Y would do nothing.
 func _show_hint() -> void:
-	var on: bool = emulator_id in HINTS and is_visible_in_tree()
+	var on: bool = emulator_id in HINTS and _in_front() \
+		and (not history.is_empty() if emulator_id == "done" else _focused_cancel() != null)
 	if not on:
 		if is_instance_valid(_hint):
 			_hint.visible = false
