@@ -90,6 +90,7 @@ var _osk_sounds: RefCounted  # osk_sounds.gd: Settings > Controllers > Keyboard 
 var _buttons: RefCounted  # button_layout.gd
 var _pause: RefCounted  # pause_on_menu.gd: Settings > Games > Pause game in menus
 var _cloud: RefCounted  # cloud_conflict.gd: which saves to keep when Steam Cloud's and this device's differ
+var _power_hold: RefCounted  # power_hold.gd: a hold of the power key opens the power menu
 var _background: RefCounted  # background_freeze.gd: background work frozen while a game runs
 var _motion: RefCounted  # motion_sensors.gd: the Sensor Core's accel and gyro stream while a game runs
 var _fast_cores: RefCounted  # fast_cores_setting.gd: Settings > Games > Fast cores only
@@ -175,6 +176,8 @@ func _ready() -> void:
 	_rescan_timer.timeout.connect(_on_rescan_timer)
 	add_child(_rescan_timer)
 	_rescan_timer.start()
+	# Before the steps below: a hold of the power key opens the menu from the first frame.
+	_power_hold = load(plugin_base.path_join("power_hold.gd")).new().setup(get_tree())
 	# The settings menu is not ready yet when plugins initialise: add our page a frame later.
 	# From here on one step a frame, in the same order: done in one go these steps held the main
 	# thread ~1.4 s (each script compiled from the zip, each page and row built), and gamescope keeps
@@ -362,6 +365,8 @@ func unload() -> void:
 		_osk_sounds.detach()
 	if _pause:
 		_pause.detach()
+	if _power_hold:
+		_power_hold.detach()
 	if _background:
 		_background.detach()
 	if _motion:

@@ -94,6 +94,12 @@ sys.exit(0 if min(adds) >= 0 and max(adds) < first else 1)
 PY2
 grep -q 'load(plugin_base.path_join("screensaver.gd")).new().setup(get_tree(), plugin_base)' "$SRC/plugin.gd" && grep -q '_screensaver.detach()' "$SRC/plugin.gd" \
   && ok "plugin.gd sets up and detaches the screensaver" || bad "plugin.gd does not load screensaver.gd"
+grep -q '_power_hold = load(plugin_base.path_join("power_hold.gd")).new().setup(get_tree())' "$SRC/plugin.gd" && grep -q '_power_hold.detach()' "$SRC/plugin.gd" \
+  && ok "plugin.gd sets up and detaches power_hold.gd (a power key hold opens the power menu)" || bad "plugin.gd does not load power_hold.gd: a power key hold does nothing"
+grep -q '^const REQUEST := "/run/retroforge/power-menu"$' "$SRC/power_hold.gd" \
+  && grep -q '^MENU_REQUEST=\$RUN/retroforge/power-menu$' "$ROOT/rootfs/overlay/usr/bin/retroforge-powerbuttond" \
+  && grep -q 'retroforge/power-menu.pid' "$ROOT/rootfs/overlay/usr/bin/retroforge-powerbuttond" \
+  && ok "power_hold.gd reads the ask where retroforge-powerbuttond writes it" || bad "power_hold.gd and retroforge-powerbuttond disagree on the ask's path"
 # Settings > Controllers > Lighting (led_settings.gd): the same crash rule (every component in the
 # tree before it is touched), the brightness listened to only once the slider's range is set (else
 # building the page writes one), after Calibration (the swatches' FocusGroup is the page's bottom
@@ -4484,6 +4490,93 @@ func run() -> void:
 GD
     out="$(cd "$OGUI_PROJECT" && FAKE_DIR="$SS" DESKTOP_ART="$ROOT/rootfs/overlay/usr/share/retroforge/desktop-art" PATH="$SS/bin:$PATH" HOME="$SS/home" XDG_DATA_HOME="$SS/data" XDG_CONFIG_HOME="$SS/home/.config" timeout 120 "$GODOT" --headless --path . --script res://retroforge_screensaver_test.gd 2>&1)"; rc=$?
     rm -f "$OGUI_PROJECT/retroforge_screensaver_test.gd"
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+    PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+    if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR' | head -3)"
+    fi
+    if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
+      bad "a script did not compile or failed: $(printf '%s\n' "$out" | grep -A2 'SCRIPT ERROR' | head -6)"
+    fi
+  fi
+  # =================================================================================================
+  # A hold of the power key opens the power menu (power_hold.gd; user, 2026-12-21, as on Android):
+  # it tells retroforge-powerbuttond it listens (OGUI's pid), opens the menu on a fresh ask only (not
+  # one from before it started, nor a stale one), the hold reaching the window as input (what wakes
+  # the screensaver and the dimmed screen), a second hold leaving the open menu as it is.
+  CASE="power hold"
+  if [ -z "$OGUI_PROJECT" ] || [ ! -f "$OGUI_PROJECT/project.godot" ]; then
+    printf '  skip %s -- no OGUI project (set RETROFORGE_OGUI_PROJECT)\n' "$CASE"
+  else
+    PH="$T/power-hold"
+    mkdir -p "$PH/run"
+    cp "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
+    cat >"$OGUI_PROJECT/retroforge_power_hold_test.gd" <<'GD'
+extends SceneTree
+
+const P := "res://plugins/retroforge/"
+var failed := 0
+var D := OS.get_environment("FAKE_DIR")
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   power hold -- ", what)
+	else:
+		failed += 1
+		print("  FAIL power hold -- ", what, ": got ", got, ", want ", want)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+## The daemon's ask: the hold's time, Unix ms.
+func ask(ms: int) -> void:
+	var f := FileAccess.open(D.path_join("power-menu"), FileAccess.WRITE)
+	f.store_string("%d\n" % ms)
+	f.close()
+
+func now_ms() -> int:
+	return int(Time.get_unix_time_from_system() * 1000.0)
+
+func wait(s: float) -> void:
+	await create_timer(s).timeout
+
+func run() -> void:
+	var got: Array[String] = []
+	root.window_input.connect(func(e: InputEvent):
+		if e is InputEventAction:
+			got.append(("release " if e.is_released() else "") + str(e.action)))
+	var popups := load("res://assets/state/state_machines/popup_state_machine.tres") as StateMachine
+	var power := load("res://assets/state/states/power_menu.tres") as State
+	ask(now_ms())  # left from before OGUI started
+	var hold = load(P + "power_hold.gd").new()
+	hold.request_path = D.path_join("power-menu")
+	hold.setup(self)
+	var pid_file: String = hold.listening_path()
+	check("it listens: OGUI's pid where retroforge-powerbuttond looks", [pid_file, FileAccess.get_file_as_string(pid_file).strip_edges()],
+		[OS.get_environment("XDG_RUNTIME_DIR").path_join("retroforge/power-menu.pid"), str(OS.get_process_id())])
+	await wait(0.5)
+	check("an ask from before it started opens nothing", popups.stack_length(), 0)
+	await wait(1.1)  # the next ask is written in a later second (the file's modified time)
+	ask(now_ms() - 10000)
+	await wait(0.5)
+	check("a stale ask opens nothing", popups.stack_length(), 0)
+	await wait(1.1)
+	ask(now_ms())
+	await wait(0.5)
+	check("a fresh ask opens the power menu", popups.current_state(), power)
+	check("the hold reaches the window as input", got, ["retroforge_power_hold", "release retroforge_power_hold"] as Array[String])
+	await wait(1.1)
+	ask(now_ms())
+	await wait(0.5)
+	check("a second hold leaves the open menu as it is", popups.stack_length(), 1)
+	hold.detach()
+	check("detach: it no longer listens", FileAccess.file_exists(pid_file), false)
+	popups.clear_states()
+	quit(failed)
+GD
+    out="$(cd "$OGUI_PROJECT" && FAKE_DIR="$PH" XDG_RUNTIME_DIR="$PH/run" HOME="$PH" timeout 120 "$GODOT" --headless --path . --script res://retroforge_power_hold_test.gd 2>&1)"; rc=$?
+    rm -f "$OGUI_PROJECT/retroforge_power_hold_test.gd"
     printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
     n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
     PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))

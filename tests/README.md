@@ -35,6 +35,7 @@ are invoked directly there rather than through `make test-disk` — a failure na
   `test-pipefail-guards.sh` (no yes/no guard fails under `pipefail` when `grep -q` exits early).
 - **Device behaviour** — `test-pairingd.sh`,
   `test-fan-curve.sh`, `test-cpu-scheduler.sh`, `test-power-led.sh`, `test-suspend.sh`,
+  `test-powerbuttond.sh` (a tap suspends, a hold opens the power menu, a 10 s hold powers off),
   `test-gamescope-display.sh` (which /run/user/<uid>/ holds the live gamescope socket),
   `test-storage.sh`, `test-device-env.sh` (the per-board facts, incl. a dual-screen board's
   second panel), `test-session.sh` (the shell gamescope hosts), `test-ogui-patches.sh` (the logic

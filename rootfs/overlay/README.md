@@ -34,7 +34,7 @@ gamescope flags that shell needs.
 **HW-support — Qualcomm backings for handheld affordances**
 `retroforge-rest` (userspace "rest mode"/fake-suspend), the suspend engine (a `systemd-suspend.service`
 drop-in redirects logind `Suspend()` into `retroforge-suspend`; `retroforge-powerbuttond` runs a
-configurable short/long-press action, suspend and power-off by default), the power-policy daemon
+configurable tap action, suspend by default; a hold opens the shell's power menu and a 10 s hold powers off), the power-policy daemon
 `retroforge-powerd`, the key-pairing agent `retroforge-pairingd`, Bluetooth, and `systemd-timesyncd`.
 All enabled via shipped presets + `*.target.wants` symlinks. No Wi-Fi resume hook ships (NM
 re-associates unaided). `etc/systemd/system/systemd-rfkill.{service,socket} -> /dev/null`: the
