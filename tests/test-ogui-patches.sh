@@ -1405,6 +1405,24 @@ else
     && ok "a key's name checks for no character before String.chr" || bad "a key's name still calls String.chr(0)"
   grep -q '^+	var character := String.chr(event.unicode) if event.unicode != 0 else ""$' "$P0108" \
     && ok "a special key's press makes no String.chr(0)" || bad "a special key's press still calls String.chr(0)"
+# 0109: a tap or click on a bottom bar prompt sends its action, as its button does (user, 2026-12-21:
+# the prompts were labels only, and with no pad at hand the quick bar could not be opened).
+CASE="a tap on a bottom bar prompt does what its button does (0109)"
+P0109="$PATCHES/0109-context-bar-a-tap-on-a-prompt-does-what-its-button-does.patch"
+if [ ! -f "$P0109" ]; then
+  bad "missing $P0109"
+else
+  grep -q "^patches: .* 0109-context-bar-a-tap-on-a-prompt-does-what-its-button-does.patch" "$ROOT/packages/opengamepadui/source.pin" \
+    && ok "it is in the series" || bad "it is not in source.pin's series"
+  grep -q '^+func _gui_input(event: InputEvent) -> void:$' "$P0109" \
+    && grep -q '^+	if _prompt_at(click.global_position) != prompt:$' "$P0109" \
+    && grep -q '^+		action.action = prompt.path$' "$P0109" && grep -q '^+		Input.parse_input_event(action)$' "$P0109" \
+    && ok "a tap that lifts on the prompt it went down on sends the prompt's action" \
+    || bad "a tap on a prompt sends nothing"
+  grep -q '^+		if prompt and prompt.is_visible_in_tree() and InputMap.has_action(prompt.path) \\$' "$P0109" \
+    && grep -q '^+	for node in find_children("\*", "", true, false):$' "$P0109" \
+    && ok "only shown prompts that name an action are tappable, the plugin's own included" \
+    || bad "a hidden prompt, or one naming a key, can be tapped"
 fi
 
 echo

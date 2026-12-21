@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 21 Dec 2026 19:10:00 +0000
+Subject: [PATCH] feat(ContextBar): a tap on a prompt does what its button does
+
+The bottom bar's prompts (Accept, Back, Quick Bar Menu, a page's own
+such as Clear all) were labels only: a tap or a click on one did
+nothing, and with no pad at hand the quick bar could not be opened.
+
+A tap or click on a prompt sends its action, pressed then released,
+when it lifts on the prompt it went down on. The prompt dims while
+held.
+---
+ core/ui/card_ui/navigation/context_bar_menu.gd | 47 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 47 insertions(+)
+
+diff --git a/core/ui/card_ui/navigation/context_bar_menu.gd b/core/ui/card_ui/navigation/context_bar_menu.gd
+--- a/core/ui/card_ui/navigation/context_bar_menu.gd
++++ b/core/ui/card_ui/navigation/context_bar_menu.gd
+@@ -5,12 +5,17 @@
+ 
+ ## The game page (GameLaunchMenu) finds the bar by this group to show what L1 and R1 do there
+ const GROUP := "context_bar"
++## A prompt is dimmed to this while a finger or the mouse holds it
++const PRESSED_ALPHA := 0.6
+ 
+ @onready var time_label: Label = $%TimeLabel
+ @onready var previous_game: Control = $%PreviousGame
+ @onready var next_game: Control = $%NextGame
+ 
++## The prompt a tap went down on, sent when the tap lifts on it
++var _pressed: InputIcon
+ 
++
+ # Called when the node enters the scene tree for the first time.
+ func _ready() -> void:
+ 	add_to_group(GROUP)
+@@ -23,6 +28,48 @@ func _ready() -> void:
+ 	add_child(time_timer)
+ 	_on_update_time()
+ 	_on_state_changed(null, null)
++
++
++## A tap or click on a button prompt in the bar does what that button does: Quick Bar Menu opens the
++## quick bar, Back goes back (on Home, to the main menu), Accept presses what is selected, and a
++## page's own prompt (Clear all on Downloads) its action. The prompt's action is sent as the button
++## sends it, pressed then released, when the tap lifts on the prompt it went down on.
++func _gui_input(event: InputEvent) -> void:
++	var click := event as InputEventMouseButton
++	if click == null or click.button_index != MOUSE_BUTTON_LEFT:
++		return
++	if click.pressed:
++		_pressed = _prompt_at(click.global_position)
++		if _pressed:
++			_pressed.modulate.a = PRESSED_ALPHA
++			accept_event()
++		return
++	if not is_instance_valid(_pressed):
++		_pressed = null
++		return
++	var prompt := _pressed
++	_pressed = null
++	prompt.modulate.a = 1.0
++	accept_event()
++	if _prompt_at(click.global_position) != prompt:
++		return
++	logger.debug("Prompt tapped: " + prompt.path)
++	for down in [true, false]:
++		var action := InputEventAction.new()
++		action.action = prompt.path
++		action.pressed = down
++		Input.parse_input_event(action)
++
++
++## The prompt shown at a point whose path is an action: one that names a key or button itself has
++## nothing to send.
++func _prompt_at(at: Vector2) -> InputIcon:
++	for node in find_children("*", "", true, false):
++		var prompt := node as InputIcon
++		if prompt and prompt.is_visible_in_tree() and InputMap.has_action(prompt.path) \
++				and prompt.get_global_rect().has_point(at):
++			return prompt
++	return null
+ 
+ 
+ func _on_state_changed(from: State, to: State):
