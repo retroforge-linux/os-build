@@ -1,0 +1,54 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 21 Dec 2026 13:00:00 -0800
+Subject: [PATCH] Timeline: a semaphore that is no DRM syncobj makes no timeline
+
+CTimeline::Create exports a Vulkan timeline semaphore and imports its fd
+as a DRM syncobj. Under Venus (virtio-gpu, the RetroForge Mac VM) that fd
+is not one: the import failed and the timeline kept handle 0. When the
+pooled images of an override blit were replaced (the store sign-in
+Chromium's window), destroying that exported semaphore crashed Venus and
+took gamescope down.
+
+The first semaphore whose fd gives no syncobj handle is kept for good,
+never destroyed, and Create returns no timeline from then on, as when
+the semaphore cannot be made: the pooled images that need one (override
+blits, preemptive upscale) are skipped. Drivers whose semaphores are
+syncobjs (Turnip, RADV) are unchanged.
+---
+ src/Timeline.cpp | 20 +++++++++++++++++++-
+ 1 file changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/src/Timeline.cpp b/src/Timeline.cpp
+--- a/src/Timeline.cpp
++++ b/src/Timeline.cpp
+@@ -30,11 +30,29 @@
+ 
+     /*static*/ std::shared_ptr<CTimeline> CTimeline::Create( const TimelineCreateDesc_t &desc )
+     {
++        // A driver whose exported timeline semaphores are no DRM syncobjs (Venus, in a VM) cannot back a
++        // timeline: the import gives no handle, and destroying such an exported semaphore crashes Venus.
++        // The first one that fails is kept for good, and no timeline is made from then on.
++        static bool s_bUnsupported = false;
++        if ( s_bUnsupported )
++            return nullptr;
++
+         std::shared_ptr<VulkanTimelineSemaphore_t> pSemaphore = g_device.CreateTimelineSemaphore( desc.ulStartingPoint, true );
+         if ( !pSemaphore )
+             return nullptr;
+ 
+-        return std::make_shared<CTimeline>( pSemaphore->GetFd(), std::move( pSemaphore ) );
++        int32_t nSyncobjFd = pSemaphore->GetFd();
++        uint32_t uSyncobjHandle = nSyncobjFd >= 0 ? SyncobjFdToHandle( nSyncobjFd ) : 0;
++        if ( !uSyncobjHandle )
++        {
++            s_TimelineLog.errorf( "Timeline semaphores are no DRM syncobjs here: no timelines" );
++            s_bUnsupported = true;
++            // Kept on purpose, with its fd: never destroyed.
++            (void) new std::shared_ptr<VulkanTimelineSemaphore_t>( std::move( pSemaphore ) );
++            return nullptr;
++        }
++
++        return std::make_shared<CTimeline>( nSyncobjFd, uSyncobjHandle, std::move( pSemaphore ) );
+     }
+ 
+     CTimeline::CTimeline( int32_t nSyncobjFd, std::shared_ptr<VulkanTimelineSemaphore_t> pSemaphore )
