@@ -1356,18 +1356,123 @@ else
     && ok "the name shows only with no logo, and goes while the next game's art loads" || bad "the name and the logo can show together, or an old name stays"
 fi
 
-# 0106: a disabled CardButton is greyed out (Mac VM, 2026-12-21: Scrape on a build with no ScreenScraper
-# login, Update now while signed out, looked like buttons that work and did nothing on A).
-CASE="a disabled card button is greyed out (0106)"
-P0106="$PATCHES/0106-card-button-a-disabled-one-is-greyed-out.patch"
+# 0106: disabled controls are greyed out and passed over (Mac VM, 2026-12-21: Scrape on a build with no
+# ScreenScraper login, Update now while signed out, looked like buttons that work and did nothing on A;
+# user on the Pocket Max, same day: greyed-out rows still took the focus, and the disabled "Scrape new
+# games automatically" switch sat on a box that looked like a tick box).
+CASE="disabled controls are greyed out and passed over (0106)"
+P0106="$PATCHES/0106-disabled-controls-are-greyed-out-and-passed-over.patch"
 if [ ! -f "$P0106" ]; then
   bad "missing $P0106"
 else
-  grep -q "^patches: .* 0106-card-button-a-disabled-one-is-greyed-out.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  grep -q "^patches: .* 0106-disabled-controls-are-greyed-out-and-passed-over.patch" "$ROOT/packages/opengamepadui/source.pin" \
     && ok "it is in the series" || bad "it is not in source.pin's series"
   grep -q '^+@export var disabled := false:$' "$P0106" && grep -q '^+		modulate.a = DISABLED_ALPHA if v else 1.0$' "$P0106" \
     && grep -q '^+const DISABLED_ALPHA := 0.5$' "$P0106" \
-    && ok "setting disabled dims the button, clearing it restores it" || bad "a disabled CardButton still looks enabled"
+    && ok "setting disabled dims the card button, clearing it restores it" || bad "a disabled CardButton still looks enabled"
+  [ "$(grep -c '^+		FocusGroup.skip_while_disabled(self, v)$' "$P0106")" = 4 ] \
+    && grep -q '^+			FocusGroup.skip_while_disabled(option_button, v)$' "$P0106" \
+    && grep -q '^+	FocusGroup.skip_while_disabled(option_button, disabled)$' "$P0106" \
+    && grep -q '^+			FocusGroup.skip_while_disabled(check_button, v)$' "$P0106" \
+    && grep -q '^+	FocusGroup.skip_while_disabled(check_button, disabled)$' "$P0106" \
+    && ok "card buttons, setting rows, toggles and dropdowns (and the switch or list button inside) are passed over while disabled" \
+    || bad "a disabled card button, setting row, toggle or dropdown still takes the focus"
+  grep -q '^+	check_button.add_theme_stylebox_override("disabled", check_button.get_theme_stylebox("normal"))$' "$P0106" \
+    && ok "a disabled switch is drawn without Godot's disabled box (it looked like a tick box)" \
+    || bad "a disabled toggle's switch sits on a box"
+  grep -q '^+	if not current_focus or current_focus.focus_mode != Control.FOCUS_ALL or not current_focus.is_visible_in_tree():$' "$P0106" \
+    && ok "a FocusGroup coming back to a child that can no longer take the focus finds one that can" \
+    || bad "a FocusGroup grabs the focus on a disabled child, and nothing has it"
+  grep -q '^+	card_button.disabled = disabled$' "$P0106" \
+    && ok "a setting row disabled before it was ready disables its button" || bad "a row disabled early leaves its button working"
+  if [ -z "$GODOT" ]; then
+    printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
+  else
+    # The helper as the patch adds it to FocusGroup, beside a stand-in group that counts its rebuilds.
+    { printf 'extends Node\n\nclass FakeGroup extends Node:\n\tvar rebuilt := 0\n\tfunc recalculate_focus() -> void:\n\t\trebuilt += 1\n\n'
+      awk '/^\+## Takes a disabled control out of the D-pad/ { f = 1 } f && /^[ +]# Recursively searches/ { exit } f { print substr($0, 2) }' "$P0106" \
+        | sed 's/FocusGroup/FakeGroup/g'; } > "$T/skip.gd"
+    grep -q '^static func skip_while_disabled(control: Control, disabled: bool) -> void:$' "$T/skip.gd" \
+      && ok "the patch adds FocusGroup.skip_while_disabled" || bad "skip_while_disabled not found in the patch"
+    printf 'config_version=5\n[application]\nconfig/name="ogui-patches-test"\n' > "$T/project.godot"
+    cat > "$T/skip_test.gd" <<GD
+extends SceneTree
+# Three buttons in a box, chained as a FocusGroup chains them, and a fourth that never takes the focus.
+
+const Skip := preload("res://skip.gd")
+var failed := 0
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func run() -> void:
+	var box := VBoxContainer.new()
+	box.size = Vector2(200, 400)
+	root.add_child(box)
+	var b: Array[Button] = []
+	for i in 4:
+		var button := Button.new()
+		button.text = "b%d" % i
+		button.custom_minimum_size = Vector2(100, 40)
+		box.add_child(button)
+		b.append(button)
+	b[3].focus_mode = Control.FOCUS_NONE
+	var group := Skip.FakeGroup.new()
+	box.add_child(group)
+	for i in 2:
+		b[i].focus_neighbor_bottom = b[i + 1].get_path()
+		b[i + 1].focus_neighbor_top = b[i].get_path()
+	await process_frame
+
+	b[1].disabled = true
+	Skip.skip_while_disabled(b[1], true)
+	check("a disabled button takes no focus", b[1].focus_mode, Control.FOCUS_NONE)
+	check("its box's FocusGroup is rebuilt", group.rebuilt, 1)
+	check("the D-pad goes from the one before it to the one after", b[0].find_valid_focus_neighbor(SIDE_BOTTOM), b[2])
+	check("and back", b[2].find_valid_focus_neighbor(SIDE_TOP), b[0])
+	Skip.skip_while_disabled(b[1], true)
+	check("disabled again: nothing more happens", group.rebuilt, 1)
+	b[1].disabled = false
+	Skip.skip_while_disabled(b[1], false)
+	check("enabled again, it takes the focus as before", b[1].focus_mode, Control.FOCUS_ALL)
+	check("and the group is rebuilt", group.rebuilt, 2)
+
+	b[1].grab_focus()
+	await process_frame
+	b[1].disabled = true
+	Skip.skip_while_disabled(b[1], true)
+	check("the focused one keeps the focus when it is disabled", [b[1].has_focus(), b[1].focus_mode], [true, Control.FOCUS_ALL])
+	b[2].grab_focus()
+	await process_frame
+	check("and is passed over once the focus moves on", b[1].focus_mode, Control.FOCUS_NONE)
+	b[1].disabled = false
+	Skip.skip_while_disabled(b[1], false)
+
+	b[3].disabled = true
+	Skip.skip_while_disabled(b[3], true)
+	b[3].disabled = false
+	Skip.skip_while_disabled(b[3], false)
+	check("one that never took the focus does not take it once enabled", b[3].focus_mode, Control.FOCUS_NONE)
+	quit(failed)
+GD
+    out="$(cd "$T" && timeout 60 "$GODOT" --headless --path . --script res://skip_test.gd 2>&1)"; rc=$?
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+    PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+    if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR' | head -3)"
+    fi
+    if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
+      bad "a script did not compile or failed: $(printf '%s\n' "$out" | grep -A2 'SCRIPT ERROR' | head -6)"
+    fi
+  fi
 fi
 
 # 0041 holds the mappings it loads as Resources (Mac VM, 2026-12-21): typed InputIconMapping, the

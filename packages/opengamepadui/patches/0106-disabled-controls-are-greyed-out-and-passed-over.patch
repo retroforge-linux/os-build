@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 21 Dec 2026 20:10:00 +0000
+Subject: [PATCH] fix(components): disabled controls are greyed out and passed
+ over
+
+A disabled CardButton ignored A, but it looked exactly like one that
+works, focused or not: Check for updates while it checks, a button
+whose game cannot pause, a setting the build cannot use. The theme's
+disabled look only reaches plain Buttons. And every disabled control
+(card button, setting row, toggle, dropdown) still took the focus, so
+the D-pad stopped on rows that do nothing.
+
+A disabled CardButton is drawn at half opacity. A disabled card
+button, setting row, toggle or dropdown cannot take the focus, so
+Godot's neighbours and the FocusGroups pass over it; one that has the
+focus when it is disabled keeps it until the focus moves on, and the
+box's FocusGroup is rebuilt when one changes. A FocusGroup coming back
+to a child that can no longer take the focus finds one that can.
+
+A disabled toggle's switch was drawn on Godot's default disabled box,
+which looked like a tick box: it is drawn as the switch, dimmed.
+
+A setting row disabled before it was ready now disables its button.
+---
+ core/systems/input/focus_group.gd | 43 ++++++++++++++++++++++++++++++++++++++++++-
+ core/ui/components/card_button.gd | 11 ++++++++++-
+ core/ui/components/card_button_setting.gd | 2 ++
+ core/ui/components/dropdown.gd | 3 +++
+ core/ui/components/toggle.gd | 6 ++++++
+ 5 files changed, 63 insertions(+), 2 deletions(-)
+
+diff --git a/core/systems/input/focus_group.gd b/core/systems/input/focus_group.gd
+--- a/core/systems/input/focus_group.gd
++++ b/core/systems/input/focus_group.gd
+@@ -123,7 +123,8 @@
+ func grab_focus() -> void:
+ 	if not is_focused():
+ 		focus_stack.push(self)
+-	if not current_focus:
++	# One that can no longer take the focus (disabled since: skip_while_disabled) gives way to one that can
++	if not current_focus or current_focus.focus_mode != Control.FOCUS_ALL or not current_focus.is_visible_in_tree():
+ 		current_focus = find_focusable(parent.get_children(), parent)
+ 		logger.trace("Found focus node: " + str(current_focus))
+ 	if current_focus:
+@@ -228,6 +229,46 @@
+ 			return focusable
+ 	logger.trace("Node has no focusable children.")
+ 	return null
++
++
++## Takes a disabled control out of the D-pad's way: Godot's focus neighbours and every FocusGroup pass
++## over a control that cannot take the focus, so the D-pad goes from the control before it to the one
++## after. One that has the focus when it is disabled keeps it until the focus moves on, so the D-pad
++## still leaves it. Enabled again, it takes the focus as it did before. Its box's FocusGroup is rebuilt
++## either way, so the neighbours follow.
++static func skip_while_disabled(control: Control, disabled: bool) -> void:
++	if not disabled:
++		if control.has_meta(_SAVED_FOCUS_MODE):
++			control.focus_mode = control.get_meta(_SAVED_FOCUS_MODE)
++			control.remove_meta(_SAVED_FOCUS_MODE)
++			_rebuild_around(control)
++		return
++	if control.focus_mode == Control.FOCUS_NONE:
++		return
++	if not control.has_meta(_SAVED_FOCUS_MODE):
++		control.set_meta(_SAVED_FOCUS_MODE, control.focus_mode)
++	if control.has_focus():
++		if not control.has_meta(_SKIP_WHEN_LEFT):
++			control.set_meta(_SKIP_WHEN_LEFT, true)
++			control.focus_exited.connect(func() -> void:
++				control.remove_meta(_SKIP_WHEN_LEFT)
++				skip_while_disabled(control, bool(control.get("disabled"))), CONNECT_ONE_SHOT)
++		return
++	control.focus_mode = Control.FOCUS_NONE
++	_rebuild_around(control)
++
++
++const _SAVED_FOCUS_MODE := &"focus_group_enabled_focus_mode"
++const _SKIP_WHEN_LEFT := &"focus_group_skip_when_left"
++
++
++static func _rebuild_around(control: Control) -> void:
++	var box := control.get_parent()
++	if not box:
++		return
++	for node in box.get_children():
++		if node is FocusGroup and node.is_node_ready():
++			(node as FocusGroup).recalculate_focus()
+ 
+ 
+ # Recursively searches the given node children for a focusable node.
+diff --git a/core/ui/components/card_button.gd b/core/ui/components/card_button.gd
+--- a/core/ui/components/card_button.gd
++++ b/core/ui/components/card_button.gd
+@@ -9,8 +9,17 @@
+ signal button_down
+ signal player_button_down(metaname: String, dbus_path: String)
+ 
++const DISABLED_ALPHA := 0.5
++
+ @export_category("Button")
+-@export var disabled := false
++## Greyed out while disabled, as a disabled Button is, and passed over by the D-pad: a disabled card
++## button (Check for updates while it checks, a setting a build cannot use) looked like one that works,
++## took the focus, and did nothing on A.
++@export var disabled := false:
++	set(v):
++		disabled = v
++		modulate.a = DISABLED_ALPHA if v else 1.0
++		FocusGroup.skip_while_disabled(self, v)
+ 
+ @export_category("Label")
+ @export var text := "Button":
+diff --git a/core/ui/components/card_button_setting.gd b/core/ui/components/card_button_setting.gd
+--- a/core/ui/components/card_button_setting.gd
++++ b/core/ui/components/card_button_setting.gd
+@@ -38,6 +38,7 @@
+ 		disabled = v
+ 		if card_button:
+ 			card_button.disabled = v
++		FocusGroup.skip_while_disabled(self, v)
+ 		notify_property_list_changed()
+ 
+ @onready var label := $%Label as Label
+@@ -53,6 +54,7 @@
+ 	description_label.text = description
+ 	description_label.visible = description != ""
+ 	hsep.visible = separator_visible
++	card_button.disabled = disabled
+ 
+ 	if Engine.is_editor_hint():
+ 		return
+diff --git a/core/ui/components/dropdown.gd b/core/ui/components/dropdown.gd
+--- a/core/ui/components/dropdown.gd
++++ b/core/ui/components/dropdown.gd
+@@ -24,6 +24,8 @@
+ 		disabled = v
+ 		if option_button:
+ 			option_button.disabled = v
++			FocusGroup.skip_while_disabled(option_button, v)
++		FocusGroup.skip_while_disabled(self, v)
+ @export var selected: int:
+ 	get:
+ 		if option_button:
+@@ -44,6 +46,7 @@
+ 	label.text = title
+ 	description_label.text = description
+ 	option_button.disabled = disabled
++	FocusGroup.skip_while_disabled(option_button, disabled)
+ 	if Engine.is_editor_hint():
+ 		return
+ 	option_button.focus_neighbor_bottom = focus_neighbor_bottom
+diff --git a/core/ui/components/toggle.gd b/core/ui/components/toggle.gd
+--- a/core/ui/components/toggle.gd
++++ b/core/ui/components/toggle.gd
+@@ -38,6 +38,8 @@
+ 		disabled = v
+ 		if check_button:
+ 			check_button.disabled = v
++			FocusGroup.skip_while_disabled(check_button, v)
++		FocusGroup.skip_while_disabled(self, v)
+ 		notify_property_list_changed()
+ 
+ @onready var label := $%Label as Label
+@@ -55,6 +57,10 @@
+ 	hsep.visible = separator_visible
+ 	check_button.button_pressed = button_pressed
+ 	check_button.disabled = disabled
++	FocusGroup.skip_while_disabled(check_button, disabled)
++	# Godot's default theme draws CheckButton's disabled state on a filled box (its other states on
++	# none), so a disabled switch looked like a tick box: it is drawn as the switch, dimmed.
++	check_button.add_theme_stylebox_override("disabled", check_button.get_theme_stylebox("normal"))
+ 
+ 	if Engine.is_editor_hint():
+ 		return
