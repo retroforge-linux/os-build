@@ -34,6 +34,7 @@ var page: Control  # apps_page.gd
 var logger := Log.get_logger("RetroForgeEmulators", Log.LEVEL.INFO)
 var _page_machine := StateMachine.new()
 var _list: VBoxContainer
+var _scroll: ScrollContainer  # the list's
 var _list_focus: FocusGroup
 var _title: Label
 var _content: MarginContainer
@@ -112,6 +113,7 @@ func _build_layout() -> void:
 	var list_margin := _margin(50, 20)
 	list_panel.add_child(list_margin)
 	var scroll := ScrollContainer.new()
+	_scroll = scroll
 	scroll.follow_focus = true
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	list_margin.add_child(scroll)
@@ -269,6 +271,17 @@ func _fill() -> void:
 	page.emulator_id = ""  # rebuild the page from the catalog just read
 	_show(focus.get_meta("emulator") if focus else "")
 	logger.info("%s screen: %d entr%s" % [title, ids.size(), "y" if ids.size() == 1 else "ies"])
+	_scroll_to_focus()
+
+
+## The first time the screen shows, its entry takes the focus before the list is laid out, and the
+## scroll followed the stale place: the list opened one entry down, its first entry (the one shown)
+## out of sight. A frame later the list has its real layout: scroll to the focused entry again.
+func _scroll_to_focus() -> void:
+	await get_tree().process_frame
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus and _list.is_ancestor_of(focus):
+		_scroll.ensure_control_visible(focus)
 
 
 ## A Clean up or a Delete changed the Left over entries: the list again, then the focus back on it. A

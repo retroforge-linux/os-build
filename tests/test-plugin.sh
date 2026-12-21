@@ -757,6 +757,19 @@ assert "entry.focus_entered.connect(_leave_page, CONNECT_DEFERRED)" in screen
 leave = screen[screen.index("func _leave_page("):]
 assert "if _page_machine.current_state() and focus and _list.is_ancestor_of(focus):" in leave and "_page_machine.pop_state()" in leave
 PYBACK
+# Apps opened its list one entry down the first time after OGUI started: the entry took the focus before
+# the never-shown screen was laid out and the scroll followed the stale place, hiding the first entry,
+# the one shown. Every fill scrolls to the focused entry again a frame later.
+python3 - "$SRC" <<'PYSCROLL' \
+  && ok "Apps, Downloads, Play Together: a fill scrolls the list to its focused entry once laid out" \
+  || bad "a list screen can open scrolled past its focused entry"
+import sys
+screen = open(sys.argv[1] + "/apps_screen.gd").read()
+fill = screen[screen.index("func _fill("):screen.index("func _scroll_to_focus(")]
+scroll = screen[screen.index("func _scroll_to_focus("):]
+assert "_scroll = scroll" in screen and "scroll.follow_focus = true" in screen and "\t_scroll_to_focus()\n" in fill
+assert scroll.index("await get_tree().process_frame") < scroll.index("_scroll.ensure_control_visible(focus)")
+PYSCROLL
 # Pause game in menus froze the store sign-in's Chromium whenever the Guide menu opened over it (Air X,
 # 2026-12-10), and would freeze an Xbox Cloud stream's, which then drops: neither is frozen. A Steam
 # game freezes as any app does (retroforge-steam-direct runs it in OGUI's tree): no retroforge-steam-keep.
