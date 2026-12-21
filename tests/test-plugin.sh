@@ -663,7 +663,7 @@ assert '"x": "Delete" if deletable else ""' in page and '_discard.bind(p["librar
 disc = page[page.index("func _discard("):page.index("func _unpause(")]
 assert "await InstallPause.ask_and_discard(" in disc  # the asking and deleting, shared with the game page's bin
 ask = pause[pause.index("static func ask_and_discard("):]
-assert 'dialog.open(focus, "Delete what was downloaded of %s?" % game, "Delete", "Keep")' in ask
+assert 'dialog.open(focus, "Delete what was downloaded of %s?" % game, "Delete", "Keep", false)  # B: Keep (OGUI 0113)' in ask
 assert "var done: bool = await library.discard(id, game)" in ask and "remove(library.library_id, id)" in ask
 assert ask.index("await dialog.choice_selected") < ask.index("await library.discard(id, game)")
 assert '_hint.set("text", x if x != "" else HINTS[emulator_id])' in page and 'node.set_meta("x", r.get("x", ""))' in page

@@ -100,7 +100,7 @@ static func ask_and_discard(library, id: String, game: String, focus, on_deletin
 	var dialog = tree.get_first_node_in_group("dialog") if tree else null
 	if library == null or dialog == null or not has(library.library_id, id):
 		return false
-	dialog.open(focus, "Delete what was downloaded of %s?" % game, "Delete", "Keep")
+	dialog.open(focus, "Delete what was downloaded of %s?" % game, "Delete", "Keep", false)  # B: Keep (OGUI 0113)
 	var yes: bool = await dialog.choice_selected
 	var installs = load("res://core/global/install_manager.tres")
 	var item = library.library_manager.get_app_by_name(game)

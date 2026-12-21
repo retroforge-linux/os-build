@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 21 Dec 2026 23:30:00 +0000
+Subject: [PATCH] fix(game page): the bin asks before it uninstalls
+
+The bin beside Settings uninstalled the game at once, one press from the
+game's Play button.
+
+It asks "Uninstall <game>?" first in OGUI's dialog, Uninstall or Keep, as
+it asks before it deletes a paused download. Nothing happens unless the
+answer is Uninstall and the game is still installed and not installing.
+
+B did nothing on the dialog, though the bottom bar says Back. A question
+can now say what B answers (open()'s back_choice); this one makes B Keep.
+Questions that do not say keep B doing nothing: the SD card's Format
+question has its no on the confirm button.
+---
+ core/ui/components/dialog.gd | 19 +++++++++++++++++--
+ core/ui/card_ui/launch/game_launch_menu.gd | 18 ++++++++++++++++++
+ 2 files changed, 35 insertions(+), 2 deletions(-)
+
+diff --git a/core/ui/components/dialog.gd b/core/ui/components/dialog.gd
+--- a/core/ui/components/dialog.gd
++++ b/core/ui/components/dialog.gd
+@@ -42,14 +42,27 @@
+ @onready var fade_effect := $%FadeEffect as Effect
+ 
+ var _return_node: Control = null
++## The answer B gives while the dialog is open (open()'s back_choice); null: B does nothing.
++var _back_choice: Variant = null
+ # Called when the node enters the scene tree for the first time.
+ func _ready() -> void:
+ 	confirm_button.button_up.connect(_on_selected.bind(true))
+ 	cancel_button.button_up.connect(_on_selected.bind(false))
+ 
+ 
++## B, for a question opened with a back_choice: that answer, on B's release. Its press is kept from
++## the page behind as well.
++func _input(event: InputEvent) -> void:
++	if _back_choice == null or not visible or not event.is_action("ogui_east"):
++		return
++	get_viewport().set_input_as_handled()
++	if event.is_released():
++		_on_selected(_back_choice)
++
++
+ ## Invoked when confirm or cancel is selected
+ func _on_selected(accepted: bool) -> void:
++	_back_choice = null
+ 	if close_on_selected:
+ 		closed.emit()
+ 	choice_selected.emit(accepted)
+@@ -58,8 +71,9 @@ func _on_selected(accepted: bool) -> void:
+ 	_return_node = null
+ 
+ 
+-## Opens the dialog box with the given settings
+-func open(return_node: Control, message: String = "", confirm_txt: String = "", cancel_txt: String = "") -> void:
++## Opens the dialog box with the given settings. back_choice: the answer B gives (true or false), as the
++## button that says no; null, B does nothing (a question whose no is its confirm button).
++func open(return_node: Control, message: String = "", confirm_txt: String = "", cancel_txt: String = "", back_choice: Variant = null) -> void:
+ 	if message != "":
+ 		text = message
+ 	if confirm_txt != "":
+@@ -67,6 +81,7 @@ func open(return_node: Control, message: String = "", 
+ 	if cancel_txt != "":
+ 		cancel_text = cancel_txt
+ 	_return_node = return_node
++	_back_choice = back_choice
+ 	opened.emit()
+ 	await fade_effect.effect_finished
+ 	confirm_button.grab_focus.call_deferred()
+diff --git a/core/ui/card_ui/launch/game_launch_menu.gd b/core/ui/card_ui/launch/game_launch_menu.gd
+--- a/core/ui/card_ui/launch/game_launch_menu.gd
++++ b/core/ui/card_ui/launch/game_launch_menu.gd
+@@ -424,6 +424,12 @@ func _on_uninstall() -> void:
+ 		if _can_delete_paused():
+ 			_pausing_library().discard_paused(launch_item, delete_button)
+ 		return
++	# Asked first: the bin is one press away from deleting the game
++	var item := launch_item
++	if not await _uninstall_confirmed(item):
++		return
++	if item != launch_item or not item.installed or InstallManager.is_queued_or_installing(item):
++		return
+ 	var notify := Notification.new("Uninstalling " + launch_item.name)
+ 	NotificationManager.show(notify)
+ 
+@@ -445,6 +451,18 @@ func _on_uninstall() -> void:
+ 
+ 	# Start the uninstall
+ 	InstallManager.uninstall(uninstall_req)
++
++
++## Whether the player said Uninstall to "Uninstall <game>?" (OGUI's dialog, Uninstall or Keep; B is
++## Keep). An answer to a question the dialog was opened with since does not count.
++func _uninstall_confirmed(item: LibraryLaunchItem) -> bool:
++	var dialog := get_tree().get_first_node_in_group("dialog") as Dialog
++	if dialog == null:
++		return false
++	var question := "Uninstall %s?" % item.name
++	dialog.open(delete_button, question, "Uninstall", "Keep", false)
++	var yes: bool = await dialog.choice_selected
++	return yes and dialog.text == question
+ 
+ 
+ ## The logo, or with none the game's name in its place, as a card without art shows its name.

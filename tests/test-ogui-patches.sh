@@ -1584,6 +1584,26 @@ else
     && ok "the row scrolls to the card before, one gap from the edge, not half a card" || bad "Home still scrolls to half a card before the focused one"
 fi
 
+# 0113: the game page's bin asks before it uninstalls (user, 2026-12-21: it uninstalled at once).
+CASE="game page: the bin asks before it uninstalls (0113)"
+P0113="$PATCHES/0113-game-page-the-bin-asks-before-it-uninstalls.patch"
+if [ ! -f "$P0113" ]; then
+  bad "missing $P0113"
+else
+  grep -q "^patches: .* 0113-game-page-the-bin-asks-before-it-uninstalls.patch" "$ROOT/packages/opengamepadui/source.pin" \
+    && ok "it is in the series" || bad "it is not in source.pin's series"
+  grep -q '^+	if not await _uninstall_confirmed(item):$' "$P0113" \
+    && grep -q '^+	dialog.open(delete_button, question, "Uninstall", "Keep", false)$' "$P0113" \
+    && grep -q '^+	if item != launch_item or not item.installed or InstallManager.is_queued_or_installing(item):$' "$P0113" \
+    && ok "Uninstall <game>? is asked, and the uninstall runs only on Uninstall for a game still installed" \
+    || bad "the bin uninstalls without asking"
+  grep -q '^+	if _back_choice == null or not visible or not event.is_action("ogui_east"):$' "$P0113" \
+    && grep -q '^+		_on_selected(_back_choice)$' "$P0113" \
+    && grep -q '^+func open(return_node: Control, message: String = "", confirm_txt: String = "", cancel_txt: String = "", back_choice: Variant = null) -> void:$' "$P0113" \
+    && ok "B answers a question that says what B means, and does nothing on the others" \
+    || bad "B on the dialog does not answer Keep"
+fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
