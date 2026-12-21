@@ -1,0 +1,250 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 20 Dec 2026 15:40:00 -0800
+Subject: [PATCH] fix(GPU): write the startup range once the GPU has been on
+
+msm keeps the level that a devfreq range written before the GPU's first
+power-on leaves, and makes it the GPU's first vote when the GMU starts.
+Startup wrote the automatic range a few seconds before the compositor
+first powered the GPU on, so that vote went to the lowest step; on the
+A650 with ACD a first vote that low hung the GMU on half the boots.
+
+Hold the startup range back until the GPU's runtime power management
+says it has been on, looking once a second, and leave it out if a
+client asked for a range first. Without runtime power management it is
+written at once, as before.
+---
+ src/performance/gpu/dbus/gpu.rs           |   6 +-
+ src/performance/gpu/devfreq/devfreqgpu.rs | 125 ++++++++++++++++++++--
+ 2 files changed, 120 insertions(+), 11 deletions(-)
+
+diff --git a/src/performance/gpu/dbus/gpu.rs b/src/performance/gpu/dbus/gpu.rs
+index f65c099..6d664da 100644
+--- a/src/performance/gpu/dbus/gpu.rs
++++ b/src/performance/gpu/dbus/gpu.rs
+@@ -12,7 +12,7 @@ use crate::performance::gpu::amd::amdgpu::AmdGpu;
+ use crate::performance::gpu::connector::Connector;
+ use crate::performance::gpu::dbus::devices::GPUDevices;
+ use crate::performance::gpu::dbus::tdp::GPUTDPDBusIface;
+-use crate::performance::gpu::devfreq::devfreqgpu::DevfreqGpu;
++use crate::performance::gpu::devfreq::devfreqgpu::{apply_startup_range, DevfreqGpu};
+ use crate::performance::gpu::drm;
+ use crate::performance::gpu::intel::intelgpu::IntelGPU;
+ use crate::performance::gpu::intel::monitor::{IntelMonitorGPU, MonitorStrategy};
+@@ -302,7 +302,9 @@ pub async fn get_gpu(path: String) -> Result<GPUDBusInterface, std::io::Error> {
+                     gpu.device,
+                     gpu.devfreq.display()
+                 );
+-                Ok(GPUDBusInterface::new(Arc::new(Mutex::new(GPUDevices::DevfreqGpu(gpu)))).await)
++                let device = Arc::new(Mutex::new(GPUDevices::DevfreqGpu(gpu)));
++                tokio::spawn(apply_startup_range(device.clone()));
++                Ok(GPUDBusInterface::new(device).await)
+             }
+             None => Err(std::io::Error::new(
+                 std::io::ErrorKind::Unsupported,
+diff --git a/src/performance/gpu/devfreq/devfreqgpu.rs b/src/performance/gpu/devfreq/devfreqgpu.rs
+index 2aeee93..e61ea7b 100644
+--- a/src/performance/gpu/devfreq/devfreqgpu.rs
++++ b/src/performance/gpu/devfreq/devfreqgpu.rs
+@@ -18,13 +18,14 @@ use std::{
+     fs,
+     path::{Path, PathBuf},
+     sync::Arc,
++    time::Duration,
+ };
+ 
+ use tokio::sync::Mutex;
+ 
+ use crate::constants::PREFIX;
+ use crate::performance::gpu::{
+-    dbus::devices::TDPDevices,
++    dbus::devices::{GPUDevices, TDPDevices},
+     devfreq::tdp::Tdp,
+     interface::{GPUDevice, GPUError, GPUResult},
+ };
+@@ -36,6 +37,8 @@ const HZ_PER_MHZ: f64 = 1_000_000.0;
+ /// choose any operating point. For a board whose devicetree lists steps it should only run when
+ /// someone asks for them.
+ const AUTO_MAX_ENV: &str = "POWERSTATION_GPU_AUTO_MAX_MHZ";
++/// How often startup looks whether the GPU has been on yet.
++const STARTUP_POLL: Duration = Duration::from_secs(1);
+ 
+ #[derive(Debug, Clone)]
+ pub struct DevfreqGpu {
+@@ -65,7 +68,7 @@ impl DevfreqGpu {
+         // report is the EFFECTIVE one (thermal and PM QoS limits included), so a narrowed range at
+         // startup says nothing about what a user asked for. Start in automatic; a client that
+         // wants manual turns it on, as it does on every other backend.
+-        let mut gpu = DevfreqGpu {
++        let gpu = DevfreqGpu {
+             name: name.to_string(),
+             path: card_path.to_string(),
+             vendor,
+@@ -82,9 +85,35 @@ impl DevfreqGpu {
+             }),
+             requested: None,
+         };
+-        // Make devfreq agree: min_freq/max_freq outlive the service, and with a ceiling the
+-        // governor would otherwise reach the highest step until manual clock is first turned off.
+-        match gpu.automatic() {
++        // The automatic range goes to devfreq later, from apply_startup_range().
++        Some(gpu)
++    }
++
++    /// Whether the GPU has been on since boot, from its runtime power management; `None` when it
++    /// has none to ask.
++    fn has_run(&self) -> Option<bool> {
++        let power = self.devfreq.join("device/power");
++        let status = fs::read_to_string(power.join("runtime_status")).ok()?;
++        match status.trim() {
++            "unsupported" => None,
++            "active" => Some(true),
++            _ => {
++                let active_ms = fs::read_to_string(power.join("runtime_active_time")).ok()?;
++                Some(active_ms.trim().parse::<u64>().ok()? > 0)
++            }
++        }
++    }
++
++    /// Hands the governor the automatic range at startup once the GPU has been on. `false` while
++    /// it has not; `true` once this is done with: applied, failed, or a client asked first.
++    fn startup_range(&mut self) -> bool {
++        if self.requested.is_some() {
++            return true;
++        }
++        if self.has_run() == Some(false) {
++            return false;
++        }
++        match self.automatic() {
+             Ok((min, max)) => log::info!(
+                 "Automatic clock range: {} to {} MHz",
+                 min as f64 / HZ_PER_MHZ,
+@@ -95,7 +124,7 @@ impl DevfreqGpu {
+                 String::from(err)
+             ),
+         }
+-        Some(gpu)
++        true
+     }
+ 
+     /// The range the governor gets with manual clock off: every operating point, or those up to
+@@ -317,6 +346,31 @@ impl GPUDevice for DevfreqGpu {
+     }
+ }
+ 
++/// Makes devfreq agree with the automatic range, once the GPU has been on.
++///
++/// min_freq/max_freq outlive this service, and with a ceiling the governor would otherwise reach
++/// the highest step until manual clock is first turned off, so startup writes the range. Not
++/// before the GPU's first power-on, though: msm keeps the level a range written before then leaves
++/// as the GPU's first vote to its GMU, and on the A650 a first vote at the lowest step hung the GMU
++/// on half the boots. The compositor powers the GPU on a few seconds after this service starts.
++pub async fn apply_startup_range(device: Arc<Mutex<GPUDevices>>) {
++    let mut waiting = false;
++    loop {
++        if let GPUDevices::DevfreqGpu(gpu) = &mut *device.lock().await {
++            if gpu.startup_range() {
++                return;
++            }
++        } else {
++            return;
++        }
++        if !waiting {
++            log::info!("The automatic clock range waits for the GPU's first power-on");
++            waiting = true;
++        }
++        tokio::time::sleep(STARTUP_POLL).await;
++    }
++}
++
+ /// Finds the devfreq node that scales the GPU behind the given DRM card.
+ fn find_devfreq(card_path: &str) -> Option<PathBuf> {
+     // The GPU is the DRM device: panfrost, panthor, lima, etnaviv.
+@@ -428,6 +482,14 @@ mod tests {
+             fs::write(self.0.join("max_freq"), max.to_string()).unwrap();
+         }
+ 
++        /// The GPU's runtime power state: its status and how long it has been on, in ms.
++        fn power(&self, status: &str, active_ms: u64) {
++            let power = self.0.join("device/power");
++            fs::create_dir_all(&power).unwrap();
++            fs::write(power.join("runtime_status"), format!("{status}\n")).unwrap();
++            fs::write(power.join("runtime_active_time"), format!("{active_ms}\n")).unwrap();
++        }
++
+         fn written(&self) -> (u64, u64) {
+             let read = |file: &str| -> u64 {
+                 fs::read_to_string(self.0.join(file))
+@@ -524,21 +586,66 @@ mod tests {
+         assert_eq!(clock_values(&gpu).await, (305.0, 800.0));
+     }
+ 
+-    // What new() does at startup: an earlier run's range outlives it in min_freq/max_freq.
++    // An earlier run's range outlives it in min_freq/max_freq; the GPU is on here.
+     #[tokio::test]
+     async fn startup_replaces_the_range_an_earlier_run_left() {
+         let node = FakeNode::new("startup");
++        node.power("active", 5000);
+         node.kernel_reports(905 * MHZ, 905 * MHZ);
+         let mut gpu = node.gpu(None);
+-        assert_eq!(ok(gpu.automatic()), (305 * MHZ, 905 * MHZ));
++        assert!(gpu.startup_range());
+         assert_eq!(node.written(), (305, 905));
+         node.kernel_reports(905 * MHZ, 905 * MHZ);
+         let mut gpu = node.gpu(Some(800 * MHZ));
+-        assert_eq!(ok(gpu.automatic()), (305 * MHZ, 800 * MHZ));
++        assert!(gpu.startup_range());
+         assert_eq!(node.written(), (305, 800));
+         assert_eq!(clock_values(&gpu).await, (305.0, 800.0));
+     }
+ 
++    // msm takes a range written before the GPU's first power-on as the level of its first GMU vote.
++    #[test]
++    fn startup_writes_nothing_before_the_gpu_has_been_on() {
++        let node = FakeNode::new("before-on");
++        node.power("suspended", 0);
++        let mut gpu = node.gpu(Some(800 * MHZ));
++        assert!(!gpu.startup_range());
++        assert!(!gpu.startup_range());
++        assert_eq!(node.written(), (305, 905));
++        // On, and idle again by the next look.
++        node.power("suspended", 120);
++        assert!(gpu.startup_range());
++        assert_eq!(node.written(), (305, 800));
++    }
++
++    #[test]
++    fn startup_writes_at_once_without_runtime_power_management() {
++        let node = FakeNode::new("no-runtime-pm");
++        let mut gpu = node.gpu(Some(800 * MHZ));
++        assert!(gpu.startup_range());
++        assert_eq!(node.written(), (305, 800));
++        let node = FakeNode::new("runtime-pm-unsupported");
++        node.power("unsupported", 0);
++        let mut gpu = node.gpu(Some(800 * MHZ));
++        assert!(gpu.startup_range());
++        assert_eq!(node.written(), (305, 800));
++    }
++
++    // A range a client asked for while startup waited stays.
++    #[tokio::test]
++    async fn startup_leaves_a_range_a_client_asked_for() {
++        let node = FakeNode::new("client-first");
++        node.power("suspended", 0);
++        let mut gpu = node.gpu(None);
++        assert!(!gpu.startup_range());
++        ok(gpu.set_manual_clock(true).await);
++        ok(gpu.set_clock_value_mhz_max(587.0).await);
++        assert_eq!(node.written(), (305, 587));
++        node.power("active", 300);
++        assert!(gpu.startup_range());
++        assert_eq!(node.written(), (305, 587));
++        assert_eq!(clock_values(&gpu).await, (305.0, 587.0));
++    }
++
+     #[test]
+     fn automatic_top_without_a_cap_is_the_highest_step() {
+         assert_eq!(automatic_top(&FREQS, None), 905_000_000);
+-- 
+2.56.1
+

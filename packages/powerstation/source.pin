@@ -24,7 +24,11 @@
 #         thermal limits included. Setting one bound wrote the other back as read, so a boost
 #         became the floor, and OGUI started its sliders from them when GPU clock was turned on:
 #         min=max at the top. Keeps the range asked for; startup always applies the automatic one.
+#   0007  ...but only once the GPU has been on (its runtime PM says so; looked at once a second),
+#         and not over a range a client asked for meanwhile. Written before the GPU's first
+#         power-on, the range leaves msm's first GMU vote at the lowest step: 13 of 26 Pocket Max
+#         boots stalled (kernel 0282), and an Odin 3 Portal boot was slow on d7fd42b5.
 name: powerstation
 pkgbuild_local: PKGBUILD
-patches: 0001-fix-CPU-do-not-halve-the-cores-of-CPUs-without-SMT.patch 0002-feat-GPU-support-devfreq-scaled-GPUs-that-are-not-PC.patch 0003-fix-CPU-return-from-set_online_async-once-the-core-h.patch 0004-fix-CPU-keep-the-fastest-cores-online-first.patch 0005-feat-GPU-cap-the-automatic-devfreq-range-with-POWERS.patch 0006-fix-GPU-keep-the-devfreq-range-that-was-asked-for-no.patch
+patches: 0001-fix-CPU-do-not-halve-the-cores-of-CPUs-without-SMT.patch 0002-feat-GPU-support-devfreq-scaled-GPUs-that-are-not-PC.patch 0003-fix-CPU-return-from-set_online_async-once-the-core-h.patch 0004-fix-CPU-keep-the-fastest-cores-online-first.patch 0005-feat-GPU-cap-the-automatic-devfreq-range-with-POWERS.patch 0006-fix-GPU-keep-the-devfreq-range-that-was-asked-for-no.patch 0007-fix-GPU-write-the-startup-range-once-the-GPU-has-bee.patch
 pkgrel_suffix: 1
