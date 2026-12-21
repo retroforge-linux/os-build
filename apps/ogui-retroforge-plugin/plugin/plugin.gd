@@ -123,6 +123,17 @@ var _rescan_timer: Timer
 var _rescanning := false
 var _steam_rescanning := false
 var _chiaki_rescanning := false
+## Tabs whose library loaded since their cards were last built, in the order they asked
+## (_on_library_loaded), built one at a time once _ready() is done, CARDS_USEC_PER_FRAME a frame.
+## Built inside the library's signal, they held the main thread before the shell's first frames
+## (565 Xbox Cloud cards: 523 ms in one go on the Pocket Max), gamescope kept the boot splash up
+## until the shell drew frames back to back, and a library that loaded twice at startup built twice.
+var _tabs_pending: Array[String] = []
+var _tabs_building := false
+var _setup_done := false
+## Card building a frame, in µs: a card took ~1.2 ms on the Pocket Max, so 24 a frame made ~30 ms
+## frames and a choppy Home while the tabs filled in; a time budget also fits slower SoCs.
+const CARDS_USEC_PER_FRAME := 8000
 
 
 # No _init override: Plugin._init adds the node to the "plugin" group.
@@ -165,24 +176,36 @@ func _ready() -> void:
 	add_child(_rescan_timer)
 	_rescan_timer.start()
 	# The settings menu is not ready yet when plugins initialise: add our page a frame later.
+	# From here on one step a frame, in the same order: done in one go these steps held the main
+	# thread ~1.4 s (each script compiled from the zip, each page and row built), and gamescope keeps
+	# the boot splash up until the shell draws frames back to back.
 	await get_tree().process_frame
 	_add_emulators_screen()
+	await get_tree().process_frame
 	_add_game_settings_page()
+	await get_tree().process_frame
 	_add_controller_page()
+	await get_tree().process_frame
 	_add_hardware_card()
 	_apply_render_mode()
+	await get_tree().process_frame
 	_overlay = load(plugin_base.path_join("overlay_hiding.gd")).new().setup(get_tree())
 	_osk_nav = load(plugin_base.path_join("osk_navigation.gd")).new().setup(get_tree())
+	await get_tree().process_frame
 	_touch_keyboard = load(plugin_base.path_join("touch_keyboard.gd")).new().setup(get_tree())
+	await get_tree().process_frame
 	_buttons = load(plugin_base.path_join("button_layout.gd")).new().setup(get_tree())
 	if not _buttons.attach():
 		logger.warn("OGUI controller settings layout not found; no Nintendo layout toggle")
+	await get_tree().process_frame
 	_osk_haptics = load(plugin_base.path_join("osk_haptics.gd")).new().setup(get_tree())
 	if not _osk_haptics.attach():
 		logger.warn("OGUI controller settings layout not found; no Keyboard vibration row (it buzzes at the stored level)")
+	await get_tree().process_frame
 	_osk_sounds = load(plugin_base.path_join("osk_sounds.gd")).new().setup(get_tree())
 	if not _osk_sounds.attach():
 		logger.warn("no keyboard key_sounds or OGUI controller settings layout not found; no Keyboard sounds row")
+	await get_tree().process_frame
 	# Settings > Games and Developer (settings_layout.gd); without them the rows stay in General.
 	_layout = load(plugin_base.path_join("settings_layout.gd")).new().setup(get_tree())
 	_games_page = load(plugin_base.path_join("steam_settings.gd")).new().setup(get_tree(), "Games")
@@ -193,24 +216,29 @@ func _ready() -> void:
 		_layout.section(games, "While playing")
 	if developer:
 		_layout.section(developer, "Debugging")
+	await get_tree().process_frame
 	_background = load(plugin_base.path_join("background_freeze.gd")).new().setup()
 	_motion = load(plugin_base.path_join("motion_sensors.gd")).new().setup()
+	await get_tree().process_frame
 	_pause = load(plugin_base.path_join("pause_on_menu.gd")).new().setup(get_tree())
 	_cloud = load(plugin_base.path_join("cloud_conflict.gd")).new().setup(get_tree())
 	if not _pause.attach(games):
 		logger.warn("OGUI general settings layout not found; no pause-in-menus toggle")
+	await get_tree().process_frame
 	_fast_cores = load(plugin_base.path_join("fast_cores_setting.gd")).new().setup(get_tree())
 	if not _fast_cores.attach(games):
 		logger.warn("OGUI general settings layout not found; no Fast cores only toggle")
 	_crash_dumps = load(plugin_base.path_join("crash_dumps_setting.gd")).new().setup(get_tree())
 	if not _crash_dumps.attach(developer):
 		logger.warn("OGUI general settings layout not found; no Game crash dumps toggle")
+	await get_tree().process_frame
 	_devtools = load(plugin_base.path_join("devtools_setting.gd")).new().setup(get_tree())
 	if not _devtools.attach(developer):
 		logger.warn("OGUI general settings layout not found; no Developer tools toggle")
 	_insights = load(plugin_base.path_join("insights_setting.gd")).new().setup(get_tree())
 	if not _insights.attach(developer):
 		logger.warn("OGUI general settings layout not found; no Usage data toggle (the report runs unless insights.conf says off)")
+	await get_tree().process_frame
 	var screensaver_line: Node = _layout.arrange_display()
 	_screensaver = load(plugin_base.path_join("screensaver.gd")).new().setup(get_tree(), plugin_base)
 	if not _screensaver.attach(screensaver_line.get_parent() if screensaver_line else null,
@@ -218,29 +246,37 @@ func _ready() -> void:
 		logger.warn("OGUI general settings layout not found; no Screensaver rows (it runs with the stored settings)")
 	if not _layout.fix_theme_focus():
 		logger.warn("OGUI general settings layout not found; theme buttons keep OGUI's Up")
+	await get_tree().process_frame
 	_time_zone = load(plugin_base.path_join("time_zone_settings.gd")).new().setup(get_tree())
 	if not _time_zone.attach():
 		logger.warn("no tzdata, or OGUI general settings layout not found; no Time zone row")
+	await get_tree().process_frame
 	# Every Library section inserts right after Refresh Library, so the later one lands on top:
 	# RetroAchievements first (the bottom), then PSN, then ROM art.
 	_cheevos = load(plugin_base.path_join("cheevos_settings.gd")).new().setup(get_tree())
 	if not _cheevos.attach():
 		logger.warn("OGUI library settings layout not found; no RetroAchievements section")
+	await get_tree().process_frame
 	_psn = load(plugin_base.path_join("psn_settings.gd")).new().setup(get_tree())
 	if not _psn.attach():
 		logger.warn("OGUI library settings layout not found; no PSN packages row")
+	await get_tree().process_frame
 	_scraper = load(plugin_base.path_join("scraper_settings.gd")).new().setup(get_tree())
 	if not _scraper.attach():
 		logger.warn("OGUI library settings layout not found; no ROM art section")
 	if not _layout.arrange_library():
 		logger.warn("OGUI library settings layout not found; no lines under General and Home")
-	# Until here no card fetches (allowed unset): the setting lives in the Settings section.
+	# Until here no card fetches (allowed unset): the setting lives in the Settings section. No
+	# card is built before _setup_done either (_queue_tab).
 	_art_fetch.other = _scraper.runner
 	_art_fetch.allowed = _scraper.can_fetch
+	await get_tree().process_frame
 	_tailscale = load(plugin_base.path_join("tailscale_settings.gd")).new().setup(get_tree())
 	if not _tailscale.attach():
 		logger.warn("no tailscale, or OGUI network settings layout not found; no VPN section")
+	await get_tree().process_frame
 	_install_os_platform()
+	await get_tree().process_frame
 	_tool = load(plugin_base.path_join("proton_tool.gd")).new().setup(get_tree())
 	_fex = load(plugin_base.path_join("steam_fex.gd")).new().setup(get_tree())
 	if games and FileAccess.file_exists(_fex.TOOL):
@@ -251,6 +287,7 @@ func _ready() -> void:
 		_emulators_screen.page.proton_rows = _add_proton_rows
 	else:
 		logger.warn("no Apps screen; no Proton")
+	await get_tree().process_frame
 	_stores_page = load(plugin_base.path_join("steam_settings.gd")).new().setup(get_tree(), "Stores")
 	_store_rows = load(plugin_base.path_join("store_settings.gd")).new().setup(get_tree())
 	if _stores_page.attach() and _store_rows.attach(_stores_page.box):
@@ -260,6 +297,7 @@ func _ready() -> void:
 	else:
 		_stores_page.detach()
 		logger.warn("OGUI settings menu layout or the store tool not found; no Settings > Stores")
+	await get_tree().process_frame
 	_gamepad = load(plugin_base.path_join("gamepad_settings.gd")).new().setup(get_tree())
 	if not _gamepad.attach():
 		logger.info("no calibratable pad or no Settings > Controllers page; no calibration rows")
@@ -270,6 +308,9 @@ func _ready() -> void:
 	if not _layout.order_tabs():
 		logger.warn("OGUI settings menu layout not found; tabs keep OGUI's order")
 	_setup_input_boost()
+	_setup_done = true
+	if not _tabs_pending.is_empty():
+		_build_pending_tabs()
 
 
 ## Once, before any game starts: the Xbox pad types OGUI saved before every board's pad was a
@@ -291,6 +332,7 @@ func unload() -> void:
 		library_manager.library_launch_item_added.disconnect(_tag_app)
 	if is_instance_valid(_rescan_timer):
 		_rescan_timer.stop()
+	_tabs_pending.clear()  # a tab being built stops at its next frame: its grid is no longer in _tabs
 	for system in _tabs.keys():
 		tabs_state.remove_tab(_tab_text(system))
 	_tabs.clear()
@@ -584,29 +626,29 @@ func _on_library_loaded(library_id: String) -> void:
 	if library_id == STEAM_LIBRARY_ID:
 		_steam_watch.mark_loaded()
 		_steam_rescanning = false
-		_refresh_system(STEAM_TAB)
+		_queue_tab(STEAM_TAB)
 		return
 	for store in STORE_TABS:
 		if library_id == "retroforge-" + store:
-			_refresh_system(store)
+			_queue_tab(store)
 			return
 	if library_id == PLAYTOGETHER_LIBRARY_ID:
-		_refresh_system(PLAYTOGETHER_TAB)
+		_queue_tab(PLAYTOGETHER_TAB)
 		return
 	if library_id == PLAYSTATION_LIBRARY_ID:
 		_chiaki_watch.mark_loaded()
 		_chiaki_rescanning = false
-		_refresh_system(APPS_TAB)
+		_queue_tab(APPS_TAB)
 		return
 	if library_id == DESKTOP_LIBRARY_ID:
-		_refresh_system(APPS_TAB)
+		_queue_tab(APPS_TAB)
 		return
 	if library_id != LIBRARY_ID:
 		return
 	_watch.mark_loaded()
 	_rescanning = false
 	for system in roms.SYSTEMS:
-		_refresh_system(system)
+		_queue_tab(system)
 
 
 ## Leftovers of Valve's client, which the image no longer has: it wrote a desktop shortcut for each
@@ -653,6 +695,23 @@ func _items_for(system: String) -> Array[LibraryItem]:
 	return items
 
 
+## A tab's cards to build again (_tabs_pending). A tab asked for again before its turn is built once.
+func _queue_tab(system: String) -> void:
+	if not system in _tabs_pending:
+		_tabs_pending.append(system)
+	if _setup_done and not _tabs_building:
+		_build_pending_tabs()
+
+
+func _build_pending_tabs() -> void:
+	_tabs_building = true
+	while not _tabs_pending.is_empty() and is_inside_tree():
+		await _refresh_system(_tabs_pending.pop_front())
+	_tabs_building = false
+
+
+## The tab's cards, CARDS_USEC_PER_FRAME a frame. Asked for again while building, it stops: the next
+## build lists the tab as it is then.
 func _refresh_system(system: String) -> void:
 	var items := _items_for(system)
 	# Remote Play first, before the Xbox catalog's games; "Sign in to Steam" first, before the installed games.
@@ -675,12 +734,26 @@ func _refresh_system(system: String) -> void:
 		if system == STEAM_TAB:
 			_watch_steam_tab(_tabs[system]["tab"])
 	var started := Time.get_ticks_msec()
+	var tab: ScrollContainer = _tabs[system]["tab"]
 	var grid: HFlowContainer = _tabs[system]["grid"]
 	for child in grid.get_children():
 		child.queue_free()
+	var built := 0
+	var frames := 0
+	var chunk_started := Time.get_ticks_usec()
 	for item in items:
-		grid.add_child(_build_card(item, _tabs[system]["tab"]))
-	logger.info("%s tab: %d game(s), cards built in %d ms" % [_tab_text(system), items.size(), Time.get_ticks_msec() - started])
+		grid.add_child(_build_card(item, tab))
+		built += 1
+		if built < items.size() and Time.get_ticks_usec() - chunk_started >= CARDS_USEC_PER_FRAME:
+			await get_tree().process_frame
+			frames += 1
+			if not is_inside_tree() or _tabs.get(system, {}).get("grid") != grid:
+				return
+			if system in _tabs_pending:
+				logger.info("%s tab: asked again after %d of %d card(s); building it again" % [_tab_text(system), built, items.size()])
+				return
+			chunk_started = Time.get_ticks_usec()
+	logger.info("%s tab: %d game(s), cards built in %d ms over %d frame(s)" % [_tab_text(system), items.size(), Time.get_ticks_msec() - started, frames + 1])
 	_hook_search()
 	_filter_tab(system)
 

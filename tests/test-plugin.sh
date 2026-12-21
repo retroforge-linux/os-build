@@ -368,11 +368,24 @@ done
 grep -q 'library_manager.library_launch_item_added.connect(_tag_app)' "$SRC/plugin.gd" \
   && grep -q '			_tag_app(shortcut)' "$SRC/plugin.gd" \
   && grep -q 'if APP_TAG in launch.tags:' "$SRC/plugin.gd" \
-  && grep -A2 'if library_id == DESKTOP_LIBRARY_ID:' "$SRC/plugin.gd" | grep -q '_refresh_system(APPS_TAB)' \
-  && grep -B1 -A1 '_chiaki_rescanning = false' "$SRC/plugin.gd" | grep -q '_refresh_system(APPS_TAB)' \
+  && grep -A2 'if library_id == DESKTOP_LIBRARY_ID:' "$SRC/plugin.gd" | grep -q '_queue_tab(APPS_TAB)' \
+  && grep -B1 -A1 '_chiaki_rescanning = false' "$SRC/plugin.gd" | grep -q '_queue_tab(APPS_TAB)' \
   && grep -q 'return "Apps"' "$SRC/plugin.gd" \
   && ok "Apps tab: the image's desktop apps tagged app as OGUI lists them (and those listed before the plugin), the tab filled from the tag, refilled on each desktop or PlayStation listing" \
   || bad "Apps tab: _tag_app is not connected or not run on the items already listed, or the tab is not filled from APP_TAG, or not refilled"
+# The shell's first frames: gamescope keeps the boot splash up until the shell draws frames back to back,
+# and the plugin's startup held the main thread for seconds (Pocket Max, 2026-12-20: settings rows ~1.4 s,
+# 565 Xbox Cloud cards 523 ms in one go). Startup does a step a frame; a library's load only queues its
+# tab, built once _ready() is done, CARDS_USEC_PER_FRAME a frame, and once however often it was asked.
+awk '/^func _on_library_loaded/,/^func _drop_steam_shortcut/' "$SRC/plugin.gd" | grep -q '_queue_tab(' \
+  && ! awk '/^func _on_library_loaded/,/^func _drop_steam_shortcut/' "$SRC/plugin.gd" | grep -q '_refresh_system(' \
+  && grep -A2 '^func _queue_tab' "$SRC/plugin.gd" | grep -q 'if not system in _tabs_pending:' \
+  && grep -q '	if _setup_done and not _tabs_building:' "$SRC/plugin.gd" \
+  && grep -A2 '	_setup_input_boost()$' "$SRC/plugin.gd" | grep -q '_setup_done = true' \
+  && awk '/^func _refresh_system/,/^func _watch_steam_tab/' "$SRC/plugin.gd" | grep -q 'Time.get_ticks_usec() - chunk_started >= CARDS_USEC_PER_FRAME' \
+  && [ "$(awk '/^func _ready/,/^func _migrate_pad_types/' "$SRC/plugin.gd" | grep -c 'await get_tree().process_frame')" -ge 10 ] \
+  && ok "startup: a step a frame, library tabs queued until setup is done and built CARDS_USEC_PER_FRAME a frame, once per queue" \
+  || bad "startup: a library's load builds its tab at once, before setup is done or in one go, or startup holds the main thread"
 # Home gives the focus back to the card that had it (issue #81: back from a recent game's page, Home went
 # to its first card): OGUI 0097. A game that starts clears it, so after playing Home starts at that game.
 O="$ROOT/packages/opengamepadui/patches/0097-home-back-from-a-game-page-returns-to-its-card.patch"
