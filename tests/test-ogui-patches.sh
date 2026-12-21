@@ -1324,6 +1324,20 @@ else
     || bad "a backdrop looks for the game on the menu state machine, which never holds it: the game shows through"
 fi
 
+# 0104: the last game ending with only the main menu, its power menu or the quick bar open closes them
+# (Mac VM, 2026-12-21: Exit in the menu's game card left the menu open with no focus, the game's page
+# behind it focused, and the next A started the game again). Any other popup stays.
+CASE="a game that ends under the main menu closes it (0104)"
+P0104="$PATCHES/0104-card-ui-a-game-that-ends-under-the-main-menu-closes-it.patch"
+if [ ! -f "$P0104" ]; then
+  bad "missing $P0104"
+else
+  grep -q "^patches: .* 0103-[^ ]* 0104-card-ui-a-game-that-ends-under-the-main-menu-closes-it.patch" "$ROOT/packages/opengamepadui/source.pin" \
+    && ok "it is in the series, after 0103" || bad "it is not in source.pin's series after 0103"
+  awk '/^@@ .*func _on_game_state_removed/{f=1} f&&/^\+	if not popups.is_empty\(\) and popups.all\(func\(s: State\) -> bool:$/{getline; if ($0 ~ /^\+			return s in \[main_menu_state, power_state, quick_bar_state\]\)?:$/) {getline; if ($0 ~ /^\+		popup_state_machine.clear_states\(\)$/) print "ok"}; exit}' "$P0104" | grep -q ok \
+    && ok "when the last game ends, only those menus close" || bad "_on_game_state_removed does not close the main menu, or closes other popups too"
+fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
