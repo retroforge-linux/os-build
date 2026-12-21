@@ -357,6 +357,7 @@ elif a[0] == "download":
     support = a[a.index("--support") + 1] if "--support" in a else ""
     files = [f"{p['productId']}/{p['temp_executable']}" for p in meta.get("products", []) if p.get("temp_executable")]
     files += [f"{c['gameID']}/{c['executable'].lstrip('/')}" for c in meta.get("product", {}).get("support_commands", [])]
+    files += meta.get("support_files", [])  # a Galaxy 2 build's own support files (its script), as GOG flags them
     for f in files:  # the support files gogdl puts in --support, under their product
         os.makedirs(os.path.dirname(os.path.join(support, f)), exist_ok=True)
         open(os.path.join(support, f), "w").close()
@@ -1269,7 +1270,8 @@ json.dump([{"dependencyId": i, "readableName": n, "manifest": "m-" + i, "executa
 # 5: Galaxy 2 scripts and runtimes (one .NET Framework, one installed into the game's folder, an MSI), a DLC
 # not installed; 6: a temp_executable and DirectX; 7: a build from before Galaxy 2, its support_commands.
 json.dump({"5": {"version": 2, "buildId": "b1", "scriptInterpreter": True, "dependencies": ["MSVC2017", "dotNet4", "DOSBox074", "XNA_40"],
-                 "products": [{"productId": "5", "name": "Five"}, {"productId": "55", "name": "Five: DLC"}]},
+                 "products": [{"productId": "5", "name": "Five"}, {"productId": "55", "name": "Five: DLC"}],
+                 "support_files": ["5/goggame-5.script"]},
            "6": {"version": 2, "dependencies": ["DirectX", "NoSuchRuntime"], "products": [{"productId": "6", "temp_executable": "setup_helper.exe"}]},
            "7": {"version": 1, "product": {"timestamp": "77", "depots": [{"redist": "MSVC2008"}, {"size": 1}], "support_commands": [
                {"languages": ["Neutral"], "executable": "/fix.exe", "gameID": "7"},
@@ -1361,6 +1363,18 @@ store("gog", "launch", "5")
 runs = setup_runs(calls())
 ok(r.returncode == 0 and len(runs) == 1 and runs[0][0].endswith("scriptinterpreter.exe") and "/buildId=b2" in runs[0],
    "a new build runs its script again, not the runtimes", json.dumps(runs))
+# A build GOG marks for its script interpreter whose product has no support files (Berserk Boy): no
+# script to run, and the interpreter would stop on the missing support path, so it is not run.
+support5 = os.path.join(DATA, "gog-support", "5", "5")
+shutil.rmtree(support5)
+os.remove(os.path.join(DATA, "prefixes", "gog-5", "pfx", "retroforge-store-setup.json"))
+reset_calls()
+r = store("gog", "launch", "5")
+runs = setup_runs(calls())
+ok(r.returncode == 0 and runs and not any(run[0].endswith("scriptinterpreter.exe") for run in runs) and game_run(calls()),
+   "the script interpreter but no support files of the product: no script; its runtimes and the game run", json.dumps(runs))
+os.makedirs(support5, exist_ok=True)
+open(os.path.join(support5, "goggame-5.script"), "w").close()
 
 os.remove(os.path.join(DATA, "prefixes", "gog-5", "pfx", "retroforge-store-setup.json"))
 pid_file = os.path.join(FAKE, "setup.pid")

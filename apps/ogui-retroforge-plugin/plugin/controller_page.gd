@@ -332,9 +332,15 @@ func _on_gyro_invert_selected(index: int) -> void:
 	GyroAim.save_value(_ogui_settings, _section, GyroAim.INVERT_Y, GyroAim.INVERTS[index][1])
 
 
-## OGUI's gamepad page for this game, over Game settings: Back returns here (OGUI patch 0103).
+## OGUI's gamepad page for this game, over Game settings: Back returns here (OGUI patch 0103). It
+## remaps the pad Settings > Controllers last opened while it is there, else the handheld's own
+## (InputPlumber's first): the page needs one ("dbus_path"), which only that menu set, so after a
+## boot it said "No gamepad to configure".
 func _on_remap() -> void:
 	if _card == null:
 		return
+	var paths: Array = _input_plumber.get_composite_devices().map(func(device) -> String: return device.dbus_path)
+	if not str(gamepad_settings_state.get_meta("dbus_path", "")) in paths and not paths.is_empty():
+		gamepad_settings_state.set_meta("dbus_path", paths[0])
 	gamepad_settings_state.set_meta("item", _card)
 	menu_state_machine.push_state(gamepad_settings_state)

@@ -2037,6 +2037,11 @@ class Gog:
             isi = self._file(GOG_REDIST, path)
             for p in products:
                 key, label = f"script {p['productId']} {build}", "GOG's install script"
+                # A build GOG marks for its script interpreter whose product has no support files
+                # (Berserk Boy): there is no script, and the interpreter only stops on its missing
+                # support path, a dialog over the game's first launch.
+                if not os.path.isdir(os.path.join(support, str(p["productId"]))):
+                    continue
                 if GOG_ISI not in fetched or not os.path.isfile(isi):
                     steps.append((key, label, None, GOG_REDIST))
                     continue

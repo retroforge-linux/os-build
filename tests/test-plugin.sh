@@ -1108,6 +1108,7 @@ assert "_ogui_settings.erase_section_key(_section, PadTypes.CONTROLLER_KEY)" in 
 assert "_ogui_settings.set_value(_section, PadTypes.CONTROLLER_KEY, value)" in chosen
 remap = s[s.index("func _on_remap("):]
 assert 'gamepad_settings_state.set_meta("item", _card)' in remap and "menu_state_machine.push_state(gamepad_settings_state)" in remap
+assert 'gamepad_settings_state.set_meta("dbus_path", paths[0])' in remap, "Remap names no pad: OGUI's page says No gamepad to configure"
 for word in ["_controller", "GyroAim", "PadTypes", "_gyro"]:
     assert word not in rf, "the RetroForge section still has " + word
 assert plugin.index("\t_add_game_settings_page()\n") < plugin.index("\t_add_controller_page()\n")
