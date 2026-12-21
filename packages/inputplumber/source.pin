@@ -77,7 +77,14 @@
 #         sensitivity; always on, holding the button sets a new centre. OGUI patch 0102 writes the
 #         block from a game's Game settings > Controller Gyro rows. With 0006 the source of the
 #         gyro on Qualcomm boards. User request 2026-12-20: motion like a Steam Deck's.
+#   0008  ours, for upstream: a press that activates a layer is handled first in its frame. evdev
+#         lists BTN_SOUTH (0x130) before BTN_MODE (0x13c), so Guide and A in one HID report sent A
+#         to the game through the base profile before Guide's layer was up, and OGUI opened its main
+#         menu instead of the quick bar (A 10 ms after Guide worked). A source now sends each read
+#         to the composite device as one batch, which handles the batch's releases, then its layer
+#         activations, then its other presses; a read holding an input twice is left as it is.
+#         Tests in layers_test.rs. Drop once upstream carries it.
 name: inputplumber
 pkgbuild_local: PKGBUILD
-patches: 0001-feat-Input-Layers-add-input-layers-to-map-button-com.patch 0002-feat-Input-Layers-emit-events-when-a-layer-activatio.patch 0003-fix-Input-Layers-release-layer-outputs-before-loadin.patch 0004-fix-DBus-threshold-axis-and-trigger-input-a-profile-translated.patch 0005-perf-wait-for-input-instead-of-polling-source-and-target-devices.patch 0006-feat-SSC-Qualcomm-Sensor-Core-accelerometer-and-gyro.patch 0007-feat-Gyro-a-device-profile-can-aim-with-the-gyro-as-a-stick-or-the-mouse.patch
+patches: 0001-feat-Input-Layers-add-input-layers-to-map-button-com.patch 0002-feat-Input-Layers-emit-events-when-a-layer-activatio.patch 0003-fix-Input-Layers-release-layer-outputs-before-loadin.patch 0004-fix-DBus-threshold-axis-and-trigger-input-a-profile-translated.patch 0005-perf-wait-for-input-instead-of-polling-source-and-target-devices.patch 0006-feat-SSC-Qualcomm-Sensor-Core-accelerometer-and-gyro.patch 0007-feat-Gyro-a-device-profile-can-aim-with-the-gyro-as-a-stick-or-the-mouse.patch 0008-fix-Input-Layers-handle-a-layer-activation-first-in-its-frame.patch
 pkgrel_suffix: 1

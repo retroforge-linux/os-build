@@ -1,0 +1,408 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 21 Dec 2026 15:30:00 -0800
+Subject: [PATCH] fix(Input Layers): handle a layer activation first in its
+ frame
+
+A source device sends its events one at a time, in the order the
+device reported them, and evdev lists BTN_SOUTH before BTN_MODE. With
+Guide -> layer and the layer mapping South, Guide and South pressed in
+the same report sent South out through the base profile before the
+layer was active, while South pressed a moment after Guide went
+through the layer.
+
+Send each read of a source device to the composite device as one
+batch, and handle the batch's releases first, then the presses that
+activate a layer, then its other presses. Releases go first so an
+input held before the layer came up still releases where it was
+pressed. A read that holds the same input twice spans several frames
+and keeps its order.
+---
+ src/input/composite_device/client.rs      |  11 ++
+ src/input/composite_device/command.rs     |   2 +
+ src/input/composite_device/layers.rs      |  63 ++++++++-
+ src/input/composite_device/layers_test.rs | 161 ++++++++++++++++++++++
+ src/input/composite_device/mod.rs         |  14 ++
+ src/input/source/mod.rs                   |  22 ++-
+ 6 files changed, 265 insertions(+), 8 deletions(-)
+
+diff --git a/src/input/composite_device/client.rs b/src/input/composite_device/client.rs
+index 30edf7a..6f48196 100644
+--- a/src/input/composite_device/client.rs
++++ b/src/input/composite_device/client.rs
+@@ -118,6 +118,17 @@ impl CompositeDeviceClient {
+         Ok(())
+     }
+ 
++    /// Process the events of one read of the given device as one frame (blocking)
++    pub fn blocking_process_events(
++        &self,
++        device_id: String,
++        events: Vec<Event>,
++    ) -> Result<(), ClientError> {
++        self.tx
++            .blocking_send(CompositeCommand::ProcessEvents(device_id, events))?;
++        Ok(())
++    }
++
+     /// Process the given output event
+     pub async fn process_output_event(&self, event: OutputEvent) -> Result<(), ClientError> {
+         self.send(CompositeCommand::ProcessOutputEvent(event))
+diff --git a/src/input/composite_device/command.rs b/src/input/composite_device/command.rs
+index 7c175de..dac1284 100644
+--- a/src/input/composite_device/command.rs
++++ b/src/input/composite_device/command.rs
+@@ -38,6 +38,8 @@ pub enum CompositeCommand {
+     LoadProfileFromYaml(String, mpsc::Sender<Result<(), String>>),
+     LoadProfilePath(String, mpsc::Sender<Result<(), String>>),
+     ProcessEvent(String, Event),
++    /// The events of one read of a source device, handled as one frame.
++    ProcessEvents(String, Vec<Event>),
+     ProcessOutputEvent(OutputEvent),
+     RemoveRecentEvent(Capability),
+     SetInterceptActivation(Vec<Capability>, Capability),
+diff --git a/src/input/composite_device/layers.rs b/src/input/composite_device/layers.rs
+index 04c3443..e703b05 100644
+--- a/src/input/composite_device/layers.rs
++++ b/src/input/composite_device/layers.rs
+@@ -1,4 +1,4 @@
+-use std::collections::HashMap;
++use std::collections::{HashMap, HashSet};
+ 
+ use crate::{
+     config::{
+@@ -53,6 +53,8 @@ pub struct LayerState {
+     /// Events owed by the deactivations applied since the caller last took
+     /// them (see [LayerState::take_deactivation_events]).
+     deactivation_events: Vec<NativeEvent>,
++    /// The base profile's mappings that activate a layer, by source capability.
++    base_activations: HashMap<Capability, Vec<ProfileMapping>>,
+ }
+ 
+ impl LayerState {
+@@ -65,6 +67,7 @@ impl LayerState {
+         self.active_inputs.clear();
+         self.deactivations.clear();
+         self.deactivation_events.clear();
++        self.base_activations.clear();
+ 
+         let Some(profile) = profile else {
+             return;
+@@ -90,6 +93,7 @@ impl LayerState {
+         let mut modes: HashMap<&str, LayerActivationMode> = HashMap::new();
+         for mapping in profile.mapping.iter() {
+             let source_cap: Capability = mapping.source_event.clone().into();
++            let mut recorded = false;
+             for target in mapping.target_events.iter() {
+                 let Some(layer) = target.layer.as_ref() else {
+                     continue;
+@@ -103,6 +107,14 @@ impl LayerState {
+                     continue;
+                 }
+ 
++                if !recorded {
++                    recorded = true;
++                    self.base_activations
++                        .entry(source_cap.clone())
++                        .or_default()
++                        .push(mapping.clone());
++                }
++
+                 // A layer activated with two different modes is ambiguous.
+                 let mode = layer.mode.clone().unwrap_or_default();
+                 match modes.get(layer.name.as_str()) {
+@@ -329,6 +341,55 @@ impl LayerState {
+         None
+     }
+ 
++    /// Whether this press would activate a layer if handled now, by the
++    /// mappings that would translate it.
++    pub fn activates_layer(&self, event: &NativeEvent) -> bool {
++        if !event.pressed() {
++            return false;
++        }
++        let source_cap = event.as_capability();
++        let mappings = match self.mapping_for(&source_cap) {
++            Some((_, mappings)) => mappings,
++            None => match self.base_activations.get(&source_cap) {
++                Some(mappings) => mappings.as_slice(),
++                None => return false,
++            },
++        };
++        mappings
++            .iter()
++            .filter(|mapping| mapping.source_matches_properties(event))
++            .any(|mapping| mapping.target_events.iter().any(|t| t.layer.is_some()))
++    }
++
++    /// Order the events of one read of a source device (an evdev frame, a HID
++    /// report) so a press that activates a layer comes before the other
++    /// presses: evdev lists BTN_SOUTH before BTN_MODE, and South pressed with
++    /// Guide must go through Guide's layer. Releases stay first, and a read
++    /// holding an input twice (several frames) keeps its order.
++    pub fn order_frame(&self, events: Vec<NativeEvent>) -> Vec<NativeEvent> {
++        if events.len() < 2 || !events.iter().any(|event| self.activates_layer(event)) {
++            return events;
++        }
++        let mut seen = HashSet::new();
++        if !events
++            .iter()
++            .all(|event| seen.insert(event.as_capability()))
++        {
++            return events;
++        }
++
++        let (activators, others): (Vec<NativeEvent>, Vec<NativeEvent>) = events
++            .into_iter()
++            .partition(|event| self.activates_layer(event));
++        let (presses, releases): (Vec<NativeEvent>, Vec<NativeEvent>) =
++            others.into_iter().partition(|event| event.pressed());
++        releases
++            .into_iter()
++            .chain(activators)
++            .chain(presses)
++            .collect()
++    }
++
+     /// Track what the winning layer emitted for a source event, so removing that
+     /// layer can release it while the source is still held. A release means the
+     /// output already went out through the normal event path.
+diff --git a/src/input/composite_device/layers_test.rs b/src/input/composite_device/layers_test.rs
+index 2eaccca..a860fee 100644
+--- a/src/input/composite_device/layers_test.rs
++++ b/src/input/composite_device/layers_test.rs
+@@ -534,4 +534,165 @@ layers:
+         );
+         assert!(state.active_names().is_empty());
+     }
++
++    fn press(cap: &Capability) -> NativeEvent {
++        NativeEvent::new(cap.clone(), InputValue::Bool(true))
++    }
++
++    fn release(cap: &Capability) -> NativeEvent {
++        NativeEvent::new(cap.clone(), InputValue::Bool(false))
++    }
++
++    /// A frame handled in order as the composite device does: a press that
++    /// activates a layer applies it, and every other event reports the layer
++    /// that translates it (None for the base profile).
++    fn handle_frame(
++        state: &mut LayerState,
++        frame: Vec<NativeEvent>,
++    ) -> Vec<(Capability, Option<String>)> {
++        let mut handled = Vec::new();
++        for event in state.order_frame(frame) {
++            let cap = event.as_capability();
++            if !event.pressed() {
++                state.release_activation(&cap);
++            }
++            if state.activates_layer(&event) {
++                let name = if cap == button("Guide") {
++                    "guide"
++                } else {
++                    "mouse_mode"
++                };
++                let mode = if cap == button("Guide") {
++                    LayerActivationMode::Hold
++                } else {
++                    LayerActivationMode::Toggle
++                };
++                state.apply_activation(&cap, name, &mode, true);
++                continue;
++            }
++            let layer = state.mapping_for(&cap).map(|(layer, _)| layer.to_string());
++            handled.push((cap, layer));
++        }
++        handled
++    }
++
++    #[test]
++    fn a_press_in_guides_frame_goes_through_guides_layer() {
++        let mut state = state();
++        let (guide, south) = (button("Guide"), button("South"));
++
++        // evdev lists BTN_SOUTH (0x130) before BTN_MODE (0x13c) in one frame.
++        let handled = handle_frame(&mut state, vec![press(&south), press(&guide)]);
++        assert_eq!(handled, vec![(south.clone(), Some("guide".to_string()))]);
++        assert_eq!(state.active_names(), ["guide"]);
++    }
++
++    #[test]
++    fn layer_activating_presses_come_before_other_presses() {
++        let state = state();
++        let (guide, south) = (button("Guide"), button("South"));
++        let quick_access = button("QuickAccess");
++
++        let ordered = state.order_frame(vec![press(&south), press(&guide)]);
++        assert_eq!(
++            sequence(&ordered),
++            vec![(guide.clone(), true), (south.clone(), true)]
++        );
++
++        // A toggle activation counts as well, and several keep their order.
++        let ordered = state.order_frame(vec![press(&south), press(&quick_access), press(&guide)]);
++        assert_eq!(
++            sequence(&ordered),
++            vec![(quick_access, true), (guide, true), (south, true)]
++        );
++    }
++
++    #[test]
++    fn releases_in_guides_frame_stay_ahead_of_it() {
++        let state = state();
++        let (guide, south) = (button("Guide"), button("South"));
++
++        // South held from before and let go as Guide goes down still releases
++        // where it was pressed, through the base profile.
++        let ordered = state.order_frame(vec![press(&guide), release(&south)]);
++        assert_eq!(sequence(&ordered), vec![(south, false), (guide, true)]);
++    }
++
++    #[test]
++    fn frames_without_a_layer_activation_keep_their_order() {
++        let state = state();
++        let (guide, south) = (button("Guide"), button("South"));
++
++        let frame = vec![press(&south), release(&guide)];
++        assert_eq!(
++            sequence(&state.order_frame(frame)),
++            vec![(south, true), (guide, false)]
++        );
++    }
++
++    #[test]
++    fn a_read_holding_an_input_twice_keeps_its_order() {
++        let state = state();
++        let (guide, south) = (button("Guide"), button("South"));
++
++        // Two frames in one read: Guide tapped, then South pressed alone.
++        let frame = vec![press(&guide), release(&guide), press(&south)];
++        assert_eq!(
++            sequence(&state.order_frame(frame)),
++            vec![(guide.clone(), true), (guide, false), (south, true)]
++        );
++    }
++
++    #[test]
++    fn an_activator_hidden_by_an_active_layer_is_not_moved() {
++        let mut state = LayerState::default();
++        state.load_profile(Some(&profile(
++            r#"
++version: 1
++kind: DeviceProfile
++name: Shadowed activation test
++mapping:
++  - name: Guide holds guide
++    source_event: { gamepad: { button: Guide } }
++    target_events:
++      - layer: { name: guide }
++  - name: QuickAccess latches mouse_mode
++    source_event: { gamepad: { button: QuickAccess } }
++    target_events:
++      - layer: { name: mouse_mode, mode: toggle }
++layers:
++  - name: guide
++    mapping:
++      - name: South -> Esc
++        source_event: { gamepad: { button: South } }
++        target_events:
++          - keyboard: KeyEsc
++  - name: mouse_mode
++    mapping:
++      - name: Guide -> Space
++        source_event: { gamepad: { button: Guide } }
++        target_events:
++          - keyboard: KeySpace
++"#,
++        )));
++        let (guide, south) = (button("Guide"), button("South"));
++        assert!(state.activates_layer(&press(&guide)));
++        assert!(!state.activates_layer(&release(&guide)));
++        assert!(!state.activates_layer(&press(&south)));
++
++        // While mouse_mode is on, Guide types Space and activates nothing.
++        let quick_access = button("QuickAccess");
++        state.apply_activation(
++            &quick_access,
++            "mouse_mode",
++            &LayerActivationMode::Toggle,
++            true,
++        );
++        assert!(!state.activates_layer(&press(&guide)));
++        let frame = vec![press(&south), press(&guide)];
++        assert_eq!(
++            sequence(&state.order_frame(frame)),
++            vec![(south, true), (guide, true)]
++        );
++    }
+ }
+diff --git a/src/input/composite_device/mod.rs b/src/input/composite_device/mod.rs
+index 0704783..938d967 100644
+--- a/src/input/composite_device/mod.rs
++++ b/src/input/composite_device/mod.rs
+@@ -339,6 +339,20 @@ impl CompositeDevice {
+                             break 'main;
+                         }
+                     }
++                    CompositeCommand::ProcessEvents(device_id, events) => {
++                        // Layer activations go before the frame's other presses.
++                        let events = events
++                            .into_iter()
++                            .map(|Event::Native(event)| event)
++                            .collect();
++                        for event in self.layers.order_frame(events) {
++                            let event = Event::Native(event);
++                            if let Err(e) = self.process_event(device_id.clone(), event).await {
++                                log::error!("Failed to process event: {:?}", e);
++                                break 'main;
++                            }
++                        }
++                    }
+                     CompositeCommand::ProcessOutputEvent(event) => {
+                         if let Err(e) = self.process_output_event(event).await {
+                             log::error!("Failed to process output event: {:?}", e);
+diff --git a/src/input/source/mod.rs b/src/input/source/mod.rs
+index 8c4b50a..c463b2a 100644
+--- a/src/input/source/mod.rs
++++ b/src/input/source/mod.rs
+@@ -439,7 +439,9 @@ impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDriver<T>
+                         poll_span.finish();
+                     }
+ 
+-                    // Process each event
++                    // Process each event. One read goes to the composite device
++                    // as one batch, so it can order the frame.
++                    let mut frame = Vec::with_capacity(events.len());
+                     for mut event in events.into_iter() {
+                         if self.event_filter_enabled
+                             && Self::should_filter(
+@@ -467,13 +469,19 @@ impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDriver<T>
+                             send_span.start();
+                             event.set_context(context);
+                         }
+-                        let event = Event::Native(event);
+-                        let result = self
++                        frame.push(Event::Native(event));
++                    }
++                    let result = match frame.len() {
++                        0 => Ok(()),
++                        1 => self
+                             .composite_device
+-                            .blocking_process_event(device_id.clone(), event);
+-                        if let Err(e) = result {
+-                            return Err(e.to_string().into());
+-                        }
++                            .blocking_process_event(device_id.clone(), frame.remove(0)),
++                        _ => self
++                            .composite_device
++                            .blocking_process_events(device_id.clone(), frame),
++                    };
++                    if let Err(e) = result {
++                        return Err(e.to_string().into());
+                     }
+ 
+                     // Receive commands/output events
+-- 
+2.56.1
+
