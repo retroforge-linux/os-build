@@ -1,0 +1,401 @@
+From a607cbc76d7e5486587358b4ffa4cf7baa22546c Mon Sep 17 00:00:00 2001
+From: Artem Peshkov <slimstalker@gmail.com>
+Date: Sun, 20 Dec 2026 14:56:13 +0500
+Subject: [PATCH] tu: Keep bin restore and synchronization on BR on GPUs
+ without BV
+
+Disabling concurrent binning does not prevent tu_init_hw() from
+registering a second, BV-only bin preamble. That preamble omits the
+CCU and render target setup needed on BR. If it replaces the BR
+preamble, preemption between GMEM tiles can leave stale state when
+rendering resumes. This has been reported on A722.
+
+KGSL groups gen7_3_0, gen7_14_0 and gen7_17_0 together in
+adreno_is_gen7_no_cb_family() and skips CP_BV_APRIV_CNTL on them.
+These are A710, A720 and A722. They still use hardware binning on
+the render pipe.
+
+Only build and register the BV preamble when BV is present. Use the
+same capability for concurrent binning, the visibility stream counter
+and cross-pipe synchronization, including LRZ and predication. Keep
+the ordinary hardware binning pass and the visibility upload on BR.
+
+A710, A720 and A722 captures use CP_MEM_TO_OC_MEM without BV-only
+thread switches or CP_BV_BR_COUNT_OPS. A725 uses both BV and BR.
+
+Fixes: 803731f7ed4a ("freedreno: Add chip support for a722")
+Fixes: 4db0b15c34c1 ("freedreno: Add support for Adreno 710 and 720")
+Generated-by: LLM
+---
+ src/freedreno/common/freedreno_dev_info.h |  5 ++
+ src/freedreno/common/freedreno_devices.py |  8 +--
+ src/freedreno/vulkan/tu_cmd_buffer.cc     | 61 ++++++++++++++---------
+ src/freedreno/vulkan/tu_device.h          |  7 +++
+ src/freedreno/vulkan/tu_event.cc          |  2 +-
+ src/freedreno/vulkan/tu_lrz.cc            |  4 +-
+ src/freedreno/vulkan/tu_query_pool.cc     |  6 ++-
+ src/freedreno/vulkan/tu_queue.cc          |  2 +-
+ 8 files changed, 63 insertions(+), 32 deletions(-)
+
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index 3a1c40ac400..15a45bac48d 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -205,6 +205,11 @@ struct fd_dev_info {
+ 
+       bool has_lpac;
+ 
++      /* Separate bin visibility pipe for concurrent binning. Parts without
++       * BV can still run a hardware binning pass on BR.
++       */
++      bool has_bv;
++
+       /* True if getfiberid, getlast.w8, brcst.active, and quad_shuffle
+        * instructions are supported which are necessary to support
+        * subgroup quad and arithmetic operations.
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index eae45077ea6..c90faedfebd 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -918,6 +918,7 @@ a7xx_base = GPUProps(
+         has_separate_chroma_filter = True,
+         has_sample_locations = True,
+         has_lpac = True,
++        has_bv = True,
+         has_getfiberid = True,
+         has_movs = True,
+         has_dp2acc = True,
+@@ -1266,7 +1267,7 @@ add_gpus([
+         GPUId(chip_id=0xffff07010000, name="FD710"), # Default no-speedbin fallback
+     ], A6xxGPUInfo(
+         CHIP.A7XX,
+-        [a7xx_base, a7xx_gen1],
++        [a7xx_base, a7xx_gen1, GPUProps(has_bv = False)],
+         num_ccu = 1,
+         tile_align_w = 64,
+         tile_align_h = 32,
+@@ -1285,7 +1286,7 @@ add_gpus([
+         GPUId(chip_id=0xffff43020000, name="FD720"), # Default no-speedbin fallback
+     ], A6xxGPUInfo(
+         CHIP.A7XX,
+-        [a7xx_base, a7xx_gen1],
++        [a7xx_base, a7xx_gen1, GPUProps(has_bv = False)],
+         num_ccu = 2,
+         tile_align_w = 64,
+         tile_align_h = 32,
+@@ -1306,7 +1307,8 @@ add_gpus([
+         CHIP.A7XX,
+         # The stock driver turns on neither EOLM/EOGM nor the TP UBWC flag hint.
+         [a7xx_base, a7xx_gen1,
+-         GPUProps(has_eolm_eogm = False, enable_tp_ubwc_flag_hint = False)],
++         GPUProps(has_eolm_eogm = False, enable_tp_ubwc_flag_hint = False,
++                  has_bv = False)],
+         num_ccu = 2,
+         tile_align_w = 64,
+         tile_align_h = 16,
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 2fe6053cb74..84698c0331b 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -145,9 +145,11 @@ tu_clone_trace_range(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+       tu_wait_for_rb_done(cs, TU_ONCHIP_BR_U_TRACE_BARRIER, value);
+       tu_cond_exec_end(cs);
+ 
+-      tu_cond_exec_start(cs, CP_COND_REG_EXEC_0_MODE(THREAD_MODE) | CP_COND_REG_EXEC_0_BV);
+-      tu_wait_for_rb_done(cs, TU_ONCHIP_BV_U_TRACE_BARRIER, value);
+-      tu_cond_exec_end(cs);
++      if (cmd->device->physical_device->info->props.has_bv) {
++         tu_cond_exec_start(cs, CP_COND_REG_EXEC_0_MODE(THREAD_MODE) | CP_COND_REG_EXEC_0_BV);
++         tu_wait_for_rb_done(cs, TU_ONCHIP_BV_U_TRACE_BARRIER, value);
++         tu_cond_exec_end(cs);
++      }
+    }
+ 
+    tu_cs_emit_wfi(cs);
+@@ -557,7 +559,7 @@ tu_emit_cache_flush(struct tu_cmd_buffer *cmd_buffer)
+ 
+    if ((flushes & TU_CMD_FLAG_WAIT_FOR_BR) && CHIP >= A7XX &&
+        !(cmd_buffer->state.pass && cmd_buffer->state.renderpass_cb_disabled) &&
+-       cmd_buffer->device->instance->drirc.perf.allow_concurrent_binning) {
++       tu_allow_concurrent_binning(cmd_buffer->device)) {
+       trace_start_concurrent_binning_barrier(&cmd_buffer->trace, cs, cmd_buffer);
+ 
+       /* Wait-for-BR when repeated a lot of times per frame can add up
+@@ -2426,7 +2428,7 @@ tu_init_bin_preamble(struct tu_device *device)
+ 
+    device->bin_preamble_entry = tu_cs_end_sub_stream(&device->sub_cs, &preamble_cs);
+ 
+-   if (device->physical_device->info->chip >= 7) {
++   if (device->physical_device->info->props.has_bv) {
+       result = tu_cs_begin_sub_stream(&device->sub_cs, 256, &preamble_cs);
+       if (result != VK_SUCCESS)
+          return vk_startup_errorf(device->instance, result, "bin restore");
+@@ -2482,7 +2484,10 @@ tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+    if (CHIP == A6XX) {
+       tu_emit_event_write<CHIP>(cmd, cs, FD_CACHE_INVALIDATE);
+    } else {
+-      tu7_thread_control(cs, CP_SET_THREAD_BOTH);
++      if (phys_dev->info->props.has_bv)
++         tu7_thread_control(cs, CP_SET_THREAD_BOTH);
++      else
++         tu7_set_thread_br_patchpoint(cmd, cs, true);
+ 
+       tu_emit_event_write<CHIP>(cmd, cs, FD_CCU_INVALIDATE_COLOR);
+       tu_emit_event_write<CHIP>(cmd, cs, FD_CCU_INVALIDATE_DEPTH);
+@@ -2532,7 +2537,7 @@ tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+       tu_cs_emit_ib(cs, &dev->cmdbuf_QCTDD09112208_cmdbuf_start_cs_entry);
+    }
+ 
+-   if (CHIP >= A7XX) {
++   if (phys_dev->info->props.has_bv) {
+       if (cmd->usage_flags & VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)
+          tu_cs_set_writeable(cs, true);
+ 
+@@ -2564,7 +2569,10 @@ tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+                                         sizeof(uint32_t)) |
+                   CP_SET_AMBLE_2_TYPE(BIN_PREAMBLE_AMBLE_TYPE));
+ 
+-   if (CHIP >= A7XX) {
++   /* On single-pipe parts a second bin amble can replace the BR one
++    * with a restore sequence that omits CCU and render target state.
++    */
++   if (phys_dev->info->props.has_bv) {
+       tu7_thread_control(cs, CP_SET_THREAD_BV);
+ 
+       tu_cs_emit_pkt7(cs, CP_SET_AMBLE, 3);
+@@ -2575,7 +2583,9 @@ tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+                      CP_SET_AMBLE_2_TYPE(BIN_PREAMBLE_AMBLE_TYPE));
+ 
+       tu7_thread_control(cs, CP_SET_THREAD_BOTH);
++   }
+ 
++   if (CHIP >= A7XX) {
+       tu7_set_pred_mask(cs, (1u << TU_PREDICATE_VTX_STATS_RUNNING) |
+                             (1u << TU_PREDICATE_VTX_STATS_NOT_RUNNING),
+                             (1u << TU_PREDICATE_VTX_STATS_NOT_RUNNING));
+@@ -2603,7 +2613,7 @@ tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+       tu_cs_emit(cs, CP_SET_AMBLE_2_TYPE(POSTAMBLE_AMBLE_TYPE));
+    }
+ 
+-   if (CHIP >= A7XX) {
++   if (phys_dev->info->props.has_bv) {
+       tu7_set_thread_br_patchpoint(cmd, cs, false);
+    }
+ 
+@@ -3239,7 +3249,7 @@ tu7_emit_concurrent_binning_start(struct tu_cmd_buffer *cmd,
+           cmd->state.lrz.image_view &&
+           !fdl6_lrz_fc_fully_covered(&cmd->state.lrz.image_view->image->lrz_layout),
+           cmd, "partial LRZ fast clear") ||
+-       tu7_cb_disable_reason(!cmd->device->instance->drirc.perf.allow_concurrent_binning, cmd,
++       tu7_cb_disable_reason(!tu_allow_concurrent_binning(cmd->device), cmd,
+                              "globally disabled")) {
+      tu_cs_emit_pkt7(cs, CP_THREAD_CONTROL, 1);
+      tu_cs_emit(cs, CP_THREAD_CONTROL_0_THREAD(CP_SET_THREAD_BR) |
+@@ -3451,7 +3461,7 @@ tu6_sysmem_render_end(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+    /* Clear the resource list for any LRZ resources we emitted at the
+     * beginning.
+     */
+-   if (CHIP >= A7XX) {
++   if (cmd->device->physical_device->info->props.has_bv) {
+       tu_cs_emit_pkt7(cs, CP_EVENT_WRITE7, 4);
+       tu_cs_emit(cs, CP_EVENT_WRITE7_0_EVENT(DUMMY_EVENT) |
+                      CP_EVENT_WRITE7_0_CLEAR_RENDER_RESOURCE |
+@@ -3742,7 +3752,8 @@ tu6_tile_render_begin(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+          tu_cs_emit_pkt7(cs, CP_WAIT_MEM_WRITES, 0);
+          tu_cs_emit_pkt7(cs, CP_WAIT_FOR_ME, 0);
+ 
+-         if (use_binning) {
++         const bool sync_bv = use_binning && phys_dev->info->props.has_bv;
++         if (sync_bv) {
+             tu_cs_emit_pkt7(cs, CP_THREAD_CONTROL, 1);
+             tu_cs_emit(cs, CP_THREAD_CONTROL_0_THREAD(CP_SET_THREAD_BV));
+ 
+@@ -3764,9 +3775,10 @@ tu6_tile_render_begin(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+             tu_set_render_mode<CHIP>(cs, {RM7_BIN_VISIBILITY_END});
+          }
+ 
+-         tu7_thread_control(cs, CP_SET_THREAD_BR);
++         if (phys_dev->info->props.has_bv)
++            tu7_thread_control(cs, CP_SET_THREAD_BR);
+ 
+-         if (use_binning) {
++         if (sync_bv) {
+             /* Wait for the BV to be done for this render pass. */
+             tu_cs_emit_pkt7(cs, CP_BV_BR_COUNT_OPS, 1);
+             tu_cs_emit(cs, CP_BV_BR_COUNT_OPS_0_OP(PIPE_BR_WAIT_FOR_BV));
+@@ -3881,7 +3893,7 @@ tu6_tile_render_end(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+     * resources, currently only used for LRZ, and reset the overflow onchip
+     * register.
+     */
+-   if (CHIP >= A7XX) {
++   if (cmd->device->physical_device->info->props.has_bv) {
+       tu_cs_emit_pkt7(cs, CP_EVENT_WRITE7, 4);
+       tu_cs_emit(cs, CP_EVENT_WRITE7_0_EVENT(DUMMY_EVENT) |
+                      COND(hw_binning, CP_EVENT_WRITE7_0_INC_BR_COUNT) |
+@@ -6611,7 +6623,7 @@ tu_CmdExecuteCommands(VkCommandBuffer commandBuffer,
+             tu_cs_emit_pkt7(cs, CP_WAIT_FOR_ME, 0);
+ 
+             /* Make BV wait for updates on BR to land */
+-            if (cmd->device->physical_device->info->chip >= 7) {
++            if (cmd->device->physical_device->info->props.has_bv) {
+                tu_cs_emit_pkt7(cs, CP_THREAD_CONTROL, 1);
+                tu_cs_emit(cs, CP_THREAD_CONTROL_0_THREAD(CP_SET_THREAD_BR) |
+                               CP_THREAD_CONTROL_0_SYNC_THREADS);
+@@ -10618,7 +10630,8 @@ tu_CmdBeginConditionalRenderingEXT(VkCommandBuffer commandBuffer,
+     * BR and BV use separate predicate values so that setting the predicate
+     * doesn't have to be synchronized between them.
+     */
+-   if (CHIP >= A7XX) {
++   const bool has_bv = cmd->device->physical_device->info->props.has_bv;
++   if (has_bv) {
+       if (!cmd->state.pass) {
+          tu_cs_emit_pkt7(cs, CP_THREAD_CONTROL, 1);
+          tu_cs_emit(cs, CP_THREAD_CONTROL_0_THREAD(CP_SET_THREAD_BOTH));
+@@ -10632,7 +10645,7 @@ tu_CmdBeginConditionalRenderingEXT(VkCommandBuffer commandBuffer,
+    tu_cs_emit_qw(cs, global_iova(cmd, predicate));
+    tu_cs_emit_qw(cs, iova);
+ 
+-   if (CHIP >= A7XX) {
++   if (has_bv) {
+       tu_cond_exec_end(cs);
+       tu_cond_exec_start(cs, CP_COND_REG_EXEC_0_MODE(THREAD_MODE) |
+                              CP_COND_REG_EXEC_0_BV);
+@@ -10651,7 +10664,7 @@ tu_CmdBeginConditionalRenderingEXT(VkCommandBuffer commandBuffer,
+ 
+    bool inv = pConditionalRenderingBegin->flags & VK_CONDITIONAL_RENDERING_INVERTED_BIT_EXT;
+ 
+-   if (CHIP >= A7XX) {
++   if (has_bv) {
+       tu_cond_exec_start(cs, CP_COND_REG_EXEC_0_MODE(THREAD_MODE) |
+                              CP_COND_REG_EXEC_0_BR);
+    }
+@@ -10660,7 +10673,7 @@ tu_CmdBeginConditionalRenderingEXT(VkCommandBuffer commandBuffer,
+                   CP_DRAW_PRED_SET_0_TEST(inv ? EQ_0_PASS : NE_0_PASS));
+    tu_cs_emit_qw(cs, global_iova(cmd, predicate));
+ 
+-   if (CHIP >= A7XX) {
++   if (has_bv) {
+       tu_cond_exec_end(cs);
+       tu_cond_exec_start(cs, CP_COND_REG_EXEC_0_MODE(THREAD_MODE) |
+                              CP_COND_REG_EXEC_0_BV);
+@@ -10672,7 +10685,7 @@ tu_CmdBeginConditionalRenderingEXT(VkCommandBuffer commandBuffer,
+    }
+ 
+    /* Restore original BR thread after setting BOTH */
+-   if (CHIP >= A7XX && !cmd->state.pass) {
++   if (has_bv && !cmd->state.pass) {
+       tu7_set_thread_br_patchpoint(cmd, cs, false);
+    }
+ }
+@@ -10688,7 +10701,9 @@ tu_CmdEndConditionalRenderingEXT(VkCommandBuffer commandBuffer)
+ 
+    struct tu_cs *cs = cmd->state.pass ? &cmd->draw_cs : &cmd->cs;
+ 
+-   if (CHIP >= A7XX && !cmd->state.pass) {
++   const bool switch_threads =
++      !cmd->state.pass && cmd->device->physical_device->info->props.has_bv;
++   if (switch_threads) {
+       tu_cs_emit_pkt7(cs, CP_THREAD_CONTROL, 1);
+       tu_cs_emit(cs, CP_THREAD_CONTROL_0_THREAD(CP_SET_THREAD_BOTH));
+    }
+@@ -10696,7 +10711,7 @@ tu_CmdEndConditionalRenderingEXT(VkCommandBuffer commandBuffer)
+    tu_cs_emit_pkt7(cs, CP_DRAW_PRED_ENABLE_GLOBAL, 1);
+    tu_cs_emit(cs, 0);
+ 
+-   if (CHIP >= A7XX && !cmd->state.pass) {
++   if (switch_threads) {
+       tu7_set_thread_br_patchpoint(cmd, cs, false);
+    }
+ }
+diff --git a/src/freedreno/vulkan/tu_device.h b/src/freedreno/vulkan/tu_device.h
+index 5b63578a895..77e1f6a4a7a 100644
+--- a/src/freedreno/vulkan/tu_device.h
++++ b/src/freedreno/vulkan/tu_device.h
+@@ -511,6 +511,13 @@ struct tu_device
+ };
+ VK_DEFINE_HANDLE_CASTS(tu_device, vk.base, VkDevice, VK_OBJECT_TYPE_DEVICE)
+ 
++static inline bool
++tu_allow_concurrent_binning(const struct tu_device *dev)
++{
++   return dev->physical_device->info->props.has_bv &&
++          dev->instance->drirc.perf.allow_concurrent_binning;
++}
++
+ template <chip_range_support>
+ struct TU_TESS;
+ 
+diff --git a/src/freedreno/vulkan/tu_event.cc b/src/freedreno/vulkan/tu_event.cc
+index 79e87bae1f8..9fcd73dccb1 100644
+--- a/src/freedreno/vulkan/tu_event.cc
++++ b/src/freedreno/vulkan/tu_event.cc
+@@ -156,7 +156,7 @@ tu_CmdWaitEvents2(VkCommandBuffer commandBuffer,
+        * stages, make BV also wait for the event.
+        */
+       bool wait_bv = false;
+-      if (CHIP >= A7XX) {
++      if (cmd->device->physical_device->info->props.has_bv) {
+          VkPipelineStageFlags2 dst_stage_mask =
+             vk_collect_dependency_info_dst_stages(&pDependencyInfos[i]);
+          enum tu_stage dst_stage = vk2tu_dst_stage(cmd->device, dst_stage_mask);
+diff --git a/src/freedreno/vulkan/tu_lrz.cc b/src/freedreno/vulkan/tu_lrz.cc
+index 084fc5fa2f4..b0d58387dae 100644
+--- a/src/freedreno/vulkan/tu_lrz.cc
++++ b/src/freedreno/vulkan/tu_lrz.cc
+@@ -1003,7 +1003,7 @@ tu_disable_lrz(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+    /* Synchronize writes in BV with subsequent render passes against this
+     * write in BR.
+     */
+-   if (CHIP >= A7XX) {
++   if (cmd->device->physical_device->info->props.has_bv) {
+       tu_cs_emit_pkt7(cs, CP_THREAD_CONTROL, 1);
+       tu_cs_emit(cs, CP_THREAD_CONTROL_0_THREAD(CP_SET_THREAD_BOTH));
+ 
+@@ -1033,7 +1033,7 @@ tu_disable_lrz(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+    tu6_emit_lrz_buffer<CHIP>(cs, image);
+    tu6_disable_lrz_via_depth_view<CHIP>(cmd, cs);
+ 
+-   if (CHIP >= A7XX) {
++   if (cmd->device->physical_device->info->props.has_bv) {
+       tu_cs_emit_pkt7(cs, CP_EVENT_WRITE7, 4);
+       tu_cs_emit(cs, CP_EVENT_WRITE7_0_EVENT(DUMMY_EVENT) |
+                      CP_EVENT_WRITE7_0_CLEAR_RENDER_RESOURCE |
+diff --git a/src/freedreno/vulkan/tu_query_pool.cc b/src/freedreno/vulkan/tu_query_pool.cc
+index 6c82826ed3b..f7d535f6b3b 100644
+--- a/src/freedreno/vulkan/tu_query_pool.cc
++++ b/src/freedreno/vulkan/tu_query_pool.cc
+@@ -1185,14 +1185,16 @@ emit_begin_stat_query(struct tu_cmd_buffer *cmdbuf,
+          /* We need the predicate for determining whether to enable CB, so set
+           * it for both BR and BV.
+           */
+-         if (!cmdbuf->state.pass) {
++         const bool switch_threads =
++            !cmdbuf->state.pass && cmdbuf->device->physical_device->info->props.has_bv;
++         if (switch_threads) {
+             tu_cs_emit_pkt7(cs, CP_THREAD_CONTROL, 1);
+             tu_cs_emit(cs, CP_THREAD_CONTROL_0_THREAD(CP_SET_THREAD_BOTH));
+          }
+          tu7_set_pred_mask(cs, (1u << TU_PREDICATE_VTX_STATS_RUNNING) |
+                                (1u << TU_PREDICATE_VTX_STATS_NOT_RUNNING),
+                                (1u << TU_PREDICATE_VTX_STATS_RUNNING));
+-         if (!cmdbuf->state.pass) {
++         if (switch_threads) {
+             tu7_set_thread_br_patchpoint(cmdbuf, cs, false);
+          }
+       } else {
+diff --git a/src/freedreno/vulkan/tu_queue.cc b/src/freedreno/vulkan/tu_queue.cc
+index c285eac55e9..698ed983c74 100644
+--- a/src/freedreno/vulkan/tu_queue.cc
++++ b/src/freedreno/vulkan/tu_queue.cc
+@@ -184,7 +184,7 @@ resolve_vis_stream_patchpoints(struct tu_queue *queue,
+     * streams and therefore should be avoided.
+     */
+    uint32_t min_vis_stream_count =
+-      (!dev->instance->drirc.perf.allow_concurrent_binning || dev->physical_device->info->chip < 7) ?
++      !tu_allow_concurrent_binning(dev) ?
+       1 : MIN2(MAX2(rp_count, 1), TU_MAX_VIS_STREAMS);
+    uint32_t vis_stream_count;
+ 
+-- 
+2.56.1
+

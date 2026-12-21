@@ -7,7 +7,7 @@ by [`packages/build-overlay.sh`](../../build-overlay.sh), inserted right after t
 in the PKGBUILD's `prepare()`.
 
 Numbers are not reused (except 0002, see Dropped): the gaps (0001, 0002, 0015, 0016) are patches upstream took, 0023 and 0024
-ours that were dropped; all are listed under Dropped.
+ours that were dropped, 0045 one from armada that 0056 replaced; all are listed under Dropped.
 
 ## Dropped
 
@@ -31,6 +31,10 @@ ours that were dropped; all are listed under Dropped.
   Unity's Post Processing v2 ambient obscurance pass in Megabonk (Air X, GL through FEX) went
   12.1 -> 2.0 ms and the game +20% (14.6/13.9 -> 17.4/16.7 fps). Without it, shader stores into UBWC
   R16F images are slow there again. Restore from git history if wanted back.
+- **0045-freedreno-a722-skip-bv-bin-preamble.patch** — dropped 2026-12-20, added 2026-12-02 from
+  armada (`0006`). It stopped Turnip registering a BV bin preamble on the A722, which has no BV pipe.
+  0056 (Mesa MR 47662) does the same for the A710, A720 and A722 and also keeps their thread
+  switches, BV/BR counters and concurrent binning on BR; see its section.
 
 - **0002-freedreno-ir3-vulkan-disable-bindless-ubo-const-lowering.patch** — dropped 2026-08-19
   (this file's history has the full write-up). It was a ROCKNIX-origin workaround (added there
@@ -511,17 +515,6 @@ UCHE_CACHE_WAYS and leaves EOLM/EOGM and the TP UBWC flag hint on, unlike the st
 
 Numbered 0043 until 2026-12-05, when the branch moved onto main and main's multiViewport patch had 0043.
 
-## No BV bin preamble on the A722 (0045), added 2026-12-02
-
-From armada-os/armada `1b91794` (`packages/mesa/patches/0006`): the A722 has no BV pipe, so Turnip registers
-only the BR bin preamble; the BV one replaced it, and a preempted bin resumed with the compositor's
-RB_BUFFER_CNTL (CCU faults at iova 0, flickering tiles). The stock driver also registers its bin preamble for
-BR only, and the kernel's `0292` matches. Rebased onto the A722 table (0044, then 0043) on 2026-12-04, with the A722's props in one
-`GPUProps(...)`.
-
-Held back until confirmed on hardware (2026-12-04): armada's no-LPAC, no-UAV-UBWC, 32-row-tile and a7xx-gen1
-no-early-preamble patches, 0045-0048 here from 2026-12-02 (0044 was this patch then).
-
 ## A8xx LRZ reset and coherent-flush skip (0046, 0047), added 2026-12-08
 
 Ported from Nova-Deck `b0af287`, where they are `0017` and `0018` (our 0017/0018 are the autotune
@@ -683,3 +676,40 @@ keep today's GPU clock, an uncapped GPU-bound game should not lose fps.
 
   Not covered: GL, Turnip's clear and blit draws, the other chips the stock driver enables it for.
   Applies at fuzz 0 on top of 0003-0054.
+
+## No BV pipe and 32x16 bins on the A710, A720 and A722 (0056, 0057), added 2026-12-20
+
+- **0056-tu-Keep-bin-restore-and-synchronization-on-BR-on-GPU.patch**
+- **0057-freedreno-Use-32x16-GMEM-tile-alignment-on-A710-A720.patch**
+
+  Backports of Mesa MR 47662 (Artem Peshkov, open; head `6aebe0728`), replacing armada's 0045. 0056
+  adds a `has_bv` prop, false on the A710, A720 and A722, and keeps Turnip on BR there: no second
+  (BV) bin preamble, no BV thread switches, no BV/BR counters and no concurrent binning. 0057 lets
+  the tile solver use 32x16 bins on the same three GPUs.
+
+  These GPUs have no BV pipe. KGSL (`qualcomm-linux-kgsl` 059b0b0) puts gen7_3_0, gen7_14_0 and
+  gen7_17_0 in `adreno_is_gen7_no_cb_family()` and gives them no BV setup, but still sends them a BV
+  timestamp write that BR then waits on, so packets meant for BV run on BR. Turnip's reduced BV bin
+  preamble so replaced the BR one, and a bin resumed after preemption without its CCU and
+  RB_BUFFER_CNTL/RB_CLEAR_TARGET state (armada: CCU faults at iova 0, flickering tiles). Kernel
+  `0292` is the A722's kernel side.
+
+  The stock A722 driver on the Duo (`~/Documents/adreno-blob-captures/a722-rp-duo/README.md`, "GMEM
+  bin sizes") registers one bin preamble, switches only to BR with concurrent binning off or to
+  both, and bins at 160x272, 224x192, 320x272 and 320x544: widths in steps of 32, heights of 16.
+
+  Port to 26.3.1: these GPU entries have no `gmem_size` here, and there is no
+  `tu7_wait_for_rb_done()`; the BV wait that function holds on main is inline in
+  `tu_clone_trace_range()` and gets the same `has_bv` check. On the A722 `has_bv = False` joins
+  0044's props.
+
+  Checked on drm-shim as 722 (`a722-rp-duo/captures/turnip-mr47662/`): one 151-dword bin preamble,
+  threads only BR with concurrent binning off, no CP_BV_BR_COUNT_OPS, in default, GMEM and sysmem.
+  With the MSAA/blend test the blob's 160x272 (1080p, 4x) and 224x192 (720p, 4x) bins come out the
+  same; 1080p with depth bins at 320x544, as the blob does. `TU_DEBUG=forcecb` changes nothing on
+  the 722; the 730 still registers both bin preambles and uses BV threads and counters.
+
+  Not run on hardware; the A710 and A720 are untested. Still held from armada: no-LPAC (the stock
+  A722 driver writes the LPAC CS registers that `has_lpac` controls), no-UAV-UBWC and the a7xx gen1
+  no-early-preamble patch. Their 32-row A722 tiles (`0009`) disagree with the stock driver. Applies
+  at fuzz 0 on top of 0003-0055 without 0045. Drop both when Mesa carries MR 47662.
