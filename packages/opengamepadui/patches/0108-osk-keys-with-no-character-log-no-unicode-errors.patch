@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 21 Dec 2026 14:40:00 +0000
+Subject: [PATCH] fix(OSK): keys with no character log no Unicode errors
+
+Every start logged "Unicode parsing error ... Unexpected NUL character"
+68 times: the keyboard named each key by String.chr() of its character,
+and the keys that have none (Shift, Backspace, Enter, the arrows) made
+String.chr(0), which Godot reports. A special key's press logged it
+again. Such a key now takes its name without that call.
+---
+ core/ui/common/osk/keyboard_key_config.gd | 9 ++++++---
+ core/ui/common/osk/on_screen_keyboard.gd  | 4 ++--
+ 2 files changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/core/ui/common/osk/keyboard_key_config.gd b/core/ui/common/osk/keyboard_key_config.gd
+--- a/core/ui/common/osk/keyboard_key_config.gd
++++ b/core/ui/common/osk/keyboard_key_config.gd
+@@ -46,9 +46,12 @@ func get_text(mode_shifted: bool = false) -> String:
+ 	if not event:
+ 		return label
+ 
+-	var display: String
+-	display = String.chr(event.unicode)
+-	if event.unicode == 0 or display == "":
++	# No character (Shift, Backspace, ...): its key's name. String.chr(0) logged "Unexpected NUL
++	# character" once for each such key when the keyboard was built.
++	if event.unicode == 0:
++		return event.as_text()
++	var display := String.chr(event.unicode)
++	if display == "":
+ 		display = event.as_text()
+ 
+ 	return display
+diff --git a/core/ui/common/osk/on_screen_keyboard.gd b/core/ui/common/osk/on_screen_keyboard.gd
+--- a/core/ui/common/osk/on_screen_keyboard.gd
++++ b/core/ui/common/osk/on_screen_keyboard.gd
+@@ -792,8 +792,8 @@ func _handle_native(key: KeyboardKeyConfig) -> void:
+ 	if _mode_shift > MODE_SHIFT.OFF and key.mode_shift_input:
+ 		event = key.mode_shift_input
+ 
+-	# Get the character to send to the target
+-	var character := String.chr(event.unicode)
++	# Get the character to send to the target: none for a special key (String.chr(0) logs an error)
++	var character := String.chr(event.unicode) if event.unicode != 0 else ""
+ 	logger.debug("Found character to send:", character)
+ 
+ 	# If no character was found for the key, then it is a special character

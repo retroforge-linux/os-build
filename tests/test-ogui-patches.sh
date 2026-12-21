@@ -1392,6 +1392,19 @@ else
     grep -q "^+path = \"$p\"$" "$P0107" || { bad "Help lists no keyboard shortcut on $p"; continue; }
     ok "Help lists the keyboard's $p shortcut"
   done
+# 0108: the keyboard's keys with no character are named without String.chr(0), which Godot 4.7 logs as
+# "Unexpected NUL character" (68 lines at every start, Mac VM 2026-12-21).
+CASE="keys with no character log no Unicode errors (0108)"
+P0108="$PATCHES/0108-osk-keys-with-no-character-log-no-unicode-errors.patch"
+if [ ! -f "$P0108" ]; then
+  bad "missing $P0108"
+else
+  grep -q "^patches: .* 0108-osk-keys-with-no-character-log-no-unicode-errors.patch" "$ROOT/packages/opengamepadui/source.pin" \
+    && ok "it is in the series" || bad "it is not in source.pin's series"
+  awk '/^\+	if event.unicode == 0:$/{getline; if ($0 ~ /^\+		return event.as_text\(\)$/) {getline; if ($0 ~ /^\+	var display := String.chr\(event.unicode\)$/) print "ok"}}' "$P0108" | grep -q ok \
+    && ok "a key's name checks for no character before String.chr" || bad "a key's name still calls String.chr(0)"
+  grep -q '^+	var character := String.chr(event.unicode) if event.unicode != 0 else ""$' "$P0108" \
+    && ok "a special key's press makes no String.chr(0)" || bad "a special key's press still calls String.chr(0)"
 fi
 
 echo
