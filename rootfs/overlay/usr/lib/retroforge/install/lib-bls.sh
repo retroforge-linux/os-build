@@ -55,6 +55,10 @@
 # mark-good). The update hook and the internal installer run on a device that has already booted, so
 # they read the board off the running devicetree and write the board's entries straight away.
 #
+# A CARD MOVED to another board comes up on the arguments of the board it left. Early in that boot,
+# before the session, retroforge-bootctl fit-board (retroforge-fit-board.service) writes this board's
+# into both slots' entries and reboots, once.
+#
 # WHAT AN ENTRY SAYS comes from the root it boots, out of /usr/lib/retroforge/boot (rootfs/
 # lib-assemble-boot.sh): boards.tsv and cmdline (boot/gen-bls.sh), and `release`, which names the
 # build version and the kernel version.

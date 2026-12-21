@@ -110,6 +110,16 @@ board's own arguments added (looked up by the running devicetree's `model` in `b
 place, so the counter is RAUC's to reset. On a board the root does not know it warns and confirms
 the boot anyway.
 
+A card moved to another board comes up on the arguments of the board it left (the SM8550 rows'
+`fw_devlink.strict=1` on an SM8250, say). `retroforge-fit-board.service` runs
+`retroforge-bootctl fit-board` early in every boot, before the session: when the board part of
+`/proc/cmdline` is another board's row, it rewrites the booted slot's entry for this board (and the
+other slot's, when this same build wrote it), then reboots. It reboots only when it rewrote the
+entry, so it cannot loop, and the reboot spends one try that the next confirmed boot puts back. The
+shared command line alone (a fresh card, or a board with an empty row) and arguments no row carries
+(an entry edited by hand) are left for `mark-good`, with no reboot. A normal boot costs it 40-50 ms
+(Pocket Max, idle), alongside the session's other dependencies.
+
 The internal installer and the update hook run on a device that has already booted, so they read
 the board off the running devicetree and write the board's entries straight away.
 

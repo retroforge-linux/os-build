@@ -16,8 +16,9 @@
 # per-device: the PARTUUIDs of the slot's partitions (read off the disk being written), and the
 # board (read off the devicetree the device booted with). The writers -- image/make-sdcard.sh for a
 # card, the post-install hook for an update, the installer for an internal install, and
-# retroforge-bootctl when a fresh card confirms its first boot -- all build them with one function,
-# bls_entry_text in rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh, from these two files.
+# retroforge-bootctl when a fresh card confirms its first boot or a moved one boots -- all build
+# them with one function, bls_entry_text in rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh,
+# from these two files.
 #
 # Two input files, both of which are the single source of truth for what they carry:
 #   boot/boards.map              build-time board catalog (id / menu name / dtb / board bootargs)

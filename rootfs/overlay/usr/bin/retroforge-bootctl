@@ -31,6 +31,9 @@
 #                          (no marker, or its gamescope dead) exits 1
 #        --wait SECONDS    hold that long first, and exit 0 WITHOUT a verdict if signalled
 #                          during the wait (a shutdown is not evidence of a bad boot)
+#   fit-board        early in every boot (retroforge-fit-board.service): when this boot came up on
+#                    another board's kernel arguments -- the card moved here from it -- write this
+#                    board's into both slots' entries and reboot, once.
 #   status           the entries, the default, and what boots next.
 #
 # THE CONTRACT IS THE EXIT STATUS, as RAUC's custom backend interface has it: non-zero is failure,
@@ -51,11 +54,13 @@ set -euo pipefail
 # and /b, automounted by /etc/fstab), BOOTDIR this root's boot payload (board table, command line,
 # release, OpenABL's DTBs), and DEVDIR the boot disk's partition links the slot entries' PARTUUIDs
 # are read from. lib-bls.sh adds two of its own: BLKID and DT_MODEL. PROC is where --same-session
-# looks for the marker's gamescope.
+# looks for the marker's gamescope, and fit-board for this boot's command line. SYSTEMCTL is what
+# fit-board asks for its reboot.
 BOOTINFO=${BOOTINFO:-/run/retroforge/boot}
 SESSION_MARKER=${SESSION_MARKER:-/run/retroforge/session/ready}
 PROC=${PROC:-/proc}
 RAUC=${RAUC:-rauc}
+SYSTEMCTL=${SYSTEMCTL:-systemctl}
 ESP=${ESP:-/esp}
 BOOTPARTS=${BOOTPARTS:-/run/retroforge/bootfs}
 BOOTDIR=${BOOTDIR:-/usr/lib/retroforge/boot}
@@ -180,6 +185,92 @@ refresh_booted() {  # <booted-slot>
   fi
 }
 
+# --- a card moved here from another board -------------------------------------------------------
+# Once a slot has booted on a board its entry carries that board's arguments, and a card moved to
+# another board boots them there: the SM8550 rows' fw_devlink.strict=1 and
+# allow_mismatched_32bit_el0 on an SM8250, the SM6115 rows' gpt kpti=off ssbd=force-off, another
+# SoC's irqaffinity. mark-good would put this board's in only after a whole session on the wrong
+# ones, and OpenABL cannot (it knows the board's DTB, not its arguments). So early in every boot
+# fit-board compares the board part of this boot's command line with this board's row, and when it
+# is ANOTHER board's row, writes this board's into the entries and reboots, before the session.
+#
+# Only another board's: the command line every board shares (a fresh card, or a board whose row
+# is empty) boots as it always has and gets this board's arguments from mark-good; arguments no
+# row carries (an entry edited by hand) are left for mark-good too, never rebooted away.
+#
+# ONCE: it reboots only when it rewrote the booted slot's entry. An entry that already says this
+# board's, on a boot that came up on another's, is a warning and the boot goes on, so nothing here
+# can loop. The reboot spends one of the slot's tries like any boot; the confirmed boot after it
+# puts them back. Like refresh_booted it is an improvement, never a condition: whatever it cannot
+# read or write is a message, and the exit status is 0.
+cmdline_board_args() {  # <common> -> the board part of this boot's command line; 1 if not ours
+  local common="$1" cmd rest
+  cmd=$(cat "$PROC/cmdline" 2>/dev/null) || return 1
+  case $cmd in "$common "*) rest=${cmd#"$common "} ;; *) return 1 ;; esac
+  case $rest in root=PARTUUID=*|*" root=PARTUUID="*) ;; *) return 1 ;; esac
+  rest=${rest%%root=PARTUUID=*}
+  printf '%s\n' "${rest% }"
+}
+
+board_with_args() {  # <boards.tsv> <args> -> the first board whose row carries exactly <args>
+  awk -F'\t' -v a="$2" '/^#/ { next } $5 == a { print $2; f = 1; exit } END { exit !f }' "$1"
+}
+
+# The other slot's entry, when it is one this same command line wrote for the board the card came
+# from: the board part swapped, nothing else. One from another build (another common line) is left
+# alone: its own confirmed boot or the next update writes it for this board.
+fit_other_slot() {  # <slot> <common> <from-args> <to-args>
+  local s="$1" fs f old new text
+  fs=$(slotfs "$s" 2>/dev/null) || return 0
+  f=$(bls_entry_file "$fs" "$s") || return 0
+  old="options $2 $3 root=PARTUUID="
+  new="options $2${4:+ $4} root=PARTUUID="
+  if text=$(OLD="$old" NEW="$new" awk '
+        index($0, ENVIRON["OLD"]) == 1 { $0 = ENVIRON["NEW"] substr($0, length(ENVIRON["OLD"]) + 1); n++ }
+        { print }
+        END { exit n != 1 }' "$f"); then
+    bls_put "$f" "$text"$'\n'
+    log "slot $s: entry rewritten for this board too (${f##*/})"
+  else
+    log "slot $s: its entry is not this build's for that board; it is written for this one when that slot is next confirmed or updated"
+  fi
+}
+
+fit_board() {
+  local bs common model row want got from fs cur before
+  bs=$(booted_slot)
+  case $bs in A|B) ;; *) echo "this boot did not come from a slot -- nothing to fit"; return 0 ;; esac
+  [ -r "$BOOTDIR/boards.tsv" ] && [ -r "$BOOTDIR/cmdline" ] \
+    || { warn "no board table or command line in $BOOTDIR"; return 0; }
+  model=$(bls_running_model)
+  row=$(bls_board_row "$BOOTDIR/boards.tsv" "$model")
+  [ -n "$row" ] || { warn "this device's model '$model' is not a board this root knows; its entries are left as they are"; return 0; }
+  want=$(bls_field "$row" 5)
+  common=$(head -1 "$BOOTDIR/cmdline")
+  got=$(cmdline_board_args "$common") \
+    || { log "this boot's command line is not one this root writes; left as it is"; return 0; }
+  [ "$got" = "$want" ] && return 0
+  if [ -z "$got" ]; then
+    log "this boot came up on the arguments every board shares; mark-good adds this board's ($want)"
+    return 0
+  fi
+  from=$(board_with_args "$BOOTDIR/boards.tsv" "$got") \
+    || { log "this boot's board arguments ($got) are no board's; left for mark-good"; return 0; }
+
+  fs=$(slotfs "$bs") || { warn "slot $bs: no boot partition to fit; booting on"; return 0; }
+  cur=$(bls_entry_file "$fs" "$bs") || { warn "slot $bs: no entry on $fs to fit; booting on"; return 0; }
+  before=$(cat "$cur")
+  ( refresh_booted "$bs" ) || { warn "slot $bs: could not write this board's entry; booting on"; return 0; }
+  if [ "$(cat "$cur" 2>/dev/null)" = "$before" ]; then
+    warn "slot $bs: the entry already has this board's arguments, yet this boot came up on $from's ($got); booting on, not rebooting again"
+    return 0
+  fi
+  ( fit_other_slot "$(bls_other "$bs")" "$common" "$got" "$want" ) \
+    || warn "slot $(bls_other "$bs"): could not rewrite its entry; it is written for this board when that slot is next confirmed or updated"
+  log "slot $bs: came up on another board's arguments ($got, as on $from); rebooting once on this board's (${want:-none})"
+  "$SYSTEMCTL" --no-block reboot || warn "could not ask for the reboot; this board's arguments apply from the next boot"
+}
+
 # --- boot health --------------------------------------------------------------------------------
 
 # Confirm this boot, called by retroforge-boot-good.service after the session handshake plus a
@@ -291,6 +382,7 @@ case "${1:-}" in
   get-state)   shift; get_state "$@" ;;
   set-state)   shift; set_state "$@" ;;
   mark-good)   shift; mark_good "$@" ;;
+  fit-board)   shift; fit_board ;;
   status)      shift; status ;;
   ''|-h|--help|help) usage ;;
   *) die "unknown command: $1 (try --help)" ;;

@@ -341,6 +341,153 @@ run mark-good
 [ "$(entries)" = "retroforge-a+2-1.conf retroforge-b+3.conf" ] && ok "and the counter keeps running" || bad "entries: $(entries)"
 done_
 
+# --- fit-board ----------------------------------------------------------------------------------
+# A card moved here from another board. The sandbox's table gets a third board whose arguments
+# another SoC would carry; the running board is ACME One (irqaffinity=0-2) unless a case says not.
+SYSTEMCTL_STUB='#!/usr/bin/env bash
+printf "%s\n" "$*" >> "$SB/systemctl.log"
+[ -e "$SB/systemctl.fail" ] && exit 1
+exit 0
+'
+fit_sb() {
+  printf 'acme-three\tACME Three\tsm6115-acme-three\tACME Handheld Three\tgpt kpti=off\n' >>"$SB/boot/boards.tsv"
+  printf '%s\n' "$SYSTEMCTL_STUB" >"$SB/bin/systemctl"; chmod +x "$SB/bin/systemctl"
+  mkdir -p "$SB/proc"
+}
+opts_for() {  # <slot> <board-args> [common] -> the options value an entry for that board carries
+  local lc="${1,,}"
+  printf '%s%s root=PARTUUID=root-%s-uuid rootfstype=btrfs rootwait ro retroforge.var=PARTUUID=var-%s-uuid retroforge.slot=%s rauc.slot=%s\n' \
+    "${3:-quiet console=tty0}" "${2:+ $2}" "$lc" "$lc" "$1" "$1"
+}
+entry_for() {  # <slot> <board-args> [common] -> a whole entry, as lib-bls.sh writes it
+  printf 'title RetroForge (%s)\nversion 1.2.3\nsort-key retroforge\nlinux /vmlinuz-6.18.4\ninitrd /initramfs-6.18.4.img\noptions %s\n' \
+    "$1" "$(opts_for "$@")"
+}
+booted_with() { opts_for A "$1" >"$SB/proc/cmdline"; }  # <board-args>: this boot's command line
+reboots() { cat "$SB/systemctl.log" 2>/dev/null; }
+
+t "fit-board on a boot with this board's arguments"; fit_sb
+entry_for A "irqaffinity=0-2" >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
+booted_with "irqaffinity=0-2"
+before="$(cat "$SB"/bootfs/[ab]/loader/entries/*.conf)"
+run fit-board
+[ "$RC" = 0 ] && [ -z "$OUT" ] && ok "exits 0 and says nothing" || bad "rc=$RC: $OUT"
+[ -z "$(reboots)" ] && ok "no reboot" || bad "asked for: $(reboots)"
+[ "$(cat "$SB"/bootfs/[ab]/loader/entries/*.conf)" = "$before" ] && ok "no entry touched" || bad "entries changed"
+done_
+
+t "fit-board on a fresh card's shared command line"; fit_sb
+entry_for A "" >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
+booted_with ""
+run fit-board
+[ "$RC" = 0 ] && [ -z "$(reboots)" ] && ok "boots on, no reboot: mark-good adds the board's arguments" || bad "rc=$RC reboot: $(reboots): $OUT"
+grep -qxF "options $(opts_for A "")" "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf" && ok "the entry is left for mark-good" || bad "$(cat "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf")"
+printf '%s' "$OUT" | grep -q "mark-good adds this board's (irqaffinity=0-2)" && ok "and says so" || bad "out='$OUT'"
+done_
+
+t "fit-board after a card move"; fit_sb
+entry_for A "gpt kpti=off" >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
+rm -f "$SB/bootfs/b/loader/entries/"*.conf
+entry_for B "gpt kpti=off" >"$SB/bootfs/b/loader/entries/retroforge-b+3.conf"
+booted_with "gpt kpti=off"
+run fit-board
+[ "$RC" = 0 ] && ok "exits 0" || bad "rc=$RC: $OUT"
+[ "$(reboots)" = "--no-block reboot" ] && ok "asks for one reboot (systemctl --no-block reboot)" || bad "systemctl saw: $(reboots)"
+[ "$(entries)" = "retroforge-a+2-1.conf retroforge-b+3.conf" ] && ok "both counters as they were" || bad "entries: $(entries)"
+[ "$(cat "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf")" = "$(entry_for A "irqaffinity=0-2")" ] \
+  && ok "the booted slot's entry is this board's" || bad "A: $(cat "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf")"
+[ "$(cat "$SB/bootfs/b/loader/entries/retroforge-b+3.conf")" = "$(entry_for B "irqaffinity=0-2")" ] \
+  && ok "and so is the other slot's, PARTUUIDs and all" || bad "B: $(cat "$SB/bootfs/b/loader/entries/retroforge-b+3.conf")"
+printf '%s' "$OUT" | grep -q "came up on another board's arguments (gpt kpti=off, as on ACME Three); rebooting once" \
+  && ok "and names the board it came from" || bad "out='$OUT'"
+[ ! -e "$SB/rauc.log" ] && ok "RAUC is not asked anything" || bad "rauc saw: $(rauc_calls)"
+# The boot after the reboot: this board's arguments, nothing more to do.
+: >"$SB/systemctl.log"; booted_with "irqaffinity=0-2"
+run fit-board
+[ "$RC" = 0 ] && [ -z "$(reboots)" ] && [ -z "$OUT" ] && ok "the boot after it reboots no more" || bad "rc=$RC reboot: $(reboots): $OUT"
+done_
+
+t "fit-board moved to a board with no arguments of its own"; fit_sb
+printf 'ACME Handheld Two\0' >"$SB/model"
+entry_for A "irqaffinity=0-2" >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
+rm -f "$SB/bootfs/b/loader/entries/"*.conf
+entry_for B "irqaffinity=0-2" >"$SB/bootfs/b/loader/entries/retroforge-b+3.conf"
+booted_with "irqaffinity=0-2"
+run fit-board
+[ "$(reboots)" = "--no-block reboot" ] && ok "reboots" || bad "rc=$RC reboot: $(reboots): $OUT"
+[ "$(cat "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf")" = "$(entry_for A "")" ] \
+  && [ "$(cat "$SB/bootfs/b/loader/entries/retroforge-b+3.conf")" = "$(entry_for B "")" ] \
+  && ok "on the shared line alone, in both slots" || bad "A: $(grep options "$SB/bootfs/a/loader/entries/"*.conf) B: $(grep options "$SB/bootfs/b/loader/entries/"*.conf)"
+done_
+
+t "fit-board when the entry already fits"; fit_sb
+entry_for A "irqaffinity=0-2" >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
+booted_with "gpt kpti=off"
+run fit-board
+[ "$RC" = 0 ] && [ -z "$(reboots)" ] && ok "no second reboot: the entry it would write is the one it has" || bad "rc=$RC reboot: $(reboots): $OUT"
+printf '%s' "$OUT" | grep -q 'WARNING.*not rebooting again' && ok "and warns" || bad "out='$OUT'"
+done_
+
+t "fit-board leaves arguments no board has"; fit_sb
+entry_for A "irqaffinity=0-2 initcall_debug" >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
+booted_with "irqaffinity=0-2 initcall_debug"
+run fit-board
+[ "$RC" = 0 ] && [ -z "$(reboots)" ] && ok "an entry edited by hand is not rebooted away" || bad "rc=$RC reboot: $(reboots): $OUT"
+grep -q 'initcall_debug' "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf" && ok "and is left as it is" || bad "rewritten"
+done_
+
+t "fit-board leaves another build's entry in the other slot"; fit_sb
+entry_for A "gpt kpti=off" >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
+rm -f "$SB/bootfs/b/loader/entries/"*.conf
+entry_for B "gpt kpti=off" "quiet console=tty0 older=1" >"$SB/bootfs/b/loader/entries/retroforge-b+3.conf"
+before="$(cat "$SB/bootfs/b/loader/entries/retroforge-b+3.conf")"
+booted_with "gpt kpti=off"
+run fit-board
+[ "$(reboots)" = "--no-block reboot" ] && ok "the booted slot is still fitted and rebooted" || bad "rc=$RC reboot: $(reboots): $OUT"
+[ "$(cat "$SB/bootfs/b/loader/entries/retroforge-b+3.conf")" = "$before" ] && ok "the other build's entry is left alone" || bad "B rewritten"
+printf '%s' "$OUT" | grep -q 'slot B: its entry is not this build' && ok "and it says so" || bad "out='$OUT'"
+done_
+
+t "fit-board with no entry in the other slot"; fit_sb
+entry_for A "gpt kpti=off" >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
+rm -f "$SB/bootfs/b/loader/entries/"*.conf
+booted_with "gpt kpti=off"
+run fit-board
+[ "$RC" = 0 ] && [ "$(reboots)" = "--no-block reboot" ] && [ "$(entries)" = "retroforge-a+2-1.conf" ] \
+  && ok "fits the booted slot, writes nothing for the other" || bad "rc=$RC reboot: $(reboots) entries: $(entries): $OUT"
+done_
+
+t "fit-board when the reboot cannot be asked for"; fit_sb
+entry_for A "gpt kpti=off" >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
+booted_with "gpt kpti=off"; touch "$SB/systemctl.fail"
+run fit-board
+[ "$RC" = 0 ] && printf '%s' "$OUT" | grep -q 'WARNING: could not ask for the reboot' && ok "exits 0 and warns" || bad "rc=$RC: $OUT"
+[ "$(cat "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf")" = "$(entry_for A "irqaffinity=0-2")" ] \
+  && ok "the entry is fitted for the next boot" || bad "A: $(cat "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf")"
+done_
+
+t "fit-board on an unknown board"; fit_sb
+printf 'Somebody Else\0' >"$SB/model"
+entry_for A "gpt kpti=off" >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
+booted_with "gpt kpti=off"
+run fit-board
+[ "$RC" = 0 ] && [ -z "$(reboots)" ] && printf '%s' "$OUT" | grep -q WARNING && ok "exits 0, warns, no reboot" || bad "rc=$RC reboot: $(reboots): $OUT"
+grep -q 'gpt kpti=off' "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf" && ok "and writes nothing" || bad "rewritten"
+done_
+
+t "fit-board on a degraded boot"; fit_sb
+seed_boot ""; booted_with "gpt kpti=off"
+run fit-board
+[ "$RC" = 0 ] && [ -z "$(reboots)" ] && ok "a boot with no slot has nothing to fit (rc=0)" || bad "rc=$RC reboot: $(reboots): $OUT"
+done_
+
+t "fit-board on a command line this root does not write"; fit_sb
+entry_for A "gpt kpti=off" >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
+printf 'console=ttyMSM0 gpt kpti=off root=/dev/sda2\n' >"$SB/proc/cmdline"
+run fit-board
+[ "$RC" = 0 ] && [ -z "$(reboots)" ] && ok "left as it is, no reboot" || bad "rc=$RC reboot: $(reboots): $OUT"
+done_
+
 # --- status / usage -----------------------------------------------------------------------------
 t "status"
 run status
@@ -366,6 +513,15 @@ grep -qx 'ExecStart=/usr/bin/retroforge-bootctl mark-good --require-marker --sam
   && ok "boot-good runs mark-good --require-marker --same-session --wait 10" || bad "boot-good's ExecStart changed"
 grep -qx 'ExecStart=/usr/bin/retroforge-bootctl set-state self bad' "$UNITS/retroforge-boot-bad.service" \
   && ok "boot-bad runs set-state self bad" || bad "boot-bad's ExecStart changed"
+grep -qx 'ExecStart=/usr/bin/retroforge-bootctl fit-board' "$UNITS/retroforge-fit-board.service" \
+  && ok "fit-board's unit runs fit-board" || bad "retroforge-fit-board.service's ExecStart changed"
+grep -qx 'RemainAfterExit=yes' "$UNITS/retroforge-fit-board.service" \
+  && ok "once per boot (RemainAfterExit=yes), not on every session restart" || bad "fit-board's unit would re-run with the session"
+grep -qx 'Wants=retroforge-fit-board.service' "$UNITS/retroforge-session.service" \
+  && grep -qx 'After=retroforge-fit-board.service' "$UNITS/retroforge-session.service" \
+  && ok "the session pulls it in and waits for it" || bad "the session does not pull in fit-board before it starts"
+grep -q '^Requires=.*retroforge-fit-board' "$UNITS/retroforge-session.service" \
+  && bad "the session Requires= fit-board: its failure would stop the session" || ok "and only Wants= it"
 
 echo
 echo "test-bootctl.sh: $PASS passed, $FAIL failed"
