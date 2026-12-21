@@ -1542,6 +1542,21 @@ else
     || bad "a hidden prompt, or one naming a key, can be tapped"
 fi
 
+# 0110: a raised card's shadow rises with it (user, Pocket Max, 2026-12-21: a pale box under the focused
+# card, the shadow's ring around nothing where the card had rested; 0036 draws no centre).
+CASE="a raised card's shadow rises with it (0110)"
+P0110="$PATCHES/0110-card-the-shadow-rises-with-the-card.patch"
+if [ ! -f "$P0110" ]; then
+  bad "missing $P0110"
+else
+  grep -q "^patches: .* 0110-card-the-shadow-rises-with-the-card.patch" "$ROOT/packages/opengamepadui/source.pin" \
+    && ok "it is in the series" || bad "it is not in source.pin's series"
+  grep -q '^+		tween.parallel().tween_property(shadow, "theme_override_styles/panel:shadow_offset", orig_shadow_offset + raise_to_position, raise_speed)$' "$P0110" \
+    && grep -q '^+		tween.parallel().tween_property(shadow, "theme_override_styles/panel:shadow_offset", orig_shadow_offset, raise_speed)$' "$P0110" \
+    && grep -q '^+		orig_shadow_offset = panel_style.get("shadow_offset")$' "$P0110" \
+    && ok "raising moves the shadow with the card, lowering puts it back" || bad "the shadow stays where the card rested"
+fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
