@@ -149,7 +149,7 @@ python3 "$CLIENT" enabled 2>/dev/null; rc=$?
 check "turned on: condition passes"    '[[ $rc == 0 ]]'
 
 # --- the Settings row ------------------------------------------------------------------------
-ROW=$(sed -n 's/^\t_toggle.description = "\(.*\)"$/\1/p' "$ROOT/apps/ogui-retroforge-plugin/plugin/insights_setting.gd")
+ROW=$(sed -n 's/^\tdescription = "\(.*\)"$/\1/p' "$ROOT/apps/ogui-retroforge-plugin/plugin/insights_setting.gd")
 check "the Settings row points at the public stats" 'grep -qF "https://insights.retroforge.org" <<<"$ROW"'
 
 # --- dead server: 3 tries then exit 1 ----------------------------------------------------------
