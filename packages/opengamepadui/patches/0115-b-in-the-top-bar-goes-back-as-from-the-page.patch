@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 21 Dec 2026 23:55:00 +0000
+Subject: [PATCH] fix(input): B in the top bar goes back as from the page
+
+The top bar (the search bar, Help and Settings) is outside every page,
+and a page's InputWatcher hears B only while the page has focus, so B
+and Esc did nothing once focus was in the top bar: on the library, and
+on a game's page after Up from its buttons.
+
+B pressed in the top bar puts focus back where it was on the page, so
+B's release goes back as it does from the page. The main node hears
+input after the pages do, so the pages never see the press there.
+---
+ core/ui/card_ui/card_ui.gd | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/core/ui/card_ui/card_ui.gd b/core/ui/card_ui/card_ui.gd
+--- a/core/ui/card_ui/card_ui.gd
++++ b/core/ui/card_ui/card_ui.gd
+@@ -36,7 +36,11 @@
+ @onready var power_timer := $%PowerTimer as Timer
+ @onready var settings_menu := $%SettingsMenu as Control
+ @onready var input_manager := get_tree().get_first_node_in_group("input_manager") as InputManager
++@onready var top_bar := $MenuContent/TopMargin as Control
+ 
++## The control that last had focus outside the top bar: where B in the top bar puts focus back.
++var _page_focus: Control
++
+ var logger = Log.get_logger("Main", Log.LEVEL.INFO)
+ 
+ func _init() -> void:
+@@ -178,6 +182,8 @@ func _on_focus_changed(control: Control) -> void:
+ func _on_focus_changed(control: Control) -> void:
+ 	if control != null:
+ 		logger.debug("Focus changed to: " + control.get_parent().name + " | " + control.name)
++		if not top_bar.is_ancestor_of(control):
++			_page_focus = control
+ 
+ 
+ ## Invoked when the in-game state was entered
+@@ -289,6 +295,9 @@ func _input(event: InputEvent) -> void:
+ 
+ ## Called when any unhandled input reaches the main node
+ func _input(event: InputEvent) -> void:
++	if event.is_action_pressed("ogui_east"):
++		_back_from_top_bar()
++		return
+ 	if not event.is_action("ogui_power"):
+ 		return
+ 
+@@ -310,6 +319,20 @@ func _input(event: InputEvent) -> void:
+ 		var output: Array = []
+ 		if OS.execute("systemctl", ["suspend"], output) != OK:
+ 			logger.warn("Failed to suspend: '" + output[0] + "'")
++
++
++## The top bar (search, Help, Settings) is outside every page, and a page hears B only while it has
++## focus, so B did nothing there (the library, a game's page). B pressed in the top bar puts focus back
++## where it was on the page, so B's release goes back as it does from the page. The pages hear B before
++## this, the main node, does.
++func _back_from_top_bar() -> void:
++	if Input.is_action_pressed("ogui_guide"):
++		return
++	var focus := get_viewport().gui_get_focus_owner()
++	if focus == null or not top_bar.is_ancestor_of(focus):
++		return
++	if is_instance_valid(_page_focus) and _page_focus.is_visible_in_tree() and _page_focus.focus_mode != FOCUS_NONE:
++		_page_focus.grab_focus()
+ 
+ 
+ # Removes specified child elements from the given Node.

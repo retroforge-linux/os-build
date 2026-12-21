@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 21 Dec 2026 23:45:00 +0000
+Subject: [PATCH] fix(search): Down and Enter go to the results, B goes back
+
+With a keyboard, Down in the search bar did nothing (a LineEdit keeps
+it), and Enter only ended the typing: the results could not be reached.
+Without typing, Down from the search bar went to the search button
+beside it, for the pad too. And in the library B and Esc did nothing
+while the top bar had focus: the page's InputWatcher hears B only while
+the page itself has focus.
+
+Down from the search bar goes to the cards on Home and to the results
+in the library, Enter goes to the results, and B in the library's top
+bar goes back as it does from the results.
+---
+ core/ui/card_ui/home/cardui_home.gd | 11 +++++++++++
+ core/ui/card_ui/library/library_menu.gd | 31 +++++++++++++++++++++++++++++++
+ 2 files changed, 42 insertions(+)
+
+diff --git a/core/ui/card_ui/home/cardui_home.gd b/core/ui/card_ui/home/cardui_home.gd
+--- a/core/ui/card_ui/home/cardui_home.gd
++++ b/core/ui/card_ui/home/cardui_home.gd
+@@ -45,6 +45,9 @@ func _ready() -> void:
+ 	home_state.state_entered.connect(_on_state_entered)
+ 	home_state.state_exited.connect(_on_state_exited)
+ 	home_state.refreshed.connect(_on_state_refreshed)
++	var search := get_tree().get_first_node_in_group("global_search_bar") as Control
++	if search != null:
++		search.gui_input.connect(_on_search_input.bind(search))
+ 	
+ 	# Clear any example grid items
+ 	for child in container.get_children():
+@@ -223,6 +226,14 @@ func _grab_focus() -> void:
+ 			continue
+ 		child.grab_focus.call_deferred()
+ 		break
++
++
++## Down from the top bar's search bar while Home shows: the cards. A LineEdit keeps Down while the
++## player types, and without typing Down went to the search button beside it.
++func _on_search_input(event: InputEvent, search: Control) -> void:
++	if state_machine.current_state() == home_state and event.is_action_pressed("ui_down"):
++		search.accept_event()
++		_grab_focus()
+ 
+ 
+ # Called when a card is focused
+diff --git a/core/ui/card_ui/library/library_menu.gd b/core/ui/card_ui/library/library_menu.gd
+--- a/core/ui/card_ui/library/library_menu.gd
++++ b/core/ui/card_ui/library/library_menu.gd
+@@ -67,6 +67,12 @@ func _ready() -> void:
+ 	install_manager.uninstall_completed.connect(_on_uninstalled)
+ 	if global_search != null:
+ 		global_search.search_submitted.connect(_on_search)
++		# The top bar's search: Enter and Down go to the results, B goes back as from them
++		global_search.text_submitted.connect(func(_text: String) -> void: _to_results(true))
++		global_search.gui_input.connect(_on_top_bar_input.bind(global_search))
++		var search_button := global_search.owner.get_node_or_null("%SearchButton") as Control if global_search.owner != null else null
++		if search_button != null:
++			search_button.gui_input.connect(_on_top_bar_input.bind(search_button))
+ 	
+ 	# Queue a library refresh
+ 	queue_refresh()
+@@ -119,6 +125,31 @@ func _on_search(text: String):
+ 				item.visible = true
+ 				continue
+ 			item.visible = false
++
++
++## The search bar and its button sit in the top bar, outside this page: the page's B (its InputWatcher
++## hears B only while the page has focus) did nothing there, and Down from the search bar went to its
++## button, or nowhere while typing (a LineEdit keeps Down). While the library shows: Down from the
++## search bar goes to the results, and B goes back as it does from them.
++func _on_top_bar_input(event: InputEvent, control: Control) -> void:
++	if menu_state_machine.current_state() != library_state:
++		return
++	if control == global_search and event.is_action_pressed("ui_down"):
++		control.accept_event()
++		_to_results()
++	elif event.is_action("ogui_east") and not Input.is_action_pressed("ogui_guide"):
++		control.accept_event()
++		if event.is_released():
++			menu_state_machine.pop_state()
++
++
++## The results: the card last focused on this tab if the search still shows it, else the first shown.
++## After Enter, once it is released: a card focused while Enter is held opens on its release.
++func _to_results(after_enter := false) -> void:
++	while after_enter and Input.is_action_pressed("ui_text_submit"):
++		await get_tree().process_frame
++	if menu_state_machine.current_state() == library_state:
++		_on_tab_container_tab_changed(tab_container.current_tab)
+ 
+ 
+ func _reload_library() -> void:

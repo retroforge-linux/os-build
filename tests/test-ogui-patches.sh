@@ -1604,6 +1604,27 @@ else
     || bad "B on the dialog does not answer Keep"
 fi
 
+# 0114 and 0115: the search bar and the top bar with a keyboard and B (user, 2026-12-21: keyboard on search).
+CASE="search bar: Down and Enter reach the results, B goes back from the top bar (0114, 0115)"
+P0114="$PATCHES/0114-search-bar-down-and-enter-go-to-the-results-b-goes-back.patch"
+P0115="$PATCHES/0115-b-in-the-top-bar-goes-back-as-from-the-page.patch"
+if [ ! -f "$P0114" ] || [ ! -f "$P0115" ]; then
+  bad "missing 0114 or 0115"
+else
+  grep -q "^patches: .* 0114-search-bar-down-and-enter-go-to-the-results-b-goes-back.patch 0115-b-in-the-top-bar-goes-back-as-from-the-page.patch" "$ROOT/packages/opengamepadui/source.pin" \
+    && ok "both are in the series" || bad "they are not in source.pin's series"
+  grep -q '^+	if state_machine.current_state() == home_state and event.is_action_pressed("ui_down"):$' "$P0114" \
+    && grep -q '^+	if control == global_search and event.is_action_pressed("ui_down"):$' "$P0114" \
+    && ok "Down from the search bar goes to Home's cards or the library's results" || bad "Down from the search bar stays in it"
+  grep -q '^+		global_search.text_submitted.connect(func(_text: String) -> void: _to_results(true))$' "$P0114" \
+    && grep -q '^+	while after_enter and Input.is_action_pressed("ui_text_submit"):$' "$P0114" \
+    && ok "Enter goes to the results once it is released, so it does not open the first card" || bad "Enter does not reach the results, or opens a game"
+  grep -q '^+	if event.is_action_pressed("ogui_east"):$' "$P0115" \
+    && grep -q '^+	if focus == null or not top_bar.is_ancestor_of(focus):$' "$P0115" \
+    && grep -q '^+		_page_focus.grab_focus()$' "$P0115" \
+    && ok "B pressed in the top bar puts focus back on the page, whose Back acts on the release" || bad "B in the top bar does nothing"
+fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
