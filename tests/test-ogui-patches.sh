@@ -1377,6 +1377,21 @@ else
   grep -q 'class_name InputIconKeyboardMapping' "$P0041" && bad "0041 changed the keyboard mapping's class" || true
   [ "$(grep -c '^+.*_load_mapping(.*) as InputIconMapping$' "$P0041")" -eq 5 ] \
     && ok "the gamepad lookups still get InputIconMappings" || bad "a gamepad lookup returns an untyped mapping"
+# 0107: Help shows the on-screen keyboard's real Guide combo (Guide + North = X; it said Guide + B, the
+# main menu) and every shortcut the keyboard has (Mac VM, 2026-12-21).
+CASE="Help: the keyboard combo and all its shortcuts (0107)"
+P0107="$PATCHES/0107-help-the-keyboard-combo-and-all-the-keyboards-shortcuts.patch"
+if [ ! -f "$P0107" ]; then
+  bad "missing $P0107"
+else
+  grep -q '^+			"fallback": \["joypad/guide", "joypad/x"\],$' "$P0107" && grep -q '^-			"fallback": \["joypad/guide", "joypad/b"\],$' "$P0107" \
+    && ok "the keyboard's Guide combo shows Guide + X" || bad "the keyboard's Guide combo still shows Guide + B"
+  grep -q 'const GUIDE_COMBOS := \[\["South", "ui_quick"\], \["North", "ui_osk"\]\]' "$PATCHES/0024-input-focus-profile-instead-of-intercept-mode.patch" \
+    && ok "as the Guide layer has it (0024: Guide + North)" || bad "0024's Guide layer no longer opens the keyboard on North: check 0107's icon"
+  for p in joypad/y joypad/lb joypad/rb joypad/l_stick_click joypad/r_stick_click; do
+    grep -q "^+path = \"$p\"$" "$P0107" || { bad "Help lists no keyboard shortcut on $p"; continue; }
+    ok "Help lists the keyboard's $p shortcut"
+  done
 fi
 
 echo

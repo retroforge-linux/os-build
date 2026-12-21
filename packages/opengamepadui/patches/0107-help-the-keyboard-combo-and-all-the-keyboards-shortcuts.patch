@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 21 Dec 2026 14:20:00 +0000
+Subject: [PATCH] fix(Help): the keyboard's Guide combo and all of its shortcuts
+
+Help said Guide + B opens the on-screen keyboard. Guide + North does
+(InputManager, and InputPlumber's Guide layer): the X button. Guide + B
+only opened the main menu. The combo's icon now shows Guide + X, here
+and wherever OpenGamepadUI shows that action.
+
+Its keyboard section listed four of the keyboard's eight shortcuts. It
+now also lists Space (Y), moving the cursor (L1, R1), Caps Lock (L3)
+and Symbols (R3).
+---
+ core/systems/input/input_icon_manager.gd |  3 +-
+ core/ui/card_ui/help/help_menu.tscn      | 62 ++++++++++++++++++++++++
+ 2 files changed, 64 insertions(+), 1 deletion(-)
+
+diff --git a/core/systems/input/input_icon_manager.gd b/core/systems/input/input_icon_manager.gd
+--- a/core/systems/input/input_icon_manager.gd
++++ b/core/systems/input/input_icon_manager.gd
+@@ -83,7 +83,8 @@
+ 	"ogui_osk": {
+ 		InputType.GAMEPAD: {
+ 			"paths": ["joypad/keyboard"],
+-			"fallback": ["joypad/guide", "joypad/b"],
++			# Guide + North (the X button) opens it (InputManager, InputPlumber's Guide layer).
++			"fallback": ["joypad/guide", "joypad/x"],
+ 		},
+ 		InputType.KEYBOARD_MOUSE: {
+ 			"paths": ["key/alt", "key/4"],
+diff --git a/core/ui/card_ui/help/help_menu.tscn b/core/ui/card_ui/help/help_menu.tscn
+--- a/core/ui/card_ui/help/help_menu.tscn
++++ b/core/ui/card_ui/help/help_menu.tscn
+@@ -255,3 +255,65 @@
+ script = ExtResource("8_swg2f")
+ path = "joypad/rt"
+ show_only = 2
++
++[node name="HBoxContainer5" type="HBoxContainer" parent="MarginContainer/PanelContainer/ScrollContainer/MarginContainer/HelpContainer/HBoxContainer/OSKShortcutsContainer" unique_id=629315983]
++layout_mode = 2
++
++[node name="Label" type="Label" parent="MarginContainer/PanelContainer/ScrollContainer/MarginContainer/HelpContainer/HBoxContainer/OSKShortcutsContainer/HBoxContainer5" unique_id=1431029456]
++layout_mode = 2
++size_flags_horizontal = 3
++text = "Space"
++
++[node name="InputIcon" type="HBoxContainer" parent="MarginContainer/PanelContainer/ScrollContainer/MarginContainer/HelpContainer/HBoxContainer/OSKShortcutsContainer/HBoxContainer5" unique_id=1348310621]
++layout_mode = 2
++script = ExtResource("8_swg2f")
++path = "joypad/y"
++show_only = 2
++
++[node name="HBoxContainer6" type="HBoxContainer" parent="MarginContainer/PanelContainer/ScrollContainer/MarginContainer/HelpContainer/HBoxContainer/OSKShortcutsContainer" unique_id=1745678160]
++layout_mode = 2
++
++[node name="Label" type="Label" parent="MarginContainer/PanelContainer/ScrollContainer/MarginContainer/HelpContainer/HBoxContainer/OSKShortcutsContainer/HBoxContainer6" unique_id=1661463627]
++layout_mode = 2
++size_flags_horizontal = 3
++text = "Move the cursor"
++
++[node name="InputIcon" type="HBoxContainer" parent="MarginContainer/PanelContainer/ScrollContainer/MarginContainer/HelpContainer/HBoxContainer/OSKShortcutsContainer/HBoxContainer6" unique_id=1512598768]
++layout_mode = 2
++script = ExtResource("8_swg2f")
++path = "joypad/lb"
++show_only = 2
++
++[node name="InputIcon2" type="HBoxContainer" parent="MarginContainer/PanelContainer/ScrollContainer/MarginContainer/HelpContainer/HBoxContainer/OSKShortcutsContainer/HBoxContainer6" unique_id=1013281000]
++layout_mode = 2
++script = ExtResource("8_swg2f")
++path = "joypad/rb"
++show_only = 2
++
++[node name="HBoxContainer7" type="HBoxContainer" parent="MarginContainer/PanelContainer/ScrollContainer/MarginContainer/HelpContainer/HBoxContainer/OSKShortcutsContainer" unique_id=1136204314]
++layout_mode = 2
++
++[node name="Label" type="Label" parent="MarginContainer/PanelContainer/ScrollContainer/MarginContainer/HelpContainer/HBoxContainer/OSKShortcutsContainer/HBoxContainer7" unique_id=1738956314]
++layout_mode = 2
++size_flags_horizontal = 3
++text = "Caps Lock"
++
++[node name="InputIcon" type="HBoxContainer" parent="MarginContainer/PanelContainer/ScrollContainer/MarginContainer/HelpContainer/HBoxContainer/OSKShortcutsContainer/HBoxContainer7" unique_id=763537738]
++layout_mode = 2
++script = ExtResource("8_swg2f")
++path = "joypad/l_stick_click"
++show_only = 2
++
++[node name="HBoxContainer8" type="HBoxContainer" parent="MarginContainer/PanelContainer/ScrollContainer/MarginContainer/HelpContainer/HBoxContainer/OSKShortcutsContainer" unique_id=395958889]
++layout_mode = 2
++
++[node name="Label" type="Label" parent="MarginContainer/PanelContainer/ScrollContainer/MarginContainer/HelpContainer/HBoxContainer/OSKShortcutsContainer/HBoxContainer8" unique_id=1011722239]
++layout_mode = 2
++size_flags_horizontal = 3
++text = "Symbols"
++
++[node name="InputIcon" type="HBoxContainer" parent="MarginContainer/PanelContainer/ScrollContainer/MarginContainer/HelpContainer/HBoxContainer/OSKShortcutsContainer/HBoxContainer8" unique_id=1268191603]
++layout_mode = 2
++script = ExtResource("8_swg2f")
++path = "joypad/r_stick_click"
++show_only = 2
