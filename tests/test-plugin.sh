@@ -655,6 +655,10 @@ for f in ("library_store.gd", "library_steam.gd"):
     # A cancelled run says cancelled on the game page's toast, not failed: kept until the next run starts
     assert "func was_cancelled(item: LibraryLaunchItem) -> bool:\n\treturn _was_cancelled.has(item.provider_app_id)" in lib, f
     assert "\t\t_was_cancelled[item.provider_app_id] = true" in lib and "\t_was_cancelled.erase(item.provider_app_id)" in lib, f
+    # A run is kept on disk while it runs (not an uninstall's), so a restart leaves it paused, not lost
+    assert "\t\tInstallPause.begin(library_id, item.provider_app_id, item.name, item.installed, was)" in lib, f
+    assert "\t\tInstallPause.progress(library_id, item.provider_app_id, pct))" in lib, f
+    assert "await runner.finished\n\tInstallPause.end(library_id, item.provider_app_id)" in lib, f
 # Paused installs (issue #81: "Need to add delete partial game ability"): X on a paused Steam or GOG install
 # is Delete (named in the bottom bar), asked first, then the library's discard; a paused update or Epic
 # install only leaves the list. Resume shows the percent it was paused at until the tool says how far it is.
@@ -1258,6 +1262,17 @@ func _init() -> void:
 	check("remove says whether it was there", [InstallPause.remove("retroforge-steam", "1145360"), InstallPause.remove("retroforge-steam", "1145360")], [true, false])
 	InstallPause.reread()
 	check("and the file follows", InstallPause.entries().size(), 1)
+	# A run the session cut off (user, 2026-12-21: it left Downloads): paused when a new session reads the list
+	InstallPause.begin("retroforge-gog", "1901", "A Plague Tale", false, 0)
+	InstallPause.progress("retroforge-gog", "1901", 37)
+	InstallPause.begin("retroforge-steam", "620", "Portal 2", true, 12)
+	InstallPause.end("retroforge-steam", "620")
+	check("a run is not paused while it runs", InstallPause.has("retroforge-gog", "1901"), false)
+	InstallPause.reread()
+	check("a run cut off is paused at its percent, newest first", [InstallPause.has("retroforge-gog", "1901"), InstallPause.percent_of("retroforge-gog", "1901"), InstallPause.entries()[0]["id"]], [true, 37, "1901"])
+	check("a run that ended is not", InstallPause.has("retroforge-steam", "620"), false)
+	InstallPause.reread()
+	check("and only once", InstallPause.entries().size(), 2)
 	quit(1 if failed else 0)
 GD
   out="$(timeout 300 "$GODOT" --headless --script "$T/pause_test.gd" 2>&1)"; rc=$?

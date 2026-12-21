@@ -268,12 +268,17 @@ func _run(item: LibraryLaunchItem, verb: String) -> bool:
 	var runner := Runner.new()
 	runner.tool = tool
 	_installs[item.provider_app_id] = runner
-	runner.progressed.connect(func(pct: int) -> void: install_progressed.emit(item, pct / 100.0))
+	runner.progressed.connect(func(pct: int) -> void:
+		install_progressed.emit(item, pct / 100.0)
+		InstallPause.progress(library_id, item.provider_app_id, pct))
+	if verb != "uninstall":  # kept on disk while it runs: cut off by a restart, it is paused, not lost
+		InstallPause.begin(library_id, item.provider_app_id, item.name, item.installed, was)
 	logger.info("%s: %s from %s" % [item.name, verb, TITLES[store]])
 	runner.start([store, verb, item.provider_app_id])
 	if was > 0 and verb != "uninstall":  # Resume: where it stopped, not 0 %, until the store's tool says how far it is
 		install_progressed.emit(item, was / 100.0)
 	var result: Array = await runner.finished
+	InstallPause.end(library_id, item.provider_app_id)
 	_installs.erase(item.provider_app_id)
 	var code: int = result[0]
 	if _cancelled.erase(item.provider_app_id):

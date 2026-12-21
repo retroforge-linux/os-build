@@ -14,15 +14,22 @@ extends RefCounted
 ##
 ## Kept in <state>/retroforge/downloads-paused.json: [{library, id, name, update, percent, at}], newest
 ## first. Static, so every script that preloads this shares one list, read from the file once.
+##
+## A download the session cut off (a restart, a crash, the power) is paused too (user, 2026-12-21: it
+## left Downloads, what it downloaded left on disk). Each install or update is kept in
+## downloads-running.json while it runs (begin, progress, end); the first read of the list in a session
+## pauses every run still kept there, at the percent it had got to.
 
 const Xdg := preload("xdg.gd")
 
 const FILE := "downloads-paused.json"
+const RUNNING := "downloads-running.json"
 
 ## Test seam: the file (else <state>/retroforge/FILE).
 static var path := ""
 static var _entries: Array = []
 static var _loaded := false
+static var _running: Array = []  # [{library, id, name, update, percent}]: this session's runs
 
 
 static func _file() -> String:
@@ -37,27 +44,85 @@ static func _load() -> void:
 		return
 	_loaded = true
 	_entries.clear()
-	var file := _file()
-	if not FileAccess.file_exists(file):
+	_running.clear()
+	var cut_off := _read(_file().get_base_dir().path_join(RUNNING))
+	for e in _read(_file()):
+		_entries.append(e)
+	if cut_off.is_empty():
 		return
+	var now := int(Time.get_unix_time_from_system())
+	for e in cut_off:
+		_drop(e["library"], e["id"])
+		e["at"] = now
+		_entries.push_front(e)
+	_save()
+	_save_running()
+
+
+## The entries of a list file, [] when it is missing or unreadable.
+static func _read(file: String) -> Array:
+	var out := []
+	if not FileAccess.file_exists(file):
+		return out
 	var data = JSON.parse_string(FileAccess.get_file_as_string(file))
 	if not data is Array:
-		return
+		return out
 	for e in data:
 		if e is Dictionary and str(e.get("library", "")) != "" and str(e.get("id", "")) != "":
-			_entries.append({"library": str(e["library"]), "id": str(e["id"]), "name": str(e.get("name", "")),
+			out.append({"library": str(e["library"]), "id": str(e["id"]), "name": str(e.get("name", "")),
 				"update": bool(e.get("update", false)), "percent": int(e.get("percent", 0)), "at": int(e.get("at", 0))})
+	return out
 
 
 static func _save() -> void:
-	var file := _file()
+	_write(_file(), _entries)
+
+
+static func _save_running() -> void:
+	_write(_file().get_base_dir().path_join(RUNNING), _running)
+
+
+static func _write(file: String, entries: Array) -> void:
 	DirAccess.make_dir_recursive_absolute(file.get_base_dir())
 	var f := FileAccess.open(file + ".part", FileAccess.WRITE)
 	if f == null:
 		return
-	f.store_string(JSON.stringify(_entries))
+	f.store_string(JSON.stringify(entries))
 	f.close()
 	DirAccess.rename_absolute(file + ".part", file)
+
+
+## An install or update started (the libraries' runs): kept on disk until end(), so a session cut off
+## while it runs finds it paused. percent: where it starts from (a Resume's), 0 for a new one.
+static func begin(library: String, id: String, game: String, update: bool, percent: int) -> void:
+	_load()
+	for i in _running.size():
+		if _running[i]["library"] == library and _running[i]["id"] == id:
+			_running.remove_at(i)
+			break
+	_running.append({"library": library, "id": id, "name": game, "update": update, "percent": maxi(percent, 0)})
+	_save_running()
+
+
+## How far a run has got, from the store's tool: written when the percent moves.
+static func progress(library: String, id: String, percent: int) -> void:
+	_load()
+	for e in _running:
+		if e["library"] == library and e["id"] == id:
+			if e["percent"] != percent:
+				e["percent"] = percent
+				_save_running()
+			return
+
+
+## The run stopped, however: done, failed, cancelled or paused (pause_install adds its own entry).
+static func end(library: String, id: String) -> void:
+	_load()
+	for i in _running.size():
+		if _running[i]["library"] == library and _running[i]["id"] == id:
+			_running.remove_at(i)
+			_save_running()
+			return
 
 
 ## The paused games, newest first (copies).
@@ -133,6 +198,7 @@ static func _drop(library: String, id: String) -> bool:
 	return false
 
 
-## Test seam: read the file again at the next call.
+## Test seam: read the files again at the next call, as a new session would: this session's runs
+## become paused ones.
 static func reread() -> void:
 	_loaded = false

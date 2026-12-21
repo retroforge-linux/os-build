@@ -359,7 +359,11 @@ func _through_steamcli(item: LibraryLaunchItem, verb: String) -> bool:
 	var runner := Runner.new()
 	runner.tool = store_tool
 	_runs[item.provider_app_id] = runner
-	runner.progressed.connect(func(pct: int) -> void: install_progressed.emit(item, pct / 100.0))
+	runner.progressed.connect(func(pct: int) -> void:
+		install_progressed.emit(item, pct / 100.0)
+		InstallPause.progress(library_id, item.provider_app_id, pct))
+	if verb != "uninstall":  # kept on disk while it runs: cut off by a restart, it is paused, not lost
+		InstallPause.begin(library_id, item.provider_app_id, item.name, item.installed, was)
 	runner.event.connect(func(ev: Dictionary) -> void:
 		if ev.has("step"):
 			_steps[item.provider_app_id] = str(ev["step"]))
@@ -368,6 +372,7 @@ func _through_steamcli(item: LibraryLaunchItem, verb: String) -> bool:
 	if was > 0 and verb != "uninstall":  # Resume: where it stopped, not 0 %, while steamcli checks what is on disk
 		install_progressed.emit(item, was / 100.0)
 	var result: Array = await runner.finished
+	InstallPause.end(library_id, item.provider_app_id)
 	_runs.erase(item.provider_app_id)
 	_steps.erase(item.provider_app_id)
 	var code: int = result[0]
