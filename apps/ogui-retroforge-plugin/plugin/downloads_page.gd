@@ -346,7 +346,7 @@ func _view(id: String) -> Array:
 			_note_background(_update_status())
 			var now := int(Time.get_unix_time_from_system())
 			if not history.is_empty():
-				rows.append({"key": "clear", "kind": "row", "text": "Clear all", "description": "Empties this list (X).",
+				rows.append({"key": "clear", "kind": "row", "text": "Clear all", "description": "Empties this list.",
 					"button": "Clear all", "disabled": false, "action": clear_history})
 			for i in history.size():
 				var h: Dictionary = history[i]

@@ -701,6 +701,18 @@ assert "+\t\tdelete_container.visible = _can_delete_paused()" in patch
 assert "+\t\t\t_pausing_library().discard_paused(launch_item, delete_button)" in patch
 assert "+\t\tand library.can_discard(launch_item.provider_app_id)" in patch
 PYDISCARD
+# A face button is named by its glyph in OGUI's bottom bar, never by a letter in a text: OGUI's action names
+# do not say the letter (ogui_west is Y on an Xbox pad) and the Nintendo layout swaps them. Finished's Clear
+# all row said "(X)" while Y cleared it and the bar showed Y.
+python3 - "$SRC" <<'PYLETTER' \
+  && ok "no plugin text names a face button by a letter in brackets (the bottom bar's glyph does)" \
+  || bad "a plugin text names a face button by a letter, which can be the wrong one"
+import glob, re, sys
+found = [f"{f}: {m}" for f in sorted(glob.glob(sys.argv[1] + "/*.gd"))
+         for m in re.findall(r'"[^"\n]*\([ABXY]\)[^"\n]*"', open(f).read())]
+print("\n".join(found), file=sys.stderr)
+sys.exit(1 if found else 0)
+PYLETTER
 # A on a Downloads tab enters it only when it has a button (user, 2026-12-12: "if there is no button like
 # clear all or update then A should not work"): a text-only page left the focus on the list with the page
 # state pushed. A page that loses its last button with the focus in it hands the focus back to the list.
