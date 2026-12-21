@@ -1,0 +1,32 @@
+#!/bin/sh
+# retroforge-session.service's ExecStartPre: take the display from the boot splash's drawer, and do not
+# let gamescope start until the drawer has actually let go of it.
+#
+# DRM master is exclusive and gamescope asks for it once, when it opens the device: an fd it gets while
+# the drawer still holds master never becomes master ("liftoff: drmModeAtomicCommit: Permission
+# denied" for the whole session, the panel left on the splash or black). Writing the takeover file only
+# asks the drawer to yield; it acknowledges with `released` once master is dropped
+# (apps/retroforge-splash, drm_yield). Seen in the Mac VM on 2026-12-21: gamescope opened the device
+# 2.5 ms before the drawer, which then read the takeover file only every ~240 ms, yielded.
+#
+# The wait is only for a live drawer that announced itself (its pid in the takeover file) and is
+# bounded: a session restart (the file already names the session) or a drawer that is gone waits for
+# nothing, and a drawer that never answers costs RETROFORGE_SPLASH_ACK_TICKS x 10 ms, then the session
+# starts anyway, as before.
+dir=${RETROFORGE_SPLASH_DIR:-/run/retroforge/splash}
+ticks=${RETROFORGE_SPLASH_ACK_TICKS:-100}
+mkdir -p "$dir"
+owner=$(cat "$dir/takeover" 2>/dev/null)
+rm -f "$dir/released"
+echo retroforge-session >"$dir/takeover"
+
+case "$owner" in ''|*[!0-9]*) exit 0 ;; esac
+i=0
+while [ "$i" -lt "$ticks" ]; do
+  [ -e "$dir/released" ] && exit 0
+  [ -d "/proc/$owner" ] || exit 0
+  sleep 0.01
+  i=$((i + 1))
+done
+echo "splash-takeover: the splash drawer ($owner) did not release the display in $((ticks * 10)) ms; starting anyway" >&2
+exit 0

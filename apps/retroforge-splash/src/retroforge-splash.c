@@ -58,6 +58,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/inotify.h>
 #include <sys/timerfd.h>
 #include <time.h>
 #include <unistd.h>
@@ -1124,9 +1125,22 @@ static int drm_successor_is_scanning(void) {
 // then; without master we can only write into it, which a video-mode panel shows and a
 // command-mode one does not. gamescope ends the wait early: it puts up the handoff (see
 // write_handoff) as soon as it can.
+//
+// The successor must not open the device before master is dropped: whoever opens it while we still
+// hold master gets an fd without it, and gamescope never asks again (a session stuck on the splash,
+// or black). So the drop is acknowledged at once with RELEASED_NAME beside the takeover file, which
+// the session's ExecStartPre (/usr/lib/retroforge/splash-takeover) waits for before gamescope starts.
+#define RELEASED_NAME "released"
+static int ack_dirfd = -1;   // the takeover file's directory (main)
+
 static void drm_yield(int timeout_ms) {
+    if (dr.fd >= 0 && ioctl(dr.fd, DRM_IOCTL_DROP_MASTER, 0)) note("DROP_MASTER: %s", strerror(errno));
+    if (ack_dirfd >= 0) {
+        int fd = openat(ack_dirfd, RELEASED_NAME, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (fd >= 0) close(fd);
+        else note("cannot acknowledge the release: %s", strerror(errno));
+    }
     if (dr.fd < 0 || !dr.crtc_on) return;
-    if (ioctl(dr.fd, DRM_IOCTL_DROP_MASTER, 0)) note("DROP_MASTER: %s", strerror(errno));
 
     int unknowable = 0;
     for (int waited = 0; waited < timeout_ms; waited += TICK_MS) {
@@ -1399,6 +1413,23 @@ int main(int argc, char **argv) {
         takeover_fd = open_parent_dir(takeover, takeover_name, sizeof takeover_name);
         if (takeover_fd < 0) note("cannot open the directory holding %s: %s", takeover, strerror(errno));
     }
+    ack_dirfd = takeover_fd;
+    // Wake the moment the takeover file is written, not at the next read of the files (every
+    // STATUS_EVERY ticks, ~240 ms): the session starts gamescope right after writing it. The watch is
+    // on the directory's inode, so like the dirfds it survives switch_root.
+    int ifd = -1;
+    if (takeover_fd >= 0) {
+        char dir[512];
+        snprintf(dir, sizeof dir, "%s", takeover);
+        char *slash = strrchr(dir, '/');
+        if (slash) { *slash = 0; if (!dir[0]) strcpy(dir, "/"); } else strcpy(dir, ".");
+        ifd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        if (ifd >= 0 && inotify_add_watch(ifd, dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE) < 0) {
+            note("cannot watch %s: %s (reading it every %d ms instead)", dir, strerror(errno), STATUS_EVERY * TICK_MS);
+            close(ifd);
+            ifd = -1;
+        }
+    }
     // The initramfs waits for this before switch_root empties our root: where the root turns up at
     // once, the pivot used to come first, and the logo, the font and both directories were gone.
     if (ready) {
@@ -1444,11 +1475,18 @@ int main(int argc, char **argv) {
     int yielded = 0;
     unsigned since_read = STATUS_EVERY;   // read the files on the first tick
     while (running) {
-        struct pollfd p = { tfd, POLLIN, 0 };
-        if (poll(&p, 1, -1) < 0) { if (errno == EINTR) continue; break; }
-        uint64_t ticks;
-        ssize_t r = read(tfd, &ticks, sizeof ticks);
-        (void)r;
+        struct pollfd p[2] = { { tfd, POLLIN, 0 }, { ifd, POLLIN, 0 } };
+        if (poll(p, ifd >= 0 ? 2 : 1, -1) < 0) { if (errno == EINTR) continue; break; }
+        if (ifd >= 0 && (p[1].revents & POLLIN)) {
+            char ev[4096];
+            while (read(ifd, ev, sizeof ev) > 0) {}
+            since_read = STATUS_EVERY - 1;   // read the files below, now
+        }
+        if (p[0].revents & POLLIN) {
+            uint64_t ticks;
+            ssize_t r = read(tfd, &ticks, sizeof ticks);
+            (void)r;
+        }
 
         // Keep retrying the first modeset: on the initramfs path the DPU may still be binding.
         if (use_drm && !dr.crtc_on) present();

@@ -88,7 +88,10 @@ LimitMEMLOCK=infinity
 # this one is committed while it still holds master, and is the frame it hands gamescope, which
 # keeps it up, bar moving, until the shell is drawing.
 ExecStartPre=-+/usr/lib/retroforge/splash-progress Starting RetroForge
-ExecStartPre=-+/bin/sh -c 'mkdir -p /run/retroforge/splash && echo retroforge-session >/run/retroforge/splash/takeover'
+# splash-takeover writes the takeover file and then waits (bounded) for the drawer's `released`: the
+# file alone only asks the drawer to yield, and gamescope opening the device a moment before the drawer
+# dropped master was a session stuck on the splash (Mac VM, 2026-12-21; see the script).
+ExecStartPre=-+/usr/lib/retroforge/splash-takeover
 ExecStart=/bin/bash --login -c 'exec /usr/bin/retroforge-session'
 # A shell stopped while its idle dim is on (a reboot over SSH, a crash) never undoes the dim, and
 # systemd-backlight@ saved that 10% at shutdown and restored it at every boot. Put the player's

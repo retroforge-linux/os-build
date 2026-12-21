@@ -490,6 +490,34 @@ wait "$drawer" 2>/dev/null
 grep -q "yielding display to 'sddm'" "$TMP/null.log" \
     && ok "it names who it yielded to" \
     || bad "no 'yielding display' line (log: $(tr '\n' '|' <"$TMP/null.log" | head -c 200))"
+# The session waits for this before gamescope opens the device (splash-takeover): written through the
+# dirfd, so it must appear in the moved directory too.
+[[ -e "$RUN/released" ]] \
+    && ok "it acknowledges the release beside the takeover file (after the pivot)" \
+    || bad "no released file: the session's ExecStartPre would wait out its bound on every boot"
+
+# The session's side (rootfs/overlay/usr/lib/retroforge/splash-takeover): wait for a live drawer's
+# release, never for a restart, and never for long.
+TK="$ROOT/rootfs/overlay/usr/lib/retroforge/splash-takeover"
+D="$TMP/tk"; mkdir -p "$D"
+ms_of() { local t0 t1; t0=$(date +%s%N); RETROFORGE_SPLASH_DIR="$D" "$@" sh "$TK" 2>"$TMP/tk.err"; t1=$(date +%s%N); echo $(( (t1 - t0) / 1000000 )); }
+sleep 30 & fake=$!
+echo "$fake" >"$D/takeover"; : >"$D/released"   # a stale ack from an earlier boot must not count
+( sleep 0.3; : >"$D/released" ) &
+ms=$(ms_of env)
+[[ "$(cat "$D/takeover")" == retroforge-session ]] && ok "splash-takeover writes the takeover file" \
+    || bad "takeover file holds '$(cat "$D/takeover")'"
+(( ms >= 250 && ms < 900 )) && ok "it waits for a live drawer's release, not for a stale one (${ms} ms)" \
+    || bad "waited ${ms} ms for a release written after 300 ms"
+ms=$(ms_of env)
+(( ms < 200 )) && ok "a session restart (the file names the session) waits for nothing (${ms} ms)" \
+    || bad "a session restart waited ${ms} ms"
+echo "$fake" >"$D/takeover"
+ms=$(ms_of env RETROFORGE_SPLASH_ACK_TICKS=20)
+(( ms >= 150 && ms < 900 )) && grep -q "did not release the display" "$TMP/tk.err" \
+    && ok "a drawer that never answers costs its bound, then the session starts (${ms} ms)" \
+    || bad "an unanswering drawer: ${ms} ms, stderr '$(cat "$TMP/tk.err")'"
+kill "$fake" 2>/dev/null; wait "$fake" 2>/dev/null
 
 # A drawer started after the pivot has no run directory, so no successor can ask it for the
 # display. It must hand it on by itself rather than hold it (the SM8xxx boards, 2026-11-01).
