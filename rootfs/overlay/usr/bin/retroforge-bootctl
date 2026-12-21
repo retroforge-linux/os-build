@@ -203,6 +203,16 @@ refresh_booted() {  # <booted-slot>
 # can loop. The reboot spends one of the slot's tries like any boot; the confirmed boot after it
 # puts them back. Like refresh_booted it is an improvement, never a condition: whatever it cannot
 # read or write is a message, and the exit status is 0.
+#
+# THE REBOOT IS IMMEDIATE (reboot -ff after a sync), not an orderly one. An orderly reboot this
+# early in a boot powers the device off instead of restarting it: measured on the Pocket Max
+# (2026-12-21, A/B on the same boot timing), a `systemctl reboot` 4 s in, and a `reboot -f`, left
+# it off (on USB power it came back 8-90 s later on its own; without, it stayed off, as on the
+# Odin 2 Portal), while `reboot -ff` restarted it every time, and so did an orderly reboot 12 s in.
+# What -ff skips is systemd's last phase -- killing every process, unmounting, swap and
+# device-mapper off -- while the DSPs' helpers (hexagonrpcd, the firmware partitions) are still
+# starting. Nothing needs stopping here: the session has not started, and what this wrote is
+# synced first; ext4's journal and the boot partitions' fsck at the next boot cover the rest.
 cmdline_board_args() {  # <common> -> the board part of this boot's command line; 1 if not ours
   local common="$1" cmd rest
   cmd=$(cat "$PROC/cmdline" 2>/dev/null) || return 1
@@ -268,7 +278,10 @@ fit_board() {
   ( fit_other_slot "$(bls_other "$bs")" "$common" "$got" "$want" ) \
     || warn "slot $(bls_other "$bs"): could not rewrite its entry; it is written for this board when that slot is next confirmed or updated"
   log "slot $bs: came up on another board's arguments ($got, as on $from); rebooting once on this board's (${want:-none})"
-  "$SYSTEMCTL" --no-block reboot || warn "could not ask for the reboot; this board's arguments apply from the next boot"
+  # The journal and the entries to disk first: -ff unmounts nothing.
+  journalctl --sync >/dev/null 2>&1 || true
+  sync
+  "$SYSTEMCTL" reboot --force --force || warn "could not reboot; this board's arguments apply from the next boot"
 }
 
 # --- boot health --------------------------------------------------------------------------------

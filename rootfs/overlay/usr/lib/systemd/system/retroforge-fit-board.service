@@ -2,8 +2,9 @@
 # the session starts: retroforge-bootctl fit-board, whose comment says when it reboots and why only
 # once. On every other boot it reads the command line and the board table and exits.
 #
-# Pulled in and waited for by retroforge-session.service (Wants=, After=), so a reboot it asks for
-# replaces the session's start job instead of racing it. No [Install]: the session is what needs it.
+# Pulled in and waited for by retroforge-session.service (Wants=, After=), so the session never
+# starts on the wrong arguments; the reboot is immediate (see fit_board for why not an orderly one).
+# No [Install]: the session is what needs it.
 [Unit]
 Description=retroforge reboot on this board's kernel arguments after a card move
 Documentation=file:///usr/bin/retroforge-bootctl

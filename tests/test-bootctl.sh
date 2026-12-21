@@ -392,7 +392,7 @@ entry_for B "gpt kpti=off" >"$SB/bootfs/b/loader/entries/retroforge-b+3.conf"
 booted_with "gpt kpti=off"
 run fit-board
 [ "$RC" = 0 ] && ok "exits 0" || bad "rc=$RC: $OUT"
-[ "$(reboots)" = "--no-block reboot" ] && ok "asks for one reboot (systemctl --no-block reboot)" || bad "systemctl saw: $(reboots)"
+[ "$(reboots)" = "reboot --force --force" ] && ok "reboots at once, once (systemctl reboot --force --force)" || bad "systemctl saw: $(reboots)"
 [ "$(entries)" = "retroforge-a+2-1.conf retroforge-b+3.conf" ] && ok "both counters as they were" || bad "entries: $(entries)"
 [ "$(cat "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf")" = "$(entry_for A "irqaffinity=0-2")" ] \
   && ok "the booted slot's entry is this board's" || bad "A: $(cat "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf")"
@@ -414,7 +414,7 @@ rm -f "$SB/bootfs/b/loader/entries/"*.conf
 entry_for B "irqaffinity=0-2" >"$SB/bootfs/b/loader/entries/retroforge-b+3.conf"
 booted_with "irqaffinity=0-2"
 run fit-board
-[ "$(reboots)" = "--no-block reboot" ] && ok "reboots" || bad "rc=$RC reboot: $(reboots): $OUT"
+[ "$(reboots)" = "reboot --force --force" ] && ok "reboots" || bad "rc=$RC reboot: $(reboots): $OUT"
 [ "$(cat "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf")" = "$(entry_for A "")" ] \
   && [ "$(cat "$SB/bootfs/b/loader/entries/retroforge-b+3.conf")" = "$(entry_for B "")" ] \
   && ok "on the shared line alone, in both slots" || bad "A: $(grep options "$SB/bootfs/a/loader/entries/"*.conf) B: $(grep options "$SB/bootfs/b/loader/entries/"*.conf)"
@@ -443,7 +443,7 @@ entry_for B "gpt kpti=off" "quiet console=tty0 older=1" >"$SB/bootfs/b/loader/en
 before="$(cat "$SB/bootfs/b/loader/entries/retroforge-b+3.conf")"
 booted_with "gpt kpti=off"
 run fit-board
-[ "$(reboots)" = "--no-block reboot" ] && ok "the booted slot is still fitted and rebooted" || bad "rc=$RC reboot: $(reboots): $OUT"
+[ "$(reboots)" = "reboot --force --force" ] && ok "the booted slot is still fitted and rebooted" || bad "rc=$RC reboot: $(reboots): $OUT"
 [ "$(cat "$SB/bootfs/b/loader/entries/retroforge-b+3.conf")" = "$before" ] && ok "the other build's entry is left alone" || bad "B rewritten"
 printf '%s' "$OUT" | grep -q 'slot B: its entry is not this build' && ok "and it says so" || bad "out='$OUT'"
 done_
@@ -453,15 +453,15 @@ entry_for A "gpt kpti=off" >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
 rm -f "$SB/bootfs/b/loader/entries/"*.conf
 booted_with "gpt kpti=off"
 run fit-board
-[ "$RC" = 0 ] && [ "$(reboots)" = "--no-block reboot" ] && [ "$(entries)" = "retroforge-a+2-1.conf" ] \
+[ "$RC" = 0 ] && [ "$(reboots)" = "reboot --force --force" ] && [ "$(entries)" = "retroforge-a+2-1.conf" ] \
   && ok "fits the booted slot, writes nothing for the other" || bad "rc=$RC reboot: $(reboots) entries: $(entries): $OUT"
 done_
 
-t "fit-board when the reboot cannot be asked for"; fit_sb
+t "fit-board when the reboot fails"; fit_sb
 entry_for A "gpt kpti=off" >"$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf"
 booted_with "gpt kpti=off"; touch "$SB/systemctl.fail"
 run fit-board
-[ "$RC" = 0 ] && printf '%s' "$OUT" | grep -q 'WARNING: could not ask for the reboot' && ok "exits 0 and warns" || bad "rc=$RC: $OUT"
+[ "$RC" = 0 ] && printf '%s' "$OUT" | grep -q 'WARNING: could not reboot' && ok "exits 0 and warns" || bad "rc=$RC: $OUT"
 [ "$(cat "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf")" = "$(entry_for A "irqaffinity=0-2")" ] \
   && ok "the entry is fitted for the next boot" || bad "A: $(cat "$SB/bootfs/a/loader/entries/retroforge-a+2-1.conf")"
 done_
