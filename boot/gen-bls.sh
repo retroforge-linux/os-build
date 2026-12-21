@@ -65,7 +65,12 @@ BOOT_CMDLINE="quiet loglevel=3 video=efifb:off console=tty0 cgroup.memory=nokmem
 # Each was ~0.7 s of the panel off (Air X, 2026-11-01). With no fbdev there is no kernel console either,
 # which was already kept off tty1, the session's VT: bound there, it took the panel back the moment the
 # splash let go of DRM master.
-SESSION_CMDLINE="drm_kms_helper.fbdev_emulation=0"
+# systemd.tty.rows/columns.console: with no framebuffer the console is the VT's own 25x80 on every
+# board. Told its size, systemd (PID 1, console_setup) skips asking: it wrote CSI 18t to /dev/console
+# and waited out its 333 ms timeout for a reply the Linux VT never gives, on every boot (Pocket Max,
+# 2026-12-20: start to generators 0.52 s -> 0.18 s). Not for the installer: its console is fbcon's,
+# sized by the panel, and this would resize it.
+SESSION_CMDLINE="drm_kms_helper.fbdev_emulation=0 systemd.tty.rows.console=25 systemd.tty.columns.console=80"
 
 # --- board catalog ------------------------------------------------------------------------------
 declare -a pids=() pnames=() pdtbs=() pbootargs=()

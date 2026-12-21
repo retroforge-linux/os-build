@@ -174,7 +174,7 @@ done
 ok "every DTS model is in boards.tsv"
 CMD="$(cat "$T/boot/cmdline" 2>/dev/null)"
 [ "$(wc -l <"$T/boot/cmdline")" = 1 ] && ok "cmdline is one line" || bad "cmdline is not one line"
-for a in quiet loglevel=3 console=tty0 drm_kms_helper.fbdev_emulation=0; do
+for a in quiet loglevel=3 console=tty0 drm_kms_helper.fbdev_emulation=0 systemd.tty.rows.console=25 systemd.tty.columns.console=80; do
   grep -qw -- "$a" <<<"$CMD" && ok "cmdline carries $a" || bad "cmdline lacks $a: $CMD"
 done
 for a in root= rauc.slot= retroforge.slot=; do
