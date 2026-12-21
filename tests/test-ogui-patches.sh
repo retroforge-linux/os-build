@@ -1336,6 +1336,8 @@ else
     && ok "it is in the series, after 0103" || bad "it is not in source.pin's series after 0103"
   awk '/^@@ .*func _on_game_state_removed/{f=1} f&&/^\+	if not popups.is_empty\(\) and popups.all\(func\(s: State\) -> bool:$/{getline; if ($0 ~ /^\+			return s in \[main_menu_state, power_state, quick_bar_state\]\)?:$/) {getline; if ($0 ~ /^\+		popup_state_machine.clear_states\(\)$/) print "ok"}; exit}' "$P0104" | grep -q ok \
     && ok "when the last game ends, only those menus close" || bad "_on_game_state_removed does not close the main menu, or closes other popups too"
+fi
+
 # 0105: a game page whose game has no logo art shows the game's name in the logo's place (Mac VM,
 # 2026-12-21: a ROM with nothing scraped got a page that named no game, with L1/R1 stepping games).
 CASE="a game with no logo shows its name (0105)"
@@ -1352,6 +1354,8 @@ else
   grep -q '^+	_name_label.visible = texture == null$' "$P0105" && grep -q '^+	logo.visible = texture != null$' "$P0105" \
     && grep -q '^+	if _name_label:$' "$P0105" \
     && ok "the name shows only with no logo, and goes while the next game's art loads" || bad "the name and the logo can show together, or an old name stays"
+fi
+
 # 0106: a disabled CardButton is greyed out (Mac VM, 2026-12-21: Scrape on a build with no ScreenScraper
 # login, Update now while signed out, looked like buttons that work and did nothing on A).
 CASE="a disabled card button is greyed out (0106)"
@@ -1364,6 +1368,8 @@ else
   grep -q '^+@export var disabled := false:$' "$P0106" && grep -q '^+		modulate.a = DISABLED_ALPHA if v else 1.0$' "$P0106" \
     && grep -q '^+const DISABLED_ALPHA := 0.5$' "$P0106" \
     && ok "setting disabled dims the button, clearing it restores it" || bad "a disabled CardButton still looks enabled"
+fi
+
 # 0041 holds the mappings it loads as Resources (Mac VM, 2026-12-21): typed InputIconMapping, the
 # keyboard's (an InputIconKeyboardMapping) loaded as null and every prompt went blank on keyboard input.
 CASE="icon mappings are held whatever their class (0041)"
@@ -1377,6 +1383,8 @@ else
   grep -q 'class_name InputIconKeyboardMapping' "$P0041" && bad "0041 changed the keyboard mapping's class" || true
   [ "$(grep -c '^+.*_load_mapping(.*) as InputIconMapping$' "$P0041")" -eq 5 ] \
     && ok "the gamepad lookups still get InputIconMappings" || bad "a gamepad lookup returns an untyped mapping"
+fi
+
 # 0107: Help shows the on-screen keyboard's real Guide combo (Guide + North = X; it said Guide + B, the
 # main menu) and every shortcut the keyboard has (Mac VM, 2026-12-21).
 CASE="Help: the keyboard combo and all its shortcuts (0107)"
@@ -1392,6 +1400,8 @@ else
     grep -q "^+path = \"$p\"$" "$P0107" || { bad "Help lists no keyboard shortcut on $p"; continue; }
     ok "Help lists the keyboard's $p shortcut"
   done
+fi
+
 # 0108: the keyboard's keys with no character are named without String.chr(0), which Godot 4.7 logs as
 # "Unexpected NUL character" (68 lines at every start, Mac VM 2026-12-21).
 CASE="keys with no character log no Unicode errors (0108)"
@@ -1405,6 +1415,8 @@ else
     && ok "a key's name checks for no character before String.chr" || bad "a key's name still calls String.chr(0)"
   grep -q '^+	var character := String.chr(event.unicode) if event.unicode != 0 else ""$' "$P0108" \
     && ok "a special key's press makes no String.chr(0)" || bad "a special key's press still calls String.chr(0)"
+fi
+
 # 0109: a tap or click on a bottom bar prompt sends its action, as its button does (user, 2026-12-21:
 # the prompts were labels only, and with no pad at hand the quick bar could not be opened).
 CASE="a tap on a bottom bar prompt does what its button does (0109)"
