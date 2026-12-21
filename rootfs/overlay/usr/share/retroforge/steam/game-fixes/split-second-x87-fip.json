@@ -1,0 +1,15 @@
+{
+  "id": "split-second-x87-fip",
+  "title": "Keep the x87 instruction pointer",
+  "why": "Its SecuROM stops with error 8016",
+  "when": {
+    "game.steam_appid": [
+      "297860"
+    ]
+  },
+  "change": {
+    "fex": {
+      "JITFeatures": "enablex87fip"
+    }
+  }
+}

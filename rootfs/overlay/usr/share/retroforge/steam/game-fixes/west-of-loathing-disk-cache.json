@@ -1,0 +1,18 @@
+{
+  "id": "west-of-loathing-disk-cache",
+  "title": "Turn off FEX's disk cache",
+  "why": "FEX's disk cache stores a Multiblock block's whole guest span, which can cross an unmapped hole (FEX #6141), and the game crashed",
+  "when": {
+    "game.steam_appid": [
+      "597220"
+    ],
+    "program.name": [
+      "West of Loathing.x86_64"
+    ]
+  },
+  "change": {
+    "fex": {
+      "DiskCache": "0"
+    }
+  }
+}

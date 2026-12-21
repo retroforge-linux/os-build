@@ -1,0 +1,15 @@
+{
+  "id": "playstation-pc-sdk-x87",
+  "title": "Use full x87 precision for games with Sony's PlayStation PC SDK",
+  "why": "The SDK's x87 code needs exact results",
+  "when": {
+    "game.files": [
+      "install_pspc_sdk_runtime.bat"
+    ]
+  },
+  "change": {
+    "fex": {
+      "X87ReducedPrecision": "0"
+    }
+  }
+}

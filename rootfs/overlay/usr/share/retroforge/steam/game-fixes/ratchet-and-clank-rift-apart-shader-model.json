@@ -1,0 +1,15 @@
+{
+  "id": "ratchet-and-clank-rift-apart-shader-model",
+  "title": "Use shader model 6.0",
+  "why": "GPU faults and speckled rendering",
+  "when": {
+    "game.steam_appid": [
+      "1895880"
+    ]
+  },
+  "change": {
+    "env": {
+      "VKD3D_SHADER_MODEL": "6_0"
+    }
+  }
+}

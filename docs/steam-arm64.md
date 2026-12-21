@@ -391,8 +391,13 @@ Steam's dialog offers on a Steam Deck, as the client runs with `-steamdeck`: Win
 "Vulkan - Steam Deck". A launch through the client does not use them.
 
 **What a game needs (2026-12-17).** A Windows game's launch without the client also gets the variables it
-is known to need (`GAME_ENV` in `retroforge-steam-direct`), unless the player's environment has the
-variable already, which the log then says. By app id: Batman: Arkham City (200260) and GTA III (12100)
+is known to need, unless the player's environment has the variable already, which the log then says.
+The fixes are data, one JSON file each in `/usr/share/retroforge/steam/game-fixes/`, in armada's format
+(`id`, `title`, `why`, `when`, `change`; read by `python/game_fixes.py`, 2026-12-21): `when` names
+`game.steam_appid`, `game.files` or `program.name`, `change` is `env` or `fex` (a FEX setting by its
+config name, which a Windows build gets as `FEX_<SETTING>`). A fix with anything else is skipped and
+logged, and two fixes that set one thing differently are both left out.
+By app id: Batman: Arkham City (200260) and GTA III (12100)
 `FEX_X87REDUCEDPRECISION=0`, Split/Second (297860) `FEX_JITFEATURES=enablex87fip`, Blasphemous (774361)
 `FEX_MONOHACKS=0`, Ratchet & Clank: Rift Apart (1895880) `VKD3D_SHADER_MODEL=6_0`. No game gets a D3D12
 feature level forced: our Proton's vkd3d-proton grants up to 12_2 on Turnip by itself, with every cap as
@@ -818,7 +823,7 @@ remove ours, from the next launch. It is the `driver` key in `steam-games.json`
 (`retroforge-steam-direct game APPID set driver native|x86|default`).
 
 A game that needs another FEX setting gets it in the same file, whatever the driver and TSO choices
-(`FEX_FIXES`, by app id and program). West of Loathing (597220): `{"DiskCache": "0"}` for
+(a `fex` game fix, by app id and program; "What a game needs"). West of Loathing (597220): `{"DiskCache": "0"}` for
 `West of Loathing.x86_64`. FEX's disk cache stores a Multiblock block's whole guest span, which can
 cross an unmapped hole (FEX #6141, item 2), and the game crashed; with the cache off it ran 2 of 2 on a
 Pocket Max. Valve's tool cannot be patched; our Proton's FEX carries the fix

@@ -63,6 +63,7 @@ import zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "retroforge", "python"))
 import crash_dumps  # noqa: E402
 import fastcores  # noqa: E402
+import game_fixes  # noqa: E402  (what a game is known to need: /usr/share/retroforge/steam/game-fixes)
 import graphics_api  # noqa: E402
 import steam_tool  # noqa: E402
 import waits  # noqa: E402  (the clock, a game's update lock, a process's end: shared with the store helper)
@@ -219,10 +220,7 @@ def save_game_setting(appid, key, value):
 # TEST SEAMS: RETROFORGE_STEAM_FEX_DEPTH (how deep the game's folder is searched, 3);
 # RETROFORGE_VULKAN_ICD (the device's Turnip manifest; none there: GL only).
 MARK = "written by retroforge-steam-direct for the game's graphics driver (Game settings)"
-# FEX settings a game needs, by app id and program, in the same files whatever the player chose.
-# West of Loathing: FEX's disk cache stores a Multiblock block's whole guest span, which can cross an
-# unmapped hole (FEX #6141, item 2), and the game crashed; with the cache off it ran 2 of 2 (Pocket Max).
-FEX_FIXES = {597220: {"West of Loathing.x86_64": {"DiskCache": "0"}}}
+# FEX settings a game needs (python/game_fixes.py) go in the same files whatever the player chose.
 FEX_DIRS = {
     64: ("/usr/lib/pressure-vessel/overrides/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu",
          "/lib/x86_64-linux-gnu", "/run/gfx/main/usr/lib", "/run/gfx/usr/lib", "/usr/lib", "/usr/lib64"),
@@ -302,7 +300,7 @@ def x86_programs(folder):
 
 
 def x86_game(appid):
-    """(FEX folder, its x86 programs) of an installed x86 Linux game, else None."""
+    """(FEX folder, its x86 programs, its install folder) of an installed x86 Linux game, else None."""
     found = manifest(steam_library(), appid)
     if not found or not found[1].strip("/."):
         return None
@@ -311,8 +309,9 @@ def x86_game(appid):
     # Its Linux build installed (STEAM'S BUILD); a Windows build's prefix stays after a Build change.
     if installed_build(appid, app_node(steam_library(), appid)) != "linux":
         return None
-    programs = x86_programs(os.path.join(lib, "steamapps", "common", installdir))
-    return (os.path.join(data, "fex-emu"), programs) if programs else None
+    game = os.path.join(lib, "steamapps", "common", installdir)
+    programs = x86_programs(game)
+    return (os.path.join(data, "fex-emu"), programs, game) if programs else None
 
 
 def ours(path):
@@ -439,7 +438,7 @@ def fex_driver(appid):
     game = x86_game(appid)
     if not game:
         return
-    folder, programs = game
+    folder, programs, install = game
     native = game_settings(appid)["driver"] == "native"
     icd = host_vulkan_icd() if native else None
     icd_path = os.path.join(folder, ICD_NAME)
@@ -467,12 +466,12 @@ def fex_driver(appid):
         config = {"RetroForge": MARK}
     if tso:
         config.setdefault("Config", {})["TSOEnabled"] = tso
-    fixes = {name: fix for name, fix in FEX_FIXES.get(appid, {}).items() if name in programs}
+    fixes = game_fixes.fex_settings(appid, install, programs, log=log)
     wanted = set()
     for name in programs:
         program = json.loads(json.dumps(config))
         if name in fixes:
-            program.setdefault("Config", {}).update(fixes[name])
+            program.setdefault("Config", {}).update(fixes[name][0])
         if len(program) > 1:
             changed |= write_json(os.path.join(folder, "AppConfig", f"Steam_{appid}_{name}.json"), program)
             wanted.add(name)
@@ -491,7 +490,8 @@ def fex_driver(appid):
         log(f"app {appid}: " + (f"{what} through the device's own driver (FEX's thunks) for {', '.join(programs)}"
                                 if native else "GL and Vulkan through the x86 driver in FEX's guest")
             + (f", FEX TSO {'on' if tso == '1' else 'off'}" if tso else "")
-            + "".join(f", FEX {' '.join(f'{k}={v}' for k, v in fix.items())} for {name}" for name, fix in fixes.items()))
+            + "".join(f", FEX {' '.join(f'{k}={v}' for k, v in fix.items())} for {name} (game fix {', '.join(ids)})"
+                      for name, (fix, ids) in fixes.items()))
 
 
 def beta_key(sl, appid):
@@ -863,55 +863,12 @@ def proton_dir(sl, appid):
     return (path if isinstance(path, str) and umu_proton(path) else None), note
 
 
-# Environment a Windows game needs, by app id or by a file in its folder, added to its launch (built_plan)
-# unless the player's own environment sets the variable. From armada's Proton game fixes and DroidDeck
-# (docs/steam-arm64.md, "What a game needs").
-GAME_ENV = {
-    200260: {"FEX_X87REDUCEDPRECISION": "0"},     # Batman: Arkham City: UE3 "Fatal error!" at start
-    12100: {"FEX_X87REDUCEDPRECISION": "0"},      # GTA III: dies when a new game starts
-    297860: {"FEX_JITFEATURES": "enablex87fip"},  # Split/Second: its SecuROM stops with error 8016
-    774361: {"FEX_MONOHACKS": "0"},               # Blasphemous: never leaves its title screen
-    1895880: {"VKD3D_SHADER_MODEL": "6_0"},       # Ratchet & Clank: Rift Apart: GPU faults, speckles
-}
-# No D3D12 feature level here: our Proton's vkd3d-proton grants up to 12_2 on Turnip (its patch 0003).
-GAME_ENV_FILES = {
-    # Sony's PlayStation PC SDK: its x87 code needs exact results.
-    "install_pspc_sdk_runtime.bat": {"FEX_X87REDUCEDPRECISION": "0"},
-    # .NET writes code through a second mapping, and FEX can run the old code from the first.
-    "coreclr.dll": {"DOTNET_EnableWriteXorExecute": "0"},
-    "hostfxr.dll": {"DOTNET_EnableWriteXorExecute": "0"},
-}
-GAME_FILES_DEPTH, GAME_FILES_LIMIT = 4, 50000  # folder levels searched, entries read at most
-
-
-def game_files(game, names):
-    """Which of names (lower case) are files in the game's folder or the levels below it (GAME_FILES_DEPTH)."""
-    found, todo, seen = set(), [(game, 0)], 0
-    while todo and found != names:
-        folder, level = todo.pop()
-        try:
-            with os.scandir(folder) as entries:
-                for entry in entries:
-                    seen += 1
-                    if seen > GAME_FILES_LIMIT:
-                        return found
-                    if entry.is_dir(follow_symlinks=False):
-                        if level + 1 < GAME_FILES_DEPTH:
-                            todo.append((entry.path, level + 1))
-                    elif entry.name.lower() in names:
-                        found.add(entry.name.lower())
-        except OSError:
-            continue
-    return found
-
-
-def game_env(appid, game):
-    """The variables appid needs (GAME_ENV, GAME_ENV_FILES), less those the player's
-    environment sets, which stay as they are; each said in the log."""
-    wanted = dict(GAME_ENV.get(appid, {}))
-    for name in sorted(game_files(game, set(GAME_ENV_FILES))):
-        for key, value in GAME_ENV_FILES[name].items():
-            wanted.setdefault(key, value)
+# Environment a Windows game needs (python/game_fixes.py), added to its launch (built_plan) unless the
+# player's own environment sets the variable.
+def game_env(appid, game, exe=None):
+    """The variables appid needs, less those the player's environment sets, which stay as they are;
+    each said in the log."""
+    wanted, ids = game_fixes.windows_env(appid, game, os.path.basename(exe) if exe else None, log=log)
     env = {}
     for key, value in wanted.items():
         if key in os.environ:
@@ -919,7 +876,8 @@ def game_env(appid, game):
         else:
             env[key] = value
     if env:
-        log(f"app {appid}: " + " ".join(f"{key}={value}" for key, value in env.items()))
+        log(f"app {appid}: " + " ".join(f"{key}={value}" for key, value in env.items())
+            + f" (game fix {', '.join(ids)})")
     return env
 
 
@@ -982,7 +940,7 @@ def built_plan(appid):
     }
     tso = {"on": "1", "off": "0"}.get(choice["tso"]) or tso_hint(app) or "1"
     env["STEAM_FEX_TSOENABLED"] = tso
-    env.update(game_env(appid, game))
+    env.update(game_env(appid, game, exe))
     env.update(shader_cache.recording_env(env["STEAM_COMPAT_SHADER_PATH"], STEAM_ROOT, DATA))
     env.update(shader_cache.cache_env(env["STEAM_COMPAT_SHADER_PATH"]))
     command = [os.path.join(runtime, "_v2-entry-point"), "--verb=waitforexitandrun", "--",

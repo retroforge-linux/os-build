@@ -489,7 +489,7 @@ direct "${BENV[@]}" "${FAST[@]}" -- run 5550
 direct "${BENV[@]}" -- game 5550 set cpus default
 
 CASE="built: what a game needs"
-# A Windows game's variables by app id (GAME_ENV) and by a file in its folder (GAME_ENV_FILES); one the
+# A Windows game's variables by app id and by a file in its folder (the game fixes shipped); one the
 # player's environment sets stays theirs. No D3D12 feature level is forced, on any SoC.
 printf '#!/bin/sh\necho RETROFORGE_SOC_CLASS=SM8250\n' >"$T/denv-SM8250"; chmod +x "$T/denv-SM8250"
 NOSOC=(RETROFORGE_DEVICE_ENV="$T/none"); GF="$T/genv-game"; mkdir -p "$GF"
@@ -535,6 +535,40 @@ reset_built
 direct "${BENV[@]}" "${NOSOC[@]}" FEX_X87REDUCEDPRECISION=1 -- run 5550
 [ "$RC" = 0 ] && [ "$(built_env FEX_X87REDUCEDPRECISION)" = 1 ] && ok "run: the player's own value reaches the game" || bad "rc=$RC x87=$(built_env FEX_X87REDUCEDPRECISION)"
 rm -f "$B/install_pspc_sdk_runtime.bat"
+
+CASE="built: game fixes"
+# What a game needs is data: one JSON file per fix in usr/share/retroforge/steam/game-fixes, in armada's
+# format (python/game_fixes.py). A fix that cannot be used is skipped and said; two fixes that set one
+# thing differently are both left out; a fix may name the program the launch entry starts.
+python3 - "$ROOT/rootfs/overlay/usr/lib/retroforge/python" "$ROOT/rootfs/overlay/usr/share/retroforge/steam/game-fixes" <<'PY' 2>"$T/err" \
+  && ok "every fix shipped is usable and written as json.dumps(indent=2) writes it" || bad "$(cat "$T/err")"
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import game_fixes
+said = []
+names = sorted(os.listdir(sys.argv[2]))
+assert names and all(n.endswith(".json") for n in names), names
+assert len(game_fixes.load(sys.argv[2], said.append)) == len(names) and not said, said
+for n in names:
+    text = open(os.path.join(sys.argv[2], n), encoding="utf-8").read()
+    assert text == json.dumps(json.loads(text), indent=2) + "\n", n
+PY
+GFX="$T/fixes"; GF="$T/genv-game"; mkdir -p "$GFX" "$GF"
+printf '{"id": "a", "when": {"game.steam_appid": ["5550"]}, "change": {"env": {"ONE": "1", "TWO": "2"}}}\n' >"$GFX/a.json"
+printf '{"id": "b", "when": [{"game.steam_appid": ["5550"]}], "change": {"env": {"TWO": "3"}}}\n' >"$GFX/b.json"
+printf '{"id": "gpu", "when": {"device.gpu": ["adreno-650"]}, "change": {"env": {"THREE": "3"}}}\n' >"$GFX/gpu.json"
+printf '{"id": "named", "when": {"program.name": ["game.EXE"]}, "change": {"fex": {"MonoHacks": "0"}}}\n' >"$GFX/named.json"
+printf '{"id": "other", "when": {"game.steam_appid": ["5551"]}, "change": {"env": {"FOUR": "4"}}}\n' >"$GFX/other.json"
+genv RETROFORGE_GAME_FIXES="$GFX" "${NOSOC[@]}" 5550 "$GF"
+[ "$RC" = 0 ] && [ "$OUT" = '{"ONE": "1"}' ] && grep -q "app 5550: ONE=1 (game fix a)$" <<<"$ERR" \
+  && grep -q "game fix gpu.json skipped: unknown fact device.gpu" <<<"$ERR" \
+  && grep -q "app 5550: game fixes set TWO differently, so it is left out" <<<"$ERR" \
+  && ok "by app id; a fact we do not have skips the fix; a clash leaves both out; each said" || bad "rc=$RC out=$OUT err=$ERR"
+rm "$GFX/a.json" "$GFX/b.json" "$GFX/gpu.json"; reset_built
+direct "${BENV[@]}" "${NOSOC[@]}" RETROFORGE_GAME_FIXES="$GFX" -- run 5550
+[ "$RC" = 0 ] && [ "$(built_env FEX_MONOHACKS)" = 0 ] && [ -z "$(built_env FOUR)" ] && grep -q "app 5550: FEX_MONOHACKS=0 (game fix named)" <<<"$ERR" \
+  && ok "run: a fix naming the launch entry's program (any case); a FEX setting as its FEX_ variable" || bad "rc=$RC err=$ERR"
+rm -rf "$GFX" "$GF"
 
 CASE="built: launch (OGUI's command)"
 # The plugin's launch: `launch steam://rungameid/<appid>` (steam_apps.gd). Shaders replayed first, no core

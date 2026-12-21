@@ -1,0 +1,15 @@
+{
+  "id": "blasphemous-mono-hacks",
+  "title": "Turn off FEX's Mono hacks",
+  "why": "It never leaves its title screen",
+  "when": {
+    "game.steam_appid": [
+      "774361"
+    ]
+  },
+  "change": {
+    "env": {
+      "FEX_MONOHACKS": "0"
+    }
+  }
+}

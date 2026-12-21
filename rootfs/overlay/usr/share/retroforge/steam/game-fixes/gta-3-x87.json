@@ -1,0 +1,15 @@
+{
+  "id": "gta-3-x87",
+  "title": "Use full x87 precision",
+  "why": "With FEX's reduced x87 precision it dies when a new game starts",
+  "when": {
+    "game.steam_appid": [
+      "12100"
+    ]
+  },
+  "change": {
+    "fex": {
+      "X87ReducedPrecision": "0"
+    }
+  }
+}
