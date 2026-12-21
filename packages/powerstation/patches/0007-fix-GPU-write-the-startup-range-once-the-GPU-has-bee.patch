@@ -10,13 +10,14 @@ first powered the GPU on, so that vote went to the lowest step; on the
 A650 with ACD a first vote that low hung the GMU on half the boots.
 
 Hold the startup range back until the GPU's runtime power management
-says it has been on, looking once a second, and leave it out if a
-client asked for a range first. Without runtime power management it is
-written at once, as before.
+has counted time active, looking once a second, and leave it out if a
+client asked for a range first. msm turns runtime PM on only when it
+first loads the GPU, so "unsupported" before that means not yet. With
+no runtime PM accounting at all the range is written at once.
 ---
  src/performance/gpu/dbus/gpu.rs           |   6 +-
- src/performance/gpu/devfreq/devfreqgpu.rs | 125 ++++++++++++++++++++--
- 2 files changed, 120 insertions(+), 11 deletions(-)
+ src/performance/gpu/devfreq/devfreqgpu.rs | 134 ++++++++++++++++++++--
+ 2 files changed, 129 insertions(+), 11 deletions(-)
 
 diff --git a/src/performance/gpu/dbus/gpu.rs b/src/performance/gpu/dbus/gpu.rs
 index f65c099..6d664da 100644
@@ -43,7 +44,7 @@ index f65c099..6d664da 100644
              None => Err(std::io::Error::new(
                  std::io::ErrorKind::Unsupported,
 diff --git a/src/performance/gpu/devfreq/devfreqgpu.rs b/src/performance/gpu/devfreq/devfreqgpu.rs
-index 2aeee93..e61ea7b 100644
+index 2aeee93..d3fc280 100644
 --- a/src/performance/gpu/devfreq/devfreqgpu.rs
 +++ b/src/performance/gpu/devfreq/devfreqgpu.rs
 @@ -18,13 +18,14 @@ use std::{
@@ -80,7 +81,7 @@ index 2aeee93..e61ea7b 100644
              name: name.to_string(),
              path: card_path.to_string(),
              vendor,
-@@ -82,9 +85,35 @@ impl DevfreqGpu {
+@@ -82,9 +85,34 @@ impl DevfreqGpu {
              }),
              requested: None,
          };
@@ -91,19 +92,18 @@ index 2aeee93..e61ea7b 100644
 +        Some(gpu)
 +    }
 +
-+    /// Whether the GPU has been on since boot, from its runtime power management; `None` when it
-+    /// has none to ask.
++    /// Whether the GPU has been on since boot, from its runtime power management; `None` when the
++    /// kernel keeps no runtime PM accounting for it. msm turns runtime PM on only when the GPU is
++    /// first loaded, so until then the status reads "unsupported" and no active time is counted:
++    /// that is "not yet", not "no runtime PM".
 +    fn has_run(&self) -> Option<bool> {
 +        let power = self.devfreq.join("device/power");
-+        let status = fs::read_to_string(power.join("runtime_status")).ok()?;
-+        match status.trim() {
-+            "unsupported" => None,
-+            "active" => Some(true),
-+            _ => {
-+                let active_ms = fs::read_to_string(power.join("runtime_active_time")).ok()?;
-+                Some(active_ms.trim().parse::<u64>().ok()? > 0)
-+            }
++        let active_ms = fs::read_to_string(power.join("runtime_active_time")).ok()?;
++        if active_ms.trim().parse::<u64>().ok()? > 0 {
++            return Some(true);
 +        }
++        let status = fs::read_to_string(power.join("runtime_status")).ok()?;
++        Some(status.trim() == "active")
 +    }
 +
 +    /// Hands the governor the automatic range at startup once the GPU has been on. `false` while
@@ -119,7 +119,7 @@ index 2aeee93..e61ea7b 100644
              Ok((min, max)) => log::info!(
                  "Automatic clock range: {} to {} MHz",
                  min as f64 / HZ_PER_MHZ,
-@@ -95,7 +124,7 @@ impl DevfreqGpu {
+@@ -95,7 +123,7 @@ impl DevfreqGpu {
                  String::from(err)
              ),
          }
@@ -128,7 +128,7 @@ index 2aeee93..e61ea7b 100644
      }
  
      /// The range the governor gets with manual clock off: every operating point, or those up to
-@@ -317,6 +346,31 @@ impl GPUDevice for DevfreqGpu {
+@@ -317,6 +345,32 @@ impl GPUDevice for DevfreqGpu {
      }
  }
  
@@ -139,6 +139,7 @@ index 2aeee93..e61ea7b 100644
 +/// before the GPU's first power-on, though: msm keeps the level a range written before then leaves
 +/// as the GPU's first vote to its GMU, and on the A650 a first vote at the lowest step hung the GMU
 +/// on half the boots. The compositor powers the GPU on a few seconds after this service starts.
++/// A GPU whose driver never turns runtime PM on is never written here and keeps the kernel's range.
 +pub async fn apply_startup_range(device: Arc<Mutex<GPUDevices>>) {
 +    let mut waiting = false;
 +    loop {
@@ -175,7 +176,7 @@ index 2aeee93..e61ea7b 100644
          fn written(&self) -> (u64, u64) {
              let read = |file: &str| -> u64 {
                  fs::read_to_string(self.0.join(file))
-@@ -524,21 +586,66 @@ mod tests {
+@@ -524,21 +586,75 @@ mod tests {
          assert_eq!(clock_values(&gpu).await, (305.0, 800.0));
      }
  
@@ -219,9 +220,18 @@ index 2aeee93..e61ea7b 100644
 +        let mut gpu = node.gpu(Some(800 * MHZ));
 +        assert!(gpu.startup_range());
 +        assert_eq!(node.written(), (305, 800));
-+        let node = FakeNode::new("runtime-pm-unsupported");
++    }
++
++    // msm turns the GPU's runtime PM on only when it first loads the GPU: "unsupported" until then.
++    #[test]
++    fn startup_waits_while_msm_has_not_loaded_the_gpu() {
++        let node = FakeNode::new("runtime-pm-off");
 +        node.power("unsupported", 0);
 +        let mut gpu = node.gpu(Some(800 * MHZ));
++        assert!(!gpu.startup_range());
++        assert_eq!(node.written(), (305, 905));
++        // Loaded, resumed and idle again.
++        node.power("suspended", 40);
 +        assert!(gpu.startup_range());
 +        assert_eq!(node.written(), (305, 800));
 +    }

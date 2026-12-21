@@ -24,8 +24,9 @@
 #         thermal limits included. Setting one bound wrote the other back as read, so a boost
 #         became the floor, and OGUI started its sliders from them when GPU clock was turned on:
 #         min=max at the top. Keeps the range asked for; startup always applies the automatic one.
-#   0007  ...but only once the GPU has been on (its runtime PM says so; looked at once a second),
-#         and not over a range a client asked for meanwhile. Written before the GPU's first
+#   0007  ...but only once the GPU has been on (runtime PM has counted it active; looked at once a
+#         second; msm turns runtime PM on only at the GPU's first load, so "unsupported" until then
+#         means not yet), and not over a range a client asked for meanwhile. Written before the first
 #         power-on, the range leaves msm's first GMU vote at the lowest step: 13 of 26 Pocket Max
 #         boots stalled (kernel 0282), and an Odin 3 Portal boot was slow on d7fd42b5.
 name: powerstation
