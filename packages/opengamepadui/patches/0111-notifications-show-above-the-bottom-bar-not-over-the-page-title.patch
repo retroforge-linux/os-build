@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 21 Dec 2026 21:50:00 +0000
+Subject: [PATCH] fix(card UI): notifications show above the bottom bar, not over
+ the page title
+
+Toasts ("Install completed for ...") slid in at the top right, over the
+page title, the search bar or the Help and Settings buttons there.
+
+They show at the bottom right instead, just above the bottom bar, where
+a page has no title or buttons: the toast's panel hangs up and left from
+that corner, sliding in from the right as before.
+---
+ core/ui/card_ui/card_ui.tscn                         | 3 ++-
+ core/ui/card_ui/navigation/in-game_notification.tscn | 7 +++++--
+ 2 files changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/core/ui/card_ui/card_ui.tscn b/core/ui/card_ui/card_ui.tscn
+--- a/core/ui/card_ui/card_ui.tscn
++++ b/core/ui/card_ui/card_ui.tscn
+@@ -281,12 +281,13 @@
+ theme_override_constants/margin_left = 30
+ theme_override_constants/margin_top = 10
+ theme_override_constants/margin_right = 30
++theme_override_constants/margin_bottom = 66
+ 
+ [node name="InGameNotification" parent="AlwaysVisibleContent/TopMargin" instance=ExtResource("16_bcudw")]
+ visible = false
+ layout_mode = 2
+ size_flags_horizontal = 8
+-size_flags_vertical = 0
++size_flags_vertical = 8
+ 
+ [node name="Dialog" parent="AlwaysVisibleContent" instance=ExtResource("34_m8t53")]
+ unique_name_in_owner = true
+diff --git a/core/ui/card_ui/navigation/in-game_notification.tscn b/core/ui/card_ui/navigation/in-game_notification.tscn
+--- a/core/ui/card_ui/navigation/in-game_notification.tscn
++++ b/core/ui/card_ui/navigation/in-game_notification.tscn
+@@ -34,12 +34,15 @@
+ 
+ [node name="MarginContainer" type="MarginContainer" parent="."]
+ layout_mode = 1
+-anchors_preset = 1
++anchors_preset = 3
+ anchor_left = 1.0
++anchor_top = 1.0
+ anchor_right = 1.0
++anchor_bottom = 1.0
+ offset_left = -262.0
+-offset_bottom = 48.0
++offset_top = -48.0
+ grow_horizontal = 0
++grow_vertical = 0
+ 
+ [node name="PanelContainer" type="PanelContainer" parent="MarginContainer"]
+ unique_name_in_owner = true

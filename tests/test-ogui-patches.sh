@@ -1557,6 +1557,20 @@ else
     && ok "raising moves the shadow with the card, lowering puts it back" || bad "the shadow stays where the card rested"
 fi
 
+# 0111: notifications show above the bottom bar, not over the page title (user, 2026-12-21).
+CASE="notifications above the bottom bar (0111)"
+P0111="$PATCHES/0111-notifications-show-above-the-bottom-bar-not-over-the-page-title.patch"
+if [ ! -f "$P0111" ]; then
+  bad "missing $P0111"
+else
+  grep -q "^patches: .* 0111-notifications-show-above-the-bottom-bar-not-over-the-page-title.patch" "$ROOT/packages/opengamepadui/source.pin" \
+    && ok "it is in the series" || bad "it is not in source.pin's series"
+  grep -q '^+size_flags_vertical = 8$' "$P0111" && grep -q '^+theme_override_constants/margin_bottom = 66$' "$P0111" \
+    && ok "the toast sits at the bottom right, clear of the bottom bar" || bad "the toast still sits at the top right"
+  grep -q '^+anchor_top = 1.0$' "$P0111" && grep -q '^+offset_top = -48.0$' "$P0111" && grep -q '^+grow_vertical = 0$' "$P0111" \
+    && ok "its panel hangs up from that corner, on screen" || bad "the toast's panel hangs below the screen's bottom"
+fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
