@@ -645,6 +645,9 @@ assert "install_manager.update(req)" in resume and "install_manager.install(req)
 assert 'const HINTS := {"now": "Cancel", "done": "Clear all"}' in page and 'node.get_meta("cancel", null)' in page
 done = page[page.index("func _on_install_completed("):]
 assert "if not req.success and InstallPause.has(req.item._provider_id, req.item.provider_app_id):" in done
+# A cancelled install or update is listed under Finished as cancelled, not failed (user, 2026-12-21)
+assert 'if not req.success and lib != null and lib.has_method("was_cancelled") and lib.was_cancelled(req.item):' in done
+assert '_remember(req.item.name, "Update cancelled" if update else "Install cancelled", true)' in done
 assert 'state.path_join("retroforge").path_join(FILE)' in pause and 'const FILE := "downloads-paused.json"' in pause
 for f in ("library_store.gd", "library_steam.gd"):
     lib = open(src + "/" + f).read()
@@ -736,7 +739,7 @@ import sys
 page = open(sys.argv[1] + "/downloads_page.gd").read()
 assert 'const FAILED := {"Installed": "Install failed", "Updated": "Update failed", "Uninstalled": "Uninstall failed"}' in page
 assert 'var what: String = h["what"] if h["ok"] else FAILED.get(h["what"], h["what"] + " failed")' in page
-assert '_add(str(game), "Updated", false, finished)' in page and '_remember(req.item.name, what, req.success)' in page
+assert '_add(str(game), "Updated", false, finished)' in page and '_remember(req.item.name, "Updated" if update else "Installed", req.success)' in page
 PYFAILED
 # Pause or Cancel on the running install says so at once (Mac VM, 2026-12-21: gogdl took the store helper's
 # whole 20 s to stop, and the row kept "Installing... 0%" with Pause and Cancel live: Cancel looked broken).

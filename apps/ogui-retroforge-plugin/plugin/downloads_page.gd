@@ -808,8 +808,12 @@ func _on_install_completed(req) -> void:
 	if not req.success and InstallPause.has(req.item._provider_id, req.item.provider_app_id):
 		activity_changed.emit()
 		return  # paused, not failed: it shows under Paused
-	var what := "Updated" if req.get("_type") == InstallManager.REQUEST_TYPE.UPDATE else "Installed"
-	_remember(req.item.name, what, req.success)
+	var update: bool = req.get("_type") == InstallManager.REQUEST_TYPE.UPDATE
+	var lib = req.get("provider")
+	if not req.success and lib != null and lib.has_method("was_cancelled") and lib.was_cancelled(req.item):
+		_remember(req.item.name, "Update cancelled" if update else "Install cancelled", true)  # Cancel: not a failure
+		return
+	_remember(req.item.name, "Updated" if update else "Installed", req.success)
 
 
 func _on_uninstall_completed(req) -> void:
