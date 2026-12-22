@@ -40,7 +40,7 @@ func setup(scene_tree: SceneTree) -> RefCounted:
 ## The two rows, before Effects' heading. False when Settings > Display is not the expected page.
 func attach() -> bool:
 	_page = tree.root.find_child("DisplaySettings", true, false) as Control
-	var box: Node = _page.get_node_or_null("VBoxContainer") if _page else null
+	var box: Node = _page.get_node_or_null("MarginContainer/VBoxContainer") if _page else null
 	var effects: Node = box.get_node_or_null("OverlayLabel") if box else null
 	if not effects:
 		return false

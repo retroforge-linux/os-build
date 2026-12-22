@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 03:30:00 +0000
+Subject: [PATCH] fix(settings): Display keeps clear of its scroll bar
+
+Settings > Display had no margin where every other page has 5 px on each
+side: its rows ran up to the scroll bar.
+---
+ core/ui/common/settings/display_settings_menu.tscn | 25 ++++++++++++++++---------
+ 1 file changed, 16 insertions(+), 9 deletions(-)
+
+diff --git a/core/ui/common/settings/display_settings_menu.tscn b/core/ui/common/settings/display_settings_menu.tscn
+--- a/core/ui/common/settings/display_settings_menu.tscn
++++ b/core/ui/common/settings/display_settings_menu.tscn
+@@ -38,25 +38,32 @@
+ 
+ [node name="FocusGroupSetter" type="Node" parent="StateWatcher" node_paths=PackedStringArray("target")]
+ script = ExtResource("7_tlkhc")
+-target = NodePath("../../VBoxContainer/FocusGroup")
++target = NodePath("../../MarginContainer/VBoxContainer/FocusGroup")
+ on_signal = "state_entered"
+ 
+-[node name="VBoxContainer" type="VBoxContainer" parent="."]
++[node name="MarginContainer" type="MarginContainer" parent="."]
+ layout_mode = 2
+ size_flags_horizontal = 3
+ size_flags_vertical = 3
++theme_override_constants/margin_left = 5
++theme_override_constants/margin_right = 5
+ 
+-[node name="FocusGroup" parent="VBoxContainer" node_paths=PackedStringArray("current_focus") instance=ExtResource("2_oj3r7")]
++[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer"]
++layout_mode = 2
++size_flags_horizontal = 3
++size_flags_vertical = 3
++
++[node name="FocusGroup" parent="MarginContainer/VBoxContainer" node_paths=PackedStringArray("current_focus") instance=ExtResource("2_oj3r7")]
+ current_focus = NodePath("../ScaleSlider")
+ 
+-[node name="DisplayLabel" parent="VBoxContainer" instance=ExtResource("3_nmfgp")]
++[node name="DisplayLabel" parent="MarginContainer/VBoxContainer" instance=ExtResource("3_nmfgp")]
+ layout_mode = 2
+ text = "Display"
+ 
+-[node name="HSeparator" type="HSeparator" parent="VBoxContainer"]
++[node name="HSeparator" type="HSeparator" parent="MarginContainer/VBoxContainer"]
+ layout_mode = 2
+ 
+-[node name="ScaleSlider" parent="VBoxContainer" instance=ExtResource("4_fpepf")]
++[node name="ScaleSlider" parent="MarginContainer/VBoxContainer" instance=ExtResource("4_fpepf")]
+ unique_name_in_owner = true
+ layout_mode = 2
+ text = "Scale"
+@@ -66,14 +73,14 @@
+ step = 0.02
+ show_decimal = true
+ 
+-[node name="OverlayLabel" parent="VBoxContainer" instance=ExtResource("3_nmfgp")]
++[node name="OverlayLabel" parent="MarginContainer/VBoxContainer" instance=ExtResource("3_nmfgp")]
+ layout_mode = 2
+ text = "Overlay"
+ 
+-[node name="HSeparator2" type="HSeparator" parent="VBoxContainer"]
++[node name="HSeparator2" type="HSeparator" parent="MarginContainer/VBoxContainer"]
+ layout_mode = 2
+ 
+-[node name="BlurToggle" parent="VBoxContainer" instance=ExtResource("11_a21ac")]
++[node name="BlurToggle" parent="MarginContainer/VBoxContainer" instance=ExtResource("11_a21ac")]
+ unique_name_in_owner = true
+ layout_mode = 2
+ text = "Blur"

@@ -71,7 +71,7 @@ func apply_all(scene_tree: SceneTree) -> void:
 ## Add the two rows to Settings > Display. False when its layout is not the expected one.
 func attach() -> bool:
 	var menu: Node = tree.root.find_child("DisplaySettings", true, false)
-	var box: Node = menu.get_node_or_null("VBoxContainer") if menu else null
+	var box: Node = menu.get_node_or_null("MarginContainer/VBoxContainer") if menu else null
 	if not box:
 		return false
 	var after: Node = box.get_node_or_null("ScaleSlider")

@@ -1693,6 +1693,22 @@ else
     && ok "the shell loads only the libraries that have not loaded" || bad "every library loads twice at startup"
 fi
 
+# 0126 and 0127: the quick bar's cards and Settings > Display (user, 2026-12-22, on the Pocket Max).
+CASE="quick bar cards keep the D-pad while they open, and scroll (0126)"
+P0126="$PATCHES/0126-cards-keep-the-d-pad-while-open-and-scroll.patch"
+if [ -f "$P0126" ] && grep -q "^patches: .* 0126-cards-keep-the-d-pad-while-open-and-scroll.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+		var opening := effect_in_progress$' "$P0126" && grep -q '^+	if _takes_dpad(event):$' "$P0126" \
+  && grep -q '^+		return event.is_pressed() and action in \["ui_up", "ui_down"\] and _scroll_card(action == "ui_down")$' "$P0126"; then
+  ok "a press waits for an opening card's controls; an open card with none scrolls before the focus moves on"
+else bad "Down on an opening card goes to the next one, or a tall card cannot be scrolled"; fi
+CASE="Settings > Display keeps clear of its scroll bar (0127)"
+P0127="$PATCHES/0127-display-settings-keep-clear-of-the-scroll-bar.patch"
+if [ -f "$P0127" ] && grep -q "^patches: .* 0127-display-settings-keep-clear-of-the-scroll-bar.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+theme_override_constants/margin_right = 5$' "$P0127" && ! grep -q '^+.*parent="VBoxContainer' "$P0127" \
+  && ! grep -rqE '(menu|_page)\.get_node_or_null\("VBoxContainer"\)' "$ROOT/apps/ogui-retroforge-plugin/plugin"; then
+  ok "it has the other pages' margin, and the plugin finds its rows there"
+else bad "Display's rows touch the scroll bar, or the plugin looks for them where they were"; fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

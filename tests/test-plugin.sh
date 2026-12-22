@@ -3967,7 +3967,7 @@ func run() -> void:
 		rows(dev), ["Debugging:", "|", "RetroForgeCrashDumps", "RetroForgeInsights"])
 	check("Usage data is on with no answer saved (only INSIGHTS=off stops it)",
 		dev.get_node("RetroForgeInsights").button_pressed, true)
-	var box: Node = menu.find_child("DisplaySettings", true, false).get_node("VBoxContainer")
+	var box: Node = menu.find_child("DisplaySettings", true, false).get_node("MarginContainer/VBoxContainer")
 	check("Display: Screen, Screensaver (with Pixel shift on OLED), Effects (Animated Effects, Blur)",
 		rows(box), ["Screen:", "|", "ScaleSlider", "RetroForgeGameResolution", "RetroForgeReducedUI",
 		"Screensaver:", "|", "RetroForgeScreensaver", "RetroForgeScreensaverStyle", "RetroForgePixelShift",

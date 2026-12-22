@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 03:30:00 +0000
+Subject: [PATCH] fix(quick bar): an opening card keeps the D-pad, and a tall one scrolls
+
+A press of Down while a card was still opening went to the next card: the
+focus moves into the card's controls only once it is open, 0.4 s later.
+And a card with nothing to select (Hardware) taller than the bar could
+not be read to its end: every press left it.
+
+While a card opens, the D-pad waits for its controls. An open card with
+none scrolls the bar until its end shows, and then the next press goes on
+to the next card. A card taller than the bar opens at its top.
+---
+ core/ui/card_ui/quick_bar/qb_card.gd | 51 +++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 51 insertions(+)
+
+diff --git a/core/ui/card_ui/quick_bar/qb_card.gd b/core/ui/card_ui/quick_bar/qb_card.gd
+--- a/core/ui/card_ui/quick_bar/qb_card.gd
++++ b/core/ui/card_ui/quick_bar/qb_card.gd
+@@ -69,6 +69,9 @@ func _ready() -> void:
+ 	if scroll_container and scroll_container is ScrollContainer:
+ 		smooth_scroll.target = scroll_container
+ 		var on_grow_finished := func():
++			if size.y > (scroll_container as Control).size.y * 0.75:
++				_scroll_to(position.y)  # its top: nothing above it is worth the room
++				return
+ 			smooth_scroll.scroll(self)
+ 		grower.effect_finished.connect(on_grow_finished)
+ 
+@@ -209,8 +212,56 @@ func _gui_input(event: InputEvent) -> void:
+ 		button_up.emit()
+ 
+ 
++const SCROLL_STEP := 90.0
++
++var _scroll_tween: Tween
++var _scroll_goal := 0.0
++
++
++## The D-pad while the card itself, open, has the focus. With controls inside, they are about to take it
++## (once the card has grown): the press waits for them instead of going to the next card. With none,
++## the bar scrolls until the card's end, or its start, shows; from there the press moves on.
++func _takes_dpad(event: InputEvent) -> bool:
++	if not has_focus():
++		return false
++	for action: String in ["ui_up", "ui_down", "ui_left", "ui_right"]:
++		if not event.is_action(action):
++			continue
++		var opening := effect_in_progress
++		if not opening and focus_group:
++			opening = FocusGroup.find_focusable(content_container.get_children(), content_container) != null
++		if opening:
++			return true
++		return event.is_pressed() and action in ["ui_up", "ui_down"] and _scroll_card(action == "ui_down")
++	return false
++
++
++func _scroll_card(down: bool) -> bool:
++	var bar := smooth_scroll.target
++	if not bar:
++		return false
++	var moving := _scroll_tween != null and _scroll_tween.is_running()
++	var from := _scroll_goal if moving else float(bar.scroll_vertical)
++	var left := position.y + size.y - bar.size.y - from if down else from - position.y
++	if left < 1.0:
++		return false
++	_scroll_to(from + minf(SCROLL_STEP, left) * (1.0 if down else -1.0))
++	return true
++
++
++func _scroll_to(y: float) -> void:
++	if _scroll_tween:
++		_scroll_tween.kill()
++	_scroll_goal = y
++	_scroll_tween = create_tween()
++	_scroll_tween.tween_property(smooth_scroll.target, "scroll_vertical", int(y), 0.12)
++
++
+ func _input(event: InputEvent) -> void:
+ 	if not is_toggled:
++		return
++	if _takes_dpad(event):
++		get_viewport().set_input_as_handled()
+ 		return
+ 	var is_valid := [
+ 		event.is_action("ogui_east"),

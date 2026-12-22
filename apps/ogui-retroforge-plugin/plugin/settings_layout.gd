@@ -85,7 +85,7 @@ func arrange_library() -> bool:
 ## already under it (the screensaver's rows go between the two), or null when the page differs.
 func arrange_display() -> Node:
 	var menu: Node = tree.root.find_child("DisplaySettings", true, false)
-	var box: Node = menu.get_node_or_null("VBoxContainer") if menu else null
+	var box: Node = menu.get_node_or_null("MarginContainer/VBoxContainer") if menu else null
 	var screen: Node = box.get_node_or_null("DisplayLabel") if box else null
 	var effects: Node = box.get_node_or_null("OverlayLabel") if box else null
 	var effects_line: Node = box.get_node_or_null("HSeparator2") if box else null
