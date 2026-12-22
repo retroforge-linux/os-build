@@ -16,8 +16,15 @@ extends RefCounted
 ## xprop runs as a separate process so the main loop never waits on it. It takes 60-80 ms on an
 ## A53, so the window is shown already on the Guide PRESS (expect_ui): OGUI opens its menu on the
 ## release, by which time the window is back in the frame. If no menu follows, it hides again.
+##
+## A hidden window is not drawn either (_set_drawing).
 
 const OPACITY := "_NET_WM_WINDOW_OPACITY"
+## How long after it is hidden the shell goes on drawing: the last frame, the launch screen gone, has to
+## reach the window, or the window would come back with that screen still in it.
+const DRAW_ON_SECS := 1.0
+## Godot draws even with its render loop off while it still owes frames to something it is freeing.
+const OWED_FRAMES := 3
 
 var gamescope := load("res://core/systems/gamescope/gamescope.tres") as GamescopeInstance
 const Spawn := preload("spawn.gd")
@@ -35,6 +42,7 @@ var _expecting_ui := false
 var _loading: Control  # OGUI's GameLoading
 var _loading_showing := false
 var _update_queued := false
+var _drawing_changes := 0
 
 
 func setup(tree: SceneTree) -> RefCounted:
@@ -128,7 +136,25 @@ func _apply() -> void:
 	if hide == _hidden:
 		return
 	_hidden = hide
+	_set_drawing(not hide)
 	var id := "0x%x" % _window
 	var args := ["-id", id, "-f", OPACITY, "32c", "-set", OPACITY, "0"] if hide else ["-id", id, "-remove", OPACITY]
 	if Spawn.run("xprop", args) < 0:
 		logger.warn("xprop failed; shell window opacity not changed")
+
+
+## Godot draws a frame when anything changed, shown or not: the clock of a hidden bar each minute, every
+## library card still being built. One frame brings all of the shell's GPU memory back from zram, 216 MiB
+## the game then goes without (Odin, 2026-12-22). Changes made meanwhile are in the first frame after.
+func _set_drawing(on: bool) -> void:
+	_drawing_changes += 1
+	if on:
+		RenderingServer.render_loop_enabled = true
+		return
+	var change := _drawing_changes
+	await Engine.get_main_loop().create_timer(DRAW_ON_SECS).timeout
+	if change != _drawing_changes:
+		return
+	for i in OWED_FRAMES:
+		RenderingServer.force_draw(false)
+	RenderingServer.render_loop_enabled = false

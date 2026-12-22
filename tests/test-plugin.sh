@@ -96,6 +96,17 @@ grep -q 'load(plugin_base.path_join("screensaver.gd")).new().setup(get_tree(), p
   && ok "plugin.gd sets up and detaches the screensaver" || bad "plugin.gd does not load screensaver.gd"
 grep -q '_power_hold = load(plugin_base.path_join("power_hold.gd")).new().setup(get_tree())' "$SRC/plugin.gd" && grep -q '_power_hold.detach()' "$SRC/plugin.gd" \
   && ok "plugin.gd sets up and detaches power_hold.gd (a power key hold opens the power menu)" || bad "plugin.gd does not load power_hold.gd: a power key hold does nothing"
+python3 - "$SRC/overlay_hiding.gd" <<'PY2' && ok "overlay_hiding.gd stops the shell drawing while its window is hidden, and starts it when it is shown" || bad "overlay_hiding.gd leaves the hidden shell drawing (its GPU memory comes back from zram behind the game), or a shown one not drawn"
+import re, sys
+src = open(sys.argv[1]).read()
+apply = src.split("func _apply()", 1)[1].split("\nfunc ", 1)[0]
+drawing = src.split("func _set_drawing(on: bool)", 1)[1].split("\nfunc ", 1)[0]
+on, off = "RenderingServer.render_loop_enabled = true", "RenderingServer.render_loop_enabled = false"
+# on at once; off only after a wait, and not if it was shown again meanwhile
+sys.exit(0 if "_set_drawing(not hide)" in apply and src.count("render_loop_enabled =") == 2
+         and re.search(r"if on:\n\t\t" + re.escape(on) + r"\n\t\treturn\n", drawing)
+         and drawing.index("await ") < drawing.index("if change != _drawing_changes:\n\t\treturn") < drawing.index(off) else 1)
+PY2
 grep -q '^const REQUEST := "/run/retroforge/power-menu"$' "$SRC/power_hold.gd" \
   && grep -q '^MENU_REQUEST=\$RUN/retroforge/power-menu$' "$ROOT/rootfs/overlay/usr/bin/retroforge-powerbuttond" \
   && grep -q 'retroforge/power-menu.pid' "$ROOT/rootfs/overlay/usr/bin/retroforge-powerbuttond" \
