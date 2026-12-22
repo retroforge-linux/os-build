@@ -15,7 +15,9 @@
 # HOW. Both run beside the launch as processes of their own (`launch_files.py read|record PROTON
 # RUNTIME`), not threads: the launchers fork with a preexec_fn. The launch ends them as it ends, since OGUI
 # ends a game only once every process of it has gone. fadvise reads no more per call than the disk's read-ahead
-# window (force_page_cache_ra), hence STEP. A device with little memory free is left alone.
+# window (force_page_cache_ra) and drops the rest, hence STEP: the kernel's default window, which a USB stick
+# has. SD cards have 256 KB here, and 150 MB take 1.9 s in these steps, 1.8 s in 256 KB ones (Pocket Max,
+# 2026-12-22). A device with little memory free is left alone.
 #
 # TEST SEAMS (tests/test-launch-files.sh): XDG_CACHE_HOME, RETROFORGE_LAUNCH_FILES_AFTER (s, 40; "" for no
 # read-ahead and no list), RETROFORGE_MEMINFO.
@@ -34,7 +36,7 @@ RECORD_AFTER = os.environ.get("RETROFORGE_LAUNCH_FILES_AFTER", "40")
 MEMINFO = os.environ.get("RETROFORGE_MEMINFO", "/proc/meminfo")
 MAX_BYTES = 400 << 20
 MIN_FREE = 1 << 30
-STEP = 256 << 10
+STEP = 128 << 10
 MADE_BY = 2
 
 

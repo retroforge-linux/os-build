@@ -7,13 +7,19 @@
 #   tests/test-powerbuttond.sh
 #
 # A fake `libinput` plays each scenario's key presses as debug-events lines, in real time; the actions
-# are a fake that logs its word; RETROFORGE_RUN_DIR is a scratch /run. Needs GNU date (+%3N).
+# are a fake that logs its word; RETROFORGE_RUN_DIR is a scratch /run. Needs GNU date (+%3N), as the image
+# has: uutils' (Ubuntu 26.04) drops %3N's leading zero, 17 ms past the second reads 174, so one time in ten
+# was up to 0.9 s off and a hold could read as a tap. GNU's is gnudate there.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 D="$ROOT/rootfs/overlay/usr/bin/retroforge-powerbuttond"
 [ -x "$D" ] || { echo "missing or not executable: $D" >&2; exit 1; }
-case "$(date +%3N)" in *N*|"") echo "test-powerbuttond.sh: skipped, no GNU date (+%3N)"; exit 0 ;; esac
+GNU_DATE=
+for d in date gnudate gdate; do
+  case "$("$d" --version 2>/dev/null)" in *"GNU coreutils"*) GNU_DATE="$(command -v "$d")"; break ;; esac
+done
+[ -n "$GNU_DATE" ] || { echo "test-powerbuttond.sh: skipped, no GNU date (+%3N)"; exit 0; }
 command -v stdbuf >/dev/null || { echo "test-powerbuttond.sh: skipped, no stdbuf"; exit 0; }
 
 PASS=0; FAIL=0; CASE=""
@@ -40,7 +46,14 @@ cat >"$T/bin/act" <<'F'
 #!/bin/sh
 echo "$1" >>"$LOG"
 F
-chmod +x "$T/bin/libinput" "$T/bin/act"
+# sleep: LATE_SLEEP's own takes 5 s longer (the case where the hold timer is late).
+cat >"$T/bin/sleep" <<F
+#!/bin/sh
+[ "\$1" = "\${LATE_SLEEP:-}" ] && set -- 5
+exec "$(command -v sleep)" "\$@"
+F
+chmod +x "$T/bin/libinput" "$T/bin/act" "$T/bin/sleep"
+ln -s "$GNU_DATE" "$T/bin/date"
 REQ="$T/run/retroforge/power-menu"
 PIDFILE="$T/run/user/1000/retroforge/power-menu.pid"
 
@@ -61,7 +74,7 @@ run() {
   local env=()
   while [ $# -gt 0 ] && [[ "$1" == *=* ]]; do env+=("$1"); shift; done
   printf '%s\n' "$@" >"$T/scenario"
-  START_MS=$(date +%s%3N)
+  START_MS=$("$GNU_DATE" +%s%3N)
   env -i PATH="$T/bin:$PATH" LOG="$T/log" SCENARIO="$T/scenario" RETROFORGE_RUN_DIR="$T/run" \
     RETROFORGE_POWER_SHORT_CMD="act short" RETROFORGE_POWER_LONG_CMD="act long" RETROFORGE_WAKE_DEBOUNCE=0 \
     "${env[@]}" sh "$D" 2>"$T/err"
@@ -101,8 +114,9 @@ check "force time 0: a hold never runs the long action while a shell listens" 'a
 
 CASE="edge"
 mkdir -p "${REQ%/*}"
-run RETROFORGE_WAKE_LONGPRESS_MS=300 press "sleep 0.32" release "sleep 0.3"
-check "released just past the long-press time, the menu is still asked" 'asked && [ ! -s "$T/log" ]'
+run RETROFORGE_WAKE_LONGPRESS_MS=300 LATE_SLEEP=0.300 press "sleep 0.6" release "sleep 0.3"
+check "released past the long-press time before the timer asked, the menu is still asked" 'asked && [ ! -s "$T/log" ]'
+check "and the release asked for it" '! grep -q "held 300ms" "$T/err" && grep -q "ms -> power menu" "$T/err"'
 
 CASE="settings"
 run RETROFORGE_WAKE_LONGPRESS_MS=0 press "sleep 1.2" release "sleep 0.3"

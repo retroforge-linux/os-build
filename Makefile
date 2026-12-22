@@ -548,6 +548,7 @@ test: verify-lock ## Run every offline suite (host, no build needed)
 	bash $(TESTS_DIR)/test-store.sh
 	bash $(TESTS_DIR)/test-store-browser.sh
 	bash $(TESTS_DIR)/test-emu.sh
+	bash $(TESTS_DIR)/test-emuopts.sh
 	bash $(TESTS_DIR)/test-cheevos.sh
 	bash $(TESTS_DIR)/test-achievements.sh
 	bash $(TESTS_DIR)/test-scrape.sh

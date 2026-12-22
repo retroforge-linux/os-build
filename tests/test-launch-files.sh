@@ -31,14 +31,26 @@ def put(path, size):
     with open(path, "wb") as f:
         f.write(os.urandom(size)); f.flush(); os.fsync(f.fileno())
 
-def drop(path, offset=0, length=0):
-    fd = os.open(path, os.O_RDONLY); os.posix_fadvise(fd, offset, length, os.POSIX_FADV_DONTNEED); os.close(fd)
+def drop(path):
+    """The file out of memory; asked again while the disk still holds on to some of it."""
+    end = time.monotonic() + 5
+    while True:
+        fd = os.open(path, os.O_RDONLY); os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED); os.close(fd)
+        if time.monotonic() > end or not any(p == path for p, _o, _n in m.in_memory((os.path.dirname(path),))):
+            return
+        time.sleep(0.05)
+
+def read_part(path, offset, length):
+    """Only this part of a file that is not in memory: no read-ahead. (Part of one can't be dropped: the
+    kernel keeps files in blocks of up to 2 MB, and a block goes whole or not at all.)"""
+    fd = os.open(path, os.O_RDONLY); os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_RANDOM)
+    os.pread(fd, length, offset); os.close(fd)
 
 P, R, MB = f"{T}/proton", f"{T}/runtime", 1 << 20
 put(f"{P}/version", 20); put(f"{R}/VERSIONS.txt", 20)
 put(f"{P}/files/used.dll", 2 * MB); put(f"{P}/files/cold.dll", MB); put(f"{P}/files/half.dll", MB); put(f"{R}/lib.so", MB)
 put(f"{R}/var/tmp-ABC/own", MB); os.link(f"{R}/lib.so", f"{R}/var/tmp-ABC/lib.so"); os.symlink("lib.so", f"{R}/link.so")
-drop(f"{P}/files/cold.dll"); drop(f"{P}/files/half.dll", 0, MB // 2)
+drop(f"{P}/files/cold.dll"); drop(f"{P}/files/half.dll"); read_part(f"{P}/files/half.dll", MB // 2, MB // 2)
 meminfo = f"{T}/meminfo"
 def memory(gib):
     with open(meminfo, "w") as f:
@@ -65,7 +77,7 @@ end, back = time.monotonic() + 5, []
 while time.monotonic() < end and sum(n for _p, _o, n in back) < total:
     time.sleep(0.05); back = m.in_memory((R, P))
 check("read ahead, all of the list is in memory again", cold < MB and sum(n for _p, _o, n in back) >= total > 3 * MB, (cold, total, back))
-check("asked for in pieces no longer than the disk's window", asked and max(asked) <= 256 << 10, max(asked or [0]))
+check("asked for in pieces no longer than the disk's window", asked and max(asked) <= 128 << 10, max(asked or [0]))
 os.rename(f"{P}/files/used.dll", f"{P}/files/gone"); less = m.read(P, R); os.rename(f"{P}/files/gone", f"{P}/files/used.dll")
 check("a file that is gone does not stop the rest", less == total - 2 * MB, (less, total))
 memory(0.5); check("a device short of memory reads nothing ahead", m.read(P, R) == 0); memory(4)
