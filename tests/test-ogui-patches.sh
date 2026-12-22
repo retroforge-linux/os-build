@@ -1641,7 +1641,7 @@ else
     && ok "not when the page took it itself, or the menu opened another page" || bad "it takes focus from a page that has it"
 fi
 
-# 0117-0120: the walk through Settings, the bars and the remaining pages (Mac VM, 2026-12-21).
+# 0117-0123: the walk through Settings, the bars and the remaining pages (Mac VM, 2026-12-21).
 CASE="Settings: a page with nothing to select stays on the list (0117)"
 P0117="$PATCHES/0117-settings-a-page-with-nothing-to-select-stays-on-the-list.patch"
 if [ -f "$P0117" ] && grep -q "^patches: .* 0117-settings-a-page-with-nothing-to-select-stays-on-the-list.patch" "$ROOT/packages/opengamepadui/source.pin" \
@@ -1663,6 +1663,18 @@ P0120="$PATCHES/0120-help-the-d-pad-scrolls-help-and-moves-nothing-behind-it.pat
 if [ -f "$P0120" ] && grep -q "^patches: .* 0120-help-the-d-pad-scrolls-help-and-moves-nothing-behind-it.patch" "$ROOT/packages/opengamepadui/source.pin" \
   && grep -q '^+	for action in \["ui_up", "ui_down", "ui_left", "ui_right", "ui_accept"\]:$' "$P0120" \
   && grep -q '^+			scroll.scroll_vertical += 80 if action == "ui_down" else -80$' "$P0120"; then ok "Up and Down scroll Help, the rest stops there"; else bad "the D-pad moves the page behind Help"; fi
+CASE="Audio: no output device, none selected (0121)"
+P0121="$PATCHES/0121-audio-no-output-device-selects-none.patch"
+if [ -f "$P0121" ] && grep -q "^patches: .* 0121-audio-no-output-device-selects-none.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+	if output_device.item_count > 0:$' "$P0121"; then ok "an empty list selects nothing"; else bad "an empty list selects its first entry"; fi
+CASE="feature flags: an unset variable is no bad value (0122)"
+P0122="$PATCHES/0122-feature-flags-an-unset-variable-is-not-a-bad-value.patch"
+if [ -f "$P0122" ] && grep -q "^patches: .* 0122-feature-flags-an-unset-variable-is-not-a-bad-value.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+		if raw == "":$' "$P0122"; then ok "an unset variable is passed over"; else bad "an unset variable is logged as a bad value"; fi
+CASE="input icons: one warning per unknown controller (0123)"
+P0123="$PATCHES/0123-input-icons-one-warning-per-unknown-controller.patch"
+if [ -f "$P0123" ] && grep -q "^patches: .* 0123-input-icons-one-warning-per-unknown-controller.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+	if not device_name.is_empty() and not device_name in _unmapped_devices:$' "$P0123"; then ok "one warning per controller"; else bad "one warning per icon"; fi
 
 echo
 echo "$PASS passed, $FAIL failed"

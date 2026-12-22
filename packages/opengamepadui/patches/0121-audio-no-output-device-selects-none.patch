@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 03:30:00 +0000
+Subject: [PATCH] fix(settings): no audio output, none selected
+
+With no output device, Settings > Audio selected the first of none:
+"Index p_which = 0 is out of bounds" at every start.
+---
+ core/ui/common/settings/audio_settings_menu.gd | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/core/ui/common/settings/audio_settings_menu.gd b/core/ui/common/settings/audio_settings_menu.gd
+--- a/core/ui/common/settings/audio_settings_menu.gd
++++ b/core/ui/common/settings/audio_settings_menu.gd
+@@ -62,7 +62,8 @@ func _update_output_devices() -> void:
+ 			selected = i
+ 		i += 1
+ 
+-	output_device.select(selected)
++	if output_device.item_count > 0:
++		output_device.select(selected)
+ 
+ 
+ func _on_output_device_changed(idx: int) -> void:

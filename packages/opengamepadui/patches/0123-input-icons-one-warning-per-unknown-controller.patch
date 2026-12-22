@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 03:30:00 +0000
+Subject: [PATCH] fix(input): one warning per controller with no icons of its own
+
+A controller no icon set names gets the default icons, and a warning for
+every icon drawn: 27 each time a menu opened over a PC game, whose pad is
+"Microsoft Xbox 360". One per controller says as much.
+---
+ core/systems/input/input_icon_manager.gd | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/core/systems/input/input_icon_manager.gd b/core/systems/input/input_icon_manager.gd
+--- a/core/systems/input/input_icon_manager.gd
++++ b/core/systems/input/input_icon_manager.gd
+@@ -350,6 +350,10 @@ func parse_path(path: String, mapping_name: String = "
+ 	return textures
+ 
+ 
++## Controllers already warned about: no icon set names them, they get the default icons.
++var _unmapped_devices := {}
++
++
+ ## Load and return the mapping that matches the given device.
+ func load_matching_mapping(device_name: String) -> InputIconMapping:
+ 	# First try to do an exact match
+@@ -367,7 +371,8 @@ func load_matching_mapping(device_name: String) -> Inp
+ 	
+ 	# Last resort, fallback to default icon mapping. No device yet (startup, before any
+ 	# input) is not worth a warning per icon.
+-	if not device_name.is_empty():
++	if not device_name.is_empty() and not device_name in _unmapped_devices:
++		_unmapped_devices[device_name] = true
+ 		logger.warn("No input icon mapping found for device: " + device_name)
+ 	return _load_mapping(DEFAULT_MAPPING) as InputIconMapping
+ 

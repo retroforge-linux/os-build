@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 03:30:00 +0000
+Subject: [PATCH] fix(features): an unset variable is not a bad value
+
+The environment is read for every feature, and one that is not set came
+through as "", which is no yes or no: "Unable to parse value for
+OGUI_FEATURE_UPDATER" and _TDP were logged at every start.
+---
+ core/systems/features/feature_flags.gd | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/core/systems/features/feature_flags.gd b/core/systems/features/feature_flags.gd
+--- a/core/systems/features/feature_flags.gd
++++ b/core/systems/features/feature_flags.gd
+@@ -169,6 +169,8 @@ func parse_env(env: Dictionary) -> void:
+ 		if not name.begins_with(ENV_PREFIX):
+ 			continue
+ 		var raw := str(env[key])
++		if raw == "":
++			continue  # not set
+ 		if not _is_bool_string(raw):
+ 			logger.warn("Unable to parse value for " + name + ", using default")
+ 			continue
