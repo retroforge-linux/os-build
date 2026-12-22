@@ -86,7 +86,7 @@ Under OpenGL the canvas groups were the stutter: each flushes the frame, and the
   navigating (freedreno's flushes and its driver work on OGUI's main thread); GL leaves ~130 MiB more
   RAM available. The SM6115 boards start the shell on OpenGL for the RAM (board profile
   `RETROFORGE_UI_RENDERER=opengl`), and Settings > Display > Vulkan renderer switches it from the
-  next start; every other board stays on Vulkan (Forward+) with no choice offered.
+  next start; every other board stays on Vulkan (Mobile) with no choice offered.
 - Not worth changing: AA on the panel or the shadows, the top bar icons' masks, vsync, MSAA/AA (off
   already). Settings and the quick bar's `CardButton` masks cost ~1.5 ms under GL with no stall.
 - CPU: no hot loop to hand-vectorise; scrolling the library spreads ~75% of a core over the GDScript

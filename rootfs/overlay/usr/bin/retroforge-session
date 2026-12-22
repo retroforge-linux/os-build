@@ -410,7 +410,13 @@ fi
 # more long frames while navigating (Air X, docs/perf-sm6115.md). On those boards the player can pick
 # Vulkan instead (Settings > Display > Vulkan renderer: UI_RENDERER=vulkan|opengl in
 # ~/.config/retroforge/display.conf, the last such line counts), from the shell's next start. A board
-# with no default, a command that names a renderer itself, or one that is not OGUI is left alone.
+# with no default is always on Vulkan. A command that names a renderer itself, or one that is not
+# OGUI, is left alone.
+#
+# Vulkan means Godot's Mobile renderer: OGUI is a 2D UI, and the default Forward+ renderer set up its
+# whole 3D effect pipeline as it started (SDFGI, VoxelGI, SSAO/SSIL, SSR, volumetric fog, FSR2, TAA:
+# ~70 shader programs). Mobile draws the same 2D canvas without them, and the shell was up ~0.4 s
+# sooner on the Air X (2026-11-01).
 ui_renderer() {
   [ -n "$RETROFORGE_UI_RENDERER" ] || return 0
   _r=$(sed -nE 's/^UI_RENDERER=(opengl|vulkan)[[:space:]]*$/\1/p' "$HOME/.config/retroforge/display.conf" 2>/dev/null | tail -n1)
@@ -421,6 +427,8 @@ case "$RETROFORGE_SESSION_CMD" in
   *opengamepadui*)
     if [ "$(ui_renderer)" = opengl ]; then
       RETROFORGE_SESSION_CMD="$RETROFORGE_SESSION_CMD --rendering-method gl_compatibility --rendering-driver opengl3"
+    else
+      RETROFORGE_SESSION_CMD="$RETROFORGE_SESSION_CMD --rendering-method mobile"
     fi ;;
 esac
 
