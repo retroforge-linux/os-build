@@ -176,12 +176,20 @@ func run() -> void:
 	scroll.scroll_vertical = 2400
 	await frames()
 	check("rows past a screen but within three keep theirs", [cards[35].shown, cards[35].releases], [true, 0])
+	# The engine frees dropped art only as frames are drawn, and nothing else draws one here, as
+	# behind a game (the headless window never does).
+	var drawn := [0]
+	var count_draw := func() -> void: drawn[0] += 1
+	RenderingServer.frame_post_draw.connect(count_draw)
 	CardArtWindow.of(cards[0]).hidden_release = 0.3
 	holder.visible = false
 	await create_timer(0.1).timeout
 	check("a hidden container (its parent hidden) keeps its art a while", shown(cards).is_empty(), false)
+	check("and draws nothing for it yet", drawn[0], 0)
 	await create_timer(0.4).timeout
 	check("then drops it all", shown(cards), [])
+	check("and draws the three frames that free it", drawn[0], 3)
+	RenderingServer.frame_post_draw.disconnect(count_draw)  # still connected as Godot exits, it crashes
 	holder.visible = true
 	await frames()
 	check("shown again, the rows on screen load again", 24 in shown(cards), true)

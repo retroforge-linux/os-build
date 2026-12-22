@@ -158,6 +158,9 @@
 #         library menu's refreshes keep merging (without it, a 33 s freeze at that size). A tab built
 #         hidden counts once laid out while visible: until then its cards all sit at 0, and its first
 #         show loaded all 1,000. Switching tabs then peaks at 359 MiB instead of 937.
+#         Dropped art is freed only as frames are drawn, and the shell draws none behind a game or with
+#         nothing to show, so three are drawn, not presented, after a hidden container's art is dropped
+#         (Docker, llvmpipe, 600 games, 12 s after leaving the library: 320 MiB held before, 192 after).
 #   0033  ours, for upstream: launcher.json's "recent" list held a null, saved by Play on a home card
 #         left on a replaced library item (0023), and every reader got a null for a name (the home
 #         screen reads each into a String: a script error). get_recent_apps() returns names only, and

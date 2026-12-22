@@ -14,7 +14,10 @@ A card in a ScrollContainer now loads its art once it comes within a
 screen of the container's visible part, and drops it past three screens
 or ten seconds after the container is hidden (CardArtWindow, one per
 container; a scroll costs a binary search over the cards in layout
-order). A dropped texture is freed once no other card holds it. The same
+order). A dropped texture is freed once no other card holds it and the
+engine's frames in flight have come round; the shell draws none behind a
+game or with nothing to show, so after a hidden container's art is
+dropped a few frames are drawn, not presented, to free it. The same
 library: 310 MiB, and 565 MiB more RAM available; switching between its
 tabs peaks at 359 MiB instead of 937.
 
@@ -31,7 +34,7 @@ removal signals connect at once instead of after the art.
 
 ---
  core/ui/components/card.gd                |  66 ++++++++++--
- core/ui/components/card_art_window.gd     | 177 ++++++++++++++++++++++++++++++
+ core/ui/components/card_art_window.gd     | 199 ++++++++++++++++++++++++++++++
  core/ui/components/card_art_window.gd.uid |   1 +
  3 files changed
 
@@ -131,7 +134,7 @@ new file mode 100644
 index 0000000..aae8862
 --- /dev/null
 +++ b/core/ui/components/card_art_window.gd
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,199 @@
 +extends RefCounted
 +class_name CardArtWindow
 +## Card art only where it can be seen. The cards in a ScrollContainer load their art once they come
@@ -147,8 +150,10 @@ index 0000000..aae8862
 +const NEAR := 1.0  ## screens before and after the visible part whose cards get their art
 +const FAR := 3.0  ## screens away from the visible part a card's art is dropped
 +const HIDDEN_RELEASE := 10.0  ## seconds a hidden container keeps its cards' art
++const DRAW_OUT_FRAMES := 3  ## frames drawn after a hidden container's art is dropped, to free it
 +
 +static var _windows := {}  # ScrollContainer instance id -> CardArtWindow
++static var _frames_owed := 0  # frames _draw_out() has still to draw
 +
 +var hidden_release := HIDDEN_RELEASE
 +var _scroll: ScrollContainer
@@ -300,10 +305,30 @@ index 0000000..aae8862
 +		return
 +	if Time.get_ticks_msec() / 1000.0 - _hidden_at < hidden_release - 0.05:
 +		return  # shown and hidden again since: the later timer decides
++	if _loaded.is_empty():
++		return
 +	for card in _loaded:
 +		if is_instance_valid(card):
 +			card.call(&"release_art")
 +	_loaded.clear()
++	_draw_out(_scroll.get_tree())
++
++
++## Draws a few frames, so the engine frees the art just dropped. It frees a texture only once the
++## frames in flight have come round, and in low processor mode a shell with nothing to show, or with
++## a game in front, draws none: the art stayed in GPU memory until the menu next opened. The frames
++## are not presented. One the main loop is about to draw anyway is left to it: drawn here, its
++## change would never reach the screen.
++static func _draw_out(tree: SceneTree) -> void:
++	var running := _frames_owed > 0
++	_frames_owed = DRAW_OUT_FRAMES
++	if running:
++		return
++	while _frames_owed > 0:
++		await tree.process_frame
++		if not (RenderingServer.has_changed() and DisplayServer.window_can_draw()):
++			RenderingServer.force_draw(false)
++		_frames_owed -= 1
 +
 +
 +func _on_scroll_exiting() -> void:
