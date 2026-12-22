@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 03:30:00 +0000
+Subject: [PATCH] fix(game settings): B on a page goes back to the list
+
+In a game's settings B closed them outright from any page, where in
+Settings and Apps it goes back to the list on the left first, as Left
+does here too. The list took the focus without its FocusGroup, so it was
+not on the focus stack and a page had nothing to go back to.
+
+The list's group takes the focus as the settings open, on a stack of its
+own: groups left on it from the last game's are gone.
+---
+ core/ui/card_ui/launch/game_settings.gd | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/core/ui/card_ui/launch/game_settings.gd b/core/ui/card_ui/launch/game_settings.gd
+--- a/core/ui/card_ui/launch/game_settings.gd
++++ b/core/ui/card_ui/launch/game_settings.gd
+@@ -45,7 +45,10 @@ func _on_state_entered(_from: State) -> void:
+ 	for child in menu_container.get_children():
+ 		if not child is Control:
+ 			continue
+-		child.grab_focus.call_deferred()
++		if buttons_focus_group.focus_stack:
++			buttons_focus_group.focus_stack.clear()
++		buttons_focus_group.current_focus = child
++		buttons_focus_group.grab_focus()
+ 		break
+ 
+ 

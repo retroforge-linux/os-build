@@ -1709,6 +1709,23 @@ if [ -f "$P0127" ] && grep -q "^patches: .* 0127-display-settings-keep-clear-of-
   ok "it has the other pages' margin, and the plugin finds its rows there"
 else bad "Display's rows touch the scroll bar, or the plugin looks for them where they were"; fi
 
+# 0128: B on a page of a game's settings (Mac VM, 2026-12-22: it closed the settings).
+CASE="game settings: B on a page goes back to the list (0128)"
+P0128="$PATCHES/0128-game-settings-b-goes-back-to-the-list.patch"
+if [ -f "$P0128" ] && grep -q "^patches: .* 0128-game-settings-b-goes-back-to-the-list.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+			buttons_focus_group.focus_stack.clear()$' "$P0128" && grep -q '^+		buttons_focus_group.grab_focus()$' "$P0128"; then
+  ok "the list is on the focus stack, alone, as the settings open"
+else bad "a page of a game's settings has no list to go back to"; fi
+
+# 0129: Guide with the on-screen keyboard up over a game (Mac VM, 2026-12-22: the menu opened unseen).
+CASE="Guide from the keyboard over a game shows the menu (0129)"
+P0129="$PATCHES/0129-guide-from-the-keyboard-over-a-game-shows-the-menu.patch"
+if [ -f "$P0129" ] && grep -q "^patches: .* 0129-guide-from-the-keyboard-over-a-game-shows-the-menu.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+			if from == osk_state and to != osk_state and state_machine.has_state(in_game_state):$' "$P0129" \
+  && [ "$(grep -c '^+.*_show_over_game()' "$P0129")" = 3 ]; then
+  ok "a popup that takes the keyboard's place over a game shows the interface"
+else bad "the main menu opens unseen from the keyboard over a game"; fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 03:30:00 +0000
+Subject: [PATCH] fix(overlay): Guide from the keyboard over a game shows the menu
+
+Over a game, or a store's sign-in page, Guide with the on-screen keyboard
+up opened a main menu that did not show, and the pad kept going to the
+game. The interface is shown over a game, and given the input, as it
+leaves the in-game state for a popup, except for the keyboard, which
+shows alone; the menu that then replaces the keyboard is the same popup
+state, so nothing showed it.
+
+A popup that takes the keyboard's place over a game shows the interface
+as one opened from the game does.
+---
+ core/ui/card_ui/card_ui.gd | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/core/ui/card_ui/card_ui.gd b/core/ui/card_ui/card_ui.gd
+--- a/core/ui/card_ui/card_ui.gd
++++ b/core/ui/card_ui/card_ui.gd
+@@ -145,9 +145,11 @@ func _ready() -> void:
+ 	menu_state_machine.emptied.connect(on_menu_states_empty)
+ 
+ 	# Whenever an popup state is pushed, update the global state
+-	var on_popup_state_changed := func(_from: State, to: State):
++	var on_popup_state_changed := func(from: State, to: State):
+ 		if to:
+ 			state_machine.push_state(popup_state)
++			if from == osk_state and to != osk_state and state_machine.has_state(in_game_state):
++				_show_over_game()
+ 		else:
+ 			state_machine.remove_state(popup_state)
+ 	popup_state_machine.state_changed.connect(on_popup_state_changed)
+@@ -222,7 +224,11 @@ func _on_game_state_exited(to: State) -> void:
+ 		var current_popup := popup_state_machine.current_state()
+ 		if current_popup == osk_state:
+ 			return
++	_show_over_game()
+ 
++
++## The interface over a game: it takes the input, and its panels show (the in-game state hid them).
++func _show_over_game() -> void:
+ 	if _xwayland_primary:
+ 		if _xwayland_primary.set_input_focus(overlay_window_id, 1) != OK:
+ 			logger.error("Unable to set STEAM_INPUT_FOCUS atom!")
