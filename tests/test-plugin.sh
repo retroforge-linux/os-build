@@ -188,6 +188,23 @@ assert "_quiet_timer.start()" in boost and "_quiet = false" in boost and "_set_i
 setup = s[s.index("func _setup_input_boost()"):s.index("func _watch_input_plumber(")]
 assert "_quiet_timer.wait_time = QUIET_AFTER_SECS" in setup and "_quiet = true" in setup
 PYQ
+# OGUI's own 60 fps cap gives way to the panel's rate in the menus and to none while cards are built (Godot sleeps
+# for the longer of the cap and the pace), never with a game running, and PowerSaver's dimmed cap stands.
+python3 - "$SRC/plugin.gd" <<'PYCAP' && ok "plugin.gd caps the menus at the panel's rate, builds uncapped, and leaves a game and the dimmed screen OGUI's cap" \
+  || bad "plugin.gd leaves the menus or the card building at OGUI's 60 fps cap, or lifts it over a game or a dimmed screen"
+import sys
+s = open(sys.argv[1]).read()
+pace = s[s.index("func _set_idle_pacing("):s.index("func _pick_frame_cap(")]
+assert "_frame_cap = _pick_frame_cap(usec == IDLE_SLEEP_BUILDING_USEC)\n\t_keep_frame_cap()" in pace
+pick = s[s.index("func _pick_frame_cap("):s.index("func _keep_frame_cap(")]
+own = pick.index("if own != OGUI_MAX_FPS or _in_game or not launch_manager.get_running().is_empty():\n\t\treturn own")
+assert own < pick.index("if building:\n\t\treturn 0") < pick.index("maxi(own, ceili(DisplayServer.screen_get_refresh_rate()))")
+keep = s[s.index("func _keep_frame_cap("):s.index("func _on_running_changed(")]
+assert "Engine.max_fps != OGUI_DIMMED_FPS" in keep
+setup = s[s.index("func _setup_input_boost()"):s.index("func _watch_input_plumber(")]
+assert "window_input.connect(_keep_frame_cap)" in setup
+assert setup.count("connect(_on_running_changed)") == 2
+PYCAP
 # OGUI's loading screen (patch 0055) shows the icon of the emulator a launch runs in when the game has no
 # art: a game's from launch.conf, an emulator's Open (apps_page.gd: `--gui <id>`) by its id.
 grep -q '^func get_launcher_icon(item: LibraryLaunchItem) -> String:' "$SRC/library_roms.gd" \

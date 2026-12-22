@@ -981,6 +981,10 @@ func _setup_input_boost() -> void:
 	in_game_state.state_entered.connect(func(_from): _set_in_game(true))
 	in_game_state.state_exited.connect(func(_to): _set_in_game(false))
 	_set_idle_pacing(false)
+	# After PowerSaver's own handler (connected when OGUI started), which puts OGUI's cap back on undim.
+	get_tree().root.window_input.connect(_keep_frame_cap)
+	launch_manager.app_launched.connect(_on_running_changed)
+	launch_manager.app_stopped.connect(_on_running_changed)
 	# The gamepad reaches OGUI as InputPlumber D-Bus signals, which OGUI turns into a chain of
 	# Godot input events, one main-loop pass per hop (Guide -> ogui_guide -> ogui_menu -> state).
 	# OGUI marks those events handled, so _input below never sees them and every hop slept the
@@ -1047,6 +1051,37 @@ func _set_idle_pacing(in_game: bool) -> void:
 	if not in_game and (_tabs_building or (_library_refresh != null and _library_refresh.is_refreshing)):
 		usec = IDLE_SLEEP_BUILDING_USEC
 	OS.low_processor_usage_mode_sleep_usec = usec
+	_frame_cap = _pick_frame_cap(usec == IDLE_SLEEP_BUILDING_USEC)
+	_keep_frame_cap()
+
+
+## OGUI caps itself at 60 fps (general/max_fps, which no page offers), so its menus moved at 60 on a
+## 120 or 144 Hz panel. The cap also outlasts the building pace, Godot sleeping for the longer of the two:
+## seven library tabs took 1.95 s to build, and 1.2 s without it (Pocket Max, 144 Hz, 2026-12-22).
+## So: the panel's rate, and no cap while cards are built. A running game keeps OGUI's own cap, the
+## shell over it being drawn with the game's GPU time; so does a cap set by hand.
+const OGUI_MAX_FPS := 60
+## PowerSaver's cap while the screen is dimmed: left alone.
+const OGUI_DIMMED_FPS := 10
+var _frame_cap := OGUI_MAX_FPS
+
+
+func _pick_frame_cap(building: bool) -> int:
+	var own := _ogui_settings.get_value("general", "max_fps", OGUI_MAX_FPS) as int
+	if own != OGUI_MAX_FPS or _in_game or not launch_manager.get_running().is_empty():
+		return own
+	if building:
+		return 0
+	return maxi(own, ceili(DisplayServer.screen_get_refresh_rate()))  # -1 when it is not known
+
+
+func _keep_frame_cap(_event: InputEvent = null) -> void:
+	if Engine.max_fps != _frame_cap and Engine.max_fps != OGUI_DIMMED_FPS:
+		Engine.max_fps = _frame_cap
+
+
+func _on_running_changed(_app: RunningApp) -> void:
+	_set_idle_pacing.call_deferred(_in_game)
 
 
 func _input(event: InputEvent) -> void:
