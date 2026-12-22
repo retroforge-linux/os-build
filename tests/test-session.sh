@@ -216,9 +216,9 @@ pb() { (set +u; . "$PKGBUILD"; eval "printf '%s\n' \"\${$1[@]}\""); }
   && ok "source.pin: local PKGBUILD named opengamepadui" || bad "source.pin name/pkgbuild_local wrong"
 [ "$(pb pkgname)" = "opengamepadui" ] && ok "PKGBUILD pkgname matches the pin" || bad "pkgname is '$(pb pkgname)'"
 ver="$(pb pkgver)"
-pb source | grep -q "/releases/download/v\${pkgver}/opengamepadui-aarch64.tar.gz\|/releases/download/v$ver/opengamepadui-aarch64.tar.gz" \
+grep -q "/releases/download/v\${pkgver}/opengamepadui-aarch64.tar.gz\|/releases/download/v$ver/opengamepadui-aarch64.tar.gz" <<<"$(pb source)" \
   && ok "sources the aarch64 release tarball of pkgver ($ver)" || bad "no aarch64 release tarball for $ver in source=()"
-pb source | grep -q "/archive/refs/tags/v$ver.tar.gz" \
+grep -q "/archive/refs/tags/v$ver.tar.gz" <<<"$(pb source)" \
   && ok "sources the tagged project source of the same version" || bad "no v$ver source archive in source=()"
 nsrc="$(pb source | grep -c .)"; nsum="$(pb sha256sums | grep -cE '^[0-9a-f]{64}$')"
 [ "$nsrc" = "$nsum" ] && [ "$nsrc" -gt 0 ] && ok "one full sha256 per source ($nsrc)" \
