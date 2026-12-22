@@ -14,6 +14,10 @@ extends RefCounted
 const SigninApp := preload("signin_app.gd")
 const SigninTaps := preload("signin_taps.gd")
 const NAME := "RetroForge store sign-in"
+const WIFI_NAME := "Wi-Fi sign-in"  # a guest network's login page (wifi_login.gd)
+const NAMES := [NAME, WIFI_NAME]    # the windows that are ours, never paused as a game is
+## What the window is called on the main menu's Playing Now card.
+var title := NAME
 ## Seconds between looks for Chromium's new windows (a popup, Google's sign-in).
 const POLL := 0.5
 
@@ -27,6 +31,13 @@ var osk_state := load("res://assets/state/states/osk.tres") as State
 var popup_state := load("res://assets/state/states/popup.tres") as State
 var logger := Log.get_logger("RetroForgeSignin", Log.LEVEL.INFO)
 var tree: SceneTree
+## The page the window opened over: the in-game state clears OGUI's menus, and it then comes back on Home.
+var menu_state_machine := load("res://assets/state/state_machines/menu_state_machine.tres") as StateMachine
+var settings_state_machine := load("res://assets/state/state_machines/settings_state_machine.tres") as StateMachine
+var menu_state := load("res://assets/state/states/menu.tres") as State
+var home_state := load("res://assets/state/states/home.tres") as State
+var _back_menu: Array[State] = []
+var _back_button: Control  # of Settings' list, when the window opened over one of its pages
 var _app: RunningApp
 var _osk_ours := false  # the keyboard is up because a page's text field took the focus (typing)
 var _field: TextEdit  # what the keyboard types into: its edits go to the page's field (typing)
@@ -54,13 +65,15 @@ func adopt(pid: int, on_exit: Callable) -> void:
 		logger.warn("no game display: the sign-in window stays behind OGUI")
 		return
 	var item := LibraryLaunchItem.new()
-	item.name = NAME
+	item.name = title
 	var app := SigninApp.new(item, str(xwayland.name))
 	app.pid = pid
 	app.app_id = item.get_app_id()
 	app.on_exit = on_exit
 	app.window_ids_changed.connect(_on_windows_changed.bind(app))
 	_app = app
+	_back_menu = menu_state_machine.stack().duplicate()
+	_back_button = _settings_button() if settings_state_machine.stack_length() > 0 else null
 	launch_manager._add_running(app)
 	state_machine.push_state(in_game_state)
 	logger.info("sign-in window: Chromium pid %d as app %d on %s" % [pid, app.app_id, xwayland.name])
@@ -210,3 +223,38 @@ func release() -> void:
 	if app.state != RunningApp.STATE.STOPPED:
 		app.state = RunningApp.STATE.STOPPED
 		app.app_killed.emit()
+	_back_to_page()
+
+
+## Once OGUI is back on Home: the page the window was opened from (Settings > Stores or > Network, first
+## boot's network page), as it was. Not when the player has gone elsewhere meanwhile.
+func _back_to_page() -> void:
+	var menu := _back_menu
+	var button := _back_button
+	_back_menu = []
+	_back_button = null
+	if menu.is_empty() or menu == [home_state]:
+		return
+	var until := Time.get_ticks_msec() + 3000
+	while state_machine.current_state() != menu_state or menu_state_machine.current_state() != home_state:
+		if Time.get_ticks_msec() > until or _app != null:
+			return
+		await tree.process_frame
+	menu_state_machine.set_state(menu)
+	# Settings shows the page of the button that has the focus, and opens it as a press of Right does. Its
+	# list takes the focus for itself first, as it comes up.
+	for i in 6:
+		await tree.process_frame
+	if is_instance_valid(button) and button.is_visible_in_tree():
+		button.grab_focus()
+		await tree.process_frame
+		button.emit_signal("pressed")
+		button.emit_signal("button_up")
+
+
+## The button of Settings' list whose page is open: the last one of the list that had the focus.
+func _settings_button() -> Control:
+	var menu: Node = tree.get_first_node_in_group("settings_menu")
+	var list: Node = menu.find_child("SettingButtonsContainer", true, false) if menu else null
+	var group: Node = list.get_node_or_null("FocusGroup") if list else null
+	return group.current_focus as Control if group else null

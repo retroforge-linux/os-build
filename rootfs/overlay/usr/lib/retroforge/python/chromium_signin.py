@@ -182,7 +182,7 @@ class Pipe:
                 pass
 
 
-def _start(binary, url, profile, scale, env):
+def _start(binary, url, profile, scale, env, flags=()):
     """Chromium in app mode, its DevTools pipe on our side."""
     cmd_r, cmd_w = os.pipe()  # we write commands, it reads them on fd 3
     ans_r, ans_w = os.pipe()  # it writes on fd 4, we read
@@ -196,7 +196,7 @@ def _start(binary, url, profile, scale, env):
         os.dup2(hi[1], 4)
 
     args = [binary, f"--app={url}", f"--user-data-dir={profile}", "--remote-debugging-pipe",
-            f"--force-device-scale-factor={scale}"] + FLAGS
+            f"--force-device-scale-factor={scale}"] + FLAGS + list(flags)
     try:
         # stdout to our stderr: our stdout is the events'. stdin not ours: closing it is the Cancel.
         proc = subprocess.Popen(args, preexec_fn=child, pass_fds=(3, 4), stdin=subprocess.DEVNULL,
@@ -430,8 +430,9 @@ class _Typing:
 
 
 def run(binary, url, *, env, scale, code_in_url, reads_page, code_in_page, stop_fd, timeout, on_open,
-        on_typing=None, profile=None):
-    """Chromium on url until a page gives a code. (reason, code): ("code", code), ("closed", None) when
+        on_typing=None, profile=None, until=None, flags=()):
+    """Chromium on url until a page gives a code. (reason, code): ("code", code), ("done", None) once
+    until() is true (asked every TYPING_POLL to 1 s: it must not block), ("closed", None) when
     the player closed the window, ("cancelled", None) when stop_fd reached its end (the plugin's
     Cancel) or SIGTERM/SIGHUP came, ("timeout", None). on_open(pid) once Chromium runs, on_typing(on)
     as a page's text field takes or loses the focus, and the lines on stop_fd typed into it (THE KEYBOARD).
@@ -448,7 +449,7 @@ def run(binary, url, *, env, scale, code_in_url, reads_page, code_in_page, stop_
     else:
         profile = tempfile.mkdtemp(prefix="retroforge-signin-")
     try:
-        proc, pipe = _start(binary, url, profile, scale, env)
+        proc, pipe = _start(binary, url, profile, scale, env, flags)
         on_open(proc.pid)
         reader = _Reader(pipe, code_in_url, reads_page, code_in_page)
         typing = _Typing(pipe, on_typing) if on_typing else None
@@ -459,6 +460,8 @@ def run(binary, url, *, env, scale, code_in_url, reads_page, code_in_page, stop_
             while (left := deadline - time.monotonic()) > 0:
                 if stopped:
                     return "cancelled", None
+                if until and until():
+                    return "done", None
                 if typing:
                     typing.poll(time.monotonic())
                 wait = min(left, TYPING_POLL if typing else 1.0)

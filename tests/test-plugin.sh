@@ -741,6 +741,24 @@ assert 'const FAILED := {"Installed": "Install failed", "Updated": "Update faile
 assert 'var what: String = h["what"] if h["ok"] else FAILED.get(h["what"], h["what"] + " failed")' in page
 assert '_add(str(game), "Updated", false, finished)' in page and '_remember(req.item.name, "Updated" if update else "Installed", req.success)' in page
 PYFAILED
+# Guest Wi-Fi (user, 2026-12-22): a network with a login page opens it as it is joined, says so any other time, and
+# Settings > Network has the button while it lasts. The window goes back to the page it was opened from.
+python3 - "$SRC" <<'PYWIFI' \
+  && ok "guest Wi-Fi: the login page opens as the network is joined, else a notification and a Sign in row" \
+  || bad "guest Wi-Fi: a network's login page does not open, or opens over a game"
+import sys
+wifi, win, plugin = (open(sys.argv[1] + "/" + f).read() for f in ("wifi_login.gd", "signin_window.gd", "plugin.gd"))
+assert "const PORTAL := 2\n" in wifi  # NetworkManager's number: OGUI's own constants are each one off
+poll = wifi[wifi.index("func _poll()"):wifi.index("func _joining()")]
+assert "if _joining() and launch_manager.get_running().is_empty():\n\t\topen()\n\telse:\n\t\t_notify(" in poll
+opened = wifi[wifi.index("func open()"):wifi.index("func _on_event(")]
+assert opened.index("if not launch_manager.get_running().is_empty():") < opened.index("_runner.start(args)")
+assert 'var args := ["wifi", "sign-in"]' in opened and "_row.visible = _was == PORTAL" in wifi
+assert 'const NAMES := [NAME, WIFI_NAME]' in win and "_window.title = SigninWindow.WIFI_NAME" in wifi
+adopt, release = win[win.index("func adopt("):win.index("func _on_windows_changed(")], win[win.index("func release("):win.index("func _back_to_page(")]
+assert adopt.index("_back_menu = menu_state_machine.stack()") < adopt.index("state_machine.push_state(in_game_state)") and "\n\t_back_to_page()\n" in release
+assert "_wifi_login.attach()" in plugin and "_wifi_login.detach()" in plugin
+PYWIFI
 # The library at startup (user, 2026-12-22: "can we speed up library loading"): a store's kept list is shown at
 # once and the store asked behind it, once; the library loads again only for another list, and never over a load
 # that came in between. Cards are built without the idle pace between frames, not over a game.
@@ -849,7 +867,7 @@ never = s[s.index("static func never_frozen("):s.index("func _on_in_game_entered
 ok = ('const NAME := "RetroForge store sign-in"' in w
       and 'const SigninWindow := preload("signin_window.gd")' in s
       and 'NEVER_FROZEN_LIBRARIES := ["retroforge-xbox"]' in s
-      and "item.name == SigninWindow.NAME" in never and "item._provider_id in NEVER_FROZEN_LIBRARIES" in never
+      and "item.name in SigninWindow.NAMES" in never and "item._provider_id in NEVER_FROZEN_LIBRARIES" in never
       and pause.index("if never_frozen(app.launch_item):") < pause.index("app.suspend(true)")
       and "retroforge-steam-keep" not in s and "KEEP" not in s and "is_steam_app()" not in s)
 sys.exit(0 if ok else 1)

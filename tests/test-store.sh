@@ -659,6 +659,43 @@ def kinds(events):
     return [e.get("state") or e.get("event") for e in events]
 
 
+def wifi(answers, page, stop=None, mode="wait", env=None):
+    """`store wifi sign-in` on a guest network whose web server answers page(path) = (status, headers, body) at
+    /check, with nmcli saying answers in turn (the last one for good); (events, exit status, stderr, asked)."""
+    asked = []
+
+    class Net(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            status, headers, body = page(self.path)
+            self.send_response(status)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *_a):
+            pass
+
+    net = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Net)
+    threading.Thread(target=net.serve_forever, daemon=True).start()
+    turns = os.path.join(T, "nm-answers")
+    with open(turns, "w") as f:
+        f.write("\n".join(answers) + "\n")
+    nmcli = os.path.join(FAKE, "nmcli")
+    with open(nmcli, "w") as f:
+        f.write(f'''#!/bin/sh
+[ "$*" = "networking connectivity check" ] || exit 9
+head -1 {turns}; [ "$(wc -l < {turns})" -le 1 ] || sed -i 1d {turns}
+''')
+    os.chmod(nmcli, 0o755)
+    try:
+        return sign_in("wifi", mode, env=dict({"RETROFORGE_NMCLI": nmcli,
+                       "RETROFORGE_WIFI_CHECK": f"http://127.0.0.1:{net.server_port}/check"}, **(env or {})), stop=stop) + (asked,)
+    finally:
+        net.shutdown()
+
+
 CASE = "sign-in gog"
 events, rc, err = sign_in("gog", "gog")
 log = chromium_log()
@@ -1928,6 +1965,31 @@ ok(r.returncode == 3 and "sign in again" in r.stderr and r.stdout.strip() == "",
 ok(json.loads(store("epic", "status").stdout)["signed_in"] is False, "and it reads signed out (legendary cleared it)")
 r = store("epic", "games")
 ok(r.returncode == 3, "a signed-out store lists nothing: exit 3", r.stderr)
+
+CASE = "guest Wi-Fi"
+PORT_LOGIN = "http://localhost:1/login?mac=00&x=1"  # another host than the asked page's
+
+
+def aruba(path):  # as the guest network the Pocket Max was on: a page that refreshes to itself, which redirects
+    if "cmd=redirect" in path:
+        return 302, {"Location": PORT_LOGIN}, ""
+    return 200, {}, "<html><head>\n<meta http-equiv='refresh' content='1; url=/check?cmd=redirect&amp;arubalp=1'>\n</head></html>"
+
+
+events, rc, err, asked = wifi(["portal", "portal", "full"], aruba)
+log = chromium_log()
+ok(rc == 0 and kinds(events) == ["open", "closed", "online"], "the login page opens, and closes once the internet is there", err)
+ok(asked == ["/check", "/check?cmd=redirect&arubalp=1"] and f"--app={PORT_LOGIN}" in log["argv"],
+   "Chromium opens the login page's own address, found behind the network's refresh and redirect", str(asked) + str(log.get("argv")))
+ok("--disable-background-networking" in log["argv"] and [x for x in log["argv"] if x.startswith("--disable-features=")][-1].count("Https") == 3
+   and not os.path.exists(log["profile"]), "no request of Chromium's own, no HTTPS tried first, and the profile is deleted", str(log["argv"]))
+events, rc, err, asked = wifi(["full"], aruba)
+ok(rc == 0 and kinds(events) == ["online"] and asked == [], "online already: nothing opens", str(events) + err)
+events, rc, err, asked = wifi(["portal"], lambda _p: (200, {}, "<h1>Sign in here</h1>"), stop=lambda p: p.stdin.close())
+ok(rc == 0 and kinds(events) == ["open", "closed"] and "--app=http://detectportal.firefox.com/canonical.html" in chromium_log()["argv"],
+   "a login page put in place of any address opens at one that is never HTTPS-only; Cancel closes it, still offline", str(events) + err)
+events, rc, err, asked = wifi(["portal"], lambda _p: (302, {"Location": "javascript:alert(1)"}, ""), stop=lambda p: p.stdin.close())
+ok(rc == 0 and "--app=http://detectportal.firefox.com/canonical.html" in chromium_log()["argv"], "a redirect to no web address is not opened", err)
 
 CASE = "sign-out"
 with open(os.path.join(DATA, "gog-library.json"), "w") as f:

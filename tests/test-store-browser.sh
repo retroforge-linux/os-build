@@ -387,6 +387,41 @@ ok(steps and steps == sorted(steps) and steps[-1] == 100 and [e["state"] for e i
 ok(found["ready"] and f"fake chromium on {os.path.join(os.path.dirname(os.path.dirname(found['binary'])), 'lib')}" in r.stderr,
    "the set-up Chromium runs on its own libraries, its output kept off the events", r.stderr)
 
+# ---- the image's own copy ------------------------------------------------------------------------
+CASE = "image"
+sys.path.insert(0, os.path.join(ROOT, "rootfs/overlay/usr/lib/retroforge/python"))
+sys.dont_write_bytecode = True
+import chromium_setup  # noqa: E402
+cache, system = os.path.join(T, "prebuilt"), os.path.join(T, "system-chromium")
+os.makedirs(cache)
+for n in ("chromium", "libs"):
+    with open(os.path.join(cache, f"{n}_1_arm64.deb"), "wb") as f:
+        f.write(PKGS[n])
+pin = os.path.join(good, "chromium.pin")
+chromium_setup.bake(pin, cache, system)
+baked = sorted(os.path.relpath(os.path.join(d, n), system) for d, _s, names in os.walk(system) for n in names)
+ok("chromium/chromium" in baked and "lib/libjpeg.so.62" in baked and "pin" in baked and not [b for b in baked if "Vk" in b],
+   "baked into the root as a device unpacks it", str(baked))
+ok(stat.S_IMODE(os.stat(os.path.join(system, "chromium/chromium")).st_mode) == 0o755
+   and stat.S_IMODE(os.stat(os.path.join(system, "chromium/resources.pak")).st_mode) == 0o644, "every player's to run")
+BASE_ENV["RETROFORGE_CHROMIUM"] = system
+SEEN.clear()
+r = store("browser", "setup", pin_dir=good)
+st = json.loads(store("browser", "status", pin_dir=good).stdout)
+ok(r.returncode == 0 and SEEN == [] and st == {"ready": True, "binary": os.path.join(system, "chromium", "chromium")},
+   "the image's is the one used: nothing downloaded", r.stderr + str(st))
+ok(not os.path.exists(CHROMIUM), "and the copy an older image downloaded into the home folder is deleted")
+other = pins("other", ["chromium", "libs"], comment="another pin")
+ok(json.loads(store("browser", "status", pin_dir=other).stdout)["ready"] is False, "the image's copy of another pin is not taken for it")
+with open(os.path.join(cache, "libs_1_arm64.deb"), "ab") as f:
+    f.write(b"x")
+try:
+    chromium_setup.bake(pin, cache, system)
+    refused = False
+except chromium_setup.SetupError as err:
+    refused = "is not the pin's" in str(err)
+ok(refused and not os.path.exists(os.path.join(system, "pin")), "a package that is not the pin's stops the build, and what is there is not taken for Chromium")
+
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)
 PY

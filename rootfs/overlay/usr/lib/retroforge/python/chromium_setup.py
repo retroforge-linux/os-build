@@ -1,9 +1,11 @@
-# chromium_setup — Chromium for the store sign-in and Xbox Cloud streams, into the player's home without a
-# package manager (/usr/lib/retroforge/store; .claude/plans/store-signin-window.plan.md, D1). Release roots
-# have no package manager (seal-rootfs.sh), and Chromium does not fit the root, so the image ships only
-# chromium.pin (rootfs/chromium-pin.py): Debian's arm64 Chromium and the few libraries it links that the
-# image lacks, with their sha256 and where to get them. set_up() downloads each from the first copy that
-# answers, checks it, and unpacks what Chromium uses:
+# chromium_setup — Chromium for the store sign-in, guest Wi-Fi logins and Xbox Cloud streams
+# (/usr/lib/retroforge/store; .claude/plans/store-signin-window.plan.md, D1). The image carries it, in SYSTEM
+# (user, 2026-12-22: a guest Wi-Fi's login page needs a browser before there is a network to get one from;
+# ~360 MB, ~150 as the root compresses it): bake() unpacks it there at build time
+# (rootfs/lib-assemble-chromium.sh) from the packages chromium.pin names (rootfs/chromium-pin.py), Debian's
+# arm64 Chromium and the few libraries it links that the image lacks. An image without it, or with another
+# pin's, still gets it as before the image had it: set_up() downloads each package from the first copy that
+# answers, checks it, and unpacks what Chromium uses into the player's home:
 #
 #   <data>/chromium/<pin digest>/chromium/   usr/lib/chromium (the browser, its .pak files, locales)
 #                                lib/        the packages' top-level libraries (usr/lib/aarch64-linux-gnu)
@@ -32,6 +34,7 @@ DOWNLOAD_SHARE = 95  # % of the progress the downloads take; unpacking each is i
 LIB_DIRS = ("usr/lib/aarch64-linux-gnu/", "usr/lib/")
 # Vulkan's validation layer and test driver ship beside Chromium for debugging: 22 MB nothing loads.
 LEFT_OUT = {"libVkLayer_khronos_validation.so", "libVkICD_mock_icd.so"}
+SYSTEM = os.environ.get("RETROFORGE_CHROMIUM", "/usr/lib/retroforge/chromium")  # the image's: chromium/, lib/, pin
 
 
 class SetupError(Exception):
@@ -71,16 +74,68 @@ def paths(folder):
 
 
 def installed(data, pin_path):
-    """The paths of the Chromium set up from this pin, else None (no network)."""
+    """The paths of the Chromium of this pin, the image's or the one set up, else None (no network)."""
     try:
         digest = read_pin(pin_path)[2]
     except SetupError:
         return None
+    if in_image(digest):
+        return paths(SYSTEM)
     current = os.path.join(data, "chromium", "current")
     if os.path.realpath(current) != os.path.realpath(os.path.join(data, "chromium", digest)):
         return None
     found = paths(os.path.join(data, "chromium", digest))
     return found if os.access(found["binary"], os.X_OK) else None
+
+
+def in_image(digest):
+    """Whether the image carries this pin's Chromium."""
+    try:
+        with open(os.path.join(SYSTEM, "pin"), encoding="ascii") as f:
+            return f.read().strip() == digest and os.access(paths(SYSTEM)["binary"], os.X_OK)
+    except OSError:
+        return False
+
+
+def drop_home_copy(data, pin_path, log=None):
+    """The copy an older image downloaded into the player's home goes once the image carries Chromium:
+    nothing starts it any more (installed() gives the image's). Not while a set-up holds its lock."""
+    root = os.path.join(data, "chromium")
+    try:
+        if not os.path.isdir(root) or os.path.islink(root) or not in_image(read_pin(pin_path)[2]):
+            return False
+        with open(os.path.join(root, ".lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            shutil.rmtree(root)
+    except (OSError, SetupError):
+        return False
+    (log or _note)("the browser is in the image now: its copy in the home folder is deleted")
+    return True
+
+
+def bake(pin_path, cache, dest):
+    """The pin's packages, fetched into cache (rootfs/fetch-chromium.sh), checked again and unpacked into the
+    root being built. Its `pin` file is written last: a half-made one is never taken for Chromium."""
+    _source, packages, digest = read_pin(pin_path)
+    shutil.rmtree(dest, ignore_errors=True)
+    for name, sha256, _size, _urls in packages:
+        package = os.path.join(cache, name)
+        with open(package, "rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != sha256:
+                raise SetupError(f"{name} is not the pin's")
+        unpack(package, dest, name)
+    found = paths(dest)
+    os.makedirs(found["lib"], exist_ok=True)
+    if not os.access(found["binary"], os.X_OK):
+        raise SetupError("the Chromium packages have no usr/lib/chromium/chromium")
+    for folder, _dirs, files in os.walk(dest):  # every player's to read and run
+        os.chmod(folder, 0o755)
+        for name in files:
+            path = os.path.join(folder, name)
+            if not os.path.islink(path):
+                os.chmod(path, 0o755 if os.stat(path).st_mode & 0o100 else 0o644)
+    with open(os.path.join(dest, "pin"), "w", encoding="ascii") as f:
+        f.write(digest + "\n")
 
 
 def environment(found, base=None):
@@ -192,6 +247,9 @@ def set_up(data, pin_path, fetch, progress, log=_note):
     refuses a mismatch) from the first of its copies that comes, checked, unpacked; progress(done,
     total), never going back. The paths, as installed() gives them."""
     _source, packages, digest = read_pin(pin_path)
+    if in_image(digest):
+        progress(1, 1)
+        return paths(SYSTEM)
     root = os.path.join(data, "chromium")
     os.makedirs(root, mode=0o700, exist_ok=True)
     with open(os.path.join(root, ".lock"), "w") as lock:

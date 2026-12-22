@@ -40,6 +40,9 @@ if [ ! -d "$FW" ]; then
   exit 1
 fi
 
+# 2b. the browser's packages, pinned (idempotent): the image carries Chromium (lib-assemble-chromium.sh).
+"$ROOT/rootfs/fetch-chromium.sh"
+
 # 3. assemble the read-only Btrfs root. Forward the TEST-ONLY credential env (a no-op
 # unless RETROFORGE_DEV=1) so a dev card can carry Wi-Fi + SSH creds; see assemble-rootfs.sh.
 # Env flags must precede the image name, so spell this docker run out rather than reuse DK.

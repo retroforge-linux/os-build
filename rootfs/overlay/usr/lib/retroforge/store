@@ -117,12 +117,21 @@
 # clients. Tokens stay in the player's home, which only the player can read.
 #
 # BROWSER. The on-device sign-in (.claude/plans/store-signin-window.plan.md) opens the store's page in
-# Chromium, which is not on the image: `browser setup` (and `sign-in`, when it is not set up yet)
-# downloads the packages chromium.pin lists (Debian's arm64 Chromium, VA-API built in, and the libraries
+# Chromium. The image carries it (/usr/lib/retroforge/chromium, python/chromium_setup.py); on one that does
+# not, `browser setup` (and `sign-in`, when it is not set up yet) downloads the packages chromium.pin lists
+# (Debian's arm64 Chromium, VA-API built in, and the libraries
 # it links that the image lacks: rootfs/chromium-pin.py), each from the first of its copies that comes,
 # checks each against its sha256 and unpacks them into <data>/retroforge/stores/chromium/
 # (python/chromium_setup.py). No package manager: release roots have none. Its settings are the image's
 # policy file, /etc/chromium/policies/managed/retroforge-signin.json.
+#
+# GUEST WI-FI. `wifi sign-in` opens the login page of a network that has one (a hotel's, a cafe's) in the same
+# window, for OGUI's Settings > Network (wifi_login.gd). NetworkManager asks for a small page over plain HTTP
+# and finds another in its place (its connectivity is `portal`); the helper asks for the same page and
+# follows what the network answers to the login page's own address, which Chromium then opens: the asked
+# page's may be one Chromium only opens over HTTPS (HSTS), which a login page cannot answer. Every 3 s
+# NetworkManager looks again, and the window closes by itself once the internet is there. Events: `browser`
+# open and closed, `typing`, and `online`. The profile is a temporary one, as a store sign-in's.
 #
 # XBOX. Game Pass's cloud games, streamed in the sign-in's Chromium (.claude/plans/xbox-cloud.plan.md):
 # `xbox games` lists the public Game Pass cloud catalog (catalog.gamepass.com, the same for every tier), in
@@ -170,6 +179,7 @@ import base64
 import csv
 import fcntl
 import hashlib
+import html
 import io
 import json
 import os
@@ -1020,6 +1030,93 @@ def sign_in_browser():
     if not found:
         found = set_up_browser(percent_printer(emit=lambda pct: event(event="browser", state="setup", percent=pct)))
     return found["binary"], chromium_setup.environment(found)
+
+
+WIFI_CHECK = os.environ.get("RETROFORGE_WIFI_CHECK", "http://ping.archlinux.org/nm-check.txt")  # NetworkManager's own
+WIFI_ANY = "http://detectportal.firefox.com/canonical.html"  # for a login page put in place of any address: never HTTPS-only
+WIFI_POLL = 3  # seconds between two looks for the internet
+# A login page is plain HTTP as often as not: no try over HTTPS first. And none of Chromium's own background
+# requests (its component updates, its clock), which the network would answer with its login page too.
+WIFI_FLAGS = ["--disable-background-networking", "--disable-component-update",
+              "--disable-features=Translate,HttpsUpgrades,HttpsFirstBalancedMode,HttpsFirstBalancedModeAutoEnable"]
+
+
+def wifi_online():
+    """Whether NetworkManager, asked to look again, finds the internet."""
+    try:
+        res = subprocess.run([os.environ.get("RETROFORGE_NMCLI", "nmcli"), "networking", "connectivity", "check"],
+                             capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return res.stdout.strip() == "full"
+
+
+class _Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_args, **_kwargs):
+        return None  # wifi_login_page() follows by itself, to see each address
+
+
+def wifi_login_page(url=None, hops=6):
+    """The login page's address: where the network sends a plain web request, by a redirect or a page that
+    refreshes to another. WIFI_ANY when it answers in place, or not at all."""
+    first = url = url or WIFI_CHECK
+    opener = urllib.request.build_opener(_Stay, urllib.request.ProxyHandler({}))
+    for _ in range(hops):
+        try:
+            with opener.open(url, timeout=8) as r:
+                where, body = r.headers.get("Location"), r.read(65536).decode("utf-8", "replace")
+        except urllib.error.HTTPError as err:
+            where, body = err.headers.get("Location"), ""
+        except (OSError, ValueError):
+            break
+        if not where:
+            tag = re.search(r"<meta[^>]+http-equiv\s*=\s*[\"']?refresh[^>]*>", body, re.I)
+            to = tag and re.search(r"url\s*=\s*['\"]?([^'\">]+)", tag.group(0), re.I)
+            where = html.unescape(to.group(1).strip()) if to else None
+        if not where:
+            break
+        url = urllib.parse.urljoin(url, where)
+        if not url.startswith(("http://", "https://")):
+            return WIFI_ANY
+        if urllib.parse.urlsplit(url).hostname != urllib.parse.urlsplit(first).hostname:
+            return url
+    return WIFI_ANY
+
+
+def wifi_sign_in(display=None):
+    """GUEST WI-FI above: the network's login page in Chromium until the internet is there."""
+    if wifi_online():
+        event(event="online")
+        return
+    binary, env = sign_in_browser()
+    if display:
+        env = dict(env, DISPLAY=display)
+    online, gone = threading.Event(), threading.Event()
+
+    def watch():
+        while not gone.wait(WIFI_POLL):
+            if wifi_online():
+                online.set()
+                return
+
+    threading.Thread(target=watch, daemon=True).start()
+    declared = declare_gamepad_profile()
+    try:
+        reason, _ = chromium_signin.run(
+            binary, wifi_login_page(), env=env, scale=chromium_signin.screen_scale(display),
+            code_in_url=lambda _url: None, reads_page=lambda _url: False, code_in_page=lambda *_: None,
+            stop_fd=sys.stdin.fileno(), timeout=SIGN_IN_TIMEOUT,
+            on_open=lambda pid: event(event="browser", state="open", pid=pid),
+            on_typing=lambda on: event(event="typing", on=on), until=online.is_set, flags=WIFI_FLAGS)
+    except OSError as err:
+        raise Failed(f"could not open Chromium: {err}")
+    finally:
+        gone.set()
+        if declared:
+            withdraw_gamepad_profile()
+    event(event="browser", state="closed")
+    if reason == "done" or (reason == "closed" and wifi_online()):  # a page that closes itself when done
+        event(event="online")
 
 
 def declare_gamepad_profile():
@@ -2871,6 +2968,7 @@ def update_all(scheduled=False):
     after another; nothing while a game plays or when no store is signed in. A scheduled run with
     automatic updates off (Settings > Stores) only checks. What it does goes to update.json."""
     started = int(time.time())
+    chromium_setup.drop_home_copy(DATA, os.path.join(PINS, "chromium.pin"), log)
     stores = [st for st in UPDATE_STORES if update_signed_in(st)]
     if not stores:
         log("not signed in to a store: no update")
@@ -3367,6 +3465,7 @@ def set_up_browser(progress):
 
 def browser(verb):
     """`store browser status|setup`: the sign-in's Chromium (BROWSER above)."""
+    chromium_setup.drop_home_copy(DATA, os.path.join(PINS, "chromium.pin"), log)
     if verb == "status":
         found = chromium_setup.installed(DATA, os.path.join(PINS, "chromium.pin"))
         print(json.dumps({"ready": bool(found), "binary": found["binary"] if found else None}))
@@ -3380,6 +3479,13 @@ def browser(verb):
 
 
 def main(argv):
+    if len(argv) >= 3 and argv[1:3] == ["wifi", "sign-in"]:
+        try:
+            wifi_sign_in(sign_in_display(argv[3:]))
+            return 0
+        except Failed as err:
+            print(f"store: {err}", file=sys.stderr)
+            return err.code
     if len(argv) == 3 and argv[1] == "browser":
         try:
             return browser(argv[2])

@@ -106,6 +106,7 @@ var _scraper: RefCounted  # scraper_settings.gd
 var _psn: RefCounted  # psn_settings.gd
 var _cheevos: RefCounted  # cheevos_settings.gd
 var _tailscale: RefCounted  # tailscale_settings.gd: Settings > Network > VPN
+var _wifi_login: RefCounted  # wifi_login.gd: the login page of a guest Wi-Fi
 var _art_fetch: RefCounted  # art_fetch.gd: new ROMs' art, fetched when their card asks for it
 var _os: Resource  # retroforge_os.gd, installed as OGUI's platform.os
 var _tool: RefCounted  # proton_tool.gd
@@ -277,6 +278,9 @@ func _ready() -> void:
 	_tailscale = load(plugin_base.path_join("tailscale_settings.gd")).new().setup(get_tree())
 	if not _tailscale.attach():
 		logger.warn("no tailscale, or OGUI network settings layout not found; no VPN section")
+	_wifi_login = load(plugin_base.path_join("wifi_login.gd")).new().setup(get_tree())
+	if not _wifi_login.attach():
+		logger.warn("OGUI network settings layout not found; no login row for a guest Wi-Fi")
 	await get_tree().process_frame
 	_install_os_platform()
 	await get_tree().process_frame
@@ -391,6 +395,8 @@ func unload() -> void:
 		_cheevos.detach()
 	if _tailscale:
 		_tailscale.detach()
+	if _wifi_login:
+		_wifi_login.detach()
 	if _art_fetch:
 		_art_fetch.allowed = Callable()
 		_art_fetch.runner.cancel()

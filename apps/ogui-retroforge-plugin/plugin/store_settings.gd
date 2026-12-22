@@ -9,8 +9,8 @@ extends RefCounted
 ## touch or the gamepad (the helper declares stores/signin-gamepad.yaml), and the on-screen keyboard
 ## comes up when a page's text field takes the focus (`typing`). The window closes by itself once the
 ## store gives its code, the code signs in, the row says whom it signed in and the store's library
-## reloads (`changed`). The first sign-in downloads Chromium first (~190 MB, plan D1), its progress in
-## the row, with Cancel under it; the Guide menu's Exit closes the window and cancels. Steam's is steamcli's
+## reloads (`changed`). On an image without Chromium the first sign-in downloads it first (~190 MB), its
+## progress in the row, with Cancel under it; the Guide menu's Exit closes the window and cancels. Steam's is steamcli's
 ## (.claude/plans/umu-steamcli.plan.md): no window, its QR code under the row, scanned with the Steam app on
 ## a phone; Steam games then install, update and sync their saves through steamcli. Each store's tool is set up in the
 ## background when the page first shows (`store <s> setup`); a store whose tool is not set up yet sets

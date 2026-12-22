@@ -128,7 +128,7 @@ func _pause() -> void:
 
 ## Whether the app is a Chromium window this never freezes: the store sign-in, an Xbox Cloud stream.
 static func never_frozen(item: LibraryLaunchItem) -> bool:
-	return item != null and (item.name == SigninWindow.NAME or item._provider_id in NEVER_FROZEN_LIBRARIES)
+	return item != null and (item.name in SigninWindow.NAMES or item._provider_id in NEVER_FROZEN_LIBRARIES)
 
 
 func _on_in_game_entered(_from: State) -> void:
