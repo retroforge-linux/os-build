@@ -58,6 +58,8 @@ root (the `gamescope/` checkout inside makepkg's `$srcdir`) by
 0063-wlserver-release-a-cursor-surfaces-commit-at-once.patch
 0064-drmbackend-the-secondary-output-takes-a-crtc-of-its-own.patch
 0066-drmbackend-probe-a-partial-scan-out-only-once-something-was-composited.patch
+0067-timeline-a-semaphore-that-is-no-drm-syncobj-makes-no-timeline.patch
+0068-refresh-rate-picked-per-screen.patch
 ```
 
 `0008`-`0013` are **retired** (see below), and so are `0015` and `0022`-`0024`, which is why the
@@ -804,6 +806,25 @@ the Pocket Max it crashed, and the session restarted, each time the Paradox Laun
 focus (Cities: Skylines, 2026-12-19, twice with the same stack, 13:29 and 19:23). The probe now waits
 for an overlay image; with it the launcher opened and gamescope kept running (1 of 1). Upstream has
 no such probe.
+
+`0068` — **a refresh rate picked per screen** (ours, 2026-12-22). The main output always ran at the
+panel's highest rate unless a game asked for a lower one, and the secondary output (`0040`) kept the
+mode it was set up with. The ConVars `refresh_rate` and `refresh_rate_secondary` pick each panel's
+rate while gamescope runs, `--refresh-rate` and `--secondary-refresh-rate` the one it starts with, and
+`gamescopectl refresh_rates` lists what each panel has (`main: connector=DSI-1 rates=60,120
+current=60`): the shell's Refresh rate lists (the plugin's `screen_controls.gd`). The picked rate holds
+in the menus and in games; a game's own request or its frame limit can only lower it, and the limit's
+refresh doubling stops at it. `-r` cannot do this: it pins the pacing for the whole session. The
+secondary output tests the new mode first and keeps the old one when the display refuses it.
+Pocket Max, 2026-12-22: 60, 90, 120 and 144 picked in the shell ran the panel at 60.2, 90.4, 120.4 and
+144.5 Hz (vblank timestamps); the pick came back after a restart of the session and after the idle panel
+off, and a window ran at 90 and 120 fps with it.
+Two panels only in the Mac VM so far (two 60/120 displays, 2026-12-22): each pick changed only its own
+CRTC's mode, also with the other screen lit, and both came back after a restart of the session. A
+window on the main output ran at 60 and at 120 fps with the pick. A window on the secondary output is
+still paced by the main output's vblanks: with the main at 60 and the secondary at 120 it ran at 60 fps;
+with the main at 120 and the secondary at 60 the client drew 120 and 60 were shown. A frame limit still
+rounds up to a whole divisor of the refresh, as before: 40 holds at 120 Hz and gives 60 at 60 Hz.
 
 Drop the patch files here with those exact names (or rename and update `source.pin`'s
 `patches:` line). **Until a declared patch is present, `make overlay` / `make base` fail fast**

@@ -1,0 +1,356 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 02:57:16 -0800
+Subject: [PATCH] DRMBackend, steamcompmgr: a refresh rate picked per screen
+
+The main output always ran at the panel's highest rate unless a game
+asked for a lower one, and the secondary output kept the mode it was
+set up with.
+
+refresh_rate and refresh_rate_secondary (gamescopectl) pick each
+panel's rate at run time, --refresh-rate and --secondary-refresh-rate
+the one to start with. The main panel's holds in the menus and in
+games, and a game's own request or frame limit can only lower it. The
+secondary output modesets with its next frame, and keeps its mode when
+the display refuses the new one. gamescopectl refresh_rates lists what
+each panel has.
+
+The games' Xwayland displays now report the rate too: they kept the one
+from their last resolution change.
+---
+ src/Backends/DRMBackend.cpp | 122 +++++++++++++++++++++++++++++++++++-
+ src/main.cpp                |  10 +++
+ src/main.hpp                |   2 +
+ src/refresh_rate.h          |  19 ++++++
+ src/steamcompmgr.cpp        |  30 +++++++--
+ 5 files changed, 177 insertions(+), 6 deletions(-)
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index 9c8caccd..bb4fc555 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -198,6 +198,9 @@ struct drm_secondary_t
+ 	gamescope::CDRMPlane *pPlane = nullptr;
+ 	drmModeModeInfo mode = {};
+ 	uint32_t uModeBlobId = 0;
++	// The panel's modes of its preferred one's size, one per refresh rate, lowest first.
++	std::vector<drmModeModeInfo> modes;
++	uint32_t uPreferredRefresh = 0;
+ 	// The panel's orientation as the compositor's rotation step. The plane itself is never asked
+ 	// to rotate: on SM8250 90/270 goes through the one offline SDE rotator (kernel patch 0385),
+ 	// which the main output already uses and which times its jobs against a single CRTC; feeding
+@@ -893,6 +896,10 @@ static bool have_overlay_planes(struct drm_t *drm)
+ 	return false;
+ }
+ 
++extern gamescope::ConVar<int> cv_refresh_rate;  // the main output's, in steamcompmgr.cpp
++static void OnSecondaryRefreshRateChanged( gamescope::ConVar<int> & );
++gamescope::ConVar<int> cv_refresh_rate_secondary( "refresh_rate_secondary", 0, "Refresh rate of the secondary output's panel in Hz, or its next lower one. 0: its preferred mode.", OnSecondaryRefreshRateChanged );
++
+ static void OnSecondaryPatternChanged( gamescope::ConVar<bool> & );
+ // Let the secondary plane rotate (and scale) an app's buffer onto a rotated panel: direct scanout
+ // instead of a composite. On SM8250 that goes through the one offline SDE rotator (kernel patch
+@@ -1072,6 +1079,98 @@ static void drm_secondary_refresh( struct drm_t *drm )
+ 		drm_secondary_show_debug_fb_locked( drm );
+ }
+ 
++// The secondary output's mode at the rate the user picked, its preferred one when none is.
++static const drmModeModeInfo &drm_secondary_picked_mode( const drm_secondary_t &sec )
++{
++	std::vector<uint32_t> rates;
++	for ( const drmModeModeInfo &mode : sec.modes )
++		rates.push_back( mode.vrefresh );
++	const int nPicked = cv_refresh_rate_secondary > 0 ? int( cv_refresh_rate_secondary ) : int( sec.uPreferredRefresh );
++	const uint32_t uRate = gamescope::PickRefreshRate( rates, nPicked );
++	return *std::ranges::find( sec.modes, uRate, &drmModeModeInfo::vrefresh );
++}
++
++// On: the next frame modesets the new rate. Off: the panel comes back on with it.
++static void OnSecondaryRefreshRateChanged( gamescope::ConVar<int> & )
++{
++	drm_secondary_t &sec = g_DRMSecondary;
++	std::scoped_lock lock{ sec.mutCommit };
++	if ( !sec.pConnector )
++		return;
++
++	const drmModeModeInfo &mode = drm_secondary_picked_mode( sec );
++	if ( mode.vrefresh == sec.mode.vrefresh )
++		return;
++
++	uint32_t uBlobId = 0;
++	if ( drmModeCreatePropertyBlob( g_DRM.fd, &mode, sizeof( mode ), &uBlobId ) != 0 )
++	{
++		drm_log.errorf_errno( "secondary output %s: cannot create the %u Hz mode's blob", sec.pConnector->GetName(), mode.vrefresh );
++		return;
++	}
++
++	const drmModeModeInfo oldMode = sec.mode;
++	const uint32_t uOldBlobId = sec.uModeBlobId;
++	const bool bWasModeSet = sec.bModeSet;
++	sec.mode = mode;
++	sec.uModeBlobId = uBlobId;
++	if ( sec.bActive )
++	{
++		// A mode the display refuses would fail every frame from here on: keep the one that works.
++		sec.bModeSet = false;
++		if ( !g_DRM.paused && !drm_secondary_commit_locked( &g_DRM, sec.uDebugFbIds[0], mode.hdisplay, mode.vdisplay, DRM_MODE_ROTATE_0, true ) )
++		{
++			drm_log.errorf( "secondary output %s: %u Hz is refused, staying at %u Hz", sec.pConnector->GetName(), mode.vrefresh, oldMode.vrefresh );
++			sec.mode = oldMode;
++			sec.uModeBlobId = uOldBlobId;
++			sec.bModeSet = bWasModeSet;
++			drmModeDestroyPropertyBlob( g_DRM.fd, uBlobId );
++			return;
++		}
++	}
++	drmModeDestroyPropertyBlob( g_DRM.fd, uOldBlobId );
++	sec.bNeedsFrame = true;
++	sec.directScanoutTested.clear();
++	drm_log.infof( "secondary output %s: %u Hz picked", sec.pConnector->GetName(), mode.vrefresh );
++	nudge_steamcompmgr();
++}
++
++// What a settings menu offers: each panel's rates and the one picked, a line per output.
++static gamescope::ConCommand cc_refresh_rates( "refresh_rates", "List the refresh rates of the internal panel and of the secondary output, and the one each runs at.",
++[]( std::span<std::string_view> )
++{
++	auto print = []( const char *pszOutput, const char *pszConnector, std::span<const uint32_t> rates, uint32_t uCurrent )
++	{
++		std::string sRates;
++		for ( uint32_t uRate : rates )
++			sRates += ( sRates.empty() ? "" : "," ) + std::to_string( uRate );
++		console_log.infof( "%s: connector=%s rates=%s current=%u", pszOutput, pszConnector, sRates.c_str(), uCurrent );
++	};
++
++	// The internal panel also while a display in the dock is the main output.
++	const gamescope::CDRMConnector *pMain = g_DRM.pConnector;
++	for ( auto &iter : g_DRM.connectors )
++	{
++		if ( pMain && !pMain->GetValidDynamicRefreshRates().empty() )
++			break;
++		if ( &iter.second != g_DRMSecondary.pConnector && iter.second.GetScreenType() == gamescope::GAMESCOPE_SCREEN_TYPE_INTERNAL )
++			pMain = &iter.second;
++	}
++	if ( pMain && !pMain->GetValidDynamicRefreshRates().empty() )
++	{
++		std::span<const uint32_t> rates = pMain->GetValidDynamicRefreshRates();
++		print( "main", pMain->GetName(), rates, gamescope::PickRefreshRate( rates, cv_refresh_rate ) );
++	}
++
++	std::scoped_lock lock{ g_DRMSecondary.mutCommit };
++	if ( !g_DRMSecondary.pConnector )
++		return;
++	std::vector<uint32_t> rates;
++	for ( const drmModeModeInfo &mode : g_DRMSecondary.modes )
++		rates.push_back( mode.vrefresh );
++	print( "secondary", g_DRMSecondary.pConnector->GetName(), rates, g_DRMSecondary.mode.vrefresh );
++});
++
+ static void OnSecondaryPatternChanged( gamescope::ConVar<bool> & )
+ {
+ 	std::scoped_lock lock{ g_DRMSecondary.mutCommit };
+@@ -1305,7 +1404,17 @@ static void setup_secondary_output( struct drm_t *drm )
+ 		pMode = &pModeConnector->modes[0];
+ 	if ( !pMode )
+ 		return fail( "no mode" );
+-	sec.mode = *pMode;
++	sec.modes = { *pMode };
++	sec.uPreferredRefresh = pMode->vrefresh;
++	for ( int i = 0; i < pModeConnector->count_modes; i++ )
++	{
++		const drmModeModeInfo &mode = pModeConnector->modes[i];
++		if ( mode.hdisplay == pMode->hdisplay && mode.vdisplay == pMode->vdisplay &&
++		     std::ranges::find( sec.modes, mode.vrefresh, &drmModeModeInfo::vrefresh ) == sec.modes.end() )
++			sec.modes.push_back( mode );
++	}
++	std::ranges::sort( sec.modes, {}, &drmModeModeInfo::vrefresh );
++	sec.mode = drm_secondary_picked_mode( sec );
+ 	// The panel's orientation property (a rotated panel reports which side is up).
+ 	sec.pConnector->UpdateEffectiveOrientation( &sec.mode );
+ 	switch ( sec.pConnector->GetCurrentOrientation() )
+@@ -2012,6 +2121,15 @@ static bool setup_best_connector(struct drm_t *drm, bool force, bool initial)
+ 		return false;
+ 	}
+ 
++	// Straight to the rate the user picked, rather than a second modeset with the first frame.
++	if ( cv_refresh_rate > 0 )
++	{
++		const uint32_t uRate = gamescope::PickRefreshRate( best->GetValidDynamicRefreshRates(), cv_refresh_rate );
++		const drmModeModeInfo *pPickedMode = uRate ? find_mode( best->GetModeConnector(), mode->hdisplay, mode->vdisplay, uRate ) : nullptr;
++		if ( pPickedMode )
++			mode = pPickedMode;
++	}
++
+ 	if (!drm_set_mode(drm, mode)) {
+ 		return false;
+ 	}
+@@ -2191,6 +2309,8 @@ bool init_drm(struct drm_t *drm, int width, int height, int refresh)
+ 		return false;
+ 	}
+ 
++	cv_refresh_rate = g_nPickedRefreshRate;
++	cv_refresh_rate_secondary = g_nSecondaryPickedRefreshRate;
+ 	setup_secondary_output( drm );
+ 
+ 	// The command line sets where pixel shift starts; gamescopectl turns it on and off later.
+diff --git a/src/main.cpp b/src/main.cpp
+index 767659b5..4ce02a1a 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -95,6 +95,8 @@ const struct option *gamescope_options = (struct option[]){
+ 	{ "secondary-touch-device", required_argument, nullptr, 0 },
+ 	{ "pixel-shift", no_argument, nullptr, 0 },
+ 	{ "secondary-pixel-shift", no_argument, nullptr, 0 },
++	{ "refresh-rate", required_argument, nullptr, 0 },
++	{ "secondary-refresh-rate", required_argument, nullptr, 0 },
+ 	{ "default-touch-mode", required_argument, nullptr, 0 },
+ 	{ "generate-drm-mode", required_argument, nullptr, 0 },
+ 	{ "immediate-flips", no_argument, nullptr, 0 },
+@@ -248,6 +250,8 @@ const char usage[] =
+ 	"  --secondary-touch-device       the touchscreen of the secondary output, by input device name (ex: bottom_touchscreen)\n"
+ 	"  --pixel-shift                  move the internal panel's picture by 2 px once a minute (OLED burn-in)\n"
+ 	"  --secondary-pixel-shift        the same on the secondary output's panel\n"
++	"  --refresh-rate                 run the internal panel at this rate in Hz, or its next lower one (default: its highest)\n"
++	"  --secondary-refresh-rate       the same for the secondary output's panel (default: its preferred mode)\n"
+ 	"  --default-touch-mode           0: hover, 1: left, 2: right, 3: middle, 4: passthrough\n"
+ 	"  --generate-drm-mode            DRM mode generation algorithm (cvt, fixed)\n"
+ 	"  --immediate-flips              Enable immediate flips, may result in tearing\n"
+@@ -727,6 +731,8 @@ const char *g_sSecondaryOutputName = nullptr;
+ const char *g_sSecondaryTouchDevice = nullptr;
+ bool g_bPixelShift = false;
+ bool g_bSecondaryPixelShift = false;
++int g_nPickedRefreshRate = 0;
++int g_nSecondaryPickedRefreshRate = 0;
+ bool g_bDebugLayers = false;
+ bool g_bForceDisableColorMgmt = false;
+ bool g_bRt = false;
+@@ -851,6 +857,10 @@ int main(int argc, char **argv)
+ 					g_bPixelShift = true;
+ 				} else if (strcmp(opt_name, "secondary-pixel-shift") == 0) {
+ 					g_bSecondaryPixelShift = true;
++				} else if (strcmp(opt_name, "refresh-rate") == 0) {
++					g_nPickedRefreshRate = parse_integer( optarg, opt_name );
++				} else if (strcmp(opt_name, "secondary-refresh-rate") == 0) {
++					g_nSecondaryPickedRefreshRate = parse_integer( optarg, opt_name );
+ 				} else if (strcmp(opt_name, "composite-blit") == 0) {
+ 					g_bCompositeBlit = true;
+ 				} else if (strcmp(opt_name, "force-orientation") == 0) {
+diff --git a/src/main.hpp b/src/main.hpp
+index 8bc4ff9c..9484a4eb 100644
+--- a/src/main.hpp
++++ b/src/main.hpp
+@@ -44,6 +44,8 @@ extern const char *g_sSecondaryOutputName;
+ extern const char *g_sSecondaryTouchDevice;
+ extern bool g_bPixelShift;
+ extern bool g_bSecondaryPixelShift;
++extern int g_nPickedRefreshRate;
++extern int g_nSecondaryPickedRefreshRate;
+ 
+ enum class GamescopeUpscaleFilter : uint32_t
+ {
+diff --git a/src/refresh_rate.h b/src/refresh_rate.h
+index cc7c0f71..ec299156 100644
+--- a/src/refresh_rate.h
++++ b/src/refresh_rate.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <cstdint>
++#include <span>
+ 
+ namespace gamescope
+ {
+@@ -50,4 +51,22 @@ namespace gamescope
+         // Same thing.
+         return RefreshCycleTomHz( nmHz );
+     }
++
++    // The rate a panel runs at for the one the user picked: its highest that is no higher, else its
++    // lowest; its highest when none is picked (0). Rates in Hz, lowest first. 0 without any.
++    constexpr uint32_t PickRefreshRate( std::span<const uint32_t> rates, int32_t nPicked )
++    {
++        if ( rates.empty() )
++            return 0;
++        if ( nPicked <= 0 )
++            return rates.back();
++
++        uint32_t uRate = rates.front();
++        for ( uint32_t uCandidate : rates )
++        {
++            if ( uCandidate <= uint32_t( nPicked ) )
++                uRate = uCandidate;
++        }
++        return uRate;
++    }
+ }
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 6e4f2a1c..ae12e29b 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -1293,6 +1293,17 @@ static int g_nDynamicRefreshRate[gamescope::GAMESCOPE_SCREEN_TYPE_COUNT] = { 0,
+ // Delay to stop modes flickering back and forth.
+ static const uint64_t g_uDynamicRefreshDelay = 600'000'000; // 600ms
+ 
++// The refresh rate the user picked for the panel, in the menus and in games; what a game asks for
++// can only lower it. The panel switches on the next frame, without the delay above.
++static std::atomic<bool> g_bRefreshRatePicked{ false };
++gamescope::ConVar<int> cv_refresh_rate( "refresh_rate", 0, "Refresh rate of the internal panel in Hz, or its next lower one. 0: its highest.",
++[]( gamescope::ConVar<int> & )
++{
++	g_bRefreshRatePicked = true;
++	hasRepaint = true;
++	nudge_steamcompmgr();
++});
++
+ static int g_nCombinedAppRefreshCycleOverride[gamescope::GAMESCOPE_SCREEN_TYPE_COUNT] = { 0, 0 };
+ bool g_nCombinedAppRefreshCycleChangeRefresh[gamescope::GAMESCOPE_SCREEN_TYPE_COUNT] = { true, true };
+ bool g_nCombinedAppRefreshCycleChangeFPS[gamescope::GAMESCOPE_SCREEN_TYPE_COUNT] = { true, true };
+@@ -1332,10 +1343,11 @@ static void _update_app_target_refresh_cycle()
+ 			return;
+ 		}
+ 
+-		// Find highest mode to do refresh doubling with.
++		// Find highest mode to do refresh doubling with, up to the rate the user picked.
++		const uint32_t uPickedRate = gamescope::PickRefreshRate( rates, cv_refresh_rate );
+ 		for ( auto rate = rates.rbegin(); rate != rates.rend(); rate++ )
+ 		{
+-			if (*rate % target_fps == 0)
++			if (*rate <= uPickedRate && *rate % target_fps == 0)
+ 			{
+ 				g_nDynamicRefreshRate[ type ] = *rate;
+ 				return;
+@@ -3593,9 +3605,10 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
+ 
+ 		int nDynamicRefreshHz = g_nDynamicRefreshRate[GetBackend()->GetScreenType()];
+ 
++		const int nPickedRefreshHz = gamescope::PickRefreshRate( rates, cv_refresh_rate );
+ 		int nTargetRefreshHz = nDynamicRefreshHz && steamcompmgr_window_should_refresh_switch( pFocus->focusWindow )
+-			? nDynamicRefreshHz
+-			: int( rates[ rates.size() - 1 ] );
++			? std::min( nDynamicRefreshHz, nPickedRefreshHz )
++			: nPickedRefreshHz;
+ 
+ 		uint64_t now = get_time_in_nanos();
+ 
+@@ -3611,7 +3624,7 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
+ 		{
+ 			g_uDynamicRefreshEqualityTime = now;
+ 		}
+-		else if ( g_uDynamicRefreshEqualityTime + g_uDynamicRefreshDelay < now )
++		else if ( g_bRefreshRatePicked.exchange( false ) || g_uDynamicRefreshEqualityTime + g_uDynamicRefreshDelay < now )
+ 		{
+ 			GetBackend()->HackTemporarySetDynamicRefresh( nTargetRefreshHz );
+ 		}
+@@ -11415,6 +11428,13 @@ steamcompmgr_main(int argc, char **argv)
+ 				wlserver_lock();
+ 				// Update only Steam, the root ctx, with the new output size for now
+ 				wlserver_set_xwayland_server_mode( 0, g_nOutputWidth, g_nOutputHeight, g_nOutputRefresh );
++				// The games' displays keep their size, but report the rate the panel now runs at.
++				if ( currentOutputRefresh != g_nOutputRefresh )
++				{
++					gamescope_xwayland_server_t *pServer = nullptr;
++					for ( size_t i = 1; ( pServer = wlserver_get_xwayland_server( i ) ); i++ )
++						wlserver_set_xwayland_server_mode( i, pServer->get_main_width(), pServer->get_main_height(), g_nOutputRefresh );
++				}
+ 				wlserver_unlock();
+ 			}
+ 
