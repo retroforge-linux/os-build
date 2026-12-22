@@ -1,0 +1,9 @@
+[configuration]
+
+entry_symbol = "retroforge_jpeg_init"
+compatibility_minimum = "4.7"
+
+[libraries]
+
+linux.arm64 = "libretroforge-jpeg.so"
+linux.x86_64 = "libretroforge-jpeg.so"

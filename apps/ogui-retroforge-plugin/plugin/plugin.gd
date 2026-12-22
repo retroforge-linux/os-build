@@ -163,6 +163,8 @@ func _ready() -> void:
 			_tag_app(shortcut)
 	# Before the library loads: the first ROM cards already ask for their art.
 	_art_fetch = load(plugin_base.path_join("art_fetch.gd")).new()
+	if not load(plugin_base.path_join("art_paths.gd")).load_jpeg_decoder():
+		logger.info("No NEON JPEG decoder; art is decoded by Godot's")
 	var art = load(plugin_base.path_join("boxart_retroforge.gd")).new()
 	art.fetcher = _art_fetch
 	add_boxart(art)

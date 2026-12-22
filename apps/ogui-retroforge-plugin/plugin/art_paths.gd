@@ -27,6 +27,11 @@ static var _port_maps := {}  # ports folder -> {"at": msec, "map": {script file 
 ## 1.5x the card, for sharpness on the larger panels.
 const CARD_SIZE := Vector2i(300, 450)
 const CARD_JPG_QUALITY := 0.85
+const JPEG_MAGIC := [0xFF, 0xD8, 0xFF]
+## The image's JPEG decoder (apps/retroforge-jpeg): the pixels Godot's gives, in about half the time, as
+## RGBA8, so that making the texture has nothing left to convert on the main thread.
+static var jpeg_extension := "/usr/lib/retroforge/godot/retroforge-jpeg.gdextension"  # tests: a host build
+static var _jpeg_native := false
 
 
 ## retroforge-scrape's media folder (its RETROFORGE_MEDIA_DIR default).
@@ -88,6 +93,26 @@ static func _gameinfo(path: String) -> Array:
 	return games
 
 
+## Load the image's JPEG decoder; false when it has none (an older image). On the main thread, before
+## any art is loaded.
+static func load_jpeg_decoder() -> bool:
+	if not _jpeg_native and FileAccess.file_exists(jpeg_extension):
+		GDExtensionManager.load_extension(jpeg_extension)
+		_jpeg_native = ClassDB.class_exists("RetroForgeJpeg")
+	return _jpeg_native
+
+
+## A JPEG's bytes as an Image, or null: the image's decoder, and Godot's for what that one leaves (a
+## damaged file, CMYK). Worker-thread safe.
+static func decode_jpeg(bytes: PackedByteArray) -> Image:
+	if _jpeg_native:
+		var decoded: Image = ClassDB.class_call_static("RetroForgeJpeg", "decode", bytes)
+		if decoded:
+			return decoded
+	var image := Image.new()
+	return image if image.load_jpg_from_buffer(bytes) == OK else null
+
+
 ## An art file as an Image, decoded by its first bytes (Godot's loader goes by the extension, and a
 ## PNG named .jpg then loads nothing); null when it is not a PNG, JPEG or WebP.
 static func load_image(path: String) -> Image:
@@ -96,8 +121,9 @@ static func load_image(path: String) -> Image:
 	var err := ERR_FILE_UNRECOGNIZED
 	if bytes.slice(0, 8) == PackedByteArray([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]):
 		err = image.load_png_from_buffer(bytes)
-	elif bytes.slice(0, 3) == PackedByteArray([0xFF, 0xD8, 0xFF]):
-		err = image.load_jpg_from_buffer(bytes)
+	elif bytes.slice(0, 3) == PackedByteArray(JPEG_MAGIC):
+		image = decode_jpeg(bytes)
+		err = OK if image else ERR_FILE_CORRUPT
 	elif bytes.slice(0, 4).get_string_from_ascii() == "RIFF" and bytes.slice(8, 12).get_string_from_ascii() == "WEBP":
 		err = image.load_webp_from_buffer(bytes)
 	return image if err == OK and not image.is_empty() else null
@@ -113,8 +139,10 @@ static func load_art(path: String) -> Image:
 	var file := FileAccess.open(path, FileAccess.READ)
 	var head := file.get_buffer(16) if file else PackedByteArray()
 	var webp_lossy := head.size() >= 16 and head.slice(12, 16).get_string_from_ascii() == "VP8 "
-	image.set_meta("lossy", head.slice(0, 3) == PackedByteArray([0xFF, 0xD8, 0xFF]) or webp_lossy)
-	image.set_meta("opaque", image.detect_alpha() == Image.ALPHA_NONE)
+	var jpeg := head.slice(0, 3) == PackedByteArray(JPEG_MAGIC)
+	image.set_meta("lossy", jpeg or webp_lossy)
+	# A JPEG has no transparency, and its RGBA8 image is not searched for any (every pixel of it).
+	image.set_meta("opaque", jpeg or image.detect_alpha() == Image.ALPHA_NONE)
 	return image
 
 
