@@ -3,7 +3,8 @@ extends RefCounted
 ## every page with its own until the player has signed in there (user, 2026-12-22). NetworkManager finds
 ## that out by itself: its connectivity is "portal". Here:
 ##
-##   joined on Settings > Network, or on first boot's network page: the login page opens at once;
+##   joined on Settings > Network, or on first boot's network page: the login page opens at once (there also
+##   when the page comes up on such a network: it has no Sign in row, and Settings is not to be reached yet);
 ##   found any other time (at startup, after a sleep, with a game running): a notification says so;
 ##   while it lasts: Settings > Network has "This Wi-Fi has a login page", with Sign in.
 ##
@@ -25,6 +26,7 @@ var button_scene := load("res://core/ui/components/card_button_setting.tscn") as
 var network_manager = load("res://core/systems/network/network_manager.tres")
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
 var notification_manager := load("res://core/global/notification_manager.tres") as NotificationManager
+var settings_manager := load("res://core/global/settings_manager.tres") as SettingsManager
 var logger := Log.get_logger("RetroForgeWifiLogin", Log.LEVEL.INFO)
 var tree: SceneTree
 
@@ -35,6 +37,8 @@ var _row: Control
 var _page: Control  # Settings > Network
 var _was := -1      # the connectivity last seen
 var _open := false  # the login page is up, or coming
+var _first_page := false  # first boot's network page was up at the last look
+var _offered := false     # opened on this network already: a page the player closed does not come back by itself
 var _cancelled := false
 
 
@@ -86,6 +90,16 @@ func detach() -> void:
 
 func _poll() -> void:
 	var now: int = network_manager.connectivity if network_manager != null else -1
+	var first := _first_boot_page() != null
+	var arrived := first and not _first_page
+	_first_page = first
+	if now != PORTAL:
+		_offered = false
+	if arrived and now == PORTAL and not _open and not _offered:
+		_was = now
+		logger.info("first boot's network page is up, and this network has a login page")
+		open()
+		return
 	if now == _was:
 		return
 	var before := _was
@@ -96,7 +110,7 @@ func _poll() -> void:
 	logger.info("this network has a login page (connectivity %d, was %d)" % [now, before])
 	if _joining() and launch_manager.get_running().is_empty():
 		open()
-	else:
+	elif not _in_first_boot():
 		_notify("This Wi-Fi has a login page. Sign in on Settings > Network.")
 
 
@@ -104,8 +118,21 @@ func _poll() -> void:
 func _joining() -> bool:
 	if is_instance_valid(_page) and _page.is_visible_in_tree():
 		return true
-	var first := tree.root.find_child("NetworkSelect", true, false) as Control
-	return first != null and first.is_visible_in_tree()
+	return _first_boot_page() != null
+
+
+## First boot's network page while it shows, else null.
+func _first_boot_page() -> Control:
+	if not _in_first_boot():
+		return null
+	# In first boot's own menu: Settings > Logging has a row of the page's name.
+	var menu := tree.root.find_child("FirstBootMenu", true, false)
+	var page := menu.find_child("NetworkSelect", true, false) as Control if menu != null else null
+	return page if page != null and page.is_visible_in_tree() else null
+
+
+func _in_first_boot() -> bool:
+	return settings_manager.get_value("general", "first_boot", true) as bool
 
 
 func _show_row() -> void:
@@ -123,6 +150,7 @@ func open() -> void:
 		_notify("Close the running game first: the login page opens in its place.")
 		return
 	_open = true
+	_offered = true
 	_cancelled = false
 	_show_row()
 	var args := ["wifi", "sign-in"]
@@ -140,6 +168,7 @@ func _on_event(data: Dictionary) -> void:
 					if is_instance_valid(_row):
 						_row.description = "Getting the browser ready... %d%%" % int(data.get("percent", 0))
 				"open":
+					_window.back_to = _row
 					_window.adopt(int(data.get("pid", 0)), _on_cancel)
 				"closed":
 					_window.release()

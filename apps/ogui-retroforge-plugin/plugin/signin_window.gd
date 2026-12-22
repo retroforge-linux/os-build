@@ -36,8 +36,14 @@ var menu_state_machine := load("res://assets/state/state_machines/menu_state_mac
 var settings_state_machine := load("res://assets/state/state_machines/settings_state_machine.tres") as StateMachine
 var menu_state := load("res://assets/state/states/menu.tres") as State
 var home_state := load("res://assets/state/states/home.tres") as State
+var first_boot_state_machine := load("res://assets/state/state_machines/first_boot_state_machine.tres") as StateMachine
+var first_boot_state := load("res://assets/state/states/first_boot_menu.tres") as State
 var _back_menu: Array[State] = []
 var _back_button: Control  # of Settings' list, when the window opened over one of its pages
+var _back_first: Array[State] = []  # first boot's steps, when it opened over one: entering first boot starts it over
+## The row the window was opened from: it has the focus again afterwards. A page's own first control does
+## not do: on Settings > Stores that is Steam's Sign out, one press from signing out.
+var back_to: Control
 var _app: RunningApp
 var _osk_ours := false  # the keyboard is up because a page's text field took the focus (typing)
 var _field: TextEdit  # what the keyboard types into: its edits go to the page's field (typing)
@@ -74,6 +80,7 @@ func adopt(pid: int, on_exit: Callable) -> void:
 	_app = app
 	_back_menu = menu_state_machine.stack().duplicate()
 	_back_button = _settings_button() if settings_state_machine.stack_length() > 0 else null
+	_back_first = first_boot_state_machine.stack() if menu_state_machine.has_state(first_boot_state) else ([] as Array[State])
 	launch_manager._add_running(app)
 	state_machine.push_state(in_game_state)
 	logger.info("sign-in window: Chromium pid %d as app %d on %s" % [pid, app.app_id, xwayland.name])
@@ -231,8 +238,10 @@ func release() -> void:
 func _back_to_page() -> void:
 	var menu := _back_menu
 	var button := _back_button
+	var steps := _back_first
 	_back_menu = []
 	_back_button = null
+	_back_first = []
 	if menu.is_empty() or menu == [home_state]:
 		return
 	var until := Time.get_ticks_msec() + 3000
@@ -245,11 +254,17 @@ func _back_to_page() -> void:
 	# list takes the focus for itself first, as it comes up.
 	for i in 6:
 		await tree.process_frame
+	if not steps.is_empty() and menu_state_machine.current_state() == first_boot_state:
+		first_boot_state_machine.set_state(steps)
 	if is_instance_valid(button) and button.is_visible_in_tree():
 		button.grab_focus()
 		await tree.process_frame
 		button.emit_signal("pressed")
 		button.emit_signal("button_up")
+	for i in 8:  # the page takes the focus for its first control
+		await tree.process_frame
+	if _app == null and is_instance_valid(back_to) and back_to.is_visible_in_tree():
+		back_to.grab_focus()
 
 
 ## The button of Settings' list whose page is open: the last one of the list that had the focus.

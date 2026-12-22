@@ -750,7 +750,8 @@ import sys
 wifi, win, plugin = (open(sys.argv[1] + "/" + f).read() for f in ("wifi_login.gd", "signin_window.gd", "plugin.gd"))
 assert "const PORTAL := 2\n" in wifi  # NetworkManager's number: OGUI's own constants are each one off
 poll = wifi[wifi.index("func _poll()"):wifi.index("func _joining()")]
-assert "if _joining() and launch_manager.get_running().is_empty():\n\t\topen()\n\telse:\n\t\t_notify(" in poll
+assert "if _joining() and launch_manager.get_running().is_empty():\n\t\topen()\n\telif not _in_first_boot():\n\t\t_notify(" in poll
+assert "if arrived and now == PORTAL and not _open and not _offered:" in poll and poll.index("if arrived and") < poll.index("if now == _was:")
 opened = wifi[wifi.index("func open()"):wifi.index("func _on_event(")]
 assert opened.index("if not launch_manager.get_running().is_empty():") < opened.index("_runner.start(args)")
 assert 'var args := ["wifi", "sign-in"]' in opened and "_row.visible = _was == PORTAL" in wifi
@@ -758,6 +759,10 @@ assert 'const NAMES := [NAME, WIFI_NAME]' in win and "_window.title = SigninWind
 adopt, release = win[win.index("func adopt("):win.index("func _on_windows_changed(")], win[win.index("func release("):win.index("func _back_to_page(")]
 assert adopt.index("_back_menu = menu_state_machine.stack()") < adopt.index("state_machine.push_state(in_game_state)") and "\n\t_back_to_page()\n" in release
 assert "_wifi_login.attach()" in plugin and "_wifi_login.detach()" in plugin
+# Back on the row it was opened from, never on the page's first control (Steam's Sign out)
+back, store = win[win.index("func _back_to_page("):win.index("func _settings_button(")], open(sys.argv[1] + "/store_settings.gd").read()
+assert back.index('button.emit_signal("button_up")') < back.index("back_to.grab_focus()")
+assert store.index('_window.back_to = s["row"]') < store.index("_window.adopt(") and wifi.index("_window.back_to = _row") < wifi.index("_window.adopt(")
 PYWIFI
 # The library at startup (user, 2026-12-22: "can we speed up library loading"): a store's kept list is shown at
 # once and the store asked behind it, once; the library loads again only for another list, and never over a load

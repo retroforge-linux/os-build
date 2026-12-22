@@ -304,6 +304,7 @@ func _on_event(data: Dictionary, store: String) -> void:
 					s["row"].description = "Getting the sign-in window ready... %d%%" % int(data.get("percent", 0))
 				"open":
 					s["row"].description = "Sign in to %s in its window." % title
+					_window.back_to = s["row"]
 					_window.adopt(int(data.get("pid", 0)), _on_cancel.bind(store))
 				"closed":
 					_window.release()
