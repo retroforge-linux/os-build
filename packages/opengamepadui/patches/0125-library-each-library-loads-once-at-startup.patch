@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 03:30:00 +0000
+Subject: [PATCH] perf(library): each library loads once at startup
+
+A library loads as it registers, and the shell then loaded all of them
+again: every store was asked for its list twice at once, and every tab
+built its cards twice.
+
+The shell loads only those not loaded, nor loading, yet.
+---
+ core/global/library_manager.gd | 15 +++++++++++++++
+ core/ui/card_ui/card_ui.gd | 2 +-
+ 2 files changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/core/global/library_manager.gd b/core/global/library_manager.gd
+--- a/core/global/library_manager.gd
++++ b/core/global/library_manager.gd
+@@ -196,8 +196,23 @@ func remove_library_launch_item(library_id: String, na
+ 		app.removed_from_library.emit()
+ 
+ 
++## As reload_library(), but only the libraries that have not loaded, and are not loading, since the
++## shell started: each one loads as it registers.
++func load_missing_libraries() -> void:
++	for library in get_libraries():
++		if not library.library_id in _loads:
++			load_library(library.library_id)
++
++	library_reloaded.emit()
++
++
++## Library ids load_library() was asked for since the shell started.
++var _loads := {}
++
++
+ ## Loads the launch items from the given library
+ func load_library(library_id: String) -> void:
++	_loads[library_id] = true
+ 	logger.debug("Loading library from provider:", library_id)
+ 	var library := get_library_by_id(library_id)
+ 	var items: Array = await library.get_library_launch_items()
+diff --git a/core/ui/card_ui/card_ui.gd b/core/ui/card_ui/card_ui.gd
+--- a/core/ui/card_ui/card_ui.gd
++++ b/core/ui/card_ui/card_ui.gd
+@@ -158,7 +158,7 @@ func _ready() -> void:
+ 	in_game_state.state_removed.connect(_on_game_state_removed)
+ 
+ 	get_viewport().gui_focus_changed.connect(_on_focus_changed)
+-	library_manager.reload_library()
++	library_manager.load_missing_libraries()
+ 
+ 	# Enable InputPlumber management of all supported input devices
+ 	input_plumber.manage_all_devices = true

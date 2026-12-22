@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 03:30:00 +0000
+Subject: [PATCH] perf(library): several cards a frame, not one
+
+Installed and All Games waited a frame for every card, and an idle shell
+draws 30 to 60 frames a second: 354 games were listed 2.7 s after the
+shell started and had their last card at 8.0 s.
+
+Cards are built for up to 8 ms a frame, as the RetroForge plugin builds
+its tabs. A refresh still starts with a frame of its own: the items a
+library adds all come in one, and each would run a whole refresh.
+---
+ core/ui/card_ui/library/library_menu.gd | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/core/ui/card_ui/library/library_menu.gd b/core/ui/card_ui/library/library_menu.gd
+--- a/core/ui/card_ui/library/library_menu.gd
++++ b/core/ui/card_ui/library/library_menu.gd
+@@ -92,6 +92,7 @@ func refresh() -> void:
+ 	refresh_in_progress = true
+ 	library_refresh.is_refreshing = true
+ 	library_refresh.refresh_started.emit()
++	await get_tree().process_frame  # every item added this frame shares this refresh
+ 	await _reload_library()
+ 	refresh_in_progress = false
+ 	refresh_completed.emit()
+@@ -233,10 +234,14 @@ func _without_apps(apps: Array[LibraryItem]) -> Array[
+ 
+ 
+ # Builds a home card from the given library item
++## Card building a frame, in microseconds (_populate_grid).
++const CARDS_USEC_PER_FRAME := 8000
++
++
+ func _build_card(item: LibraryItem) -> GameCard:
+ 	# Build a poster for each library item
+ 	var card := card_scene.instantiate() as GameCard
+-	await card.set_library_item(item)
++	card.set_library_item(item)  # not awaited: its frame's wait is _populate_grid's, for many cards
+ 
+ 	# Listen for button presses and pass the library item with the state
+ 	var on_button_up := func():
+@@ -249,7 +254,11 @@ func _populate_grid(grid: HFlowContainer, library_item
+ 
+ # Populates the given grid with library items
+ func _populate_grid(grid: HFlowContainer, library_items: Array, tab_num: int):
++	var chunk_started := Time.get_ticks_usec()
+ 	for i in range(library_items.size()):
++		if Time.get_ticks_usec() - chunk_started >= CARDS_USEC_PER_FRAME:
++			await get_tree().process_frame
++			chunk_started = Time.get_ticks_usec()
+ 		var item: LibraryItem = library_items[i]
+ 		
+ 		# Check to see if this library item should be hidden
+@@ -271,7 +280,7 @@ func _populate_grid(grid: HFlowContainer, library_item
+ 				old.queue_free()
+ 		
+ 		# Build a card for each library item
+-		var card := await _build_card(item)
++		var card := _build_card(item)
+ 
+ 		# Listen for focus changes to keep track of our current selection
+ 		# between state changes.
+@@ -280,6 +289,8 @@ func _populate_grid(grid: HFlowContainer, library_item
+ 		# Listen for library item removed events
+ 		var on_removed := func():
+ 			_library[tab_num].erase(item.name)
++			if is_instance_valid(card):  # the card itself listens only from its next frame on
++				card.queue_free()
+ 		item.removed_from_library.connect(on_removed)
+ 		item.hidden.connect(on_removed)
+ 		

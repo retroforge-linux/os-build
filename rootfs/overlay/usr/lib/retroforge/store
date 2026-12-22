@@ -329,6 +329,14 @@ def listed(list_once):
             time.sleep(FETCH_PAUSE * attempt)
 
 
+def forget_list(name):
+    """Signed out: the list kept from the last `games` goes, or OGUI would show it at its next start."""
+    try:
+        os.remove(os.path.join(DATA, f"{name}-library.json"))
+    except FileNotFoundError:
+        pass
+
+
 FETCH_TRIES = 3
 FETCH_PAUSE = 2  # seconds before the second try, twice that before the third
 FETCH_TIMEOUT = 30  # seconds one connect or read may wait
@@ -3415,11 +3423,17 @@ def main(argv):
             sign_in(store, sign_in_display(rest))
         elif verb == "sign-out":
             store.sign_out()
+            forget_list(store.name)
         elif verb == "games":
-            if not store.status()["signed_in"]:
-                raise NotReady(f"not signed in to {store.title}")
-            games = store.games()
-            write_private(os.path.join(DATA, f"{store.name}-library.json"), json.dumps(games))  # for `art`
+            try:
+                if not store.status()["signed_in"]:
+                    raise NotReady(f"not signed in to {store.title}")
+                games = store.games()
+            except NotReady:
+                forget_list(store.name)
+                raise
+            # For `art`, and for OGUI, which shows it at its next start before asking (library_store.gd)
+            write_private(os.path.join(DATA, f"{store.name}-library.json"), json.dumps(games))
             print(json.dumps(games))
         elif verb == "art":
             prefetch_art(store.name)

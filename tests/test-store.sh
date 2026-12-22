@@ -864,8 +864,12 @@ ok(set(games) == {"Fortnite2", "Plain"} and games["Fortnite2"]["art"] == {
    "hero": "https://cdn.epic/wide.jpg?w=1600&resize=1&quality=medium"}, "games and their art, resized by Epic's CDN", r.stdout + r.stderr)
 ok("Extras" not in games and "Asset" not in games,
    "a game's digital extras and an item that is not a game are not listed", str(sorted(games)))
+kept = os.path.join(DATA, "epic-library.json")
+ok(open(kept).read() == r.stdout.strip(), "the list as printed is kept: OGUI shows it at its next start (library_store.gd)")
 r = store("epic", "games", env={"XDG_CONFIG_HOME": os.path.join(T, "nobody")})
 ok(r.returncode == 3, "not signed in: exit 3", r.stderr)
+ok(not os.path.exists(kept), "not signed in: the kept list goes, no game of that account shows at the next start")
+store("epic", "games")
 
 CASE = "art"
 CACHE = os.path.join(T, "cache")
@@ -1918,6 +1922,7 @@ r = store("gog", "games", env={"FAKE_GOG_REFRESH": "refused"})
 ok(r.returncode == 3 and "sign in again" in r.stderr and r.stdout.strip() == "", "gog refuses the token: exit 3, no library", r.stderr)
 ok(json.loads(store("gog", "status").stdout) == {"ready": True, "signed_in": False, "account": ""}
    and not os.path.exists(os.path.join(CONF, "gog-auth.json")), "and it is signed out here too")
+ok(not os.path.exists(os.path.join(DATA, "gog-library.json")), "and the list kept for OGUI's next start is gone")
 r = store("epic", "games", env={"FAKE_EPIC_REFRESH": "refused"})
 ok(r.returncode == 3 and "sign in again" in r.stderr and r.stdout.strip() == "", "epic refuses the token: exit 3, no library", r.stderr)
 ok(json.loads(store("epic", "status").stdout)["signed_in"] is False, "and it reads signed out (legendary cleared it)")
@@ -1925,7 +1930,10 @@ r = store("epic", "games")
 ok(r.returncode == 3, "a signed-out store lists nothing: exit 3", r.stderr)
 
 CASE = "sign-out"
+with open(os.path.join(DATA, "gog-library.json"), "w") as f:
+    f.write("[]")
 ok(store("gog", "sign-out").returncode == 0 and json.loads(store("gog", "status").stdout)["signed_in"] is False, "gog")
+ok(not os.path.exists(os.path.join(DATA, "gog-library.json")), "gog: the list kept for OGUI's next start goes")
 ok(store("epic", "sign-out").returncode == 0 and json.loads(store("epic", "status").stdout)["signed_in"] is False, "epic")
 CASE = "usage"
 ok(store("nope", "games").returncode == 2 and store("gog", "install").returncode == 2, "a bad invocation is exit 2")

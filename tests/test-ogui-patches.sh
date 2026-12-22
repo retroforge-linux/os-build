@@ -1676,6 +1676,23 @@ P0123="$PATCHES/0123-input-icons-one-warning-per-unknown-controller.patch"
 if [ -f "$P0123" ] && grep -q "^patches: .* 0123-input-icons-one-warning-per-unknown-controller.patch" "$ROOT/packages/opengamepadui/source.pin" \
   && grep -q '^+	if not device_name.is_empty() and not device_name in _unmapped_devices:$' "$P0123"; then ok "one warning per controller"; else bad "one warning per icon"; fi
 
+# 0124 and 0125: the library at startup (user, 2026-12-22: 8 s to the last card, 1.9 s with both).
+CASE="library: several cards a frame, each library loaded once (0124, 0125)"
+P0124="$PATCHES/0124-library-several-cards-a-frame.patch"
+P0125="$PATCHES/0125-library-each-library-loads-once-at-startup.patch"
+if [ ! -f "$P0124" ] || [ ! -f "$P0125" ]; then
+  bad "missing 0124 or 0125"
+else
+  grep -q "^patches: .* 0124-library-several-cards-a-frame.patch 0125-library-each-library-loads-once-at-startup.patch" "$ROOT/packages/opengamepadui/source.pin" \
+    && ok "both are in the series" || bad "they are not in source.pin's series"
+  grep -q '^+	card.set_library_item(item)  # not awaited' "$P0124" \
+    && grep -q '^+		if Time.get_ticks_usec() - chunk_started >= CARDS_USEC_PER_FRAME:$' "$P0124" \
+    && grep -q '^+	await get_tree().process_frame  # every item added this frame shares this refresh$' "$P0124" \
+    && ok "cards are built by time, and a refresh still starts with a frame of its own" || bad "a card waits a frame each, or every added item runs a refresh"
+  grep -q '^+	library_manager.load_missing_libraries()$' "$P0125" && grep -q '^+		if not library.library_id in _loads:$' "$P0125" \
+    && ok "the shell loads only the libraries that have not loaded" || bad "every library loads twice at startup"
+fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

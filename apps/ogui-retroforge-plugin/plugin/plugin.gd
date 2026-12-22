@@ -710,9 +710,11 @@ func _queue_tab(system: String) -> void:
 
 func _build_pending_tabs() -> void:
 	_tabs_building = true
+	_set_idle_pacing(_in_game)
 	while not _tabs_pending.is_empty() and is_inside_tree():
 		await _refresh_system(_tabs_pending.pop_front())
 	_tabs_building = false
+	_set_idle_pacing(_in_game)
 
 
 ## The tab's cards, CARDS_USEC_PER_FRAME a frame. Asked for again while building, it stops: the next
@@ -959,6 +961,9 @@ func _setup_input_boost() -> void:
 		_set_idle_pacing(_in_game))
 	add_child(_quiet_timer)
 	_quiet_timer.start()
+	if _library_refresh != null:
+		_library_refresh.refresh_started.connect(func() -> void: _set_idle_pacing(_in_game))
+		_library_refresh.refresh_completed.connect(func() -> void: _set_idle_pacing(_in_game))
 	# Idle main-loop pacing. In low-processor mode Godot still wakes every
 	# low_processor_usage_mode_sleep_usec (6.9 ms by default, ~145 times a second) and runs every
 	# node's _process -- OGUI's main thread cost ~13% of a core on the Air X doing nothing. 16.7 ms
@@ -1014,6 +1019,10 @@ const IDLE_SLEEP_IN_GAME_USEC := 50000
 ## quiet spell waits at most 33 ms more; that press (_boost) brings the menu pace straight back.
 const IDLE_SLEEP_QUIET_USEC := 33333
 const QUIET_AFTER_SECS := 5.0
+## While cards are built (our tabs, and OGUI's Installed and All Games): they are built for up to 8 ms a
+## frame, so an idle pace between frames was most of the wait. Not over a game.
+const IDLE_SLEEP_BUILDING_USEC := 1000
+var _library_refresh = load("res://core/ui/card_ui/library/library_refresh_state.tres")
 
 ## A launch enters the in-game state at once, but the game covers the shell only once OGUI's loading
 ## screen is down (patch 0055): until then it is on screen with its spinner turning, which the
@@ -1027,6 +1036,8 @@ func _set_idle_pacing(in_game: bool) -> void:
 	var usec := IDLE_SLEEP_IN_GAME_USEC if in_game and not loading else IDLE_SLEEP_MENU_USEC
 	if _quiet and not in_game and not loading:
 		usec = IDLE_SLEEP_QUIET_USEC
+	if not in_game and (_tabs_building or (_library_refresh != null and _library_refresh.is_refreshing)):
+		usec = IDLE_SLEEP_BUILDING_USEC
 	OS.low_processor_usage_mode_sleep_usec = usec
 
 

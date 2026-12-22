@@ -253,6 +253,8 @@ fi
 
 . "$ROOT/rootfs/lib-assemble-storage.sh"
 
+. "$ROOT/rootfs/lib-assemble-chromium.sh"
+
 . "$ROOT/rootfs/lib-assemble-offload.sh"
 
 # dev-wifi-ssh / dev-ota-channel are DEV-ONLY and live in their own file so a release build never
@@ -569,6 +571,11 @@ fi
 # (rootfs-a's row) so this line cannot drift from the layout again. Both are printed: the allocated size
 # is what the file costs on the build host, which is worth knowing too, just not on its own.
 slot_size="$(awk '$1 == "rootfs-a" { print $2; exit }' "$ROOT/image/partition-table.txt")"
+# An image over the slot would only fail on the device, in the middle of an update.
+if [ -n "$slot_size" ] && [ "$(stat -c %s "$IMG")" -gt "$(numfmt --from=iec "${slot_size%B}")" ]; then
+  echo "the root image ($(du -h --apparent-size "$IMG" | cut -f1)) is over its $slot_size slot" >&2
+  exit 1
+fi
 echo "  ok   rootfs -> ${IMG#"$ROOT"/}  ($(du -h --apparent-size "$IMG" | cut -f1) in a ${slot_size:-?} slot," \
      "$(du -h "$IMG" | cut -f1) allocated, from $(du -sh "$stage" 2>/dev/null | cut -f1) staged)"
 echo "Done. Read-only root ready for slot install / RAUC bundling (ota/genbundle.sh)."

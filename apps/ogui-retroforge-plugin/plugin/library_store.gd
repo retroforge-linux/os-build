@@ -38,6 +38,11 @@ var _relist_pending := false
 var updates_path := ""
 var _updates := {}  # id -> name, read again when the file changes
 var _updates_stamp := -1
+## Test seam: the store's list as last printed (else <data>/retroforge/stores/<store>-library.json).
+var kept_path := ""
+var _loads := 0          # lists asked for since OGUI started
+var _answer = null       # the store's answer _ask_behind() has the library load
+var _listed_text := ""   # the list `store <s> games` printed last, as printed
 var _checking := false  # a check_updates run is going  # Xbox: a listing asked for, a title having come up in another library
 const CLOUD_SUFFIX := " (Cloud)"
 
@@ -72,7 +77,7 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
 	var items: Array[LibraryLaunchItem] = []
 	if not FileAccess.file_exists(tool):
 		return items
-	var games = await _games()
+	var games = await _list()
 	# A failed listing is not an empty library: dropping the store's cards for it emptied the library
 	# and its Installed tab (two loads at once at startup, an install running: issue #32).
 	if games == null:
@@ -95,6 +100,42 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
 	return items
 
 
+## The list for one load. The first since OGUI started is the list kept from the last time, at once, and
+## the store is asked behind it (_ask_behind): its answer takes 1 to 2 s, and with no network 6.5 s went
+## by before the kept list was used (Mac VM, 2026-12-22). Any later load asks the store.
+func _list() -> Variant:
+	_loads += 1
+	if _answer != null:
+		var answer = _answer
+		_answer = null
+		return answer
+	if _loads == 1:
+		var kept := FileAccess.get_file_as_string(kept_file()) if FileAccess.file_exists(kept_file()) else ""
+		var games = JSON.parse_string(kept) if kept.begins_with("[") else null
+		if games is Array and not games.is_empty():
+			logger.info("%s: %d game(s) as last listed, the store asked behind them" % [TITLES[store], games.size()])
+			_ask_behind(kept)
+			return games
+	return await _games()
+
+
+## `store <s> games` keeps what it prints here (sign-out deletes it).
+func kept_file() -> String:
+	if kept_path != "":
+		return kept_path
+	return Xdg.data_home().path_join("retroforge/stores/%s-library.json" % store)
+
+
+## The store's own list, behind the kept one: the library loads again only when it is another (a game
+## bought or installed since, signed out). Dropped when a load came in between: that one asked too.
+func _ask_behind(kept: String) -> void:
+	var games = await _games()
+	if games == null or _loads != 1 or _listed_text == kept.strip_edges():
+		return
+	_answer = games
+	library_manager.load_library(library_id)
+
+
 ## `store <s> games` on a worker thread: it may ask the store's servers. Its stderr comes too
 ## (`store: ` lines), for the store refusing the sign-in (exit 3 with "sign in again": the stored
 ## refresh token was revoked or expired, and the helper signed the store out): the player is told,
@@ -112,6 +153,7 @@ func _games() -> Variant:
 	WorkerThreadPool.wait_for_task_completion(task)
 	var text: String = out[1] if out.size() > 1 else ""
 	var lines := text.split("\n", false)
+	_listed_text = ""
 	if out.size() < 2 or out[0] != 0:
 		var code: int = out[0] if out.size() > 0 else -1
 		var refused := ""
@@ -128,6 +170,7 @@ func _games() -> Variant:
 	for line in lines:
 		if line.begins_with("["):
 			var data = JSON.parse_string(line)
+			_listed_text = line.strip_edges()
 			return data if data is Array else null
 	return null
 

@@ -741,6 +741,27 @@ assert 'const FAILED := {"Installed": "Install failed", "Updated": "Update faile
 assert 'var what: String = h["what"] if h["ok"] else FAILED.get(h["what"], h["what"] + " failed")' in page
 assert '_add(str(game), "Updated", false, finished)' in page and '_remember(req.item.name, "Updated" if update else "Installed", req.success)' in page
 PYFAILED
+# The library at startup (user, 2026-12-22: "can we speed up library loading"): a store's kept list is shown at
+# once and the store asked behind it, once; the library loads again only for another list, and never over a load
+# that came in between. Cards are built without the idle pace between frames, not over a game.
+python3 - "$SRC" <<'PYLIBFAST' \
+  && ok "library: a store's kept list first, the store asked behind it, and no idle pace while cards are built" \
+  || bad "library: a store's games wait for its answer, or cards for the idle pace"
+import sys
+lib, plugin = (open(sys.argv[1] + "/" + f).read() for f in ("library_store.gd", "plugin.gd"))
+one = lib[lib.index("func _list() -> Variant:"):lib.index("func kept_file()")]
+assert "\t_loads += 1\n" in one and one.index("if _answer != null:") < one.index("if _loads == 1:") < one.index("return await _games()")
+assert "if games is Array and not games.is_empty():" in one and "\t\t\t_ask_behind(kept)\n\t\t\treturn games" in one
+behind = lib[lib.index("func _ask_behind("):lib.index("func _games()")]
+assert "if games == null or _loads != 1 or _listed_text == kept.strip_edges():\n\t\treturn" in behind
+assert behind.index("_answer = games") < behind.index("library_manager.load_library(library_id)")
+assert "\t_listed_text = \"\"\n" in lib and 'path_join("retroforge/stores/%s-library.json" % store)' in lib
+pace = plugin[plugin.index("func _set_idle_pacing("):plugin.index("func _input(")]
+assert "if not in_game and (_tabs_building or (_library_refresh != null and _library_refresh.is_refreshing)):\n\t\tusec = IDLE_SLEEP_BUILDING_USEC" in pace
+build = plugin[plugin.index("func _build_pending_tabs("):plugin.index("func _refresh_system(")]
+assert build.count("_set_idle_pacing(_in_game)") == 2
+assert plugin.count("_library_refresh.refresh_started.connect") == 1 and plugin.count("_library_refresh.refresh_completed.connect") == 1
+PYLIBFAST
 # Quick bar > Hardware is filled before it is ever shown, so it opens to the rows the board has (it opened
 # off the bottom of the screen, mostly empty: Mac VM, 2026-12-21), and refreshes only while it shows.
 python3 - "$SRC" <<'PYHWCARD' \
