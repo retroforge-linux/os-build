@@ -3,7 +3,8 @@ extends RefCounted
 ## with frame_len_* knobs, its calibration (docs/panel-calibration.md), through retroforge-paneld
 ## (panel_client.gd). Moved here from Quick bar > Hardware on 2026-12-01.
 ##
-##   Refresh rate        the measured rate, "118.35 Hz · nominal 120 (-1.65)", read-only
+##   Refresh rate        the measured rate, "118.35 Hz · nominal 120 (-1.65)", read-only; on a
+##                       panel with several rates it is the description of screen_controls.gd's list
 ##   Panel calibration   which rates are calibrated, and what the last run did      [Calibrate]
 ##
 ## The status is asked while the page shows, every REFRESH_SECS (each measured status waits
@@ -23,10 +24,12 @@ var setting_scene := load("res://core/ui/components/card_button_setting.tscn") a
 var settings := load("res://core/global/settings_manager.tres") as SettingsManager
 var tree: SceneTree
 var panel := PanelClient.new()
+var screens: RefCounted  # screen_controls.gd, or null
 var _page: Control
 var _rate_row: Control  # OGUI SelectableText
 var _calibrate_row: Control  # OGUI CardButtonSetting
 var _timer: Timer
+var _measured := 0.0  # Hz, 0 without a measurement
 var _calibrating := false
 var _saved := ""  # "120 Hz: calibrated · 60 Hz: factory"
 var _message := HINT  # the line under it: the hint, the run in progress, or its result
@@ -60,6 +63,8 @@ func attach() -> bool:
 	_add(box, _calibrate_row, effects)
 	_calibrate_row.button_text = "Calibrate"
 	_calibrate_row.pressed.connect(_on_calibrate)
+	if screens:
+		screens.rates_changed.connect(_on_rates_changed)
 	panel.status_received.connect(_on_status)
 	panel.calibrated.connect(_on_calibrated)
 	var last = settings.get_value(SECTION, STATUS_KEY, {})
@@ -81,6 +86,8 @@ func _add(box: Node, node: Node, before: Node) -> void:
 func detach() -> void:
 	if is_instance_valid(_page) and _page.visibility_changed.is_connected(_on_page_visibility):
 		_page.visibility_changed.disconnect(_on_page_visibility)
+	if screens and screens.rates_changed.is_connected(_on_rates_changed):
+		screens.rates_changed.disconnect(_on_rates_changed)
 	for node in [_rate_row, _calibrate_row, _timer]:
 		if is_instance_valid(node):
 			node.queue_free()
@@ -115,12 +122,34 @@ func _on_status(status: Dictionary) -> void:
 
 ## The rows from a status; both hidden before the first one.
 func _apply(status: Dictionary) -> void:
-	var rate: String = PanelClient.format_rate(status) if not status.is_empty() else ""
-	_rate_row.text = rate
-	_rate_row.visible = rate != ""
+	_rate_row.text = PanelClient.format_rate(status) if not status.is_empty() else ""
+	_measured = float(status["measuredHz"]) if status.get("measuredHz") != null else 0.0
+	_show_rate()
 	_saved = PanelClient.format_saved(status)
 	_calibrate_row.visible = _saved != ""
 	_describe()
+
+
+func _on_rates_changed() -> void:
+	_show_rate()
+	if _page.is_visible_in_tree():
+		_request()
+
+
+## The measured rate, under the list of rates where there is one, else on its own row. The last
+## measurement may be of the rate before: panels run within 2% of their nominal rates.
+func _show_rate() -> void:
+	var list: Control = screens.main_rate_row() if screens else null
+	_rate_row.visible = _rate_row.text != "" and list == null
+	if not list:
+		return
+	var picked := float(screens.rates["main"]["current"])
+	if _measured == 0.0:
+		list.description = _rate_row.text  # nothing yet, or why it could not be measured
+	elif absf(_measured - picked) < 0.05 * picked:
+		list.description = "Measured: " + _rate_row.text
+	else:
+		list.description = "Measuring…"
 
 
 func _describe() -> void:

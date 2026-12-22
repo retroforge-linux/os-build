@@ -172,6 +172,30 @@ grep -qE '^[[:space:]]*(: "\$\{)?RETROFORGE_GAMESCOPE_REFRESH[:=]' "$SESSION" \
 rm -f "$GSARGS"
 
 # =================================================================================================
+CASE="refresh rates picked in the shell"
+# Quick settings and Settings > Display store them in display.conf (screen_controls.gd); gamescope
+# starts with them (patches/0068). The block is extracted from the shipped script and run.
+RATEB="$(mktemp)"; RATEH="$(mktemp -d)"; mkdir -p "$RATEH/.config/retroforge"
+sed -n '/^picked_rate() {$/,/--secondary-refresh-rate \$_rate"$/p' "$SESSION" > "$RATEB"; echo fi >> "$RATEB"
+rate() { env -i HOME="$RATEH" PATH="$PATH" "$@" /bin/sh -euc 'GS_ARGS=; . "$1"; printf "%s" "$GS_ARGS"' sh "$RATEB"; }
+[ -z "$(rate RETROFORGE_SECONDARY_CONNECTOR=DSI-2)" ] && ok "none picked: no flag" \
+  || bad "without a display.conf gamescope gets '$(rate RETROFORGE_SECONDARY_CONNECTOR=DSI-2)'"
+printf 'REFRESH_RATE=120\nUI_RENDERER=vulkan\nSECONDARY_REFRESH_RATE=120\nREFRESH_RATE=60\n' > "$RATEH/.config/retroforge/display.conf"
+[ "$(rate RETROFORGE_SECONDARY_CONNECTOR=DSI-2)" = " --refresh-rate 60 --secondary-refresh-rate 120" ] \
+  && ok "each screen gets its own rate, the last line of a key counting" || bad "picked rates give '$(rate RETROFORGE_SECONDARY_CONNECTOR=DSI-2)'"
+[ "$(rate)" = " --refresh-rate 60" ] && ok "no second output driven: no --secondary-refresh-rate" || bad "a single-screen board gets '$(rate)'"
+printf 'REFRESH_RATE=60; reboot\nSECONDARY_REFRESH_RATE=\n' > "$RATEH/.config/retroforge/display.conf"
+[ -z "$(rate RETROFORGE_SECONDARY_CONNECTOR=DSI-2)" ] && ok "anything but a number is ignored" \
+  || bad "a broken display.conf gives '$(rate RETROFORGE_SECONDARY_CONNECTOR=DSI-2)'"
+rm -rf "$RATEB" "$RATEH"
+grep -q '0068-refresh-rate-picked-per-screen.patch' "$ROOT/packages/gamescope/source.pin" \
+  && grep -q '"refresh-rate", required_argument' "$ROOT/packages/gamescope/patches/0068-refresh-rate-picked-per-screen.patch" \
+  && grep -q '"secondary-refresh-rate", required_argument' "$ROOT/packages/gamescope/patches/0068-refresh-rate-picked-per-screen.patch" \
+  && ok "the flags come from gamescope 0068, which source.pin applies" || bad "--refresh-rate is passed but gamescope 0068 is not applied"
+grep -q '^export RETROFORGE_SECONDARY_CONNECTOR=.* RETROFORGE_HW_BACKLIGHT=' "$SESSION" \
+  && ok "the plugin is told of the second panel and of the top one's backlight" \
+  || bad "retroforge-session does not export RETROFORGE_SECONDARY_CONNECTOR and RETROFORGE_HW_BACKLIGHT: no slider per screen"
+
 CASE="OLED panels"
 # gamescope moves an OLED panel's picture 2 px a minute (patches/0061); the shell greys its overlay
 # there (OGUI 0068). The block is extracted from the shipped script and run.

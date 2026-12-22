@@ -154,6 +154,23 @@ if [ -n "${RETROFORGE_SECONDARY_CONNECTOR:-}" ]; then
     GS_ARGS="$GS_ARGS --secondary-touch-device $RETROFORGE_SECONDARY_TOUCHSCREEN"
   fi
 fi
+# The refresh rates picked in the shell (REFRESH_RATE and SECONDARY_REFRESH_RATE in
+# ~/.config/retroforge/display.conf, the last such line counts), so gamescope starts with them
+# (patches/0068). None picked: the panel's highest, and the second panel's preferred one.
+picked_rate() {
+  sed -nE "s/^$1=([0-9]{1,3})[[:space:]]*\$/\1/p" "$HOME/.config/retroforge/display.conf" 2>/dev/null | tail -n1
+}
+_rate=$(picked_rate REFRESH_RATE)
+if [ -n "$_rate" ]; then
+  GS_ARGS="$GS_ARGS --refresh-rate $_rate"
+fi
+_rate=$(picked_rate SECONDARY_REFRESH_RATE)
+if [ -n "${RETROFORGE_SECONDARY_CONNECTOR:-}" ] && [ -n "$_rate" ]; then
+  GS_ARGS="$GS_ARGS --secondary-refresh-rate $_rate"
+fi
+# The plugin's brightness slider per screen: whether there is a second one, and which backlight is
+# the first's.
+export RETROFORGE_SECONDARY_CONNECTOR="${RETROFORGE_SECONDARY_CONNECTOR:-}" RETROFORGE_HW_BACKLIGHT="${RETROFORGE_HW_BACKLIGHT:-}"
 # OLED panels (device-env RETROFORGE_PANEL_OLED, RETROFORGE_SECONDARY_PANEL_OLED): gamescope moves the
 # picture 2 px a minute (patches/0061). The plugin reads both flags too: its Pixel shift switch, the
 # screensaver's default.

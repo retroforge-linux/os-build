@@ -3917,6 +3917,253 @@ GD
     fi
 
     # ===============================================================================================
+    # Brightness and refresh rate per screen (screen_controls.gd) in OGUI's own quick settings and
+    # Settings > Display scenes, against a fake brightnessctl and a fake gamescopectl that keep the
+    # levels and rates: on a dual-screen board each slider and each list changes its own screen only;
+    # with one screen OGUI's slider stays as it was and one list is added; a panel with one rate gets
+    # no list; a rate the display refuses is not kept.
+    CASE="screens"
+    mkdir -p "$T/screens/bin" "$T/screens/home"
+    cat >"$T/screens/bin/brightnessctl" <<'SH'
+#!/bin/bash
+# $FAKE_DIR/bl/<name> holds a percentage.
+dev=""; op=""
+while [ $# -gt 0 ]; do case "$1" in --device) dev=$2; shift ;; --class) shift ;; --machine) ;; --list) op=list ;; info) op=info ;; set) op=set; v=${2%%%}; shift ;; esac; shift; done
+cd "$FAKE_DIR/bl" || exit 1
+show() { echo "$1,backlight,$(cat "$1"),$(cat "$1")%,100"; }
+case "$op" in
+  list) for f in *; do show "$f"; done ;;
+  info) show "${dev:-$(ls | head -1)}" ;;
+  set) echo "$dev $v" >>"$FAKE_DIR/bl-sets"; echo "${v%.*}" >"$dev" ;;
+esac
+SH
+    cat >"$T/screens/bin/gamescopectl" <<'SH'
+#!/bin/bash
+# $FAKE_DIR/rates.<screen> holds "connector|rates|current". 90 Hz is refused.
+D=$FAKE_DIR
+[ "$1" = refresh_rates ] || echo "$*" >>"$D/gs-calls"
+set_rate() { [ "$2" = 90 ] && return; IFS='|' read -r c r _ <"$D/rates.$1"; echo "$c|$r|$2" >"$D/rates.$1"; }
+case "$1" in
+  refresh_rate) set_rate main "$2" ;;
+  refresh_rate_secondary) set_rate secondary "$2" ;;
+  refresh_rates)
+    echo "gamescopectl version 3.17.0" >&2
+    for s in main secondary; do
+      [ -e "$D/rates.$s" ] && IFS='|' read -r c r n <"$D/rates.$s" && echo "$s: connector=$c rates=$r current=$n" >&2
+    done ;;
+esac
+exit 0
+SH
+    chmod +x "$T/screens/bin/brightnessctl" "$T/screens/bin/gamescopectl"
+    cat >"$OGUI_PROJECT/retroforge_screens_test.gd" <<'GD'
+extends SceneTree
+
+const P := "res://plugins/retroforge/"
+var failed := 0
+var D := OS.get_environment("FAKE_DIR")
+## quick_bar_menu.tscn's panel is at least 300 px wide, less its margins (20) and a card's (16).
+const CARD_WIDTH := 300 - 2 * 20 - 2 * 16
+var conf := OS.get_environment("HOME").path_join(".config/retroforge/display.conf")
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   screens -- ", what)
+	else:
+		failed += 1
+		print("  FAIL screens -- ", what, ": got ", got, ", want ", want)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func put(file: String, text: String) -> void:
+	FileAccess.open(D.path_join(file), FileAccess.WRITE).store_string(text + "\n")
+
+func lines(file: String) -> Array:
+	if not FileAccess.file_exists(D.path_join(file)):
+		return []
+	return Array(FileAccess.get_file_as_string(D.path_join(file)).split("\n", false))
+
+func levels() -> Array:
+	return ["ae94000.dsi.0", "ae96000.dsi.0"].map(func(n): return lines("bl/" + n)[0].to_int())
+
+func items(list: Node) -> Array:
+	return range(list.option_button.item_count).map(func(i): return list.option_button.get_item_text(i))
+
+func shown(list: Node) -> String:
+	return list.option_button.get_item_text(list.selected)
+
+## The visible rows with their titles, in order.
+func rows(box: Node) -> Array:
+	var out := []
+	for c in box.get_children():
+		if c is Control and c.visible and "label" in c and c.label:
+			out.append(c.label.text)
+	return out
+
+func menus(rates_main: String, rates_secondary: String) -> Array:
+	put("rates.main", rates_main)
+	DirAccess.remove_absolute(D.path_join("rates.secondary"))
+	if rates_secondary != "":
+		put("rates.secondary", rates_secondary)
+	for f in ["gs-calls", "bl-sets"]:
+		DirAccess.remove_absolute(D.path_join(f))
+	DirAccess.remove_absolute(conf)
+	var quick: Node = load("res://core/ui/common/quick_bar/quick_settings_menu.tscn").instantiate()
+	var page: Node = load("res://core/ui/common/settings/display_settings_menu.tscn").instantiate()
+	root.add_child(quick)
+	root.add_child(page)
+	await process_frame
+	var s = load(P + "screen_controls.gd").new().setup(self)
+	check("the rows are added", s.attach(), true)
+	await s.rates_changed
+	await process_frame
+	return [quick, page, s]
+
+func close(m: Array) -> void:
+	m[2].detach()
+	m[0].free()
+	m[1].free()
+	await process_frame
+
+func run() -> void:
+	DirAccess.make_dir_recursive_absolute(conf.get_base_dir())
+	await test_dual()
+	await test_one_rate_below()
+	await test_single()
+	quit(failed)
+
+func test_dual() -> void:
+	# The Thor: the top panel's backlight is the later one by name.
+	OS.set_environment("RETROFORGE_SECONDARY_CONNECTOR", "DSI-2")
+	OS.set_environment("RETROFORGE_HW_BACKLIGHT", "ae96000.dsi.0")
+	put("bl/ae94000.dsi.0", "30")
+	put("bl/ae96000.dsi.0", "80")
+	var m := await menus("DSI-1|60,120|120", "DSI-2|60,120|60")
+	var box: Node = m[0].get_node("QuickVBoxContainer")
+	check("dual: a brightness and a refresh rate per screen", rows(box),
+		["Volume", "Top brightness", "Bottom brightness", "Top refresh rate", "Bottom refresh rate"])
+	var top: Node = box.get_node("BrightnessSlider")
+	var bottom: Node = box.get_node("RetroForgeBottomBrightness")
+	check("dual: each slider shows its own panel's level", [top.value, bottom.value, top.step, bottom.step], [80.0, 30.0, 5.0, 5.0])
+	check("dual: building the rows sets nothing", [lines("bl-sets"), lines("gs-calls")], [[], []])
+	top.slider.value = 55
+	check("dual: the top slider sets the top panel only", levels(), [30, 55])
+	bottom.slider.value = 10
+	check("dual: the bottom slider sets the bottom panel only", levels(), [10, 55])
+	check("dual: the menu is as tall as its rows", m[0].custom_minimum_size.y, box.get_combined_minimum_size().y)
+	top.slider.value = 100
+	bottom.slider.value = 100
+	var width: float = box.get_combined_minimum_size().x
+	check("dual: no row is wider than the quick bar's card, which would cut them all (%d px)" % width, width <= CARD_WIDTH, true)
+	var main_list: Node = box.get_node("RetroForgeMainRate")
+	var second_list: Node = box.get_node("RetroForgeSecondaryRate")
+	check("dual: the lists have the panels' rates, at the current ones",
+		[items(main_list), shown(main_list), items(second_list), shown(second_list)], [["60 Hz", "120 Hz"], "120 Hz", ["60 Hz", "120 Hz"], "60 Hz"])
+	second_list.item_selected.emit(1)
+	check("dual: the bottom's rate is set alone, and stored",
+		[lines("gs-calls"), FileAccess.get_file_as_string(conf)], [["refresh_rate_secondary 120"], "SECONDARY_REFRESH_RATE=120\n"])
+	var page: Node = m[1].get_node("MarginContainer/VBoxContainer")
+	check("dual: they are named by screen there", [page.get_node("RetroForgeMainRate").title, page.get_node("RetroForgeSecondaryRate").title],
+		["Top screen refresh rate", "Bottom screen refresh rate"])
+	check("dual: Settings > Display has both lists, above Effects, showing the same",
+		[shown(page.get_node("RetroForgeMainRate")), shown(page.get_node("RetroForgeSecondaryRate")),
+		page.get_node("RetroForgeSecondaryRate").get_index() + 1], ["120 Hz", "120 Hz", page.get_node("OverlayLabel").get_index()])
+	page.get_node("RetroForgeMainRate").item_selected.emit(0)
+	check("dual: the top's rate from Settings, the bottom's line kept; quick settings follows",
+		[lines("gs-calls").back(), FileAccess.get_file_as_string(conf), shown(main_list), shown(second_list)],
+		["refresh_rate 60", "SECONDARY_REFRESH_RATE=120\nREFRESH_RATE=60\n", "60 Hz", "120 Hz"])
+	# Enter in the open list: Godot's popup and OGUI's Dropdown each report the pick, Dropdown with no
+	# item (-1) as the popup has closed by then. It counted as the last rate (Pocket Max, 2026-12-22).
+	root.gui_embed_subwindows = true  # so the root window passes the key on to the popup
+	var popup: PopupMenu = second_list.option_button.get_popup()
+	second_list.option_button.show_popup()
+	await process_frame
+	popup.set_focused_item(0)
+	var enter := InputEventKey.new()
+	enter.keycode = KEY_ENTER
+	enter.physical_keycode = KEY_ENTER
+	enter.pressed = true
+	var reported := []
+	second_list.item_selected.connect(func(i: int) -> void: reported.append(i))
+	root.push_input(enter)
+	check("dual: Enter in the open list is reported twice, the second time without an item", reported, [0, -1])
+	check("dual: Enter picks the rate it is on, once, and the list shows it",
+		[lines("gs-calls").slice(2), shown(second_list) if second_list.selected >= 0 else "", popup.visible],
+		[["refresh_rate_secondary 60"], "60 Hz", false])
+	# Down from the volume reaches every row.
+	var walk := []
+	var at: Control = box.get_node("VolumeSlider")
+	for i in 8:
+		walk.append(str(at.name))
+		var next := at.find_valid_focus_neighbor(SIDE_BOTTOM)
+		if next == null or str(next.name) in walk:
+			break
+		at = next
+	check("dual: Down walks every row", walk,
+		["VolumeSlider", "BrightnessSlider", "RetroForgeBottomBrightness", "RetroForgeMainRate", "RetroForgeSecondaryRate"])
+	await close(m)
+
+# The Thor's bottom panel has 60 Hz only.
+func test_one_rate_below() -> void:
+	var m := await menus("DSI-1|60,90,120|120", "DSI-2|60|60")
+	var box: Node = m[0].get_node("QuickVBoxContainer")
+	check("a bottom panel with one rate has no list", rows(box),
+		["Volume", "Top brightness", "Bottom brightness", "Top refresh rate"])
+	var list: Node = box.get_node("RetroForgeMainRate")
+	list.item_selected.emit(1)
+	check("a rate the display refuses is not stored, and the list goes back",
+		[lines("gs-calls"), FileAccess.file_exists(conf), shown(list)], [["refresh_rate 90"], false, "120 Hz"])
+	await close(m)
+
+func test_single() -> void:
+	OS.set_environment("RETROFORGE_SECONDARY_CONNECTOR", "")
+	DirAccess.remove_absolute(D.path_join("bl/ae96000.dsi.0"))
+	var m := await menus("DSI-1|60,120|120", "")
+	var box: Node = m[0].get_node("QuickVBoxContainer")
+	check("single: one brightness, one refresh rate", rows(box), ["Volume", "Brightness", "Refresh rate"])
+	box.get_node("BrightnessSlider").slider.value = 45
+	check("single: OGUI's slider works as before", lines("bl/ae94000.dsi.0"), ["45"])
+	# The measured rate goes under the list instead of a second "Refresh rate" row.
+	var settings := load("res://core/global/settings_manager.tres") as SettingsManager
+	settings.set_value("retroforge", "panel_status", {"measuredHz": 118.35, "nominalHz": 120.0})
+	var panel = load(P + "panel_settings.gd").new().setup(self)
+	panel.screens = m[2]
+	panel.attach()
+	var page: Node = m[1].get_node("MarginContainer/VBoxContainer")
+	var rate: Node = page.get_node("RetroForgeMainRate")
+	check("single: the measured rate is under the list, with no row of its own",
+		[rate.description, page.get_node("RetroForgeRefreshRate").visible], ["Measured: 118.35 Hz · nominal 120 (-1.65)", false])
+	rate.item_selected.emit(0)
+	check("single: another rate picked, the measurement of the old one is not shown for it", [shown(rate), rate.description], ["60 Hz", "Measuring…"])
+	panel._on_status({"measuredHz": 60.25, "nominalHz": null})
+	check("single: until the new rate is measured", rate.description, "Measured: 60.25 Hz")
+	panel.detach()
+	await close(m)
+	m = await menus("DSI-1|60|60", "")
+	box = m[0].get_node("QuickVBoxContainer")
+	check("single, one rate: quick settings as OGUI has them", rows(box), ["Volume", "Brightness"])
+	panel = load(P + "panel_settings.gd").new().setup(self)
+	panel.screens = m[2]
+	panel.attach()
+	panel._on_status({"measuredHz": 60.02, "nominalHz": null})
+	check("single, one rate: the measured rate keeps its row", m[1].get_node("MarginContainer/VBoxContainer/RetroForgeRefreshRate").visible, true)
+	panel.detach()
+	await close(m)
+GD
+    mkdir -p "$T/screens/d/bl"; echo 50 >"$T/screens/d/bl/ae94000.dsi.0"
+    out="$(cd "$OGUI_PROJECT" && FAKE_DIR="$T/screens/d" HOME="$T/screens/home" PATH="$T/screens/bin:$PATH" timeout 120 "$GODOT" --headless --path . --script res://retroforge_screens_test.gd 2>&1)"; rc=$?
+    rm -f "$OGUI_PROJECT/retroforge_screens_test.gd"
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+    PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+    if { [ "$rc" -ne 0 ] || [ "$n_ok" -eq 0 ]; } && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR' | head -3)"
+    fi
+    if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
+      bad "a script did not compile: $(printf '%s\n' "$out" | grep 'SCRIPT ERROR' | head -3)"
+    fi
+
+    # ===============================================================================================
     # The Settings menu's layout (settings_layout.gd, 2026-12-01) in OGUI's own settings_menu.tscn, set
     # up as plugin.gd does: the tabs in three groups with Games and Developer pages of ours; Pause game
     # in menus and Fast cores only on Games, Game crash dumps on Developer; Display as Screen,

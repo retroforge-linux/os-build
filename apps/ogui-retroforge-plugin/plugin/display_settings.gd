@@ -31,6 +31,7 @@ extends RefCounted
 ## The first two and Pixel shift are stored in OGUI's settings (section "retroforge"); absent = the
 ## profile default (Pixel shift: on).
 
+const DisplayConf := preload("display_conf.gd")
 const SECTION := "retroforge"
 const RESOLUTIONS := [
 	["default", "Default (this device)"],
@@ -255,36 +256,18 @@ func board_renderer() -> String:
 	return OS.get_environment("RETROFORGE_UI_RENDERER")
 
 
-func _renderer_conf() -> String:
-	return OS.get_environment("HOME").path_join(".config/retroforge/display.conf")
-
-
 ## The renderer the shell starts with next: the player's choice, else the board's.
 func chosen_renderer() -> String:
-	var chosen := ""
-	if FileAccess.file_exists(_renderer_conf()):
-		for line in FileAccess.get_file_as_string(_renderer_conf()).split("\n", false):
-			var value := line.strip_edges().trim_prefix("UI_RENDERER=")
-			if line.begins_with("UI_RENDERER=") and value in ["opengl", "vulkan"]:
-				chosen = value
-	return chosen if chosen != "" else board_renderer()
+	var chosen := DisplayConf.read("UI_RENDERER")
+	return chosen if chosen in ["opengl", "vulkan"] else board_renderer()
 
 
-## Stores the player's choice for retroforge-session, keeping the file's other lines.
+## Stores the player's choice for retroforge-session.
 func set_renderer(renderer: String) -> void:
-	var path := _renderer_conf()
-	var lines := PackedStringArray()
-	if FileAccess.file_exists(path):
-		for line in FileAccess.get_file_as_string(path).split("\n", false):
-			if not line.begins_with("UI_RENDERER="):
-				lines.append(line)
-	lines.append("UI_RENDERER=" + renderer)
-	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if not f:
-		logger.warn("could not write %s: %s" % [path, error_string(FileAccess.get_open_error())])
+	var err := DisplayConf.write("UI_RENDERER", renderer)
+	if err != OK:
+		logger.warn("could not write %s: %s" % [DisplayConf.path(), error_string(err)])
 		return
-	f.store_string("\n".join(lines) + "\n")
 	logger.info("the shell renders with %s from its next start" % renderer)
 
 

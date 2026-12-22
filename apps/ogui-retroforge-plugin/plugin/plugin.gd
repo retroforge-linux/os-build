@@ -82,6 +82,7 @@ var _in_game := false
 var _loading_screen: CanvasItem  # OGUI's GameLoading, once found
 var _display: RefCounted  # display_settings.gd
 var _panel: RefCounted  # panel_settings.gd: Settings > Display > Refresh rate, Panel calibration
+var _screens: RefCounted  # screen_controls.gd: brightness and refresh rate per screen
 var _overlay: RefCounted  # overlay_hiding.gd
 var _osk_nav: RefCounted  # osk_navigation.gd
 var _touch_keyboard: RefCounted  # touch_keyboard.gd
@@ -359,6 +360,8 @@ func unload() -> void:
 		_display.detach()
 	if _panel:
 		_panel.detach()
+	if _screens:
+		_screens.detach()
 	if _overlay:
 		_overlay.detach()
 	if _touch_keyboard:
@@ -934,8 +937,9 @@ func _add_hardware_card() -> void:
 
 
 ## Settings > Display: Game resolution and Reduced UI resolution (display_settings.gd), then the
-## refresh rate and panel calibration (panel_settings.gd). The stored choices (or the board
-## profile's defaults) are applied at startup whether or not the menu exists.
+## refresh rates (screen_controls.gd, which also has the quick settings menu's) and panel calibration
+## (panel_settings.gd). The stored choices (or the board profile's defaults) are applied at startup
+## whether or not the menu exists.
 func _apply_render_mode() -> void:
 	_display = load(plugin_base.path_join("display_settings.gd")).new()
 	_display.apply_all(get_tree())
@@ -944,7 +948,12 @@ func _apply_render_mode() -> void:
 	else:
 		logger.warn("OGUI display settings layout not found; resolution settings not shown")
 	# Here, before settings_layout.gd adds the Screensaver section before Effects: last in Screen.
+	_screens = load(plugin_base.path_join("screen_controls.gd")).new().setup(get_tree())
+	if not _screens.attach():
+		logger.warn("OGUI quick settings and display settings layouts not found; no refresh rate rows")
+	_screens.rates_changed.connect(_on_refresh_rate_changed)
 	_panel = load(plugin_base.path_join("panel_settings.gd")).new().setup(get_tree())
+	_panel.screens = _screens
 	if not _panel.attach():
 		logger.warn("OGUI display settings layout not found; no Refresh rate or Panel calibration rows")
 
@@ -1073,6 +1082,12 @@ func _pick_frame_cap(building: bool) -> int:
 	if building:
 		return 0
 	return maxi(own, ceili(DisplayServer.screen_get_refresh_rate()))  # -1 when it is not known
+
+
+## The menus' cap follows the refresh rate, once gamescope has switched and its X display says so.
+func _on_refresh_rate_changed() -> void:
+	await get_tree().create_timer(1.0).timeout
+	_set_idle_pacing(_in_game)
 
 
 func _keep_frame_cap(_event: InputEvent = null) -> void:
