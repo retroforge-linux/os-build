@@ -1745,6 +1745,15 @@ if [ -f "$P0131" ] && grep -q "^patches: .* 0131-audio-mix-at-48-khz.patch" "$RO
   ok "project.godot sets the mix rate PipeWire runs at"
 else bad "PipeWire resamples OGUI's stream from 44.1 kHz all the time"; fi
 
+# 0132: input after a dim gave every backlight the first one's level: two screens set apart came back the same.
+CASE="each screen wakes from a dim to its own brightness (0132)"
+P0132="$PATCHES/0132-power-saver-each-screen-wakes-to-its-own-brightness.patch"
+if [ -f "$P0132" ] && grep -q "^patches: .* 0132-power-saver-each-screen-wakes-to-its-own-brightness.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^-				display.set_brightness(percent)$' "$P0132" && grep -q '^+				if percent >= 0.0:$' "$P0132" \
+  && grep -q '^+					display.set_brightness(percent, DisplayManager.VALUE.ABSOLUTE, backlight)$' "$P0132"; then
+  ok "every backlight gets the level it had, one that could not be read none"
+else bad "a dim leaves both screens at the first one's brightness"; fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

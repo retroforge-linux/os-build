@@ -1,0 +1,28 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 12:00:00 +0000
+Subject: [PATCH] PowerSaver: each screen wakes to its own brightness
+
+The dim remembers the level of every backlight, but waking set the first one's
+on all of them, so on a device with two screens both came back at the same
+brightness.
+
+Give each backlight its own level back.
+---
+diff --git a/core/systems/power/power_saver.gd b/core/systems/power/power_saver.gd
+--- a/core/systems/power/power_saver.gd
++++ b/core/systems/power/power_saver.gd
+@@ -135,9 +135,11 @@
+ 		if dimmed:
+ 			dimmed = false
+ 			logger.debug("Reverting brightness setting from activity")
+-			for percent in prev_brightness.values():
+-				display.set_brightness(percent)
+-				break
++			# Each screen has its own level; -1 is one that could not be read
++			for backlight in prev_brightness:
++				var percent: float = prev_brightness[backlight]
++				if percent >= 0.0:
++					display.set_brightness(percent, DisplayManager.VALUE.ABSOLUTE, backlight)
+ 			DirAccess.remove_absolute(UNDIM_FILE)
+ 			# Set the FPS limit
+ 			logger.debug("Reverting FPS from activity")
