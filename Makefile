@@ -822,6 +822,7 @@ $(SSHKEY_STAMP):
 # That is what makes "this root and the software that boots it came from one build" true by
 # construction. No cycle: the initramfs is built from work/base, never from the assembled root.
 $(ROOTFS): $(KERNEL) $(INITRAMFS) $(BOOTDATA) boot/splash-dtbs.sh $(BASE_STAMP) $(FW_LINUX) $(FW_QCOM) $(PLUGIN_ZIP) $(GPTK_LIB) $(MESA_X86_DEP) $(ASSEMBLE_SRC) $(MODE_STAMP) $(VERSION_STAMP) $(SCRAPER_STAMP) $(SSHKEY_STAMP) $(DEV_CA) | $(BUILD_STAMP)
+	$(ROOTFS_DIR)/fetch-chromium.sh   # the browser's pinned packages (host, idempotent): STAGE chromium unpacks them
 	$(DOCKER) $(DEV_ENV) $(SCRAPER_ENV) $(ID_ENV) -e RETROFORGE_DEBUG -e RETROFORGE_X86_MESA $(BUILD_IMG) \
 	  $(ROOTFS_DIR)/assemble-rootfs.sh /src/work/base
 

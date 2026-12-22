@@ -389,6 +389,11 @@ ok(found["ready"] and f"fake chromium on {os.path.join(os.path.dirname(os.path.d
 
 # ---- the image's own copy ------------------------------------------------------------------------
 CASE = "image"
+make, flow, asm = (open(os.path.join(ROOT, f)).read() for f in ("Makefile", "rootfs/build-image.sh", "rootfs/assemble-rootfs.sh"))
+rule = make[make.index("$(ROOTFS): "):]
+ok(0 < rule.index("/fetch-chromium.sh") < rule.index("/assemble-rootfs.sh /src/work/base")
+   and flow.index("rootfs/fetch-chromium.sh") < flow.index("rootfs/assemble-rootfs.sh \"$BASE_CTR\"")
+   and "lib-assemble-chromium.sh" in asm, "both ways to build the root fetch the packages before it is assembled")
 sys.path.insert(0, os.path.join(ROOT, "rootfs/overlay/usr/lib/retroforge/python"))
 sys.dont_write_bytecode = True
 import chromium_setup  # noqa: E402
