@@ -49,6 +49,10 @@
 # pipeline caches the driver checks and rewrites in place. Saves, settings and anything else that is
 # not a cache are never touched.
 #
+# CUT SHORT. On a new board retroforge-fit-board reboots at once (reboot -ff), often while this runs. The
+# record is written last, so the next boot clears the rest, and it is synced as it is written: a card
+# came back with one that named no board (AYN Odin 2 Portal, 2026-12-21) and counted as the same board.
+#
 # The journal says what was removed and how big it was. A removal that fails is a warning, and the
 # record still moves to the new board: trying again at every boot would also take the new board's own
 # Mesa cache each time, for a folder that would most likely fail the same way.
@@ -98,9 +102,15 @@ write_record() {
     mkdir -p "${RECORD%/*}" && {
         printf '# The board these caches were built on (/usr/lib/retroforge/board-caches).\n'
         printf 'SOC=%s\nGPU=%s\nMODEL=%s\n' "$soc" "$gpu" "$name"
-    } >"$RECORD.tmp" && mv -f "$RECORD.tmp" "$RECORD" \
+    } >"$RECORD.tmp" && sync -- "$RECORD.tmp" && mv -f "$RECORD.tmp" "$RECORD" && sync -- "${RECORD%/*}" \
         || { rm -f "$RECORD.tmp"; log "warning: could not write $RECORD"; return 1; }
 }
+
+# A record that names neither is one a crash cut short: nothing tells which board it was.
+if [ -n "$had_record" ] && [ -z "$old_soc" ] && [ -z "$old_gpu" ]; then
+    log "the record of the last board is unreadable"
+    had_record=""
+fi
 
 if [ -z "$had_record" ]; then
     write_record && log "recorded this board ($name: ${soc:-no SoC class}, GPU ${gpu:-unknown}); no caches cleared"
@@ -204,129 +214,6 @@ if [ -n "$cpu_changed" ]; then
     done < <(steam_libraries | awk '!seen[$0]++')
     remove "$STORES"/shadercache/*/fex-emu/DiskCache "$CACHE/fex-emu/DiskCache"
     emulator_caches cpu
-fi
-
-write_record() {
-    mkdir -p "${RECORD%/*}" && {
-        printf '# The board these caches were built on (/usr/lib/retroforge/board-caches).\n'
-        printf 'SOC=%s\nGPU=%s\nMODEL=%s\n' "$soc" "$gpu" "$name"
-    } >"$RECORD.tmp" && mv -f "$RECORD.tmp" "$RECORD" \
-        || { rm -f "$RECORD.tmp"; log "warning: could not write $RECORD"; return 1; }
-}
-
-if [ -z "$had_record" ]; then
-    write_record && log "recorded this board ($name: ${soc:-no SoC class}, GPU ${gpu:-unknown}); no caches cleared"
-    exit 0
-fi
-
-gpu_changed="" cpu_changed=""
-[ -n "$old_gpu" ] && [ -n "$gpu" ] && [ "$old_gpu" != "$gpu" ] && gpu_changed=1
-[ -n "$old_soc" ] && [ -n "$soc" ] && [ "$old_soc" != "$soc" ] && cpu_changed=1
-
-if [ -z "$gpu_changed" ] && [ -z "$cpu_changed" ]; then
-    if [ "$old_soc" != "$soc" ] || [ "$old_gpu" != "$gpu" ] || [ "$old_name" != "$name" ]; then
-        write_record && [ "$old_name" != "$name" ] \
-            && log "moved from ${old_name:-another board} to $name: same SoC and GPU, caches kept"
-    fi
-    exit 0
-fi
-
-which=GPU
-[ -n "$cpu_changed" ] && which=CPU
-[ -n "$gpu_changed" ] && [ -n "$cpu_changed" ] && which="GPU and CPU"
-log "moved from ${old_name:-another board} (${old_soc:-?}, GPU ${old_gpu:-?}) to $name (${soc:-?}, GPU ${gpu:-?}):" \
-    "clearing the old board's $which caches"
-
-total_kib=0 failed=""
-# shellcheck disable=SC2088  # a literal ~ in what the player reads, not a path
-tilde() { case "$1" in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
-size() { awk -v k="$1" 'BEGIN { if (k >= 1024) printf "%.1f MiB", k / 1024; else printf "%d KiB", k }'; }
-kib_of() { du -sk -- "$@" 2>/dev/null | awk '{ s += $1 } END { print s + 0 }'; }
-
-remove() {  # remove PATH...: each one there, logged with its size
-    local p kib
-    for p in "$@"; do
-        [ -e "$p" ] || [ -L "$p" ] || continue
-        kib=$(kib_of "$p")
-        rm -rf -- "$p" 2>/dev/null
-        if [ -e "$p" ] || [ -L "$p" ]; then
-            log "warning: could not remove $(tilde "$p")"; failed=1
-        else
-            total_kib=$((total_kib + kib)); log "removed $(tilde "$p") ($(size "$kib"))"
-        fi
-    done
-}
-
-emulator_caches() {  # emulator_caches gpu|cpu: each definition's caches for that board part
-    local list emu rel files p before n kib errs rc
-    errs=$(mktemp) || { log "warning: no temporary file: the emulators' $1 caches stay"; failed=1; return; }
-    list=$(python3 -I "$FOOTPRINT" board-caches "$1" "$EMU_DATA_DIR" 2>"$errs"); rc=$?
-    while IFS= read -r l; do log "$l"; done <"$errs"
-    rm -f -- "$errs"
-    if [ "$rc" != 0 ]; then
-        log "warning: could not read the emulators' $1 caches from their definitions"; failed=1
-        return
-    fi
-    while IFS=$'\t' read -r emu rel files; do
-        [ -n "$rel" ] || continue
-        p=$HOME/$rel
-        if [ -z "$files" ]; then
-            remove "$p"
-            continue
-        fi
-        [ -d "$p" ] && [ ! -L "$p" ] || continue
-        before=$(kib_of "$p")
-        n=$(find "$p" -type f -name "$files" -delete -print 2>/dev/null | wc -l)
-        if [ "$n" -gt 0 ]; then
-            kib=$((before - $(kib_of "$p"))); [ "$kib" -ge 0 ] || kib=0
-            total_kib=$((total_kib + kib)); log "removed $n $emu files ($files) under $(tilde "$p") ($(size "$kib"))"
-        fi
-        if [ -n "$(find "$p" -type f -name "$files" -print -quit 2>/dev/null)" ]; then
-            log "warning: could not remove every $emu file ($files) under $(tilde "$p")"; failed=1
-        fi
-    done <<<"$list"
-}
-
-steam_libraries() {  # the client's root, then each "path" of libraryfolders.vdf (as steam-library reads it)
-    printf '%s\n' "${STEAM_ROOT%/}"
-    sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' \
-        "$STEAM_ROOT/steamapps/libraryfolders.vdf" 2>/dev/null | sed 's/\\\\/\\/g; s,/*$,,'
-}
-
-# --- GPU --------------------------------------------------------------------------------------------
-if [ -n "$gpu_changed" ]; then
-    remove "$CACHE/mesa_shader_cache_db" "$CACHE/mesa_shader_cache"
-    emulator_caches gpu
-    for profile in "$STEAM_ROOT/config/htmlcache" "$STORES/xbox/profile" "$CONFIG/chromium"; do
-        [ -d "$profile" ] || continue
-        remove "$profile/GrShaderCache" "$profile/GraphiteDawnCache" "$profile/ShaderCache"
-        for sub in "$profile"/*/; do
-            sub=${sub%/}
-            [ -d "$sub" ] && [ ! -L "$sub" ] || continue
-            remove "$sub/GPUCache" "$sub/DawnWebGPUCache" "$sub/DawnGraphiteCache" "$sub/DawnCache"
-        done
-    done
-fi
-
-# --- CPU --------------------------------------------------------------------------------------------
-if [ -n "$cpu_changed" ]; then
-    while IFS= read -r lib; do
-        [ -n "$lib" ] || continue
-        remove "$lib"/steamapps/shadercache/*/fex-emu/DiskCache
-    done < <(steam_libraries | awk '!seen[$0]++')
-    remove "$STORES"/shadercache/*/fex-emu/DiskCache "$CACHE/fex-emu/DiskCache"
-    rpcs3=$CACHE/rpcs3/cache
-    if [ -d "$rpcs3" ]; then
-        before=$(kib_of "$rpcs3")
-        n=$(find "$rpcs3" -type f -name '*.obj' -delete -print 2>/dev/null | wc -l)
-        if [ "$n" -gt 0 ]; then
-            kib=$((before - $(kib_of "$rpcs3"))); [ "$kib" -ge 0 ] || kib=0
-            total_kib=$((total_kib + kib)); log "removed $n RPCS3 LLVM objects under $(tilde "$rpcs3") ($(size "$kib"))"
-        fi
-        if [ -n "$(find "$rpcs3" -type f -name '*.obj' -print -quit 2>/dev/null)" ]; then
-            log "warning: could not remove every RPCS3 LLVM object under $(tilde "$rpcs3")"; failed=1
-        fi
-    fi
 fi
 
 write_record

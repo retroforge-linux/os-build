@@ -158,8 +158,19 @@ grep -q "moved from Retroid Pocket 5 (SM8250, GPU 0x5143:0x06050002) to KONKR Po
   && grep -q "freed " <<<"$ERR" \
   && ok "the journal names the move, each removal with its size (disk use: 4 KiB on tmpfs, 8-12 on the runner's ext4), and the total" || bad "log: $ERR"
 ! grep -q "warning" <<<"$ERR" && ok "no warnings" || bad "warnings: $ERR"
+[ "$(grep -c "moved from" <<<"$ERR")" = 1 ] && [ "$(grep -c "freed " <<<"$ERR")" = 1 ] \
+  && ok "cleared once (the script held its older body too, and did it twice)" || bad "log: $ERR"
 before="$(cat "$RECORD")"; run
 [ -z "$ERR" ] && [ "$(cat "$RECORD")" = "$before" ] && ok "the next boot on the new board does nothing" || bad "second run: $ERR"
+
+# =================================================================================================
+CASE="a record cut short by the reboot on a new board (AYN Odin 2 Portal, 2026-12-21)"
+populate; mkdir -p "${RECORD%/*}"; : >"$RECORD"; board "${FIT[@]}"; run
+[ "$RC" = 0 ] && there "${GPU_CACHES[@]}" "${CPU_CACHES[@]}" "${KEPT[@]}" && [ "$(field SOC)" = SM8750 ] \
+  && grep -q "the record of the last board is unreadable" <<<"$ERR" && ! grep -q "same SoC and GPU" <<<"$ERR" \
+  && ok "said as it is, not taken for the same board; this board recorded" || bad "rc $RC: $ERR"
+grep -q '>"$RECORD.tmp" && sync -- "$RECORD.tmp" && mv -f "$RECORD.tmp" "$RECORD" && sync -- "${RECORD%/\*}"' "$CLI" \
+  && ok "and the record is on the card before anything can reboot" || bad "the record is not synced"
 
 # =================================================================================================
 CASE="another GPU on the same SoC class"
