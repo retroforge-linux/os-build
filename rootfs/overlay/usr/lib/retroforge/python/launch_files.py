@@ -8,7 +8,9 @@
 # WHAT. The list is made here, once per Proton and runtime version: RECORD_AFTER s into a game, the
 # ranges of the two folders' files that are in memory (mincore). Over MAX_BYTES is no launch's: Proton
 # was just unpacked, or a prefix was made of it, and the next game's launch lists it instead. Kept in
-# ~/.cache/retroforge/launch-files, one file per Proton and runtime, for the versions it was made for.
+# ~/.cache/retroforge/launch-files, one file per Proton and runtime, for the versions it was made for. Lists
+# of before MADE_BY 2 held the DLLs that Proton copied at every launch, which it now reads only when they
+# changed (proton_copies.py): they are made again.
 #
 # HOW. Both run beside the launch as processes of their own (`launch_files.py read|record PROTON
 # RUNTIME`), not threads: the launchers fork with a preexec_fn. The launch ends them as it ends, since OGUI
@@ -33,6 +35,7 @@ MEMINFO = os.environ.get("RETROFORGE_MEMINFO", "/proc/meminfo")
 MAX_BYTES = 400 << 20
 MIN_FREE = 1 << 30
 STEP = 256 << 10
+MADE_BY = 2
 
 
 def log(msg):
@@ -41,7 +44,7 @@ def log(msg):
 
 def versions(proton, runtime):
     """What a list is good for: both folders at their versions; None when either says none."""
-    out = []
+    out = [["launch_files", MADE_BY]]
     for path in (os.path.join(proton, "version"), os.path.join(runtime, "VERSIONS.txt")):
         try:
             st = os.stat(path)

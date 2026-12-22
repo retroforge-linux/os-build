@@ -447,6 +447,11 @@ exec 3<&-
 # TEST SEAMS: RETROFORGE_UPDATE_RUN, RETROFORGE_UPDATE_PLAYING_RUN (the two ways a run is started).
 BACKGROUND=${RETROFORGE_BACKGROUND:-/usr/lib/retroforge/background}
 [ -x "$BACKGROUND" ] && "$BACKGROUND" thaw
+# Our Protons' own settings as this image writes them (steam-compat-tools settings: no network), once the
+# shell is up: an OS update finds the Protons installed before it.
+if [ -x "${RETROFORGE_STEAM_COMPAT_TOOLS:=/usr/lib/retroforge/steam-compat-tools}" ]; then
+  ( sleep "${RETROFORGE_TOOL_SETTINGS_DELAY:-20}"; nice -n 19 "$RETROFORGE_STEAM_COMPAT_TOOLS" settings ) </dev/null >/dev/null &
+fi
 case "${RETROFORGE_UPDATE_DELAY:=900}" in
   off) ;;
   *)

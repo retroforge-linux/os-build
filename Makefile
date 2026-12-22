@@ -523,6 +523,7 @@ test: verify-lock ## Run every offline suite (host, no build needed)
 	bash $(TESTS_DIR)/test-waits.sh
 	bash $(TESTS_DIR)/test-wine-end.sh
 	bash $(TESTS_DIR)/test-launch-files.sh
+	bash $(TESTS_DIR)/test-proton-copies.sh
 	bash $(TESTS_DIR)/test-plugin.sh
 	bash $(TESTS_DIR)/test-devtools-pack.sh
 	bash $(TESTS_DIR)/test-plugin-install.sh

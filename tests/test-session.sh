@@ -617,12 +617,16 @@ if [ -e /etc/retroforge/session.conf ] || [ -e /usr/lib/retroforge/device-env ];
 else
   printf '#!/bin/sh\necho "store $*" >> "%s/log"\n' "$T" >"$T/store-fake"
   chmod +x "$T/store-fake"
-  UPDATE_DELAY=0.3 RETROFORGE_UPDATE_EVERY=0.3 RETROFORGE_STORE_TOOL="$T/store-fake" RETROFORGE_UPDATE_RUN=env run_session
+  RETROFORGE_STEAM_COMPAT_TOOLS="$T/store-fake" RETROFORGE_TOOL_SETTINGS_DELAY=0.2 \
+    UPDATE_DELAY=0.3 RETROFORGE_UPDATE_EVERY=0.3 RETROFORGE_STORE_TOOL="$T/store-fake" RETROFORGE_UPDATE_RUN=env run_session
   if waitfor '[ "$(grep -c "^store update --scheduled$" "$T/log")" -ge 2 ]'; then
     ok "RETROFORGE_UPDATE_DELAY s after the shell, then every RETROFORGE_UPDATE_EVERY s: store update --scheduled"
   else
     bad "no background update: $(grep '^store' "$T/log") $(tail -3 "$T/session.out")"
   fi
+  waitfor 'grep -qx "store settings" "$T/log"' && [ "$(grep -c '^store settings$' "$T/log")" = 1 ] \
+    && ok "once the shell is up, our Protons' own settings are brought up to date, once (steam-compat-tools settings)" \
+    || bad "steam-compat-tools settings: $(grep -c '^store settings$' "$T/log") time(s)"
   touch "$T/client-exit"; waitfor "! kill -0 $spid 2>/dev/null"; wait "$spid" 2>/dev/null
   n=$(grep -c "^store update --scheduled$" "$T/log"); sleep 1
   [ "$(grep -c "^store update --scheduled$" "$T/log")" -le $((n + 1)) ] \

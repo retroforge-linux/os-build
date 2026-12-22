@@ -10,6 +10,9 @@
 #                               ours as the GPU needs it (below). Another run holding the lock: exit
 #                               at once, or with --wait, wait for it and then run (the store and
 #                               retroforge-proton, which need the tool when it ends)
+#   steam-compat-tools settings our user_settings.py and Proton's copies (below) in every tool of ours, as
+#                               install leaves them; no network (retroforge-session, for the tools an
+#                               OS update finds installed)
 #   steam-compat-tools status   print (JSON) the tool this device takes and what is installed of it:
 #                               {"name", "display_name", "author", "homepage", "installed": tag or
 #                               null, "path": its complete folder or null, "armv8": true on an ARMv8.0
@@ -88,6 +91,10 @@
 # descriptor our Turnip gives these GPUs (proton-cachyos-armv8 r6), so D3D12 keeps descriptor buffers
 # there too (user, 2026-12-05).
 #
+# PROTON'S COPIES (user, 2026-12-22). Today's text also loads retroforge_copies.py, which this puts beside it
+# (python/proton_copies.py): Proton copied the same 123 MB of DLLs into the game's prefix at every launch,
+# and now copies only what changed. With a user_settings.py of the player's own, Proton copies as it did.
+#
 # Nothing here tells Steam to use the tool (config.vdf is not edited). retroforge-steam-proton does, on
 # ARMv8.0 CPUs and where the GPU needs Sarek; elsewhere the player picks it per game (Properties >
 # Compatibility) or as the Steam Play default (docs/steam-arm64.md).
@@ -151,6 +158,8 @@ TMP_PREFIX = ".retroforge-compat-tools-"
 NEXT = os.path.join(STEAM_ROOT, ".retroforge-compat-tools.next")
 MARKER = ".retroforge-pin"
 SETTINGS = "user_settings.py"
+COPIES = "retroforge_copies.py"  # in a tool's folder: COPIES_SOURCE
+COPIES_SOURCE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "python", "proton_copies.py")
 VDF = "compatibilitytool.vdf"
 # What Steam reads from a tool's folder, and the tool's entry point.
 TOOL_FILES = (VDF, "toolmanifest.vdf", "proton")
@@ -217,7 +226,8 @@ user_settings = {
     "PROTON_DXVK_SAREK": {"sarek": "1", "dxvk": "0"}.get(_choice(), "@DEFAULT@"),
 }
 """
-DXVK_SETTINGS = DXVK_SETTINGS_V1 + """
+# With the driver query's end, until 2026-12-22; DXVK_SETTINGS adds PROTON'S COPIES.
+DXVK_SETTINGS_V2 = DXVK_SETTINGS_V1 + """
 # Steam's driver query (d3ddriverquery64.exe, D3D11 and D3D12) ends at once: Steam runs it with this tool at
 # every start of the client, two Wine starts beside the first game, and the shader caches it picks brought
 # no shader a game created here (Hades, 2026-11-23).
@@ -225,19 +235,28 @@ import sys as _sys
 if any(_arg.endswith("d3ddriverquery64.exe") for _arg in _sys.argv[1:]):
     raise SystemExit(1)
 """
+DXVK_SETTINGS = DXVK_SETTINGS_V2 + """
+# Proton copied the same 123 MB of DLLs into the game's prefix at every launch: only what changed is
+# copied (retroforge_copies.py, beside this file). Without it Proton copies as it always did.
+try:
+    import retroforge_copies as _copies
+    _copies.install()
+except Exception as _err:
+    print(f"RetroForge: Proton's copies as always: {_err}", file=_sys.stderr)
+"""
 
 
 # What the Adreno 610/613 (need) got from 2026-12-04 (user, once Mesa 0043 let upstream DXVK run there) to
 # 2026-12-05: the per-game text with SAREK_SETTINGS's vkd3d-proton settings. Still ours (our_settings), and
 # replaced by settings_text's at the next run.
 _PER_GAME = '    "PROTON_DXVK_SAREK": {"sarek": "1", "dxvk": "0"}.get(_choice(), "@DEFAULT@"),\n'
-DXVK_LOW_SETTINGS = DXVK_SETTINGS.replace(_PER_GAME, _PER_GAME + """\
+DXVK_LOW_SETTINGS = DXVK_SETTINGS_V2.replace(_PER_GAME, _PER_GAME + """\
     # vkd3d-proton (D3D12) in the 4 descriptor sets these GPUs offer: one mutable set, no descriptor
     # buffers. Its default layout needs 5, and the game's root signatures fail.
     "VKD3D_CONFIG": "mutable_single_set",
     "VKD3D_DISABLE_EXTENSIONS": "VK_EXT_descriptor_buffer",
 """)
-assert DXVK_LOW_SETTINGS != DXVK_SETTINGS
+assert DXVK_LOW_SETTINGS != DXVK_SETTINGS_V2
 
 
 def settings_text(need, default, template=DXVK_SETTINGS):
@@ -563,7 +582,7 @@ def our_settings(path):
     try:
         with open(path, encoding="utf-8") as f:
             return f.read() in (SAREK_SETTINGS,) + LEGACY_SETTINGS + tuple(
-                settings_text(need, default, template) for template in (DXVK_SETTINGS, DXVK_SETTINGS_V1)
+                settings_text(need, default, template) for template in (DXVK_SETTINGS, DXVK_SETTINGS_V2, DXVK_SETTINGS_V1)
                 for need in (True, False) for default in (True, False)) + tuple(
                 settings_text(True, default, DXVK_LOW_SETTINGS) for default in (True, False))
     except (OSError, UnicodeDecodeError):
@@ -571,19 +590,23 @@ def our_settings(path):
 
 
 def settings_on(tool, text):
-    """Writes our user_settings.py (text: settings_text's) into tool, unless the player has one of their own
-    there."""
+    """Writes our user_settings.py (text: settings_text's) and what it loads (COPIES) into tool, unless the
+    player has a user_settings.py of their own there."""
     path = os.path.join(tool, SETTINGS)
     if os.path.lexists(path) and not our_settings(path):
         log(f"{path} is the player's own; not writing PROTON_DXVK_SAREK into it")
         return
-    try:
-        with open(path, encoding="utf-8") as f:
-            if f.read() == text:
-                return
-    except (OSError, UnicodeDecodeError):
-        pass
-    write(path, text)  # also over an earlier release's text, or another GPU's
+    with open(COPIES_SOURCE, encoding="utf-8") as f:
+        copies = f.read()
+    for name, want in ((COPIES, copies), (SETTINGS, text)):  # COPIES first: SETTINGS loads it
+        path = os.path.join(tool, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                if f.read() == want:
+                    continue
+        except (OSError, UnicodeDecodeError):
+            pass
+        write(path, want)  # also over an earlier release's text, or another GPU's
 
 
 def our_tools():
@@ -838,10 +861,17 @@ def main(argv):
             log(str(err))
             return 1
         return 0
-    if argv[1:] not in (["install"], ["install", "--wait"]):
-        log("usage: steam-compat-tools install [--wait]|status")
+    if argv[1:] not in (["install"], ["install", "--wait"], ["settings"]):
+        log("usage: steam-compat-tools install [--wait]|settings|status")
         return 2
     text = settings_text(needs_sarek(), sarek_default())
+    if argv[1:] == ["settings"]:
+        try:
+            sarek(text)
+        except OSError as err:
+            log(f"could not write {SETTINGS} into the installed tools: {err}")
+            return 1
+        return 0
     rc, path = 0, None
     try:
         path = install(read_pin(), text, wait=argv[2:] == ["--wait"])

@@ -877,6 +877,25 @@ open(sys.argv[2], "w").write(m.settings_text(False, sys.argv[3] == "True", m.DXV
     && ok "the per-game text before the driver query's end (default $default): ours, rewritten in today's text" || bad "rc=$RC err=$ERR"
 done
 
+# Until 2026-12-22 the text had no copies of Proton's. `settings` rewrites it with no network and no download.
+python3 -I -c '
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("helper", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("helper", loader))
+loader.exec_module(m)
+open(sys.argv[2], "w").write(m.settings_text(False, False, m.DXVK_SETTINGS_V2))' "$HELPER" "$TOOL/user_settings.py"
+! grep -q retroforge_copies "$TOOL/user_settings.py" || bad "the text of before loads Proton's copies"
+rm -f "$TOOL/retroforge_copies.py"
+SAREK=off tools settings
+[ "$RC" = 0 ] && [ -z "$OUT$ERR" ] && grep -q retroforge_copies "$TOOL/user_settings.py" && [ "$(settings "$TOOL")" = "$DXVK_OFF" ] \
+  && cmp -s "$TOOL/retroforge_copies.py" "$ROOT/rootfs/overlay/usr/lib/retroforge/python/proton_copies.py" && [ "$(asked)" = 0 ] \
+  && ok "settings: the text before Proton's copies, rewritten in today's with the file it loads; GitHub not asked" || bad "rc=$RC out=$OUT err=$ERR asked=$(asked) $(ls "$TOOL")"
+printf 'user_settings = {"PROTON_LOG": "1"}\n' >"$TOOL/user_settings.py"; rm -f "$TOOL/retroforge_copies.py"
+SAREK=off tools settings
+[ "$RC" = 0 ] && grep -q PROTON_LOG "$TOOL/user_settings.py" && [ ! -e "$TOOL/retroforge_copies.py" ] \
+  && ok "settings: the player's own stays, with nothing beside it" || bad "rc=$RC err=$ERR $(ls "$TOOL")"
+rm -f "$TOOL/user_settings.py"
+
 CASE="helper: an update"
 tools install
 mktool "$D2" v2
