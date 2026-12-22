@@ -10,7 +10,7 @@
 # serial changes; it is off with no setting at all (nothing asked yet), only INSIGHTS=on (first boot's page or the
 # Settings toggle) lets it run, and nothing else switches it either way; a first report inserts
 # and a second updates (report_count, first_seen kept, last_seen moved, version history row per build);
-# a dead server costs exactly ATTEMPTS tries and exit 1; the server refuses malformed IDs and never
+# a dead server costs exactly ATTEMPTS tries and exit 4; the server refuses malformed IDs and never
 # stores an IP; the stats page needs its password and then shows the device. Runs on the host with no
 # root and no device; needs php-cli with pdo_sqlite (skipped without it).
 set -uo pipefail
@@ -152,10 +152,18 @@ check "turned on: condition passes"    '[[ $rc == 0 ]]'
 ROW=$(sed -n 's/^\tdescription = "\(.*\)"$/\1/p' "$ROOT/apps/ogui-retroforge-plugin/plugin/insights_setting.gd")
 check "the Settings row points at the public stats" 'grep -qF "https://insights.retroforge.org" <<<"$ROW"'
 
-# --- dead server: 3 tries then exit 1 ----------------------------------------------------------
+# --- dead server: 3 tries then exit 4 (never reached: the unit does not fail) ----------------------------------------------------------
 out=$(python3 "$CLIENT" run 2>&1); rc=$?
-check "dead server exits 1"            '[[ $rc == 1 ]]'
+check "server never reached exits 4"   '[[ $rc == 4 ]]'
+check "the unit takes 4 as no failure" 'grep -qx "SuccessExitStatus=4" "$ROOT/rootfs/overlay/usr/lib/systemd/system/retroforge-insights.service"'
 check "dead server tried 3 times"      '[[ $(grep -c "failed" <<<"$out") == 3 ]]'
+
+# --- a server that answers and refuses: a real failure ------------------------------------------
+python3 -m http.server --bind 127.0.0.1 --directory "$F" $((PORT + 1)) >/dev/null 2>&1 & REFUSER=$!  # POST: 501
+for _ in $(seq 50); do (exec 3<>"/dev/tcp/127.0.0.1/$((PORT + 1))") 2>/dev/null && break; sleep 0.1; done
+out=$(RETROFORGE_INSIGHTS_URL="http://127.0.0.1:$((PORT + 1))/" python3 "$CLIENT" run 2>&1); rc=$?
+kill $REFUSER; wait $REFUSER 2>/dev/null
+check "a server that refuses exits 1"  '[[ $rc == 1 ]] && grep -q "HTTP 501" <<<"$out"'
 
 # --- live server -------------------------------------------------------------------------------
 DB=$TMP/www/data/insights.db

@@ -9,6 +9,7 @@
 # exit 0 = reported, or insights is off (not a failure)
 # exit 1 = every attempt failed
 # exit 2 = usage
+# exit 4 = the server was never reached (no network): not a failure of the unit
 #
 # WHAT IS SENT. One JSON object (see collect()): a device ID, OS name/version/build, SoC, device model,
 # kernel release, RAM, the size of the boot disk and whether it is internal (UFS/eMMC) or the SD card,
@@ -32,7 +33,7 @@
 # ExecCondition runs `enabled` first. The file lives on /home, so the choice survives every OTA.
 #
 # RETRY POLICY. Attempt 1 when the unit starts (two minutes after boot, or when the switch is
-# written); on failure, up to two more attempts 5 minutes apart, then exit 1 until the next boot. A
+# written); on failure, up to two more attempts 5 minutes apart, then exit 1 (4 when offline) until the next boot. A
 # boot that has already reported sends nothing more.
 import hashlib
 import json
@@ -363,6 +364,7 @@ def run():
         log(f"no SoC serial at {SERIAL_FILE}; nothing sent")
         save_state("skipped", "no serial")
         return 0
+    answered = False  # by the server, whatever it said
     for attempt in range(1, ATTEMPTS + 1):
         # Re-read the switch each round: a user who switches it off during the wait is obeyed.
         if not enabled()[0]:
@@ -374,12 +376,13 @@ def run():
             log(f"reported on attempt {attempt} ({detail})")
             save_state("ok", detail)
             return 0
+        answered = answered or detail.startswith("HTTP ")
         log(f"attempt {attempt}/{ATTEMPTS} failed: {detail}")
         if attempt < ATTEMPTS:
             time.sleep(INTERVAL)
     save_state("failed", detail)
     log(f"giving up until next boot after {ATTEMPTS} attempts")
-    return 1
+    return 1 if answered else 4
 
 
 def status():

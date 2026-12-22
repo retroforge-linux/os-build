@@ -63,6 +63,7 @@ check "unknown verb refused" '! "$CLI" nope 2>/dev/null'
 CASE=wiring
 S="$ROOT/rootfs/overlay"
 check "session thaws at start" 'grep -q "\"\$BACKGROUND\" thaw" "$S/usr/bin/retroforge-session"'
+check "offline (exit 4) is no failed scheduled update" '[[ $(grep -c "unit=retroforge-store-update -p SuccessExitStatus=4 " "$S/usr/bin/retroforge-session") == 2 ]]'
 check "scheduled update through it" 'grep -q "\$BACKGROUND run --wait --unit=retroforge-store-update" "$S/usr/bin/retroforge-session"'
 check "shader fetch through it" 'grep -q "\[BACKGROUND, \"run\", \"--\"\]" "$S/usr/bin/retroforge-steam-direct"'
 check "store art through it" 'grep -q "Spawn.run(BACKGROUND, \[\"run\", \"--\", tool, store, \"art\"\])" "$ROOT/apps/ogui-retroforge-plugin/plugin/library_store.gd"'

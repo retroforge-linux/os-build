@@ -19,6 +19,8 @@ ExecCondition=/usr/bin/retroforge-insights enabled
 ExecStartPre=/usr/lib/retroforge/wait-no-game
 TimeoutStartSec=infinity
 ExecStart=/usr/bin/retroforge-insights run
+# 4: no network. A handheld away from its Wi-Fi showed a failed unit at every boot.
+SuccessExitStatus=4
 Restart=no
 CPUSchedulingPolicy=idle
 IOSchedulingClass=idle

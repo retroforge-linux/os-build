@@ -454,9 +454,9 @@ case "${RETROFORGE_UPDATE_DELAY:=900}" in
       ( sleep "$RETROFORGE_UPDATE_DELAY"
         while kill -0 "$CLIENT_PID" 2>/dev/null; do
           if "$RETROFORGE_STORE_TOOL" play-updates 2>/dev/null | grep -q '"while_playing": true'; then
-            run=${RETROFORGE_UPDATE_PLAYING_RUN:-systemd-run --user --quiet --collect --wait --unit=retroforge-store-update -p Nice=10 -p IOSchedulingClass=idle --}
+            run=${RETROFORGE_UPDATE_PLAYING_RUN:-systemd-run --user --quiet --collect --wait --unit=retroforge-store-update -p SuccessExitStatus=4 -p Nice=10 -p IOSchedulingClass=idle --}
           else
-            run=${RETROFORGE_UPDATE_RUN:-$BACKGROUND run --wait --unit=retroforge-store-update -p Nice=10 -p IOSchedulingClass=idle --}
+            run=${RETROFORGE_UPDATE_RUN:-$BACKGROUND run --wait --unit=retroforge-store-update -p SuccessExitStatus=4 -p Nice=10 -p IOSchedulingClass=idle --}
           fi
           $run "$RETROFORGE_STORE_TOOL" update --scheduled || true
           sleep "${RETROFORGE_UPDATE_EVERY:-21600}"
