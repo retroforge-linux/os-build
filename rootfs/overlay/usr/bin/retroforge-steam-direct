@@ -63,6 +63,7 @@ import zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "retroforge", "python"))
 import crash_dumps  # noqa: E402
 import fastcores  # noqa: E402
+import launch_files  # noqa: E402  (Proton and its runtime read ahead from Play: shared with the store helper)
 import game_fixes  # noqa: E402  (what a game is known to need: /usr/share/retroforge/steam/game-fixes)
 import graphics_api  # noqa: E402
 import steam_tool  # noqa: E402
@@ -954,7 +955,7 @@ def built_plan(appid):
     named = config.get("installscript") if isinstance(config, dict) else None  # STEAM'S INSTALL SCRIPTS
     return {"command": command, "env": env, "workdir": workdir, "stamp": "", "waiting": bool(flags & 2),
             "built": True, "prefix": os.path.join(compat, "pfx"), "lib": lib, "build": "windows", "game": game,
-            "installscript": named if isinstance(named, str) else ""}
+            "installscript": named if isinstance(named, str) else "", "tools": (proton, runtime)}
 
 
 FEX_TOOL_APP = 3127680
@@ -1975,6 +1976,7 @@ def run_built(appid, launch):
     tree = build == "linux" and adopt_orphans()
     if launch["prefix"]:
         wine_end.adopt()
+        launch_files.started(*launch["tools"])
     try:
         proc = subprocess.Popen(fast + host + launch["command"], cwd=launch["workdir"], env=steamcli_env() | env if host else env,
                                 preexec_fn=game_child)
@@ -2039,6 +2041,8 @@ def launch_game(appid):
         log(f"could not start app {appid}: {why}")
         return 1
     os.environ["RETROFORGE_STEAM_ROOT"] = STEAM_ROOT
+    if launch["prefix"]:
+        launch_files.play(*launch["tools"])
     if not crash_dumps.wanted():
         try:
             resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))

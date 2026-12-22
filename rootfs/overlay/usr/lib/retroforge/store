@@ -204,6 +204,7 @@ import chromium_setup  # noqa: E402
 import chromium_signin  # noqa: E402
 import crash_dumps  # noqa: E402
 import fastcores  # noqa: E402
+import launch_files  # noqa: E402  (Proton and its runtime read ahead from Play)
 import graphics_api  # noqa: E402
 import steam_tool  # noqa: E402  (needs_sarek, sarek_default, dxvk_choices: DXVK below)
 import shader_cache  # noqa: E402  (Steam's Fossilize recording, for shader-replay)
@@ -907,13 +908,23 @@ def dxvk_sarek(store, gid):
     return choice == "sarek"
 
 
+_TOOLS = {}
+
+
+def launch_tools(store, gid):
+    """(runtime, Proton) of this launch, looked up once: a lookup asks steam-compat-tools each time."""
+    if (store, gid) not in _TOOLS:
+        _TOOLS[store, gid] = runtime_dir(), proton_dir(store, gid)
+    return _TOOLS[store, gid]
+
+
 def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None):
     """The game through Proton in the runtime; its exit status. game_dir is its install folder: Proton
     maps drive S: to the library folder holding it (STEAM_COMPAT_LIBRARY_PATHS), and a game that
     climbs from its program to its content (Unreal: Binaries/Win64 -> ../../) needs room above the
     program. With the working folder there, GRIP saw itself as S:\\Win64\\... and could not find its
     content ("Failed to load Grip.uproject", Air X, 2026-10-24)."""
-    runtime, proton = runtime_dir(), proton_dir(store, gid)
+    runtime, proton = launch_tools(store, gid)
     compat = os.path.dirname(prefix_path(store, gid))
     client = os.path.join(DATA, "steam-client")
     for d in (compat, client):
@@ -956,6 +967,7 @@ def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None):
     env.update(extra_env or {})
     cmd = [os.path.join(runtime, "_v2-entry-point"), "--verb=waitforexitandrun", "--",
            os.path.join(proton, "proton"), "waitforexitandrun", exe] + list(args)
+    launch_files.started(proton, runtime)
     return run_game(store, gid, cmd, env, workdir, f"{exe} with {os.path.basename(proton)} in {os.path.basename(runtime)}, "
                     "protonfixes " + ("off" if "PROTONFIXES_DISABLE" in env else env.get("UMU_ID", "")) +
                     f", Steam app id {env['SteamGameId']}")
@@ -3305,6 +3317,12 @@ def launch(store, gid):
     if extra:
         log(f"{store.name} {gid}: graphics API {api} ({' '.join(extra)})")
         args = graphics_api.with_args(args, extra)
+    if not linux:
+        try:
+            runtime, proton = launch_tools(store.name, gid)
+            launch_files.play(proton, runtime)
+        except Failed:
+            pass  # said where the game is started
     try:
         if not linux:
             prepare_prefix(store.name, gid)
