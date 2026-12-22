@@ -10,6 +10,9 @@
 #                       freezer: no CPU, disk or network), and work started meanwhile waits
 #   background thaw     no game runs any more: the slice goes on where it was
 #   background playing  exit 0 while a game runs
+#   background end PID  a launch needs what PID (work in the slice) holds: TERM, with the slice thawed until
+#                       PID is gone (frozen, it would act on no signal; 60 s at most, as the launch waits:
+#                       python/waits.py), then frozen again if a game runs
 #
 # WHAT RUNS HERE. The scheduled store update (retroforge-session), Steam's shader pre-cache fetched after a
 # game (retroforge-steam-direct) and the store art fetched after a library listing (library_store.gd). Not
@@ -38,6 +41,16 @@ case "${1:-}" in
     $CTL thaw "$SLICE" >/dev/null 2>&1 || true ;;
   playing)
     [ -e "$MARK" ] ;;
+  end)
+    case "${2:-}" in ''|*[!0-9]*) echo "usage: background end PID" >&2; exit 2 ;; esac
+    kill -TERM "$2" 2>/dev/null || exit 0
+    n=0  # thawed again each time: the freeze of the game now starting may come after the first
+    while [ -d "/proc/$2" ] && [ "$n" -lt 300 ]; do
+      $CTL thaw "$SLICE" >/dev/null 2>&1 || true
+      sleep 0.2
+      n=$((n + 1))
+    done
+    [ ! -e "$MARK" ] || $CTL freeze "$SLICE" >/dev/null 2>&1 || true ;;
   run)
     shift
     opts=""
@@ -56,6 +69,6 @@ case "${1:-}" in
     # shellcheck disable=SC2086  # the options are words, as given
     exec ${RETROFORGE_BACKGROUND_RUN:-systemd-run --user --quiet --collect --slice=$SLICE} $opts -- "$@" ;;
   *)
-    echo "usage: background run [OPTIONS...] -- COMMAND... | freeze | thaw | playing" >&2
+    echo "usage: background run [OPTIONS...] -- COMMAND... | freeze | thaw | playing | end PID" >&2
     exit 2 ;;
 esac

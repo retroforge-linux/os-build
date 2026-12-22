@@ -8,7 +8,9 @@
 #   - wait_exit: a pidfd, so nothing wakes while a game runs; it must still return when the process ends
 #     (or at once when it is gone), and a stand-in /proc (the suites' RETROFORGE_PROC) is polled.
 #   - hold: a launch takes the game's lock from a background update by stopping it (update.pid), and
-#     starts anyway, said, when it never gets it.
+#     starts anyway, said, when it never gets it. Background work holding it (the shader fetch of a game
+#     just closed) is frozen once the game starts: it must be ended through `background end`, which thaws
+#     it, or the launch waits the whole minute. A player's own install is waited for, never ended.
 #   - clock_set: no timesyncd folder is nothing to wait for; a clock that never syncs gives up.
 set -uo pipefail
 
@@ -19,7 +21,7 @@ trap 'rm -rf "$T"' EXIT
 
 PYTHONPATH="$PY" XDG_RUNTIME_DIR="$T/run" RETROFORGE_TIMESYNC_DIR="$T/timesync" RETROFORGE_CLOCK_WAIT=1 \
   python3 - "$T" <<'PY'
-import os, subprocess, sys, time
+import os, signal, subprocess, sys, time
 import waits
 
 T = sys.argv[1]
@@ -70,6 +72,41 @@ check("hold", fd2 is None and 0.9 < took < 4 and any("starting it anyway" in m f
       and any("is being installed or updated: waiting" in m for m in logs),
       "held by something else with no update.pid: waits UPDATE_WAIT s, then None, said", f"{logs} {took:.1f} s")
 os.close(fd)
+
+# background work holding the lock, frozen (SIGSTOP: TERM waits until it goes on, as in a frozen cgroup)
+HOLD = ("import fcntl,os,sys,time; fd=os.open(sys.argv[1], os.O_RDWR); fcntl.flock(fd, fcntl.LOCK_EX);"
+        "open(sys.argv[2],'w').write('ready'); time.sleep(30)")
+def held_by(name):
+    p = subprocess.Popen([sys.executable, "-c", HOLD, lock, os.path.join(T, name)])
+    while not os.path.exists(os.path.join(T, name)):
+        time.sleep(0.05)
+    return p
+helper = os.path.join(T, "background"); ended = os.path.join(T, "ended")
+with open(helper, "w") as f:
+    f.write(f'#!/bin/sh\necho "$@" >> {ended}\nkill -TERM "$2"; sleep 0.3; kill -CONT "$2"\n')
+os.chmod(helper, 0o755)
+waits.BACKGROUND, real, waits.UPDATE_WAIT = helper, waits.in_background, 8
+fetch = held_by("ready2"); os.kill(fetch.pid, signal.SIGSTOP)
+probe = os.open(lock, os.O_RDWR)
+check("holder", waits.holder(probe) == fetch.pid, "the pid holding the lock, from /proc/locks", waits.holder(probe))
+os.close(probe)
+check("in_background", not real(fetch.pid) and not real(2 ** 22 + 1), "not in the slice, or gone: no")
+waits.in_background = lambda pid: pid == fetch.pid
+logs.clear(); t = time.monotonic()
+fd = waits.hold(lock, "app 1", logs.append); took = time.monotonic() - t
+check("hold", fd is not None and fetch.wait(5) == -signal.SIGTERM and took < 3,
+      "frozen background work holding it is ended through the helper, and the lock taken", f"{logs} {took:.1f} s")
+check("hold", open(ended).read() == f"end {fetch.pid}\n" and logs == ["app 1 was held by background work: it is stopped (the next one finishes it)"],
+      "asked for once, and it says so", f"{open(ended).read()!r} {logs}")
+os.close(fd); os.unlink(ended)
+
+waits.in_background, waits.UPDATE_WAIT = real, 1
+install = held_by("ready3")
+logs.clear(); fd = waits.hold(lock, "app 1", logs.append)
+check("hold", fd is None and install.poll() is None and not os.path.exists(ended)
+      and sum("is being installed or updated: waiting" in m for m in logs) == 1,
+      "a player's own install is never ended: waited for, said once", logs)
+install.kill(); install.wait()
 logs.clear()
 check("hold", waits.hold("/proc/1/no/such/lock", "app 2", logs.append) is None
       and any(m.startswith("no update lock for app 2") for m in logs), "a lock it cannot open: None, said", logs)

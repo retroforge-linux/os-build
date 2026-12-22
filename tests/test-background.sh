@@ -56,6 +56,34 @@ PATH="$T/bin:$PATH"; mkdir -p "$T/bin"; cp "$T/fake" "$T/bin/systemd-run"
 "$CLI" run -- true
 check "systemd-run in the slice" 'grep -qx -- "--user --quiet --collect --slice=retroforge-background.slice -- true" "$LOG"'
 
+CASE=end
+# A fake systemctl whose thaw lets a stopped process go on and whose freeze is only logged: TERM reaches a
+# frozen process no other way.
+cat > "$T/ctl" <<'F'
+#!/bin/sh
+echo "$*" >> "$LOG"
+[ "$1" != thaw ] || kill -CONT "$HELD" 2>/dev/null || true
+F
+chmod +x "$T/ctl"
+end_held() {  # a frozen process that notes its TERM and ends
+  bash -c 'trap "echo term >> \"$0\"; exit 0" TERM; echo up > "$0.up"; while :; do sleep 0.05; done' "$T/held" &
+  HELD=$!; export HELD
+  while [ ! -e "$T/held.up" ]; do sleep 0.05; done
+  rm -f "$T/held.up"; kill -STOP "$HELD"; : > "$LOG"
+  ( RETROFORGE_BACKGROUND_CTL="$T/ctl" timeout 10 "$CLI" end "$HELD"; echo "$?" > "$T/rc" ) &
+  END=$!; wait "$HELD" 2>/dev/null; wait "$END"
+}
+mkdir -p "${MARK%/*}"; : > "$MARK"
+end_held
+check "frozen work is thawed, so its TERM ends it" '[ "$(cat "$T/rc")" = 0 ] && [ "$(cat "$T/held")" = term ]'
+check "frozen again after, as a game runs" '[ "$(tail -1 "$LOG")" = "freeze retroforge-background.slice" ] && head -1 "$LOG" | grep -q "^thaw "'
+rm -f "$MARK" "$T/held"
+end_held
+check "no game runs: left thawed" '[ "$(cat "$T/held")" = term ] && ! grep -q "^freeze" "$LOG"'
+: > "$LOG"
+check "a pid already gone: nothing done" 'RETROFORGE_BACKGROUND_CTL="$T/ctl" "$CLI" end "$HELD" && [ ! -s "$LOG" ]'
+check "end with no pid refused" '! "$CLI" end 2>/dev/null && ! "$CLI" end 12x 2>/dev/null'
+
 CASE=usage
 check "run with no command refused" '! "$CLI" run --wait -- 2>/dev/null'
 check "unknown verb refused" '! "$CLI" nope 2>/dev/null'
@@ -66,6 +94,7 @@ check "session thaws at start" 'grep -q "\"\$BACKGROUND\" thaw" "$S/usr/bin/retr
 check "offline (exit 4) is no failed scheduled update" '[[ $(grep -c "unit=retroforge-store-update -p SuccessExitStatus=4 " "$S/usr/bin/retroforge-session") == 2 ]]'
 check "scheduled update through it" 'grep -q "\$BACKGROUND run --wait --unit=retroforge-store-update" "$S/usr/bin/retroforge-session"'
 check "shader fetch through it" 'grep -q "\[BACKGROUND, \"run\", \"--\"\]" "$S/usr/bin/retroforge-steam-direct"'
+check "a launch ends what holds its game through it" 'grep -q "\[BACKGROUND, \"end\", str(pid)\]" "$S/usr/lib/retroforge/python/waits.py"'
 check "store art through it" 'grep -q "Spawn.run(BACKGROUND, \[\"run\", \"--\", tool, store, \"art\"\])" "$ROOT/apps/ogui-retroforge-plugin/plugin/library_store.gd"'
 check "plugin freezes on launches" 'grep -q "background_freeze.gd" "$ROOT/apps/ogui-retroforge-plugin/plugin/plugin.gd"'
 check "scheduled run waits for the mark" 'grep -q "scheduled and os.path.exists(PLAYING)" "$S/usr/lib/retroforge/store"'
