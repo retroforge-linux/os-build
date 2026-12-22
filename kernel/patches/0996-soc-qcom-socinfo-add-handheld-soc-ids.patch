@@ -1,5 +1,5 @@
 From: spycat88 <spycat88@users.noreply.github.com>
-Subject: [PATCH] soc: qcom: add the QCS6125, SM8750P, SG4250P and SG8275 SoC-IDs (dt-bindings + socinfo)
+Subject: [PATCH] soc: qcom: add the QCS6125, SM8750P, SG4250P, SG8275 and SG8350P SoC-IDs (dt-bindings + socinfo)
 
 SoC ids the boards RetroForge supports report, missing from socinfo. On an
 id socinfo does not know, /sys/devices/soc0/machine falls back to the
@@ -11,6 +11,7 @@ SoC as "KONKR Pocket FIT Elite", and an Anbernic RG 47G1 (654) as
   601 SG8275   Snapdragon G3x Gen 2 (SM8550 class)
   639 SM8750P  Snapdragon 8 Elite (KONKR Pocket FIT Elite)
   654 SG4250P  Snapdragon G1 Gen 2 (SM4450 class, Anbernic RG 47G1)
+  682 SG8350P  Snapdragon G3 Gen 3 (SM8650 class, KONKR Pocket FIT)
 
 diff --git a/include/dt-bindings/arm/qcom,ids.h b/include/dt-bindings/arm/qcom,ids.h
 --- a/include/dt-bindings/arm/qcom,ids.h
@@ -42,6 +43,14 @@ diff --git a/include/dt-bindings/arm/qcom,ids.h b/include/dt-bindings/arm/qcom,i
  #define QCOM_ID_QCM6690			657
  #define QCOM_ID_QCS6690			658
  #define QCOM_ID_SM7750			659
+@@ -300,6 +304,7 @@
+ #define QCOM_ID_QCS8275			675
+ #define QCOM_ID_QCS9075			676
+ #define QCOM_ID_QCS615			680
++#define QCOM_ID_SG8350P			682
+ #define QCOM_ID_SA8797P			690
+ #define QCOM_ID_CQ7790M			731
+ #define QCOM_ID_CQ7790S			732
 diff --git a/drivers/soc/qcom/socinfo.c b/drivers/soc/qcom/socinfo.c
 --- a/drivers/soc/qcom/socinfo.c
 +++ b/drivers/soc/qcom/socinfo.c
@@ -72,3 +81,11 @@ diff --git a/drivers/soc/qcom/socinfo.c b/drivers/soc/qcom/socinfo.c
  	{ qcom_board_id(QCM6690) },
  	{ qcom_board_id(QCS6690) },
  	{ qcom_board_id(SM7750) },
+@@ -541,6 +545,7 @@
+ 	{ qcom_board_id(QCS8275) },
+ 	{ qcom_board_id(QCS9075) },
+ 	{ qcom_board_id(QCS615) },
++	{ qcom_board_id(SG8350P) },
+ 	{ qcom_board_id(SA8797P) },
+ 	{ qcom_board_id(CQ7790M) },
+ 	{ qcom_board_id(CQ7790S) },
