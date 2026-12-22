@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 03:30:00 +0000
+Subject: [PATCH] fix(quick bar): cards open as tall as their content
+
+A card grew by the size its content last had on screen: for content never
+shown that is a guess, and rows hidden since still counted. Quick bar >
+Hardware opened past the bottom of the screen, mostly empty.
+
+A card grows to the size its content needs now, and once open is held to
+no height: it follows its content as rows come and go. Closing starts
+from the height it has.
+---
+ core/systems/effects/grower_effect.gd | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/core/systems/effects/grower_effect.gd b/core/systems/effects/grower_effect.gd
+--- a/core/systems/effects/grower_effect.gd
++++ b/core/systems/effects/grower_effect.gd
+@@ -51,7 +51,7 @@ func grow() -> void:
+ 	
+ 	var content_size := 0
+ 	if content_container:
+-		content_size = content_container.size.y
++		content_size = int(content_container.get_combined_minimum_size().y)
+ 
+ 	var target_size := target.size.y + content_size
+ 	content_container.visible = false
+@@ -67,6 +67,9 @@ func grow() -> void:
+ 	if content_container:
+ 		tween.tween_property(content_container, "modulate", Color(1, 1, 1, 1), grow_speed)
+ 	
++	# Open, the card is as tall as its content, whatever that becomes
++	tween.tween_property(target, "custom_minimum_size", Vector2(0, 0), 0)
++
+ 	var on_finished := func():
+ 		effect_finished.emit()
+ 	tween.tween_callback(on_finished)
+@@ -75,6 +78,7 @@ func shrink() -> void:
+ func shrink() -> void:
+ 	if tween:
+ 		tween.kill()
++	target.custom_minimum_size = Vector2(0, target.size.y)
+ 	tween = get_tree().create_tween()
+ 	tween.tween_property(content_container, "modulate", Color(1, 1, 1, 0), grow_speed)
+ 	if inside_panel:

@@ -741,6 +741,17 @@ assert 'const FAILED := {"Installed": "Install failed", "Updated": "Update faile
 assert 'var what: String = h["what"] if h["ok"] else FAILED.get(h["what"], h["what"] + " failed")' in page
 assert '_add(str(game), "Updated", false, finished)' in page and '_remember(req.item.name, "Updated" if update else "Installed", req.success)' in page
 PYFAILED
+# Quick bar > Hardware is filled before it is ever shown, so it opens to the rows the board has (it opened
+# off the bottom of the screen, mostly empty: Mac VM, 2026-12-21), and refreshes only while it shows.
+python3 - "$SRC" <<'PYHWCARD' \
+  && ok "Quick bar > Hardware opens to the size of its rows" \
+  || bad "Quick bar > Hardware is sized before it knows its rows"
+import sys
+card = open(sys.argv[1] + "/hardware_card.gd").read()
+ready = card[card.index("func _ready("):card.index("func refresh(")]
+assert "value.size.x = WRAP_WIDTH" in ready and ready.rstrip().endswith("_fill()")
+assert "\tif is_visible_in_tree():\n\t\t_fill()" in card[card.index("func refresh("):card.index("func _fill(")]
+PYHWCARD
 # Pause or Cancel on the running install says so at once (Mac VM, 2026-12-21: gogdl took the store helper's
 # whole 20 s to stop, and the row kept "Installing... 0%" with Pause and Cancel live: Cancel looked broken).
 python3 - "$SRC" <<'PYSTOP' \

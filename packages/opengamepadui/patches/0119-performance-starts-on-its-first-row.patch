@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 03:30:00 +0000
+Subject: [PATCH] fix(quick bar): Performance starts on its first row
+
+Quick bar > Performance put focus on Advanced Mode, its second control,
+not on Performance Overlay above it: loading the profile at startup set
+the switch, and that marked it as the row to focus.
+
+It is marked only while the card shows, where switching profiles hides
+the advanced rows and focus needs a row that stays.
+---
+ core/ui/common/quick_bar/performance_menu.gd | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/core/ui/common/quick_bar/performance_menu.gd b/core/ui/common/quick_bar/performance_menu.gd
+--- a/core/ui/common/quick_bar/performance_menu.gd
++++ b/core/ui/common/quick_bar/performance_menu.gd
+@@ -252,7 +252,8 @@ func _setup_interface() -> void:
+ 		is_advanced = _current_profile.advanced_mode
+ 	if mode_toggle.button_pressed != is_advanced:
+ 		mode_toggle.button_pressed = is_advanced
+-		focus_group.current_focus = mode_toggle
++		if is_visible_in_tree():
++			focus_group.current_focus = mode_toggle
+ 
+ 	# Configure CPU components
+ 	if _power_station.cpu:

@@ -12,6 +12,8 @@ extends VBoxContainer
 ## Refreshes every REFRESH_SECS while the quick bar shows it; idle otherwise.
 
 const REFRESH_SECS := 2.0
+## A quick bar card's inner width, which the values wrap at before the first layout.
+const WRAP_WIDTH := 226.0
 const ROWS := [
 	["battery", "Battery"],
 	["charger", "Charger"],
@@ -60,11 +62,20 @@ func _ready() -> void:
 	_timer.timeout.connect(refresh)
 	add_child(_timer)
 	visibility_changed.connect(refresh)
-	refresh()
+	# Filled once before it is ever shown: the card opens to the size of the rows this board has
+	# (OGUI 0118), not of every row, and a value has no width to wrap at until it is laid out.
+	for value in _values.values():
+		value.size.x = WRAP_WIDTH
+	_fill()
 
 
 func refresh() -> void:
-	if info == null or not is_visible_in_tree():
+	if is_visible_in_tree():
+		_fill()
+
+
+func _fill() -> void:
+	if info == null:
 		return
 	var d: Dictionary = info.snapshot()
 	_set_row("battery", info.format_battery(d["battery"]) if d.has("battery") else "")

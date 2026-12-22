@@ -1641,6 +1641,29 @@ else
     && ok "not when the page took it itself, or the menu opened another page" || bad "it takes focus from a page that has it"
 fi
 
+# 0117-0120: the walk through Settings, the bars and the remaining pages (Mac VM, 2026-12-21).
+CASE="Settings: a page with nothing to select stays on the list (0117)"
+P0117="$PATCHES/0117-settings-a-page-with-nothing-to-select-stays-on-the-list.patch"
+if [ -f "$P0117" ] && grep -q "^patches: .* 0117-settings-a-page-with-nothing-to-select-stays-on-the-list.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+	settings_state_machine.state_changed.connect(_on_page_changed)$' "$P0117" \
+  && grep -q '^+		settings_state_machine.pop_state()$' "$P0117"; then ok "focus goes back to the list"; else bad "a page with nothing to select leaves nothing focused"; fi
+CASE="cards open as tall as their content (0118)"
+P0118="$PATCHES/0118-cards-open-as-tall-as-their-content.patch"
+if [ -f "$P0118" ] && grep -q "^patches: .* 0118-cards-open-as-tall-as-their-content.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+		content_size = int(content_container.get_combined_minimum_size().y)$' "$P0118" \
+  && grep -q '^+	tween.tween_property(target, "custom_minimum_size", Vector2(0, 0), 0)$' "$P0118" \
+  && grep -q '^+	target.custom_minimum_size = Vector2(0, target.size.y)$' "$P0118"; then ok "a card grows to what its content needs, follows it, and closes from the height it has"; else bad "a card grows by the size its content last had"; fi
+CASE="Performance starts on its first row (0119)"
+P0119="$PATCHES/0119-performance-starts-on-its-first-row.patch"
+if [ -f "$P0119" ] && grep -q "^patches: .* 0119-performance-starts-on-its-first-row.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+		if is_visible_in_tree():$' "$P0119" \
+  && grep -q '^+			focus_group.current_focus = mode_toggle$' "$P0119"; then ok "Advanced Mode is marked only while the card shows"; else bad "Performance starts on Advanced Mode"; fi
+CASE="Help: the D-pad moves nothing behind it (0120)"
+P0120="$PATCHES/0120-help-the-d-pad-scrolls-help-and-moves-nothing-behind-it.patch"
+if [ -f "$P0120" ] && grep -q "^patches: .* 0120-help-the-d-pad-scrolls-help-and-moves-nothing-behind-it.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+	for action in \["ui_up", "ui_down", "ui_left", "ui_right", "ui_accept"\]:$' "$P0120" \
+  && grep -q '^+			scroll.scroll_vertical += 80 if action == "ui_down" else -80$' "$P0120"; then ok "Up and Down scroll Help, the rest stops there"; else bad "the D-pad moves the page behind Help"; fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 03:30:00 +0000
+Subject: [PATCH] fix(help): the D-pad scrolls Help and moves nothing behind it
+
+Help has nothing to select, so focus stayed on the page behind it: the
+D-pad moved it there unseen, and A pressed what it landed on (Settings,
+or Help again).
+
+While Help shows, Up and Down scroll it and the other directions and A do
+nothing.
+---
+ core/ui/card_ui/help/help_menu.gd | 20 +++++++++++++++++---
+ 1 file changed, 17 insertions(+), 3 deletions(-)
+
+diff --git a/core/ui/card_ui/help/help_menu.gd b/core/ui/card_ui/help/help_menu.gd
+--- a/core/ui/card_ui/help/help_menu.gd
++++ b/core/ui/card_ui/help/help_menu.gd
+@@ -1,6 +1,20 @@
+ extends Control
+ 
++var popup_state_machine := load("res://assets/state/state_machines/popup_state_machine.tres") as StateMachine
++var help_state := load("res://assets/state/states/help_menu.tres") as State
+ 
+-# Called when the node enters the scene tree for the first time.
+-func _ready() -> void:
+-	pass # Replace with function body.
++@onready var scroll := $MarginContainer/PanelContainer/ScrollContainer as ScrollContainer
++
++
++## Help has nothing to select, so focus stays on the page behind it: Up and Down scroll Help, and
++## nothing else of the D-pad or A gets through to that page.
++func _input(event: InputEvent) -> void:
++	if popup_state_machine.current_state() != help_state:
++		return
++	for action in ["ui_up", "ui_down", "ui_left", "ui_right", "ui_accept"]:
++		if not event.is_action(action):
++			continue
++		get_viewport().set_input_as_handled()
++		if event.is_pressed() and action in ["ui_up", "ui_down"]:
++			scroll.scroll_vertical += 80 if action == "ui_down" else -80
++		return
