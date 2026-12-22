@@ -1,0 +1,31 @@
+From: sunshineinabox <aqemail@gmail.com>
+Subject: [PATCH] drm/msm/a6xx: wait for the GMU to finish a clock switch
+
+On the A630 and A618 a clock vote goes through GMU registers and asks for
+an immediate acknowledgment, so a6xx_gmu_set_freq() returns while the GMU
+is still switching. When the GPU wakes up, the restored clock, the idle
+boost and a fence deadline boost can send three votes within 0.4 ms. A
+vote that arrives during the previous switch can hang the GPU.
+
+KGSL asks for an immediate acknowledgment too, but it runs its governor
+at most once every 10 ms. The HFI path of newer GPUs already waits.
+
+Ask for the acknowledgment when the switch is done.
+---
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+index 161b360..241fdb6 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+@@ -232,7 +232,11 @@ void a6xx_gmu_set_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp,
+ 		return;
+ 	}
+ 
+-	gmu_write(gmu, REG_A6XX_GMU_DCVS_ACK_OPTION, 0);
++	/*
++	 * Have the GMU acknowledge the vote once the switch is done, like
++	 * a6xx_hfi_set_freq(). A new vote during a switch can hang the GPU.
++	 */
++	gmu_write(gmu, REG_A6XX_GMU_DCVS_ACK_OPTION, 1);
+ 
+ 	gmu_write(gmu, REG_A6XX_GMU_DCVS_PERF_SETTING,
+ 			((3 & 0xf) << 28) | perf_index);
