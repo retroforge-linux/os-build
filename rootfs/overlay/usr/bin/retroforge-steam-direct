@@ -68,6 +68,7 @@ import graphics_api  # noqa: E402
 import steam_tool  # noqa: E402
 import waits  # noqa: E402  (the clock, a game's update lock, a process's end: shared with the store helper)
 import shader_cache  # noqa: E402  (Steam's Fossilize recording, for shader-replay)
+import wine_end  # noqa: E402  (an Exit's leftover Wine helpers: shared with the store helper)
 
 HOME = os.path.expanduser("~")
 DATA = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share")
@@ -1972,6 +1973,8 @@ def run_built(appid, launch):
     else:
         log(f"starting app {appid}")
     tree = build == "linux" and adopt_orphans()
+    if launch["prefix"]:
+        wine_end.adopt()
     try:
         proc = subprocess.Popen(fast + host + launch["command"], cwd=launch["workdir"], env=steamcli_env() | env if host else env,
                                 preexec_fn=game_child)
@@ -1985,6 +1988,8 @@ def run_built(appid, launch):
         for pid in ([proc.pid] if proc.returncode is None else []) + (children() if tree else []):
             with contextlib.suppress(OSError):
                 os.kill(pid, sig)
+        if launch["prefix"]:
+            wine_end.on_exit()
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, forward)
     code = proc.wait()

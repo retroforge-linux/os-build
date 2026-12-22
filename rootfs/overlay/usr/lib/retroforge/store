@@ -208,6 +208,7 @@ import graphics_api  # noqa: E402
 import steam_tool  # noqa: E402  (needs_sarek, sarek_default, dxvk_choices: DXVK below)
 import shader_cache  # noqa: E402  (Steam's Fossilize recording, for shader-replay)
 import waits  # noqa: E402  (the clock and a game's update lock, shared with retroforge-steam-direct)
+import wine_end  # noqa: E402  (an Exit's leftover Wine helpers, shared with retroforge-steam-direct)
 import window_size  # noqa: E402
 import x11_root  # noqa: E402
 
@@ -1000,9 +1001,14 @@ def run_game(store, gid, cmd, env, workdir, what):
     if seam:
         cmd = [seam] + cmd
     log(f"{store} {gid}: {what}")
+    wine_end.adopt()
     proc = subprocess.Popen(cmd, cwd=workdir, env=env, preexec_fn=game_child)
+
+    def forward(sig, _frame):
+        proc.send_signal(sig)
+        wine_end.on_exit()
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(sig, lambda s, _f: proc.send_signal(s))
+        signal.signal(sig, forward)
     return proc.wait()
 
 
