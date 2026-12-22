@@ -1625,6 +1625,22 @@ else
     && ok "B pressed in the top bar puts focus back on the page, whose Back acts on the release" || bad "B in the top bar does nothing"
 fi
 
+# 0116: a page gets focus back when a menu over it closes (Mac VM, 2026-12-21: a game's page did not).
+CASE="a page gets focus back when a menu over it closes (0116)"
+P0116="$PATCHES/0116-a-page-gets-focus-back-when-a-menu-over-it-closes.patch"
+if [ ! -f "$P0116" ]; then
+  bad "missing $P0116"
+else
+  grep -q "^patches: .* 0116-a-page-gets-focus-back-when-a-menu-over-it-closes.patch" "$ROOT/packages/opengamepadui/source.pin" \
+    && ok "it is in the series" || bad "it is not in source.pin's series"
+  grep -q '^+		if from == popup_state:$' "$P0116" && grep -q '^+			_refocus_page()$' "$P0116" \
+    && grep -q '^+		if state_machine.current_state() == menu_state and popup_state_machine.current_state() == null:$' "$P0116" \
+    && ok "focus goes back to what had it before the menu opened" || bad "a closed menu leaves the page with nothing focused"
+  grep -q '^+	if focus != null and focus != closing:$' "$P0116" \
+    && grep -q '^+	if state_machine.current_state() != menu_state or menu_state_machine.current_state() != _menu_focus_page:$' "$P0116" \
+    && ok "not when the page took it itself, or the menu opened another page" || bad "it takes focus from a page that has it"
+fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
