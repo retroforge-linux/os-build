@@ -1737,6 +1737,14 @@ if [ -f "$P0130" ] && grep -q "^patches: .* 0130-launch-manager-a-game-that-ende
   ok "its reaper's exit ends it; an app without one keeps the four checks"
 else bad "the menus wait for four checks after a game has ended"; fi
 
+# 0131: audio is mixed at PipeWire's 48 kHz (Pocket Max, 2026-12-22: resampling OGUI's always-playing stream took 2.6% of a core).
+CASE="audio is mixed at 48 kHz (0131)"
+P0131="$PATCHES/0131-audio-mix-at-48-khz.patch"
+if [ -f "$P0131" ] && grep -q "^patches: .* 0131-audio-mix-at-48-khz.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+\[audio\]$' "$P0131" && grep -q '^+driver/mix_rate=48000$' "$P0131"; then
+  ok "project.godot sets the mix rate PipeWire runs at"
+else bad "PipeWire resamples OGUI's stream from 44.1 kHz all the time"; fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

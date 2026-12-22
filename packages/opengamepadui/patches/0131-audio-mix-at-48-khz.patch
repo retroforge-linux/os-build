@@ -1,0 +1,25 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 11:00:00 +0000
+Subject: [PATCH] Audio: mix at 48 kHz
+
+Godot keeps its output stream playing even in silence, at 44.1 kHz unless a
+project says otherwise. PipeWire runs at 48 kHz, so it resampled that stream
+all the time.
+
+Mix at 48 kHz, which needs no resampling there. The 44.1 kHz interface sounds
+are converted by Godot, only while they play.
+---
+diff --git a/project.godot b/project.godot
+--- a/project.godot
++++ b/project.godot
+@@ -31,6 +31,10 @@
+ boot_splash/show_image=false
+ config/icon="res://icon.svg"
+ 
++[audio]
++
++driver/mix_rate=48000
++
+ [debug]
+ 
+ file_logging/enable_file_logging=true
