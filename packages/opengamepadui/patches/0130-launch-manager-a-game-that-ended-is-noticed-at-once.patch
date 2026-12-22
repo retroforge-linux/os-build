@@ -1,0 +1,83 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 03:30:00 +0000
+Subject: [PATCH] LaunchManager: a game that ended is noticed at once
+
+A running app counted as stopped after four failed checks, a second apart,
+so the menus came back about four seconds after a game had ended.
+
+The app's process is the reaper, which only exits once every process of the
+app has. Ask for it ten times a second and stop the app when it has gone.
+Apps OpenGamepadUI only found, without a reaper, keep the four checks.
+---
+diff --git a/core/global/launch_manager.gd b/core/global/launch_manager.gd
+--- a/core/global/launch_manager.gd
++++ b/core/global/launch_manager.gd
+@@ -956,6 +956,15 @@
+ 	app_stopped.emit(app)
+ 
+ 
++## Stops the apps whose processes have all gone. Ten times a second (launcher.gd), as it asks about one
++## process per running app and nothing else: after a game's Exit the menus are back with its last
++## process instead of about four seconds later.
++func check_ended() -> void:
++	for app: RunningApp in _running.duplicate() + _running_background.duplicate():
++		if app.has_ended():
++			app.end()
++
++
+ # Checks for running apps and updates our state accordingly
+ func check_running() -> void:
+ 	# Find the root window
+diff --git a/core/systems/launcher/launcher.gd b/core/systems/launcher/launcher.gd
+--- a/core/systems/launcher/launcher.gd
++++ b/core/systems/launcher/launcher.gd
+@@ -19,5 +19,12 @@
+ 	timer.timeout.connect(launch_manager.check_running)
+ 	add_child(timer)
+ 
++	# A game that ended is noticed at once, not at the next checks above
++	var ended_timer := Timer.new()
++	ended_timer.autostart = true
++	ended_timer.wait_time = 0.1
++	ended_timer.timeout.connect(launch_manager.check_ended)
++	add_child(ended_timer)
++
+ 	# Give the launch manager access to the input manager
+ 	launch_manager.setup(input_manager)
+diff --git a/core/systems/launcher/running_app.gd b/core/systems/launcher/running_app.gd
+--- a/core/systems/launcher/running_app.gd
++++ b/core/systems/launcher/running_app.gd
+@@ -115,6 +115,9 @@
+ var num_created_windows := 0
+ ## Number of times this app has failed its "is_running" check
+ var not_running_count := 0
++## Whether the reaper started this app (start): its process ends only once every process of the app has,
++## so the app is over as soon as it is gone (has_ended).
++var has_reaper := false
+ ## Flag for if OGUI should manage this app. Set to false if app is launched
+ ## outside OGUI and we just want to track it.
+ var is_ogui_managed: bool = true
+@@ -167,9 +170,23 @@
+ 	var cmd := args.pop_front() as String
+ 	var process_id := Reaper.create_process(cmd, args, self.app_id)
+ 	self.pid = process_id
++	self.has_reaper = process_id > 0 and not Reaper.get_reaper_command().is_empty()
+ 	logger.info("Launched with PID: {0}".format([self.pid]))
+ 
+ 
++## Whether the app's reaper, and with it every process of the app, has gone.
++func has_ended() -> bool:
++	return has_reaper and state != STATE.STOPPED and not is_running()
++
++
++## The app has ended: stopped at once, without the four checks a second apart that a process
++## OpenGamepadUI only found gets.
++func end() -> void:
++	focused = false
++	state = STATE.STOPPED
++	app_killed.emit()
++
++
+ ## Updates the state of the running app and fires signals using the given
+ ## list of window ids from XWayland and list of process ids that match
+ ## the OGUI_ID of this application.

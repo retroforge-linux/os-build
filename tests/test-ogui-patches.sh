@@ -1726,6 +1726,17 @@ if [ -f "$P0129" ] && grep -q "^patches: .* 0129-guide-from-the-keyboard-over-a-
   ok "a popup that takes the keyboard's place over a game shows the interface"
 else bad "the main menu opens unseen from the keyboard over a game"; fi
 
+# 0130: a game that ended is noticed at once (Pocket Max, 2026-12-22: the menus came back 3.4 s after Hades' last process).
+CASE="a game that ended is noticed at once (0130)"
+P0130="$PATCHES/0130-launch-manager-a-game-that-ended-is-noticed-at-once.patch"
+if [ -f "$P0130" ] && grep -q "^patches: .* 0130-launch-manager-a-game-that-ended-is-noticed-at-once.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+	ended_timer.wait_time = 0.1$' "$P0130" && grep -q '^+	ended_timer.timeout.connect(launch_manager.check_ended)$' "$P0130" \
+  && grep -q '^+	return has_reaper and state != STATE.STOPPED and not is_running()$' "$P0130" \
+  && grep -q '^+	self.has_reaper = process_id > 0 and not Reaper.get_reaper_command().is_empty()$' "$P0130" \
+  && ! grep -q '^-.*not_running_count' "$P0130"; then
+  ok "its reaper's exit ends it; an app without one keeps the four checks"
+else bad "the menus wait for four checks after a game has ended"; fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
