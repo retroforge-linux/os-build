@@ -10,13 +10,30 @@ vote that arrives during the previous switch can hang the GPU.
 KGSL asks for an immediate acknowledgment too, but it runs its governor
 at most once every 10 ms. The HFI path of newer GPUs already waits.
 
-Ask for the acknowledgment when the switch is done.
+Ask for the acknowledgment when the switch is done. The first vote after
+a resume keeps the immediate one: if it waits, the GPU stays at a very
+low clock until the next vote, and with a fixed clock none comes.
 ---
 diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
-index 161b360..241fdb6 100644
+index 161b360..5913c85 100644
 --- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
 +++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
-@@ -232,7 +232,11 @@ void a6xx_gmu_set_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp,
+@@ -162,10 +162,14 @@ void a6xx_gmu_set_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp,
+ 	u32 perf_index;
+ 	u32 bw_index = 0;
+ 	unsigned long gpu_freq;
++	bool first;
+ 	int ret = 0;
+ 
+ 	gpu_freq = dev_pm_opp_get_freq(opp);
+ 
++	/* a6xx_gmu_set_initial_freq() clears the old one */
++	first = !gmu->freq;
++
+ 	if (gpu_freq == gmu->freq)
+ 		return;
+ 
+@@ -226,7 +230,13 @@ void a6xx_gmu_set_freq(struct msm_gpu *gpu, struct dev_pm_opp *opp,
  		return;
  	}
  
@@ -24,8 +41,10 @@ index 161b360..241fdb6 100644
 +	/*
 +	 * Have the GMU acknowledge the vote once the switch is done, like
 +	 * a6xx_hfi_set_freq(). A new vote during a switch can hang the GPU.
++	 * Not the first vote after a resume: made that way, it leaves the GPU
++	 * at a very low clock until the next vote.
 +	 */
-+	gmu_write(gmu, REG_A6XX_GMU_DCVS_ACK_OPTION, 1);
++	gmu_write(gmu, REG_A6XX_GMU_DCVS_ACK_OPTION, !first);
  
  	gmu_write(gmu, REG_A6XX_GMU_DCVS_PERF_SETTING,
  			((3 & 0xf) << 28) | perf_index);
