@@ -130,11 +130,13 @@ def _scale_value(scale, system, args, files, home, warn):
         return None
 
 
-def display_lines(spec, system, args, files, home, warn):
-    """How many lines the emulator's picture has this run, or None to leave the display alone."""
+def display_lines(spec, system, args, files, home, warn, chosen=None):
+    """How many lines the emulator's picture has this run, or None to leave the display alone. chosen: the
+    lines at 1x the player's options ask for (emuopts.window_lines), in the system's place."""
     lines = spec["lines"].get(system)
     if lines is None:
         return None
+    lines = chosen or lines
     scale = spec["scale"]
     value = _scale_value(scale, system, args, files, home, warn)
     if value is None:

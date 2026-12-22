@@ -293,11 +293,11 @@
         "xbox"
       ],
       "github": "sunshineinabox/hakux",
-      "tag": "linux-v0.30.0-rf.1",
+      "tag": "linux-v0.39.1-rf.1",
       "tag_pattern": "^linux-v[0-9]+\\.[0-9]+\\.[0-9]+-rf\\.[0-9]+$",
       "asset": "^hakux-[0-9][0-9.]*-rf\\.[0-9]+-standalone-aarch64$",
-      "sha256": "aa7d377aca60ab6f60975fe358171e33b6a528cab1ad996b2cce92fea82fca1f",
-      "size": 12705840,
+      "sha256": "bca75e8a5375357911a2fe21e44fc1a81a104431fac7edbef7467ef7f1804c06",
+      "size": 13342064,
       "homepage": "https://github.com/rfandango/hakuX",
       "licence": {
         "name": "GPL-3.0-or-later",

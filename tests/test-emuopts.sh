@@ -246,6 +246,18 @@ SIZED = {"files": {"main": {"path": ".config/fake/sized.ini", "format": "ini", "
                                        {"file": "main", "section": "", "key": "full", "value": "yes"}]}]}]}
 sized = load(SIZED)
 check("an option with a default and window_size loads", isinstance(sized, dict), True)
+# A choice can say how many lines the picture has (window_lines): the winning one's counts, else none does.
+def tall(lines):
+    return {"options": [{"id": "hd", "label": "720p", "default": "off", "choices": [
+        {"value": "off", "label": "Off", "set": [{"env": {"HD": "0"}}]},
+        {"value": "on", "label": "On", "set": [{"env": {"HD": "1"}}, {"window_lines": lines}]}]}]}
+hd = load(tall(720))
+check("window_lines: the winning choice's, None when it says nothing",
+      [eo.window_lines(hd, *c) for c in (({}, {}), ({"hd": "on"}, {}), ({}, {"hd": "on"}), ({"hd": "on"}, {"hd": "off"}))],
+      [None, 720, 720, None])
+for lines in (0, 5000, "720", 720.0, True):
+    got = load(tall(lines))
+    check(f"window_lines {lines!r} is refused", isinstance(got, str) and got.startswith("refused"), True)
 for what, e_conf, g_conf, want in (("nothing saved: the default, on", {}, {}, True),
                                    ("off for the emulator", {"picture_window": "off"}, {}, False),
                                    ("off for the game only", {}, {"picture_window": "off"}, False),
@@ -318,8 +330,8 @@ for emu in sorted(os.listdir(DATA)):
 # ================================================================================================
 CASE = "image options.json against its seeds"
 # Every choice of every shipped options.json, on the file RetroForge seeds there (empty when none):
-# each setting reads back as written, a TOML/XML file still parses, and the restore gives the seed back
-# byte for byte.
+# each setting reads back as written, a TOML/XML file still parses, and the restore gives the seed (or,
+# with none, the defaults) back byte for byte.
 import tomllib
 import xml.etree.ElementTree as ET
 def same_files(got, want, opts, paths):
@@ -366,6 +378,9 @@ for emu in sorted(os.listdir(DATA)):
                     write(os.path.join(home, path), read(src) if src else "")
             originals = {p: read(os.path.join(home, p)) for n in paths for p in paths[n]}
             got = []
+            # A file with no seed (hakuX's) starts as a run with nothing chosen leaves it: the defaults.
+            eo.apply(opts, home, f"{home}/state", emu, {}, {}, got.append, systems=systems, system=osys)
+            originals.update({p: read(os.path.join(home, p)) for p in originals if p not in seeds})
             eo.apply(opts, home, f"{home}/state", emu, {}, {option["id"]: choice["value"]}, got.append,
                      systems=systems, system=osys)
             where = f"{emu} {option['id']}={choice['value']}"

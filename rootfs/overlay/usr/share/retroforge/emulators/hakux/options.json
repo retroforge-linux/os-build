@@ -1,4 +1,7 @@
 {
+  "files": {
+    "settings": {"path": ".local/share/hakux/hakuX-lr.opt", "format": "ini", "separator": " = "}
+  },
   "options": [
     {
       "id": "scale",
@@ -14,11 +17,33 @@
     {
       "id": "video",
       "label": "Console video mode",
-      "description": "The console's own video settings, as a game reads them: widescreen games draw 16:9 only when the console is set to it, and some offer 480p.",
+      "description": "The console's own video settings, as a game reads them. Auto sets widescreen for the games known to draw 16:9, and lets a game use 480p.",
+      "default": "auto",
       "choices": [
-        {"value": "4:3", "label": "Standard (4:3)", "set": [{"args": ["video=0"]}]},
-        {"value": "16:9", "label": "Widescreen (16:9)", "set": [{"args": ["video=10000"]}]},
-        {"value": "16:9-480p", "label": "Widescreen, 480p", "set": [{"args": ["video=90000"]}]}
+        {"value": "auto", "label": "Auto", "set": [{"file": "settings", "section": "", "key": "hakux_screen_format", "value": "\"auto\""}, {"file": "settings", "section": "", "key": "hakux_video_480p", "value": "\"enabled\""}]},
+        {"value": "4:3", "label": "Standard (4:3)", "set": [{"file": "settings", "section": "", "key": "hakux_screen_format", "value": "\"normal\""}, {"file": "settings", "section": "", "key": "hakux_video_480p", "value": "\"disabled\""}]},
+        {"value": "16:9", "label": "Widescreen (16:9)", "set": [{"file": "settings", "section": "", "key": "hakux_screen_format", "value": "\"widescreen\""}, {"file": "settings", "section": "", "key": "hakux_video_480p", "value": "\"disabled\""}]},
+        {"value": "16:9-480p", "label": "Widescreen, 480p", "set": [{"file": "settings", "section": "", "key": "hakux_screen_format", "value": "\"widescreen\""}, {"file": "settings", "section": "", "key": "hakux_video_480p", "value": "\"enabled\""}]}
+      ]
+    },
+    {
+      "id": "hd",
+      "label": "720p",
+      "description": "Lets a game draw in 1280x720, for the few that can; the others don't change. It needs a fast GPU, more so with a higher render resolution.",
+      "default": "off",
+      "choices": [
+        {"value": "off", "label": "Off", "set": [{"file": "settings", "section": "", "key": "hakux_video_720p", "value": "\"disabled\""}]},
+        {"value": "on", "label": "On", "set": [{"file": "settings", "section": "", "key": "hakux_video_720p", "value": "\"enabled\""}, {"window_lines": 720}]}
+      ]
+    },
+    {
+      "id": "overscan",
+      "label": "Crop TV borders",
+      "description": "Hides the outer 3.75% of the picture on each side. A TV never showed it, and some games leave black or garbage there.",
+      "default": "off",
+      "choices": [
+        {"value": "off", "label": "Off", "set": [{"file": "settings", "section": "", "key": "hakux_crop_overscan", "value": "\"disabled\""}]},
+        {"value": "on", "label": "On", "set": [{"file": "settings", "section": "", "key": "hakux_crop_overscan", "value": "\"enabled\""}]}
       ]
     },
     {
@@ -60,6 +85,101 @@
       ]
     },
     {
+      "id": "accuracy",
+      "label": "Graphics accuracy",
+      "description": "How closely the console's graphics chip is followed. Fastest takes shortcuts that can draw some effects wrong; Accurate costs GPU time.",
+      "default": "custom",
+      "choices": [
+        {"value": "custom", "label": "Standard", "set": [{"file": "settings", "section": "", "key": "hakux_accuracy_level", "value": "\"custom\""}]},
+        {"value": "potato", "label": "Fastest", "set": [{"file": "settings", "section": "", "key": "hakux_accuracy_level", "value": "\"potato\""}]},
+        {"value": "medium", "label": "Balanced", "set": [{"file": "settings", "section": "", "key": "hakux_accuracy_level", "value": "\"medium\""}]},
+        {"value": "high", "label": "Accurate", "set": [{"file": "settings", "section": "", "key": "hakux_accuracy_level", "value": "\"high\""}]}
+      ]
+    },
+    {
+      "id": "frame_pace",
+      "label": "Frame pacing",
+      "description": "Holds the game to the GPU's pace when the GPU can't keep up, for less input lag. Lowest latency can lower the frame rate.",
+      "default": "off",
+      "choices": [
+        {"value": "off", "label": "Off", "set": [{"file": "settings", "section": "", "key": "hakux_frame_pace", "value": "\"disabled\""}]},
+        {"value": "on", "label": "On", "set": [{"file": "settings", "section": "", "key": "hakux_frame_pace", "value": "\"2\""}]},
+        {"value": "lowest", "label": "Lowest latency", "set": [{"file": "settings", "section": "", "key": "hakux_frame_pace", "value": "\"1\""}]}
+      ]
+    },
+    {
+      "id": "audio",
+      "label": "Audio processing",
+      "description": "Full plays the console's reverb and other sound effects and costs CPU time. Fast leaves them out: try it if the sound crackles or the game runs slowly.",
+      "default": "auto",
+      "choices": [
+        {"value": "auto", "label": "Auto", "set": [{"file": "settings", "section": "", "key": "hakux_audio_processing", "value": "\"auto\""}]},
+        {"value": "fast", "label": "Fast", "set": [{"file": "settings", "section": "", "key": "hakux_audio_processing", "value": "\"fast\""}]},
+        {"value": "dsp", "label": "Full", "set": [{"file": "settings", "section": "", "key": "hakux_audio_processing", "value": "\"dsp\""}]}
+      ]
+    },
+    {
+      "id": "region",
+      "label": "Console region",
+      "description": "The TV standard the console is set to. Auto is PAL for European games and NTSC for the others.",
+      "default": "auto",
+      "choices": [
+        {"value": "auto", "label": "Auto", "set": [{"file": "settings", "section": "", "key": "hakux_video_region", "value": "\"auto\""}]},
+        {"value": "ntsc-m", "label": "Americas (NTSC)", "set": [{"file": "settings", "section": "", "key": "hakux_video_region", "value": "\"ntsc-m\""}]},
+        {"value": "ntsc-j", "label": "Japan (NTSC-J)", "set": [{"file": "settings", "section": "", "key": "hakux_video_region", "value": "\"ntsc-j\""}]},
+        {"value": "pal", "label": "Europe (PAL)", "set": [{"file": "settings", "section": "", "key": "hakux_video_region", "value": "\"pal\""}]}
+      ]
+    },
+    {
+      "id": "language",
+      "label": "Console language",
+      "description": "The language the console is set to, for the games that read it. Auto is the system's, or English.",
+      "default": "auto",
+      "choices": [
+        {"value": "auto", "label": "Auto", "set": [{"file": "settings", "section": "", "key": "hakux_language", "value": "\"auto\""}]},
+        {"value": "english", "label": "English", "set": [{"file": "settings", "section": "", "key": "hakux_language", "value": "\"english\""}]},
+        {"value": "japanese", "label": "Japanese", "set": [{"file": "settings", "section": "", "key": "hakux_language", "value": "\"japanese\""}]},
+        {"value": "german", "label": "German", "set": [{"file": "settings", "section": "", "key": "hakux_language", "value": "\"german\""}]},
+        {"value": "french", "label": "French", "set": [{"file": "settings", "section": "", "key": "hakux_language", "value": "\"french\""}]},
+        {"value": "spanish", "label": "Spanish", "set": [{"file": "settings", "section": "", "key": "hakux_language", "value": "\"spanish\""}]},
+        {"value": "italian", "label": "Italian", "set": [{"file": "settings", "section": "", "key": "hakux_language", "value": "\"italian\""}]},
+        {"value": "korean", "label": "Korean", "set": [{"file": "settings", "section": "", "key": "hakux_language", "value": "\"korean\""}]},
+        {"value": "chinese", "label": "Chinese (Traditional)", "set": [{"file": "settings", "section": "", "key": "hakux_language", "value": "\"chinese\""}]},
+        {"value": "portuguese", "label": "Portuguese", "set": [{"file": "settings", "section": "", "key": "hakux_language", "value": "\"portuguese\""}]}
+      ]
+    },
+    {
+      "id": "network",
+      "label": "Network",
+      "description": "Plugs in the console's network cable: system link with other consoles on this network, and Xbox Live through the Insignia service (register the console in the Xbox dashboard first).",
+      "default": "off",
+      "choices": [
+        {"value": "off", "label": "Off", "set": [{"file": "settings", "section": "", "key": "hakux_network", "value": "\"disabled\""}]},
+        {"value": "on", "label": "On", "set": [{"file": "settings", "section": "", "key": "hakux_network", "value": "\"enabled\""}]}
+      ]
+    },
+    {
+      "id": "console_ram",
+      "label": "Console memory",
+      "description": "More than the console's 64 MB is for homebrew and modified games: the game's own 64 MB limit is lifted too. Some games don't work with it.",
+      "default": "64",
+      "choices": [
+        {"value": "64", "label": "64 MB", "set": [{"file": "settings", "section": "", "key": "hakux_console_ram", "value": "\"64\""}, {"file": "settings", "section": "", "key": "hakux_ram_patch", "value": "\"disabled\""}]},
+        {"value": "128", "label": "128 MB", "set": [{"file": "settings", "section": "", "key": "hakux_console_ram", "value": "\"128\""}, {"file": "settings", "section": "", "key": "hakux_ram_patch", "value": "\"enabled\""}]},
+        {"value": "256", "label": "256 MB", "set": [{"file": "settings", "section": "", "key": "hakux_console_ram", "value": "\"256\""}, {"file": "settings", "section": "", "key": "hakux_ram_patch", "value": "\"enabled\""}]}
+      ]
+    },
+    {
+      "id": "rumble",
+      "label": "Rumble",
+      "description": "The controller's vibration.",
+      "default": "on",
+      "choices": [
+        {"value": "on", "label": "On", "set": [{"file": "settings", "section": "", "key": "hakux_rumble", "value": "\"enabled\""}]},
+        {"value": "off", "label": "Off", "set": [{"file": "settings", "section": "", "key": "hakux_rumble", "value": "\"disabled\""}]}
+      ]
+    },
+    {
       "id": "picture_window",
       "label": "Picture-sized window",
       "description": "Draws the game at its own size and lets the display scale it up, which is lighter on the GPU. Breaks shaders: turn it off to use them.",
@@ -87,8 +207,11 @@
     }
   ],
   "notes": [
-    "Every option is a hakux argument (native/core/options.h and native/app/linux_main.c, hakuX-lr retroforge-standalone): no settings file, so the weekly key-drift check has nothing to look for (no .github/emu-sources.json entry).",
-    "video= is the console's XC_VIDEO_FLAGS word (hex): 0x10000 widescreen, 0x80000 480p (native/kernel/kernel.h NC_VIDEO_*). Unchosen, the core's default applies (render scale 1x, asynchronous shaders on, video flags the core's).",
-    "Not offered: 720p and 1080i (more GPU than the small boards have) and the console's language and network (the core's defaults: English, no cable)."
+    "Two kinds of setting. hakux arguments (native/core/options.h and native/app/linux_main.c, hakuX-lr retroforge-standalone), and since 0.39.1-rf.1 the core's own options by name (`hakux --list-settings`; native/libretro/options.c), written to hakuX-lr.opt in its data folder: a build from before 0.39.1 never reads that file, but refuses to start on a hakux_ argument. Arguments win over the file.",
+    "Every option in the file has a default here, hakuX's own, so what a choice wrote never outlives it.",
+    "Console video mode goes to the file too, not video= (XC_VIDEO_FLAGS): given, that replaces every video setting, 720p included, and turns Auto off. Auto (hakux_screen_format) picks widescreen from hakuX's list of titles, or for a widescreen patch, on a display of 16:10 or wider.",
+    "accuracy: custom is hakuX's default (every blending path on, fast combiners). potato turns the blending paths off and Auto audio to Fast.",
+    "720p: window_lines sizes the games display for 720 lines, also for a game that stays at 480. scale= counts there too (3x at most).",
+    "Not offered: 1080i, the Communicator headset (experimental), the audio resampler, repeated frames (for recording) and cheats (they need a cheat file)."
   ]
 }

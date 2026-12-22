@@ -719,6 +719,15 @@ sys.exit(not (d["args"] == ["{rom}", "/home/player/.local/share/hakux", "states=
   and d["gui_args"] == ["none", "/home/player/.local/share/hakux", "dash"] and "env" not in d))' "$SEED_DIR/hakux/emulator.json" \
   && ok "hakux: disc + data folder + states=, Open is the dashboard, no SDL mapping override" \
   || bad "hakux: args, gui_args or env changed"
+# The core's own settings (hakux_...) go to hakuX-lr.opt: a build from before 0.39.1 exits on one as an
+# argument, and never reads the file. Each has a default, or what a choice wrote would outlive it.
+python3 -c 'import json,sys; o=json.load(open(sys.argv[1])); acts=[(x, a) for x in o["options"] for c in x["choices"] for a in c["set"]]
+sys.exit(not (o["files"]["settings"]["path"] == ".local/share/hakux/hakuX-lr.opt"
+  and not any(s.startswith(("hakux_", "video=")) for _, a in acts for s in a.get("args", []))
+  and any("file" in a for _, a in acts) and all("default" in x for x, a in acts if "file" in a)
+  and all(a["key"].startswith("hakux_") and a["value"][0] == a["value"][-1] == "\"" for _, a in acts if "file" in a)))' "$SEED_DIR/hakux/options.json" \
+  && ok "hakux: the core's settings go to hakuX-lr.opt, never as arguments, each with a default" \
+  || bad "hakux: a hakux_ setting as an argument, without a default, or not in RetroArch's options format"
 HOMECONF="$ROOT/rootfs/overlay/usr/share/user-tmpfiles.d/retroforge-home.conf"
 grep -qxF 'L %h/.local/share/hakux/hdd/Partition1 - - - - %h/saves/xbox' "$HOMECONF" \
   && grep -qxF 'd %h/.local/share/hakux/hdd 0755 - - -' "$HOMECONF" \
@@ -1706,7 +1715,7 @@ bad_def "window_size without scale" 'd["window_size"] = {"lines": {"psx": 240}}'
 bad_def "window_size lines that are not whole numbers" 'd["window_size"] = {"lines": {"psx": "240"}, "scale": {"arg": "s"}}'
 bad_def "window_size scale with both arg and file" 'd["window_size"] = {"lines": {"psx": 240}, "scale": {"arg": "s", "file": "main", "key": "k"}}'
 bad_def "window_size scale per 0" 'd["window_size"] = {"lines": {"psx": 240}, "scale": {"arg": "s", "per": 0}}'
-python3 - "$ROOT/rootfs/overlay/usr/lib/retroforge/python" <<'PY' && ok "scale from an argument (hakuX) and per (Flycast lines)" || bad "window_size.display_lines"
+python3 - "$ROOT/rootfs/overlay/usr/lib/retroforge/python" "$SEED_DIR" <<'PY' && ok "scale from an argument (hakuX), its 720p, and per (Flycast lines)" || bad "window_size.display_lines"
 import sys
 sys.path.insert(0, sys.argv[1])
 import window_size as w
@@ -1714,7 +1723,14 @@ warn = lambda m: None
 hakux = {"lines": {"xbox": 480}, "scale": {"arg": "scale", "default": "1"}}
 ok = (w.display_lines(hakux, "xbox", ["{rom}", "scale=3"], None, "/nonexistent", warn) == 1440
       and w.display_lines(hakux, "xbox", ["{rom}"], None, "/nonexistent", warn) == 480
-      and w.display_lines(hakux, "ps2", ["scale=3"], None, "/nonexistent", warn) is None)
+      and w.display_lines(hakux, "ps2", ["scale=3"], None, "/nonexistent", warn) is None
+      and w.display_lines(hakux, "xbox", ["scale=2"], None, "/nonexistent", warn, 720) == 1440
+      and w.display_lines(hakux, "ps2", ["scale=2"], None, "/nonexistent", warn, 720) is None)
+# hakuX's 720p asks for 720 lines, at either level; a game can turn it off again
+import emuopts as e
+o = e.load_options(sys.argv[2], "hakux")
+ok = ok and (e.window_lines(o, {}, {}) is None and e.window_lines(o, {"hd": "on"}, {}) == 720
+             and e.window_lines(o, {}, {"hd": "on"}) == 720 and e.window_lines(o, {"hd": "on"}, {"hd": "off"}) is None)
 fly = {"lines": {"dreamcast": 480}, "scale": {"file": "main", "section": "config", "key": "rend.Resolution", "per": 480, "default": "480"}}
 ok = ok and w.display_lines(fly, "dreamcast", [], {"main": {"path": "nope.cfg", "format": "ini"}}, "/nonexistent", warn) == 480
 sys.exit(not ok)

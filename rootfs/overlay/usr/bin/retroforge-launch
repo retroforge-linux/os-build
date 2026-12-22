@@ -533,7 +533,8 @@ def run(argv):
             display_back = window_size.size_display(ENV.get("DISPLAY", ""), None, STATE_DIR, say, warn, size=screen)
         elif rom is not None and isinstance(sized, dict):
             lines = window_size.display_lines(sized, system, args,
-                                              (options or {}).get("files"), HOME, warn)
+                                              (options or {}).get("files"), HOME, warn,
+                                              emuopts.window_lines(options, *confs) if options else None)
             if lines:
                 display_back = window_size.size_display(ENV.get("DISPLAY", ""), lines, STATE_DIR, say, warn)
         if display_back:

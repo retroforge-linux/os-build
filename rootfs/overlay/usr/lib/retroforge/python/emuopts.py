@@ -24,11 +24,13 @@
 #          | {"env": {"NAME": "value"}}                             in its environment
 #          | {"file": "main", "section": "Display", "key": "AspectRatio", "value": "16:9"}
 #          | {"window_size": false}                                 the definition's window_size on or off
+#          | {"window_lines": 720}                                  the picture's lines at 1x, in window_size's place
 #
 # "default" names the choice the emulator level has when none is saved: such an option never leaves the
 # emulator's own setting alone. "systems" limits an option to games of those systems (an emulator that runs
 # several, one of them alone): a run of another system leaves it out at both levels, Open keeps it. "window_size" is for the launcher (window_size below): false runs the
 # emulator without the picture-sized window or display its definition asks for, which breaks shaders.
+# "window_lines" is for a choice that makes the picture taller (hakuX's 720p): the display is sized for it.
 #
 # A file action names the setting by section and key: an INI/TOML [section] ("" = before the first
 # header), a YAML mapping path ("Video/Performance Overlay"), an XML element path under the root
@@ -137,8 +139,11 @@ def _check_action(action, files, where):
     elif kind == {"window_size"}:
         if not isinstance(action["window_size"], bool):
             raise OptionsError(f"{where}: window_size must be true or false")
+    elif kind == {"window_lines"}:
+        if not (type(action["window_lines"]) is int and 0 < action["window_lines"] <= 4320):
+            raise OptionsError(f"{where}: window_lines must be a whole number of lines, 1 to 4320")
     else:
-        raise OptionsError(f"{where}: an action is {{args}}, {{env}}, {{window_size}} or {{file, section, key, value}}")
+        raise OptionsError(f"{where}: an action is {{args}}, {{env}}, {{window_size}}, {{window_lines}} or {{file, section, key, value}}")
 
 
 def _check_files(files, path):
@@ -560,6 +565,15 @@ def window_size(options, emulator_conf, game_conf):
             if "window_size" in action:
                 return action["window_size"]
     return True
+
+
+def window_lines(options, emulator_conf, game_conf):
+    """The picture's lines at 1x this run's choices ask for, None when none does: the definition's then."""
+    for emu, game in resolve(options, emulator_conf, game_conf):
+        for action in (game or emu)["set"]:
+            if "window_lines" in action:
+                return action["window_lines"]
+    return None
 
 
 def unknown_values(options, conf):
