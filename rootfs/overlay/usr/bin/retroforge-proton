@@ -5,7 +5,11 @@
 #   retroforge-proton status    print (JSON) the tool this device takes and what is installed of it
 #                               (steam-compat-tools status: Proton-CachyOS arm64, or on an ARMv8.0 CPU
 #                               its ARMv8.0 rebuild)
-#   retroforge-proton install   install it, or update it to its newest release, and wait for the end
+#   retroforge-proton install [--background]
+#                               install it, or update it to its newest release, and wait for the end;
+#                               with --background as RetroForge's own work, frozen while a game runs
+#                               (/usr/lib/retroforge/background: retroforge-session's, on a card from a
+#                               device with the other kind of CPU)
 #
 # install runs /usr/lib/retroforge/steam-compat-tools install as the user unit
 # retroforge-steam-compat-tools (it goes on if the shell restarts; without a user manager, in the
@@ -22,7 +26,7 @@
 # invocation.
 #
 # TEST SEAMS (tests/test-steam-compat-tools.sh): RETROFORGE_STEAM_ROOT, RETROFORGE_STEAM_COMPAT_TOOLS
-# (the helper), and the helper's own.
+# (the helper), RETROFORGE_BACKGROUND, and the helper's own.
 set -u
 
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -30,18 +34,20 @@ STEAM_ROOT="${RETROFORGE_STEAM_ROOT:-$DATA/Steam}"
 HELPER="${RETROFORGE_STEAM_COMPAT_TOOLS:-/usr/lib/retroforge/steam-compat-tools}"
 LOG="$DATA/retroforge/steam-compat-tools.log"
 UNIT=retroforge-steam-compat-tools
+BACKGROUND="${RETROFORGE_BACKGROUND:-/usr/lib/retroforge/background}"
 
 log() { echo "retroforge-proton: $*" >&2; }
 
-install() {
-  local rc
+install() {  # install [--background]
+  local rc run=(systemd-run --user --quiet --collect)
+  [ "${1-}" = --background ] && run=("$BACKGROUND" run -p Nice=10 -p IOSchedulingClass=idle)
   mkdir -p "${LOG%/*}"
   if systemctl --user show-environment >/dev/null 2>&1; then
     while systemctl --user is-active --quiet "$UNIT.service"; do sleep 1; done
-    systemd-run --user --wait --quiet --collect --unit="$UNIT" \
+    "${run[@]}" --wait --unit="$UNIT" \
         --setenv=RETROFORGE_STEAM_ROOT="$STEAM_ROOT" \
         -p StandardOutput="append:$LOG" -p StandardError="append:$LOG" \
-        "$HELPER" install --wait
+        -- "$HELPER" install --wait
     rc=$?
     # The unit started by someone else between the check and here: wait for it, then run here.
     if [ "$rc" != 0 ] && systemctl --user is-active --quiet "$UNIT.service"; then
@@ -71,8 +77,12 @@ case "${1-}:$#" in
   install:1)
     install
     ;;
+  install:2)
+    [ "$2" = --background ] || { log "usage: retroforge-proton status|install [--background]"; exit 2; }
+    install --background
+    ;;
   *)
-    log "usage: retroforge-proton status|install"
+    log "usage: retroforge-proton status|install [--background]"
     exit 2
     ;;
 esac

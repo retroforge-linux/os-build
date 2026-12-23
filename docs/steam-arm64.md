@@ -1021,9 +1021,25 @@ download goes on if OGUI restarts. `install` puts the newest release in place as
 selects it in Steam. The percentage is `~/.local/share/retroforge/steam-compat-tools.progress` (0-100,
 then `unpacking`; gone when the run ends). `retroforge-proton status` (`steam-compat-tools status`)
 prints the tool this device takes as JSON: `name`, `display_name`, `author`, `homepage`, `installed`
-(the release tag, or null), `path` (its complete folder, or null), `armv8` and `steam_default`. The
+(the release tag, or null), `path` (its complete folder, or null), `run` (the folder games start with now:
+below), `armv8` and `steam_default`. The
 store launcher (GOG, Epic) uses the same tool, with the same `install`, at a game's first install and
 each launch when the game has no Proton of its own: one download serves both. Log: `~/.local/share/retroforge/steam-compat-tools.log`.
+
+**A card from another device (2026-12-22).** The two builds are one per kind of CPU, so a card moved from
+a device with LSE atomics to one without them, or back, has only the other one's. Every Windows game then
+refused to start and the shell only came back (AYN Odin -> MANGMI Air X). Now `retroforge-session` downloads
+this CPU's build once the shell is up (`steam-compat-tools moved`, then `retroforge-proton install
+--background`: frozen while a game runs, and tried again until it is there). Until then a device with LSE
+atomics runs games with the ARMv8.0 build, which `status` names as `run`. An ARMv8.0 CPU has nothing safe to
+run them with. The ARMv8.1 build does start there through the kernel's LSE emulation, but once the kernel has
+rewritten its atomics (0026, `abi.lse_patch`) a signal that lands in one of the `[lse_stubs]` shows Wine an
+address outside its native code, and Wine hands the thread to FEX as x86 code ("NoExec instruction in entry
+block": in the log of the one death it was caught in). Hades died within a minute in 4 of 7 starts on the
+Air X; with `abi.lse_patch=0` it stayed up in 5 of 5. Both builds stay on the card, for the way back. A
+Steam game that cannot start for any reason now says why: `retroforge-steam-direct launch` leaves a line in
+`~/.local/share/retroforge/stores/notices-steam`, which the plugin shows when the launch has ended, as it
+does the stores'.
 
 **Which release: a channel.** `/usr/share/retroforge/steam/proton-cachyos-arm64.pin` names a channel,
 not a version: the device resolves what is published now. Each `install` makes one request to GitHub's

@@ -406,7 +406,8 @@ COMPAT = script("compat-tools", f"""
 open({COMPAT_LOG!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")
 if sys.argv[1:] == ["status"]:  # what is installed, from the card: FAKE_NO_PROTON, none
     have = not os.environ.get("FAKE_NO_PROTON")
-    print(json.dumps({{"name": "proton-cachyos-arm64", "installed": "x" if have else None, "path": {PROTON!r} if have else None}}))
+    print(json.dumps({{"name": "proton-cachyos-arm64", "installed": "x" if have else None, "path": {PROTON!r} if have else None,
+                      "run": {PROTON!r} if have or os.environ.get("FAKE_MOVED") else None}}))
 else:
     print({PROTON!r})
 """)
@@ -1155,6 +1156,11 @@ reset_calls()
 store("gog", "launch", "1", env={"FAKE_NO_PROTON": "1"})
 ok(compat_calls() == ["status", "install --wait"] and game_run(calls())[4] == os.path.join(PROTON, "proton"),
    "none installed: installed first", str(compat_calls()))
+open(COMPAT_LOG, "w").close()
+reset_calls()
+store("gog", "launch", "1", env={"FAKE_NO_PROTON": "1", "FAKE_MOVED": "1"})
+ok(compat_calls() == ["status"] and game_run(calls())[4] == os.path.join(PROTON, "proton"),
+   "only another device's on the card: the game runs with it, no download before it", str(compat_calls()))
 open(COMPAT_LOG, "w").close()
 reset_calls()
 store("gog", "launch", "1", env={"RETROFORGE_STEAM_COMPAT_TOOLS": script("compat-tools-old", f"""

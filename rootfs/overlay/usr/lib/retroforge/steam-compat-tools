@@ -13,12 +13,17 @@
 #   steam-compat-tools settings our user_settings.py and Proton's copies (below) in every tool of ours, as
 #                               install leaves them; no network (retroforge-session, for the tools an
 #                               OS update finds installed)
+#   steam-compat-tools moved    exit 0 when the card came from a device with the other kind of CPU: that
+#                               one's tool is here and this CPU's is not (ANOTHER CPU'S TOOL); else 1. No
+#                               network (retroforge-session installs this CPU's then, and
+#                               retroforge-steam-direct says so when a game cannot start yet)
 #   steam-compat-tools status   print (JSON) the tool this device takes and what is installed of it:
 #                               {"name", "display_name", "author", "homepage", "installed": tag or
-#                               null, "path": its complete folder or null, "armv8": true on an ARMv8.0
-#                               CPU, "steam_default": true where retroforge-steam-proton makes it
-#                               Steam's tool}. Never touches the network (the store's launches use it
-#                               so).
+#                               null, "path": its complete folder or null, "run": the folder games start
+#                               with now, "path" or until it is there the ARMv8.0 build's (or null),
+#                               "armv8": true on an ARMv8.0 CPU, "steam_default": true where
+#                               retroforge-steam-proton makes it Steam's tool}. Never touches the network
+#                               (the store's launches use it so).
 #
 # WHICH GPUS NEED SAREK. The a6xx_gen1_low Adreno 610 (SM6115) and 613 (SM4450): no hardware
 # multiview, so no multiViewport, which every upstream DXVK requires; Turnip fakes it there only for DXVK
@@ -108,6 +113,13 @@
 # the same Proton-CachyOS releases rebuilt for them (retroforge-linux/proton-cachyos-armv8). CachyOS's
 # own build needs the kernel's LSE emulation there, which costs ~0.3-0.5 us per atomic. The folders of
 # the Valve-based ARMv8.0 builds this took before (DROPPED) are removed once it is in place.
+#
+# ANOTHER CPU'S TOOL. A card moved to a device with the other kind of CPU brings only the tool of the one
+# it left, and no Windows game started there (AYN Odin -> MANGMI Air X, 2026-12-22). So retroforge-session
+# installs this CPU's (`moved`). Until it is there, a CPU with LSE atomics runs games with the ARMv8.0 build
+# (`status`' "run"). An ARMv8.0 CPU has none: the ARMv8.1 build starts there through the kernel's LSE
+# emulation, but a signal that lands in one of the kernel's stubs (kernel 0026) shows Wine an address it takes
+# for x86 code, and Hades crashed that way within a minute (Air X). Both stay on the card, for the way back.
 #
 # TEST SEAMS (tests/test-steam-compat-tools.sh): RETROFORGE_STEAM_ROOT (also set by retroforge-steam-direct launch),
 # RETROFORGE_STEAM_COMPAT_PIN (whose releases: can point at a fake API), RETROFORGE_STEAM_PINS (the pins'
@@ -840,17 +852,25 @@ def locked_install(pin, text):
     return final
 
 
+def other_cpu_tool(pin):
+    """The complete folder of our tool for the other kind of CPU, or None (ANOTHER CPU'S TOOL)."""
+    return next((t for t in our_tools() if os.path.basename(t) != pin["dir"]
+                 and os.path.basename(t) in (steam_tool.ARMV8_PROTON, steam_tool.ARM64_PROTON)), None)
+
+
 def status(pin):
-    """What `status` prints: the pin's tool, its maker (the releases' GitHub owner) and the release
-    installed of it."""
+    """What `status` prints: the pin's tool, its maker (the releases' GitHub owner), the release
+    installed of it, and the folder games start with now."""
     m = re.match(r"https://api\.github\.com/repos/([^/]+)/([^/]+)/releases$", pin["releases"])
     final = os.path.join(TOOLS, pin["dir"])
     have = marker(final) if ours(final, pin) and complete(final) else None
+    old = lacks_atomics()
     return {"name": pin["name"], "display_name": pin["display_name"],
             "author": m.group(1) if m else None,
             "homepage": f"https://github.com/{m.group(1)}/{m.group(2)}" if m else None,
             "installed": have["tag"] if have and have["tag"] else None, "path": final if have else None,
-            "armv8": lacks_atomics(), "steam_default": bool(steam_tool.our_proton(CPUINFO))}
+            "run": final if have else None if old else other_cpu_tool(pin),
+            "armv8": old, "steam_default": bool(steam_tool.our_proton(CPUINFO))}
 
 
 def main(argv):
@@ -861,8 +881,15 @@ def main(argv):
             log(str(err))
             return 1
         return 0
+    if argv[1:] == ["moved"]:
+        try:
+            pin = read_pin()
+        except Failed as err:
+            log(str(err))
+            return 1
+        return 0 if other_cpu_tool(pin) and not status(pin)["path"] else 1
     if argv[1:] not in (["install"], ["install", "--wait"], ["settings"]):
-        log("usage: steam-compat-tools install [--wait]|settings|status")
+        log("usage: steam-compat-tools install [--wait]|settings|moved|status")
         return 2
     text = settings_text(needs_sarek(), sarek_default())
     if argv[1:] == ["settings"]:

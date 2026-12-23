@@ -64,13 +64,8 @@ func _ready() -> void:
 func _on_app_stopped(app: RunningApp) -> void:
 	if not app.launch_item or app.launch_item._provider_id != library_id:
 		return
-	var data := Xdg.data_home()
-	var path := data.path_join("retroforge/stores/notices-" + store)
-	if not FileAccess.file_exists(path):
-		return
-	for line in FileAccess.get_file_as_string(path).split("\n", false):
+	for line in Runner.take_notices(store):
 		notification_manager.show(Notification.new("%s: %s" % [app.launch_item.name, line]))
-	DirAccess.remove_absolute(path)
 
 
 func get_library_launch_items() -> Array[LibraryLaunchItem]:

@@ -640,17 +640,24 @@ if [ -e /etc/retroforge/session.conf ] || [ -e /usr/lib/retroforge/device-env ];
   ok "skipped: this host has RetroForge's session.conf/device-env, which would override the fakes"
 else
   printf '#!/bin/sh\necho "store $*" >> "%s/log"\n' "$T" >"$T/store-fake"
-  chmod +x "$T/store-fake"
-  RETROFORGE_STEAM_COMPAT_TOOLS="$T/store-fake" RETROFORGE_TOOL_SETTINGS_DELAY=0.2 \
+  # A card from a device with the other kind of CPU, until its third download of this one's Proton ends well
+  printf '#!/bin/sh\necho "compat $*" >> "%s/log"\n[ "$1" != moved ] || [ ! -e "%s/proton-here" ]\n' "$T" "$T" >"$T/compat-fake"
+  printf '#!/bin/sh\necho "proton $*" >> "%s/log"\n[ "$(grep -c "^proton install" "%s/log")" -ge 3 ] && touch "%s/proton-here"\n' "$T" "$T" "$T" >"$T/proton-fake"
+  chmod +x "$T/store-fake" "$T/compat-fake" "$T/proton-fake"
+  RETROFORGE_STEAM_COMPAT_TOOLS="$T/compat-fake" RETROFORGE_TOOL_SETTINGS_DELAY=0.2 RETROFORGE_PROTON_TOOL="$T/proton-fake" RETROFORGE_PROTON_RETRY=0 \
     UPDATE_DELAY=0.3 RETROFORGE_UPDATE_EVERY=0.3 RETROFORGE_STORE_TOOL="$T/store-fake" RETROFORGE_UPDATE_RUN=env run_session
   if waitfor '[ "$(grep -c "^store update --scheduled$" "$T/log")" -ge 2 ]'; then
     ok "RETROFORGE_UPDATE_DELAY s after the shell, then every RETROFORGE_UPDATE_EVERY s: store update --scheduled"
   else
     bad "no background update: $(grep '^store' "$T/log") $(tail -3 "$T/session.out")"
   fi
-  waitfor 'grep -qx "store settings" "$T/log"' && [ "$(grep -c '^store settings$' "$T/log")" = 1 ] \
+  waitfor 'grep -qx "compat settings" "$T/log"' && [ "$(grep -c '^compat settings$' "$T/log")" = 1 ] \
     && ok "once the shell is up, our Protons' own settings are brought up to date, once (steam-compat-tools settings)" \
-    || bad "steam-compat-tools settings: $(grep -c '^store settings$' "$T/log") time(s)"
+    || bad "steam-compat-tools settings: $(grep -c '^compat settings$' "$T/log") time(s)"
+  waitfor '[ -e "$T/proton-here" ]'; sleep 0.3
+  [ "$(grep -E '^(compat|proton) ' "$T/log" | tr '\n' ';')" = "compat settings;compat moved;proton install --background;compat moved;proton install --background;compat moved;proton install --background;" ] \
+    && ok "a moved card: this device's Proton downloaded in the background, again until it is there" \
+    || bad "a moved card: $(grep -E '^(compat|proton) ' "$T/log" | tr '\n' ';')"
   touch "$T/client-exit"; waitfor "! kill -0 $spid 2>/dev/null"; wait "$spid" 2>/dev/null
   n=$(grep -c "^store update --scheduled$" "$T/log"); sleep 1
   [ "$(grep -c "^store update --scheduled$" "$T/log")" -le $((n + 1)) ] \

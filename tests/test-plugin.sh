@@ -1116,6 +1116,18 @@ grep -q '^	item.command = SteamApps.LAUNCHER$' "$SRC/library_steam.gd" && grep -
   && grep -q '^const LAUNCHER := "/usr/bin/retroforge-steam-direct"$' "$SRC/steam_apps.gd" \
   && ok "a Steam game launches through retroforge-steam-direct launch" \
   || bad "library_steam.gd does not launch games through retroforge-steam-direct"
+# What a launch left for the player (retroforge-steam-direct's and the store helper's notices), once it ended.
+python3 - "$SRC" <<'PY2' && ok "Steam, GOG and Epic: why a game did not start is shown once its launch has ended" || bad "a launch's notices are not shown (library_steam.gd, library_store.gd, store_runner.gd)"
+import sys
+runner = open(sys.argv[1] + "/store_runner.gd").read()
+take = runner[runner.index("static func take_notices("):]
+assert '"retroforge/stores/notices-" + store' in take and take.index("get_file_as_string(path)") < take.index("DirAccess.remove_absolute(path)")
+for name, mine in (("library_steam.gd", 'Runner.take_notices("steam")'), ("library_store.gd", "Runner.take_notices(store)")):
+    s = open(f"{sys.argv[1]}/{name}").read()
+    assert "\tlaunch_manager.app_stopped.connect(_on_app_stopped)" in s[s.index("func _ready()"):], name
+    stopped = s[s.index("func _on_app_stopped("):]
+    assert "app.launch_item._provider_id != library_id:\n\t\treturn" in stopped and mine in stopped, name
+PY2
 ! grep -q 'steam_keep.gd\|steam_direct.gd\|steam_rows' "$SRC/plugin.gd" "$SRC/apps_page.gd" \
   && [ ! -e "$SRC/steam_keep.gd" ] && [ ! -e "$SRC/steam_direct.gd" ] \
   && ok "no keep-running or start-without-Steam toggles" \

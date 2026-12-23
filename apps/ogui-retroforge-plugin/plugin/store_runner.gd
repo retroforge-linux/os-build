@@ -14,6 +14,8 @@ signal event(data: Dictionary)
 ## `store: ` prefix ("" on success).
 signal finished(code: int, error: String)
 
+const Xdg := preload("xdg.gd")
+
 const TOOL := "/usr/lib/retroforge/store"
 const PREFIX := "store: "
 
@@ -110,6 +112,16 @@ static func parse_line(line: String) -> Dictionary:
 		if data is Dictionary:
 			return {"event": data}
 	return {}
+
+
+## The lines a launch of store ("steam", "gog", "epic") left for the player, taken: shown once.
+static func take_notices(store: String) -> PackedStringArray:
+	var path := Xdg.data_home().path_join("retroforge/stores/notices-" + store)
+	if not FileAccess.file_exists(path):
+		return PackedStringArray()
+	var lines := FileAccess.get_file_as_string(path).split("\n", false)
+	DirAccess.remove_absolute(path)
+	return lines
 
 
 ## What a failed run tells the player, from the tool's exit code (store's header) and its reason.

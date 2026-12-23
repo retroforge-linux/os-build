@@ -465,9 +465,21 @@ exec 3<&-
 BACKGROUND=${RETROFORGE_BACKGROUND:-/usr/lib/retroforge/background}
 [ -x "$BACKGROUND" ] && "$BACKGROUND" thaw
 # Our Protons' own settings as this image writes them (steam-compat-tools settings: no network), once the
-# shell is up: an OS update finds the Protons installed before it.
+# shell is up: an OS update finds the Protons installed before it. Then, on a card that came from a device
+# with the other kind of CPU (`moved`), this CPU's Proton is downloaded in the background, tried again after
+# RETROFORGE_PROTON_RETRY s (60), then twice as long each time, up to an hour (no network yet, a download a
+# long game broke off).
+# TEST SEAM: RETROFORGE_PROTON_TOOL.
 if [ -x "${RETROFORGE_STEAM_COMPAT_TOOLS:=/usr/lib/retroforge/steam-compat-tools}" ]; then
-  ( sleep "${RETROFORGE_TOOL_SETTINGS_DELAY:-20}"; nice -n 19 "$RETROFORGE_STEAM_COMPAT_TOOLS" settings ) </dev/null >/dev/null &
+  ( sleep "${RETROFORGE_TOOL_SETTINGS_DELAY:-20}"; nice -n 19 "$RETROFORGE_STEAM_COMPAT_TOOLS" settings
+    again=${RETROFORGE_PROTON_RETRY:-60}
+    while kill -0 "$CLIENT_PID" 2>/dev/null && "$RETROFORGE_STEAM_COMPAT_TOOLS" moved; do
+      echo "retroforge-session: this card has only another device's Proton: getting this one's" >&2
+      "${RETROFORGE_PROTON_TOOL:-/usr/bin/retroforge-proton}" install --background && break
+      sleep "$again"
+      again=$((again * 2)); [ "$again" -le 3600 ] || again=3600
+    done
+  ) </dev/null >/dev/null &
 fi
 case "${RETROFORGE_UPDATE_DELAY:=900}" in
   off) ;;

@@ -39,6 +39,8 @@
 #     another run holds the lock;
 #   status: the tool this CPU takes (Proton-CachyOS, or its ARMv8.0 rebuild), credited to its GitHub
 #   owner, and its installed release (only from a folder RetroForge installed), as JSON;
+#   moved: a card from a device with the other kind of CPU has only that one's tool. Until this CPU's is
+#   there, status names the ARMv8.0 one as games' on a CPU with LSE atomics, and none on an ARMv8.0 CPU;
 #   retroforge-proton: status is the helper's; install runs the helper as the user unit with --wait
 #   after any run of it already going, else in the foreground, and fails with the log's last line.
 # GitHub's API is a local fake (a pin's releases: points at it) and the downloads are file:// URLs;
@@ -794,6 +796,31 @@ SAREK=off tools8 "$T/cpuinfo-v80" - install
 [ "$RC" = 0 ] && [ "$(settings "$TOOLS8/$DIR8")" = "$DXVK_OFF" ] && [ -e "$TOOLS8/$DIR8/proton" ] \
   && ok "the per-game DXVK one in it on a GPU without the need; the tool stays" || bad "rc=$RC err=$ERR"
 
+CASE="moved: a card from a device with the other kind of CPU"
+of() { python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get(sys.argv[2]))' "$OUT" "$1" 2>&1; }  # a field of $OUT
+rm -rf "$T/home8"; mkdir -p "$TOOLS8/$STABLE"
+tools8 "$T/cpuinfo-v80" - moved
+[ "$RC" = 1 ] && ok "a fresh card: no" || bad "rc=$RC"
+touch "$TOOLS8/$STABLE/proton" "$TOOLS8/$STABLE/compatibilitytool.vdf" "$TOOLS8/$STABLE/toolmanifest.vdf"
+tools8 "$T/cpuinfo-v80" - moved; rc=$RC; tools8 "$T/cpuinfo-v80" - status
+[ "$rc" = 1 ] && [ "$(of run)" = None ] && ok "a folder RetroForge did not install is not taken for one" || bad "rc=$rc out=$OUT"
+printf 'name: proton-cachyos-arm64\ntag: %s\n' "$R1" >"$TOOLS8/$STABLE/.retroforge-pin"
+tools8 "$T/cpuinfo-v80" - moved; rc=$RC; reqs="$(cat "$API/requests.log")"; tools8 "$T/cpuinfo-v80" - status
+[ "$rc" = 0 ] && [ "$(of installed)" = None ] && [ "$(of path)" = None ] && [ "$(of run)" = None ] \
+  && ok "an ARMv8.0 CPU with only the ARMv8.1 tool: moved, and no tool for games yet" || bad "rc=$rc out=$OUT"
+[ -z "$reqs" ] && [ ! -s "$API/requests.log" ] && ok "without the network" || bad "asked: $reqs"
+rm "$TOOLS8/$STABLE/proton"
+tools8 "$T/cpuinfo-v80" - moved; rc=$RC; tools8 "$T/cpuinfo-v80" - status
+[ "$rc" = 1 ] && ok "half a tool is none" || bad "rc=$rc out=$OUT"
+touch "$TOOLS8/$STABLE/proton"
+tools8 "$T/cpuinfo-v80" - install; tools8 "$T/cpuinfo-v80" - moved; rc=$RC; tools8 "$T/cpuinfo-v80" - status
+[ "$rc" = 1 ] && [ "$(of path)" = "$TOOLS8/$DIR8" ] && [ "$(of run)" = "$TOOLS8/$DIR8" ] && [ -e "$TOOLS8/$STABLE/proton" ] \
+  && ok "once this CPU's is installed: games run with it, and the other stays for the way back" || bad "rc=$rc out=$OUT err=$ERR"
+rm -rf "${TOOLS8:?}/$STABLE"
+tools8 "$T/cpuinfo-v82" "$PIN" moved; rc=$RC; tools8 "$T/cpuinfo-v82" "$PIN" status
+[ "$rc" = 0 ] && [ "$(of path)" = None ] && [ "$(of run)" = "$TOOLS8/$DIR8" ] \
+  && ok "the other way, a CPU with LSE atomics and only the ARMv8.0 tool: moved, and games run with it" || bad "rc=$rc out=$OUT err=$ERR"
+
 # ================================================================================================
 # install (what Apps > Proton's Download runs), status, and retroforge-proton.
 PROGRESS="$T/home/.local/share/retroforge/steam-compat-tools.progress"
@@ -932,11 +959,16 @@ cat >"$C/bin/systemd-run" <<EOF
 printf '%s\n' "\$@" >"$C/systemd-run.args"
 exec "\${@: -3}"  # <helper> install --wait
 EOF
-chmod +x "$C/bin/systemctl" "$C/bin/systemd-run"
+cat >"$C/bin/background" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$@" >"$C/background.args"
+exec "\${@: -3}"
+EOF
+chmod +x "$C/bin/systemctl" "$C/bin/systemd-run" "$C/bin/background"
 proton() {  # proton <user manager: 0 yes, 1 no> <args>: retroforge-proton with the test's pin (a CPU with atomics)
-  rm -f "$C/systemctl.calls" "$C/systemd-run.args"; echo "$1" >"$C/manager"; echo "${ACTIVE:-0}" >"$C/active"
+  rm -f "$C/systemctl.calls" "$C/systemd-run.args" "$C/background.args"; echo "$1" >"$C/manager"; echo "${ACTIVE:-0}" >"$C/active"
   COUT="$("${NOPROXY[@]}" -u XDG_DATA_HOME -u RETROFORGE_STEAM_ROOT HOME="$T/home" PATH="$C/bin:$PATH" \
-          RETROFORGE_CPUINFO="$T/cpuinfo-v82" RETROFORGE_STEAM_COMPAT_TOOLS="$HELPER" \
+          RETROFORGE_CPUINFO="$T/cpuinfo-v82" RETROFORGE_STEAM_COMPAT_TOOLS="$HELPER" RETROFORGE_BACKGROUND="$C/bin/background" \
           RETROFORGE_STEAM_COMPAT_PIN="$PIN" RETROFORGE_DEVICE_ENV="$T/no-device-env" bash "$CCLI" "${@:2}" 2>"$T/cerr")"; CRC=$?
   CERR="$(cat "$T/cerr")"
 }
@@ -987,6 +1019,16 @@ grep -qx -- --wait "$C/systemd-run.args" && grep -qx -- --unit=retroforge-steam-
   && grep -qx -- "--setenv=RETROFORGE_STEAM_ROOT=$SROOT" "$C/systemd-run.args" \
   && [ "$(tail -2 "$C/systemd-run.args" | tr '\n' ' ')" = "install --wait " ] && ok "as the user unit, waited for, the helper waiting for any other run" || bad "$(cat "$C/systemd-run.args" 2>&1)"
 [ "$(grep -c is-active "$C/systemctl.calls")" = 2 ] && ok "after the unit's run already going" || bad "$(cat "$C/systemctl.calls")"
+
+CASE="proton: install --background"
+rm -rf "$SROOT"
+proton 0 install --background
+[ "$CRC" = 0 ] && [ -x "$TOOL/proton" ] && [ ! -e "$C/systemd-run.args" ] && [ "$(head -1 "$C/background.args")" = run ] \
+  && grep -qx -- --wait "$C/background.args" && grep -qx -- --unit=retroforge-steam-compat-tools "$C/background.args" \
+  && [ "$(tail -4 "$C/background.args" | tr '\n' ' ')" = "-- $HELPER install --wait " ] \
+  && ok "as the same unit, through retroforge's background (frozen while a game runs)" || bad "rc=$CRC err=$CERR $(cat "$C/background.args" 2>&1)"
+proton 0 install --later
+[ "$CRC" = 2 ] && ok "any other word: exit 2" || bad "rc=$CRC"
 
 CASE="proton: install, no user manager"
 rm -rf "$SROOT"

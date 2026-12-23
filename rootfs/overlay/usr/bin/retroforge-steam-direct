@@ -34,6 +34,9 @@
 # is given to the game's X server through gamescope (GAMESCOPE_XWAYLAND_MODE_CONTROL) before the game
 # starts, and the old one comes back when it ends.
 #
+# A launch that cannot start says why to the player too: a line in <stores>/notices-steam, which the plugin
+# shows once the launch has ended (library_steam.gd).
+#
 # Exit 0; 1 when (launch, check, run) the game cannot start; 2 for a bad invocation.
 #
 # TEST SEAMS (tests/test-steam-direct.sh, test-steam-tool.sh): RETROFORGE_STEAM_ROOT (exported by
@@ -90,6 +93,7 @@ XA_CARDINAL, PROP_MODE_REPLACE = 6, 0
 # steamcli, the runtime and the Proton a game runs with (built_plan).
 STEAMCLI = os.environ.get("RETROFORGE_STEAMCLI", "steamcli")
 STORE_DATA = os.environ.get("RETROFORGE_STORE_DATA") or os.path.join(DATA, "retroforge", "stores")
+NOTICES = os.path.join(STORE_DATA, "notices-steam")  # lines for the player, as the store helper's
 COMPAT_TOOLS = os.environ.get("RETROFORGE_STEAM_COMPAT_TOOLS", "/usr/lib/retroforge/steam-compat-tools")
 RUNTIME_NAME = "SteamLinuxRuntime_4-arm64"
 INFO_WAIT = 30  # s `steamcli apps info` may take (a sign-in to Steam, then one app's info)
@@ -103,6 +107,18 @@ def log(msg):
 
 class Refused(Exception):
     """The game cannot start; the message says why."""
+
+
+def refused(appid, why):
+    """Says in the log and to the player (NOTICES) why appid does not start; the launch's exit status."""
+    log(f"could not start app {appid}: {why}")
+    try:
+        os.makedirs(STORE_DATA, mode=0o700, exist_ok=True)
+        with open(NOTICES, "a", encoding="utf-8") as f:
+            f.write(f"could not start: {why}\n")
+    except OSError as err:
+        log(f"the player is not told: {err}")
+    return 1
 
 
 def steam_library():
@@ -580,7 +596,7 @@ def game_path(game, rel, build="windows"):
 # the game's Steam fixes (gamefixes-steam/<appid>), and Proton starts the game through umu.exe --
 # unless steamcli answers the game's Steam calls (VALVE'S CLIENT DLLS). So only a Proton with
 # umu-protonfixes runs it (Proton-CachyOS, ours): the game's own tool in Steam's config.vdf when it is
-# one, else the one steam-compat-tools keeps for this CPU. The runtime is Steam's copy when there is
+# one, else the one steam-compat-tools has for games on this CPU (its status' "run"). The runtime is Steam's copy when there is
 # one, else the store's (downloaded with the first install). The prefix is
 # <library>/steamapps/compatdata/<appid>, where steamcli finds the saves.
 # STEAM CLOUD: `steamcli cloud sync` before the game (the prefix set up first: a save path resolves in
@@ -850,7 +866,7 @@ def umu_proton(folder):
 
 def proton_dir(sl, appid):
     """The Proton the game runs with here: its own tool in Steam's config.vdf when that one runs without
-    umu-protonfixes, else the one steam-compat-tools keeps for this CPU (its status: no network); None."""
+    umu-protonfixes, else the one steam-compat-tools has for games now (its status: no network); None."""
     name = steam_tool.own_tool(STEAM_ROOT, appid)
     tool = steam_tool.find_tool(sl, STEAM_ROOT, name) if name else None
     if tool and umu_proton(tool.get("folder")):
@@ -859,10 +875,23 @@ def proton_dir(sl, appid):
     try:
         res = subprocess.run([COMPAT_TOOLS, "status"], env=dict(os.environ, RETROFORGE_STEAM_ROOT=STEAM_ROOT),
                              text=True, capture_output=True, timeout=30)
-        path = json.loads(res.stdout).get("path") if res.returncode == 0 else None
+        now = json.loads(res.stdout) if res.returncode == 0 else {}
+        path = now.get("run")
+        if path and not now.get("path"):
+            log(f"this CPU's Proton is not installed yet: {os.path.basename(path)} runs the game")
     except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
         path = None
     return (path if isinstance(path, str) and umu_proton(path) else None), note
+
+
+def proton_missing():
+    """What the player reads when no Proton here can run a game: on a card from a device with the other kind
+    of CPU, retroforge-session is downloading this one's (steam-compat-tools moved)."""
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        if subprocess.run([COMPAT_TOOLS, "moved"], env=dict(os.environ, RETROFORGE_STEAM_ROOT=STEAM_ROOT),
+                          capture_output=True, timeout=30).returncode == 0:
+            return "this device needs its own Proton, which downloads by itself while online. See Apps > Proton"
+    return "Proton is not installed. Download it in Apps > Proton"
 
 
 # Environment a Windows game needs (python/game_fixes.py), added to its launch (built_plan) unless the
@@ -913,7 +942,7 @@ def built_plan(appid):
         raise Refused("Steam Linux Runtime 4 arm64 is not set up")
     proton, note = proton_dir(sl, appid)
     if not proton:
-        raise Refused("no Proton with umu-protonfixes is installed (Apps > Proton)")
+        raise Refused(proton_missing())
     args = steam_words(entry["arguments"])
     api = choice["api"]
     extra = graphics_api.args(game, exe, api) if api != "default" else []
@@ -1940,8 +1969,7 @@ def run_built(appid, launch):
         try:
             hold_guest()
         except Refused as why:
-            log(f"could not start app {appid}: {why}")
-            return 1
+            return refused(appid, why)
     held = hold_game(appid, lib)  # released when this process ends, and for each Cloud sync
     # A Windows game's Steam calls reach steamcli only through Valve's client DLLs (VALVE'S CLIENT DLLS),
     # in place before Proton's first run, which copies them into the prefix.
@@ -2038,8 +2066,7 @@ def launch_game(appid):
     try:
         launch = built_plan(appid)
     except Refused as why:
-        log(f"could not start app {appid}: {why}")
-        return 1
+        return refused(appid, why)
     os.environ["RETROFORGE_STEAM_ROOT"] = STEAM_ROOT
     if launch["prefix"]:
         launch_files.play(*launch["tools"])

@@ -65,6 +65,16 @@ func _ready() -> void:
 	store_id = "retroforge"
 	supports_uninstall = true
 	logger = Log.get_logger("RetroForgeSteam", Log.LEVEL.INFO)
+	launch_manager.app_stopped.connect(_on_app_stopped)
+
+
+## Why a game did not start (retroforge-steam-direct launch), shown once its launch has ended: without it
+## the shell only came back (a card from another device with no Proton for this CPU, 2026-12-22).
+func _on_app_stopped(app: RunningApp) -> void:
+	if not app.launch_item or app.launch_item._provider_id != library_id:
+		return
+	for line in Runner.take_notices("steam"):
+		notification_manager.show(Notification.new("%s: %s" % [app.launch_item.name, line]))
 
 
 func steam_root() -> String:

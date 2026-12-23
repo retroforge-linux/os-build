@@ -566,9 +566,9 @@ def runtime_build(tarball):
 
 
 def proton_dir(store=None, gid=None, progress=None, update=False):
-    """The game's chosen Proton (game_choice "proton"), else the one steam-compat-tools keeps for this
-    CPU: as installed, and installed when it is missing; with update, brought to its newest release
-    first (a store's install). progress(done, total) follows a download when given.
+    """The game's chosen Proton (game_choice "proton"), else the one steam-compat-tools has for games now
+    (its status' "run"): as installed, and installed when there is none; with update, brought to its newest release first (a
+    store's install). progress(done, total) follows a download when given.
     A launch does not update it: `install` asks GitHub at every run, and a release out meant a ~356 MB
     download and unpack before the game started. Steam's launches without the client leave updates
     to Apps > Proton and Steam's start too."""
@@ -583,7 +583,7 @@ def proton_dir(store=None, gid=None, progress=None, update=False):
     if not update:
         try:  # `status` never touches the network
             res = subprocess.run([COMPAT_TOOLS, "status"], env=env, text=True, capture_output=True, timeout=30)
-            have = json.loads(res.stdout).get("path") if res.returncode == 0 else None
+            have = json.loads(res.stdout).get("run") if res.returncode == 0 else None
         except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
             have = None
         if isinstance(have, str) and os.path.isfile(os.path.join(have, "proton")):
