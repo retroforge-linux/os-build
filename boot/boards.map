@@ -51,12 +51,14 @@
 # and no allow_mismatched_32bit_el0: both clusters run 32-bit EL0.
 # SM7750 (Retroid Pocket Duo, and the Duo Lite Plus on the same board): irqaffinity=0-2, its little
 # cluster, as armada sets it.
+# SM7675 (Anbernic RG DDS): irqaffinity=0-2, its little cluster; gpt as ROCKNIX's SM7675 cmdline has.
 # SDM845 (AYN Odin M0 / M2: 4x A75 + 4x A55): the detail enhancer at stock Android's values, read
 # from its composer on the M0 (2026-12-13); with kernel 0353's stock filter tables they looked right
 # on the M0's 1.35x Steam window. Otherwise nothing beyond the common line: ROCKNIX's SDM845
 # EXTRA_CMDLINE adds none, both clusters run 32-bit EL0, and no irqaffinity until a tuning pass.
 anbernic-rg47g1	Anbernic RG 47G1	sm4450-anbernic-rg47g1	gpt
 anbernic-rg55g1	Anbernic RG 55G1	sm4450-anbernic-rg55g1	gpt
+anbernic-rg-dds	Anbernic RG DDS	sm7675-anbernic-rg-dds	irqaffinity=0-2 gpt
 ayaneo-pocket-ace	AYANEO Pocket ACE	qcs8550-ayaneo-pocketace	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2 usbcore.interrupt_interval_override=045e:028e:2
 ayaneo-pocket-dmg	AYANEO Pocket DMG	qcs8550-ayaneo-pocketdmg	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2 usbcore.interrupt_interval_override=045e:028e:2
 ayaneo-pocket-ds	AYANEO Pocket DS	qcs8550-ayaneo-pocketds	allow_mismatched_32bit_el0 fw_devlink.strict=1 irqaffinity=0-2 usbcore.interrupt_interval_override=045e:028e:2

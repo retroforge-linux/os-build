@@ -109,6 +109,7 @@ journal line above is how a wrong name will show.
 | AYN Odin M0, M2 (SDM845) | `backlight` (PMI8998 WLED) | `ring-left`/`ring-right` = `blue:backlight-1,3` / `2,4` (strip and stick lamps, blue on/off gpio-leds); the LPG's `rgb:charging` follows the battery (kernel trigger) and is not grouped |
 | Anbernic RG 47G1 (SM4450) | `backlight` (pwm, inverted, as the RG 55G1) | as the RG 55G1; its two extra blue lamps `blue:indicator-1`/`-2` are in no group |
 | Anbernic RG 55G1 (SM4450) | `backlight` (pwm, inverted) | `power` = `*:indicator` (red/green/amber on/off gpio-leds); `ring-left`/`ring-right` = `rgb:l*` / `rgb:r*` (8 segments each) |
+| Anbernic RG DDS (SM7675) | `backlight-top` (pwm) | `power` = `*:indicator` (red/green on the PM7550 LPG, amber gpio-led; amber unconfirmed: stock calls it blue) |
 
 `power` is the PM8550 LPG's multicolor `power-led`. A panel that drives its own brightness over
 DCS registers its backlight under its DSI device, `<host>.dsi.0`, so the name follows the DSI

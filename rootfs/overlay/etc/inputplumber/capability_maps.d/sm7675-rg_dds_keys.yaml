@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
+#
+# The Anbernic RG DDS's keys, pressed on a unit on 2026-12-26: the house at the bottom left sends Back, the
+# R beside it F10, the RG logo under the bottom screen F11, and the one printed "Ai" above X F12. The
+# house is the quick menu and R is Guide. The logo and Ai take Paddle1, the DualSense Edge's Fn buttons,
+# so apps can bind them. The digital L2/R2 are the RG 47G1's (sm4450-rg47g1_keys.yaml says why they
+# become the trigger axes).
+version: 2
+kind: CapabilityMap
+name: Anbernic RG DDS Keys
+id: sm7675_rg_dds_keys
+
+mapping:
+  - name: House Key
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_BACK
+          value_type: button
+    target_event:
+      gamepad:
+        button: QuickAccess
+  - name: R Key
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_F10
+          value_type: button
+    target_event:
+      gamepad:
+        button: Guide
+  - name: RG Logo Key
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_F11
+          value_type: button
+    target_event:
+      gamepad:
+        button: LeftPaddle1
+  - name: Ai Key
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_F12
+          value_type: button
+    target_event:
+      gamepad:
+        button: RightPaddle1
+  - name: Left Trigger
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN_TL2
+          value_type: trigger
+    target_event:
+      gamepad:
+        trigger:
+          name: LeftTrigger
+  - name: Right Trigger
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN_TR2
+          value_type: trigger
+    target_event:
+      gamepad:
+        trigger:
+          name: RightTrigger
+filtered_events: []

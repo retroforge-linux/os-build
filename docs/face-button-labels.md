@@ -40,6 +40,7 @@ of a retail unit would still settle.
 | Retroid Pocket Duo Lite / Lite Plus | (no DTS yet) | Nintendo | high | goretroid.com Retroid Pocket Duo Lite |
 | Anbernic RG 47G1 | sm4450-anbernic-rg47g1 | Nintendo | low | assumed from the RG 55G1; not checked on a photo or the unit |
 | Anbernic RG 55G1 | sm4450-anbernic-rg55g1 | Nintendo | high | anbernic.com/products/rg-55g1 |
+| Anbernic RG DDS | sm7675-anbernic-rg-dds | Nintendo | high | shop picture of the white unit, 2026-12-23; buttons pressed on a unit |
 | MANGMI Air X (MQ65/66/66B) | sm6115-mangmi-air-x-* | Nintendo | high (per-MQ low) | droix.net/product/mangmi-air-x/ |
 | MANGMI Air Y | sm6115-mangmi-air-y | Nintendo | medium | official teaser render only |
 | MANGMI Air Y Pro | sm8250-mangmi-air-y-pro | Nintendo | medium | official teaser render only |

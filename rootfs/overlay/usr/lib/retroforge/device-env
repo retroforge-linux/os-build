@@ -27,6 +27,7 @@ fi
 case "$model" in
     "Anbernic RG 47G1")          profile=anbernic-rg47g1 ;;
     "Anbernic RG 55G1")          profile=anbernic-rg55g1 ;;
+    "Anbernic RG DDS")           profile=anbernic-rg-dds ;;
     "AYANEO Pocket ACE")         profile=ayaneo-pocket-ace ;;
     "AYANEO Pocket DMG")         profile=ayaneo-pocket-dmg ;;
     "AYANEO Pocket DS")          profile=ayaneo-pocket-ds ;;

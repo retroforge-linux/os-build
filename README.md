@@ -95,6 +95,7 @@ and recover path are in [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 | Retroid Pocket Nova | SM8550 | `retroid-pocket-nova` |
 | Retroid Pocket Duo | SM7750 | `retroid-pocket-duo` |
 | Retroid Pocket Duo Lite Plus | SM7750 | `retroid-pocket-duo-lite-plus` |
+| Anbernic RG DDS | SM7675 | `anbernic-rg-dds` |
 | AYN Thor Lite | SM8250 | `ayn-thor-lite` |
 | MANGMI Pocket Max | SM8250 | `mangmi-pocket-max` |
 | Retroid Pocket 5 | SM8250 | `retroid-pocket-5` |
@@ -153,6 +154,9 @@ RetroForge build.
 > from ROCKNIX's SM4450 device in October 2026. The RG 55G1 runs RetroForge; the RG 47G1 (December
 > 2026, from its stock device tree) and the Retroid Pocket Classic boards have not been booted on it
 > yet.
+
+> **The Anbernic RG DDS (SM7675) is a port in progress** (December 2026): the SoC drivers come from
+> ROCKNIX, the voltages, fan and supplies from the stock firmware. It boots and runs RetroForge.
 
 ## For developers
 
