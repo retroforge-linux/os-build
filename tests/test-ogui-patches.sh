@@ -1711,9 +1711,11 @@ if [ -f "$P0126" ] && grep -q "^patches: .* 0126-cards-keep-the-d-pad-while-open
 else bad "Down on an opening card goes to the next one, or a tall card cannot be scrolled"; fi
 CASE="Settings > Display keeps clear of its scroll bar (0127)"
 P0127="$PATCHES/0127-display-settings-keep-clear-of-the-scroll-bar.patch"
-if [ -f "$P0127" ] && grep -q "^patches: .* 0127-display-settings-keep-clear-of-the-scroll-bar.patch" "$ROOT/packages/opengamepadui/source.pin" \
+# Only the plugin files that look the Display page up: Audio's rows still sit in a VBoxContainer of its own.
+DISPLAY_PAGE="$(grep -rlF 'find_child("DisplaySettings"' "$ROOT/apps/ogui-retroforge-plugin/plugin")"
+if [ -f "$P0127" ] && [ -n "$DISPLAY_PAGE" ] && grep -q "^patches: .* 0127-display-settings-keep-clear-of-the-scroll-bar.patch" "$ROOT/packages/opengamepadui/source.pin" \
   && grep -q '^+theme_override_constants/margin_right = 5$' "$P0127" && ! grep -q '^+.*parent="VBoxContainer' "$P0127" \
-  && ! grep -rqE '(menu|_page)\.get_node_or_null\("VBoxContainer"\)' "$ROOT/apps/ogui-retroforge-plugin/plugin"; then
+  && ! grep -qF 'get_node_or_null("VBoxContainer")' $DISPLAY_PAGE; then
   ok "it has the other pages' margin, and the plugin finds its rows there"
 else bad "Display's rows touch the scroll bar, or the plugin looks for them where they were"; fi
 
