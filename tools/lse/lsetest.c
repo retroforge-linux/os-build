@@ -1,11 +1,17 @@
 /* LSE emulation test: every op/size/ordering against a C reference, plus a
- * contended multi-threaded counter. Build: gcc -O2 -march=armv8.1-a -pthread */
+ * contended multi-threaded counter, alone and under a storm of signals, and an
+ * atomic that faults. No signal may show an address in an [lse_stubs] mapping
+ * (kernel patch 0026). Build: gcc -O2 -march=armv8.1-a -pthread */
+#define _GNU_SOURCE
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
+#include <ucontext.h>
+#include <unistd.h>
 
 static int fails, checks;
 #define CHECK(name, got, want) do { checks++; if ((uint64_t)(got) != (uint64_t)(want)) { fails++; \
@@ -88,6 +94,64 @@ static void *worker(void *p) {
 	return p;
 }
 
+/* ---- signals: what a handler sees of a thread stopped in an atomic ---- */
+static struct { uint64_t start, end; } stubs[64]; static int nstubs;
+static unsigned long hits, in_stub;
+
+static void find_stubs(void) {
+	char line[512]; FILE *f = fopen("/proc/self/maps", "r"); unsigned long a, b;
+	for (nstubs = 0; f && nstubs < 64 && fgets(line, sizeof(line), f); )
+		if (strstr(line, "[lse_stubs]") && sscanf(line, "%lx-%lx", &a, &b) == 2) { stubs[nstubs].start = a; stubs[nstubs++].end = b; }
+	if (f) fclose(f);
+}
+
+static void on_usr1(int sig, siginfo_t *si, void *uc) {
+	uint64_t pc = ((ucontext_t *)uc)->uc_mcontext.pc; (void)sig; (void)si;
+	__atomic_fetch_add(&hits, 1, __ATOMIC_RELAXED);
+	for (int i = 0; i < nstubs; i++) if (pc >= stubs[i].start && pc < stubs[i].end) __atomic_fetch_add(&in_stub, 1, __ATOMIC_RELAXED);
+}
+
+/* An atomic at a known address, patched after a few runs, on a page that then turns read-only. */
+extern const char fault_site[];
+__attribute__((noinline)) static uint64_t fault_add(uint64_t *m, uint64_t v) {
+	uint64_t old;
+	asm volatile(".globl fault_site\nfault_site: ldaddal %[v], %[o], [%[m]]" : [o] "=&r" (old) : [m] "r" (m), [v] "r" (v) : "memory");
+	return old;
+}
+static uint64_t *page; static uint64_t seen_pc, seen_addr; static int faults;
+static void on_segv(int sig, siginfo_t *si, void *uc) {
+	(void)sig; seen_pc = ((ucontext_t *)uc)->uc_mcontext.pc; seen_addr = (uint64_t)si->si_addr;
+	if (++faults > 3 || mprotect(page, getpagesize(), PROT_READ | PROT_WRITE)) _exit(3);
+}
+
+static void fault(int prot, const char *what) {
+	uint64_t old;
+	page[1] = 41; faults = 0; mprotect(page, getpagesize(), prot);
+	old = fault_add(&page[1], 1);
+	CHECK(what, old, 41); CHECK(what, page[1], 42); CHECK(what, faults, 1);
+	CHECK(what, seen_addr, &page[1]); CHECK(what, seen_pc, fault_site);
+}
+
+static void signals(void) {
+	struct sigaction sa = { .sa_flags = SA_SIGINFO | SA_RESTART }; pthread_t t[THREADS]; int left = THREADS, was = fails;
+	uint64_t want = (uint64_t)THREADS * ITERS;
+	sa.sa_sigaction = on_segv; sigaction(SIGSEGV, &sa, 0);
+	page = mmap(0, getpagesize(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	for (int i = 0; i < 300; i++) fault_add(page, 1);
+	fault(PROT_READ, "read-only page"); fault(PROT_NONE, "no-access page");
+	find_stubs();
+	sa.sa_sigaction = on_usr1; sigaction(SIGUSR1, &sa, 0);
+	counter = plain = 0;
+	for (int i = 0; i < THREADS; i++) pthread_create(&t[i], 0, worker, 0);
+	while (left) for (int i = 0; i < THREADS; i++) {
+		if (!t[i]) continue;
+		if (pthread_tryjoin_np(t[i], 0) == 0) { t[i] = 0; left--; } else pthread_kill(t[i], SIGUSR1);
+	}
+	CHECK("ldaddal counter", counter, want); CHECK("CAS-locked counter", plain, want); CHECK("signals in a stub", in_stub, 0);
+	printf("signals: %d stub mappings, %lu signals, %lu showed a stub, counters %s; atomics on a protected page %s\n", nstubs, hits, in_stub,
+	       counter == want && plain == want ? "exact" : "WRONG", fails == was ? "ok" : "or the rest FAILED");
+}
+
 int main(void) {
 	uint64_t vals[] = { 0, 1, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fffffff, 0x80000000, 0xffffffff, 0x123456789abcdef0ULL, 0x8000000000000000ULL, ~0ULL };
 	int n = sizeof(vals) / sizeof(vals[0]);
@@ -105,6 +169,7 @@ int main(void) {
 	printf("contended: ldaddal counter %llu (want %llu), CAS-locked plain counter %llu (want %llu), %.2f s, %.2f us per atomic\n",
 	       (unsigned long long)counter, (unsigned long long)want, (unsigned long long)plain, (unsigned long long)want, secs, secs * 1e6 / (want * 3.0));
 	if (counter != want || plain != want) fails++;
+	signals();
 	printf("%s\n", fails ? "RESULT: FAIL" : "RESULT: PASS");
 	return fails != 0;
 }

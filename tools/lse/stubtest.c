@@ -11,18 +11,27 @@
  * Rt = Rn, ...), XZR operands and registers inside the stubs' x9-x17
  * scratch range; equal compares for half the CAS/CASP cases. Then threads
  * hammer LDADDAL, CASAL and CASPAL stubs on shared words: totals must be
- * exact. `stubtest dump FILE` writes sample stubs and the LDAPR->LDAR words
+ * exact.
+ *
+ * Signals: each case's stub is also stopped at every one of its words (a BRK
+ * there), with the store going through and with it failing, and taken out by
+ * lse_stub_leave() as the kernel does before a signal: registers, flags, SP
+ * and memory must be those before the instruction or those after it, as it
+ * says. The hammers then run again under a storm of signals whose handler
+ * does the same and resumes: totals must stay exact. `stubtest dump FILE` writes sample stubs and the LDAPR->LDAR words
  * for objdump. Build with tools/lse/stubtest.sh, which takes lse_stub.h
  * from the patch so the test cannot drift from it.
  */
 #define _GNU_SOURCE
 #include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/auxv.h>
 #include <sys/mman.h>
+#include <ucontext.h>
 
 #include "lse_stub.h"
 
@@ -239,6 +248,108 @@ static void report(unsigned long i, uint32_t insn, int kind, unsigned int sz,
 				(unsigned long long)memn[k], (unsigned long long)mem[k]);
 }
 
+/* ---- signals: a thread stopped in a stub is taken out of it ---- */
+
+#define BRK_WORD	0xd4200bc0u	/* brk #0x5e */
+
+static struct {
+	unsigned int w[LSE_STUB_WORDS];	/* the stub as the kernel wrote it */
+	unsigned long stub, site;
+	uint64_t sp;			/* SP while the instruction runs */
+	unsigned int n, at;
+	int stopped, after, bad;
+} stop;
+
+static unsigned long stops, stops_after;
+
+/* Take the thread out of stop.w as lse_leave_stub() does; its new pc, or 0. */
+static unsigned long take_out(mcontext_t *m, unsigned int at)
+{
+	unsigned long long saved[4] = { 0 };
+
+	if (at && at < stop.n - 1)
+		memcpy(saved, (void *)m->sp, sizeof(saved));
+	return lse_stub_leave(stop.w, stop.n, at, stop.stub, m->regs, &m->sp, &m->pstate,
+			      saved);
+}
+
+/* At the BRK: leave the stub, and end the run with the registers that gives. */
+static void on_trap(int sig, siginfo_t *si, void *ucv)
+{
+	mcontext_t *m = &((ucontext_t *)ucv)->uc_mcontext;
+	unsigned long pc;
+
+	(void)sig, (void)si;
+	stop.at = (m->pc - stop.stub) / 4;
+	stop.stopped = 1;
+	pc = take_out(m, stop.at);
+	stop.after = pc == stop.site + 4;
+	stop.bad = (pc != stop.site && !stop.after) || m->sp != stop.sp;
+	m->sp = stop.sp;
+	m->pc = stop.site + 4;
+}
+
+static int is_store(unsigned int w)		/* stxr, stxp */
+{
+	return (w & 0x3fe07c00u) == 0x08007c00u || (w & 0xbfe00000u) == 0x88200000u;
+}
+
+/*
+ * Stop insn's stub at each word in turn, then once more with its stores
+ * failing, which stops at the words that follow one. Before: everything as
+ * nat went in; after: as the real instruction left it.
+ */
+static int stop_everywhere(char *page, uint32_t insn, struct ctx *nat, uint64_t *mem0,
+			   uint64_t *memn, unsigned long i)
+{
+	static struct ctx c;
+	unsigned int *code = (unsigned int *)(page + STUB_OFF), k, j, t2;
+	uint64_t *want, *wantm;
+
+	stop.n = install_stub(page, insn);
+	memcpy(stop.w, code, sizeof(stop.w));
+	stop.stub = (unsigned long)code;
+	stop.site = (unsigned long)(page + (tmpl_slot - tmpl_start));
+	stop.sp = (uint64_t)c.in;
+	t2 = stop.w[1] & 31;
+	if (lse_stub_len(stop.w) != stop.n) {
+		fprintf(stderr, "case %lu: %08x: length %u, not %u\n", i, insn,
+			lse_stub_len(stop.w), stop.n);
+		return 1;
+	}
+	for (k = 0; k <= stop.n; k++) {
+		memcpy(code, stop.w, sizeof(stop.w));
+		if (k < stop.n) {
+			code[k] = BRK_WORD;
+		} else {
+			for (j = 1; j < stop.n; j++)
+				if (is_store(stop.w[j]))
+					code[j] = 0x52800020u | t2;	/* mov wt2, #1 */
+				else if (is_store(stop.w[j - 1]))
+					code[j] = BRK_WORD;
+		}
+		__builtin___clear_cache((char *)code, (char *)(code + LSE_STUB_WORDS));
+		c = *nat;
+		memcpy(mem, mem0, sizeof(mem));
+		stop.stopped = 0;
+		run(page, &c);
+		if (!stop.stopped)
+			continue;		/* a word this case does not reach */
+		stops++;
+		stops_after += stop.after;
+		want = stop.after ? nat->out : nat->in;
+		wantm = stop.after ? memn : mem0;
+		if (stop.bad || (k == stop.n && stop.after) || memcmp(c.out, want, 32 * 8) ||
+		    memcmp(mem, wantm, sizeof(mem))) {
+			fprintf(stderr, "case %lu: insn %08x stopped at word %u of %u%s: wrong %s state%s\n",
+				i, insn, stop.at, stop.n, k == stop.n ? " (store failed)" : "",
+				stop.after ? "after" : "before", stop.bad ? " (pc or sp)" : "");
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static int one_case(char *page, unsigned long i)
 {
 	static struct ctx nat, stb;
@@ -291,7 +402,7 @@ static int one_case(char *page, unsigned long i)
 		report(i, insn, kind, sz, &nat, &stb, memn);
 		return 1;
 	}
-	return 0;
+	return stop_everywhere(page, insn, &nat, mem0, memn, i);
 }
 
 /* ---- contention: threads run one stub on shared memory ---- */
@@ -339,18 +450,54 @@ static void *hammer_thread(void *arg)
 	return NULL;
 }
 
-static int hammer(const char *name, uint32_t insn, uint64_t want0, uint64_t want1)
+static unsigned long storm_hits, storm_before;
+
+/* A signal as the kernel delivers it: out of the stub first, then on from there. */
+static void on_storm(int sig, siginfo_t *si, void *ucv)
+{
+	mcontext_t *m = &((ucontext_t *)ucv)->uc_mcontext;
+	unsigned long pc;
+
+	(void)sig, (void)si;
+	if (m->pc < stop.stub || m->pc >= stop.stub + 4 * stop.n)
+		return;
+	pc = take_out(m, (m->pc - stop.stub) / 4);
+	if (!pc)
+		abort();
+	m->pc = pc;
+	__atomic_fetch_add(&storm_hits, 1, __ATOMIC_RELAXED);
+	if (pc == stop.site)
+		__atomic_fetch_add(&storm_before, 1, __ATOMIC_RELAXED);
+}
+
+static int hammer(const char *name, uint32_t insn, uint64_t want0, uint64_t want1, int storm)
 {
 	pthread_t th[THREADS];
 	struct hammer h = { insn, new_page() };
-	int i;
+	int i, left;
 
-	install_stub(h.page, insn);
+	stop.n = install_stub(h.page, insn);
+	memcpy(stop.w, h.page + STUB_OFF, sizeof(stop.w));
+	stop.stub = (unsigned long)(h.page + STUB_OFF);
+	stop.site = (unsigned long)(h.page + (tmpl_slot - tmpl_start));
+	storm_hits = storm_before = 0;
 	shared[0] = shared[1] = 0;
 	for (i = 0; i < THREADS; i++)
 		pthread_create(&th[i], NULL, hammer_thread, &h);
-	for (i = 0; i < THREADS; i++)
-		pthread_join(th[i], NULL);
+	for (left = THREADS; left; ) {
+		for (i = 0; i < THREADS; i++) {
+			if (!th[i])
+				continue;
+			if (storm && pthread_tryjoin_np(th[i], NULL)) {
+				pthread_kill(th[i], SIGUSR1);
+				continue;
+			}
+			if (!storm)
+				pthread_join(th[i], NULL);
+			th[i] = 0;
+			left--;
+		}
+	}
 	munmap(h.page, PAGE_BYTES);
 	if (shared[0] != want0 || shared[1] != want1) {
 		fprintf(stderr, "%s: got %llu/%llu, want %llu/%llu\n", name,
@@ -358,7 +505,11 @@ static int hammer(const char *name, uint32_t insn, uint64_t want0, uint64_t want
 			(unsigned long long)want0, (unsigned long long)want1);
 		return 1;
 	}
-	printf("%s stub: %d threads x %d, exact\n", name, THREADS, ITERS);
+	printf("%s stub: %d threads x %d, exact", name, THREADS, ITERS);
+	if (storm)
+		printf(" (%lu signals stopped a thread in it: %lu put back, %lu taken past)",
+		       storm_hits, storm_before, storm_hits - storm_before);
+	putchar('\n');
 	return 0;
 }
 
@@ -399,6 +550,8 @@ static int dump(const char *path)
 int main(int argc, char **argv)
 {
 	unsigned long cases = 500000, i, fails = 0;
+	struct sigaction sa = { .sa_flags = SA_SIGINFO | SA_RESTART };
+	int storm;
 	char *page;
 
 	if (argc > 2 && !strcmp(argv[1], "dump"))
@@ -409,14 +562,21 @@ int main(int argc, char **argv)
 		fprintf(stderr, "this CPU has no LSE: run stubtest where it does\n");
 		return 2;
 	}
+	sa.sa_sigaction = on_trap;
+	sigaction(SIGTRAP, &sa, NULL);
+	sa.sa_sigaction = on_storm;
+	sigaction(SIGUSR1, &sa, NULL);
 	page = new_page();
 	for (i = 0; i < cases && fails < 20; i++)
 		fails += one_case(page, i);
-	printf("%lu cases, %lu mismatches\n", i, fails);
+	printf("%lu cases, stopped at %lu words (%lu put back, %lu taken past), %lu mismatches\n",
+	       i, stops, stops - stops_after, stops_after, fails);
 
-	fails += hammer("LDADDAL", 0xf8e10040u, (uint64_t)THREADS * ITERS, 0);
-	fails += hammer("CASAL", 0xc8e0fc41u, (uint64_t)THREADS * ITERS, 0);
-	fails += hammer("CASPAL", 0x4864fc46u, (uint64_t)THREADS * ITERS,
-			3ull * THREADS * ITERS);
+	for (storm = 0; storm < 2; storm++) {
+		fails += hammer("LDADDAL", 0xf8e10040u, (uint64_t)THREADS * ITERS, 0, storm);
+		fails += hammer("CASAL", 0xc8e0fc41u, (uint64_t)THREADS * ITERS, 0, storm);
+		fails += hammer("CASPAL", 0x4864fc46u, (uint64_t)THREADS * ITERS,
+				3ull * THREADS * ITERS, storm);
+	}
 	return fails ? 1 : 0;
 }

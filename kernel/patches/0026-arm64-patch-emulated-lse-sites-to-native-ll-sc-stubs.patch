@@ -36,11 +36,36 @@ trap. If another CPU traps on a site while it is being rewritten, the
 handler finds a B or LDAR at pc (never undefined), syncs the I-cache for
 it and returns to it.
 
+A signal must not show a stub's address. Wine acts on where a signal found
+a thread: under ARM64EC it took one stopped in a stub for one in x86 code,
+and FEX ran the stub as x86 (Hades died that way on the Air X). So before a
+signal is looked at, a thread it stopped in a stub is taken out: back to the
+site, its scratch registers, flags and SP restored, or, once the store went
+through or the compare failed, on past it. abi.lse_stub_signals counts them.
+
 abi.lse_patch (default 1) turns patching off; abi.lse_patched counts
 patched sites and abi.lse_patch_failed attempts that could not patch.
 Applies after 0025.
 
 ---
+diff -ruN a/arch/arm64/include/asm/traps.h b/arch/arm64/include/asm/traps.h
+--- a/arch/arm64/include/asm/traps.h
++++ b/arch/arm64/include/asm/traps.h
+@@ -24,11 +24,14 @@
+ 
+ #ifdef CONFIG_ARM64_LSE_EMULATION
+ bool try_emulate_lse(struct pt_regs *regs, u32 insn);
++void lse_leave_stub(struct pt_regs *regs);
+ #else
+ static inline bool try_emulate_lse(struct pt_regs *regs, u32 insn)
+ {
+ 	return false;
+ }
++
++static inline void lse_leave_stub(struct pt_regs *regs) { }
+ #endif /* CONFIG_ARM64_LSE_EMULATION */
+ 
+ void force_signal_inject(int signal, int code, unsigned long address, unsigned long err);
 diff -ruN a/arch/arm64/kernel/lse_emulate.c b/arch/arm64/kernel/lse_emulate.c
 --- a/arch/arm64/kernel/lse_emulate.c
 +++ b/arch/arm64/kernel/lse_emulate.c
@@ -87,10 +112,12 @@ diff -ruN a/arch/arm64/kernel/lse_emulate.c b/arch/arm64/kernel/lse_emulate.c
  /* LDADD..LDUMIN, SWP, LDAPR: size 111 V=0 00 A R 1 Rs o3 opc 00 Rn Rt */
  #define LSE_MEMOP_MASK	0x3f200c00
  #define LSE_MEMOP_VAL	0x38200000
-@@ -269,16 +292,302 @@
+@@ -267,18 +290,353 @@
+ 	return (insn & LSE_MEMOP_MASK) == LSE_MEMOP_VAL ||
+ 	       (insn & LSE_CAS_MASK) == LSE_CAS_VAL ||
  	       (insn & LSE_CASP_MASK) == LSE_CASP_VAL;
- }
- 
++}
++
 +/*
 + * Patching. Stubs live in "[lse_stubs]" special mappings of up to 64 KiB, in
 + * 128-byte slots filled in order; a slot is free while its first word is
@@ -344,8 +371,8 @@ diff -ruN a/arch/arm64/kernel/lse_emulate.c b/arch/arm64/kernel/lse_emulate.c
 +	lse_patch_failed++;
 +out:
 +	mutex_unlock(&lse_patch_lock);
-+}
-+
+ }
+ 
 +/*
 + * The CPU took an undefined-instruction trap on something else than what is
 + * at pc now: a B or LDAR that lse_patch wrote (neither can be undefined), or
@@ -375,6 +402,55 @@ diff -ruN a/arch/arm64/kernel/lse_emulate.c b/arch/arm64/kernel/lse_emulate.c
 +	return true;
 +}
 +
++/* Signals that stopped a thread in a stub: abi.lse_stub_signals. */
++static unsigned long lse_stub_signals;
++
++/*
++ * A signal is about to be handled. If it stopped the thread in a stub, take
++ * the thread out, to the site or to the instruction after it, so handlers,
++ * core dumps and debuggers see what they would with the one instruction the
++ * site had. Wine acts on that address: under ARM64EC it took a thread stopped
++ * in a stub (SuspendThread) for one in x86 code, and FEX ran the stub as x86.
++ * A single step is left alone: put back before the site at each step, it
++ * would never pass it.
++ */
++void lse_leave_stub(struct pt_regs *regs)
++{
++	unsigned long slot = regs->pc & ~(LSE_SLOT_SIZE - 1UL);
++	unsigned int at = (regs->pc - slot) / AARCH64_INSN_SIZE, n;
++	unsigned long long saved[4] = {};
++	struct mm_struct *mm = current->mm;
++	struct vm_area_struct *vma;
++	struct user_pt_regs r;
++	u32 w[LSE_STUB_WORDS];
++	bool arena;
++
++	if (cpus_have_final_cap(ARM64_HAS_LSE_ATOMICS) || compat_user_mode(regs) ||
++	    test_thread_flag(TIF_SINGLESTEP))
++		return;
++	/* Nearly every signal ends here, with nothing locked: no stub's words. */
++	if (copy_from_user(w, (void __user *)slot, sizeof(w)))
++		return;
++	n = lse_stub_len(w);
++	if (at >= n || mmap_read_lock_killable(mm))
++		return;
++	vma = vma_lookup(mm, slot);
++	arena = vma && vma_is_special_mapping(vma, &lse_arena_spec);
++	mmap_read_unlock(mm);
++	if (!arena)
++		return;
++	if (at && at < n - 1 &&
++	    copy_from_user(saved, (void __user *)regs->sp, sizeof(saved)))
++		return;
++
++	r = regs->user_regs;
++	r.pc = lse_stub_leave(w, n, at, slot, r.regs, &r.sp, &r.pstate, saved);
++	if (!r.pc)
++		return;
++	regs->user_regs = r;
++	lse_stub_signals++;
++}
++
  bool try_emulate_lse(struct pt_regs *regs, u32 insn)
  {
 -	unsigned long fault;
@@ -392,7 +468,7 @@ diff -ruN a/arch/arm64/kernel/lse_emulate.c b/arch/arm64/kernel/lse_emulate.c
  
  	sig = lse_emulate(regs, insn, &fault);
  	if (sig == SIGILL)
-@@ -288,11 +597,56 @@
+@@ -288,11 +646,63 @@
  	pr_info_once("LSE atomics emulated for userspace on this CPU (first: %s[%d])\n",
  		     current->comm, task_pid_nr(current));
  
@@ -434,6 +510,13 @@ diff -ruN a/arch/arm64/kernel/lse_emulate.c b/arch/arm64/kernel/lse_emulate.c
 +		.mode		= 0444,
 +		.proc_handler	= proc_doulongvec_minmax,
 +	},
++	{
++		.procname	= "lse_stub_signals",
++		.data		= &lse_stub_signals,
++		.maxlen		= sizeof(unsigned long),
++		.mode		= 0444,
++		.proc_handler	= proc_doulongvec_minmax,
++	},
 +};
 +
 +static int __init lse_patch_init(void)
@@ -455,7 +538,7 @@ diff -ruN a/arch/arm64/kernel/lse_emulate.c b/arch/arm64/kernel/lse_emulate.c
 diff -ruN a/arch/arm64/kernel/lse_stub.h b/arch/arm64/kernel/lse_stub.h
 --- a/arch/arm64/kernel/lse_stub.h
 +++ b/arch/arm64/kernel/lse_stub.h
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,338 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * Native ARMv8.0 code for one LSE atomic, to replace an emulated site.
@@ -697,6 +780,94 @@ diff -ruN a/arch/arm64/kernel/lse_stub.h b/arch/arm64/kernel/lse_stub.h
 +	return n;
 +}
 +
++/* The length in words of the stub in a slot of LSE_STUB_WORDS, or 0 when it holds none. */
++static inline unsigned int lse_stub_len(const unsigned int *w)
++{
++	unsigned int n = LSE_STUB_WORDS;
++
++	if ((w[0] & 0xffff83e0u) != 0xa9be03e0u ||	/* stp t0, t1, [sp, #-32]! */
++	    (w[1] & 0xffff83e0u) != 0xa90103e0u)	/* stp t2, t3, [sp, #16] */
++		return 0;
++	while (!w[n - 1])
++		n--;
++	return (w[n - 1] & 0xfc000000u) == 0x14000000u ? n : 0;
++}
++
++/*
++ * Take a thread out of the stub w (n words, at address stub), where it was
++ * stopped before word at, so that it is seen at the site instead, as with
++ * the one instruction the stub stands for. If the operation has not happened
++ * yet, that is before the site: the scratch registers, flags and SP get
++ * their values back. If it has (the store went through, or the compare
++ * failed), the rest of the stub is done here and it is after the site. x is
++ * X0-X30; saved the 32 bytes at SP, not used at the first and the last word,
++ * where nothing is saved. Returns the new PC, or 0 if w is not such a stub,
++ * with x, sp and pstate then of no use.
++ */
++static inline unsigned long lse_stub_leave(const unsigned int *w, unsigned int n,
++					   unsigned int at, unsigned long stub,
++					   unsigned long long *x, unsigned long long *sp,
++					   unsigned long long *pstate,
++					   const unsigned long long *saved)
++{
++	const unsigned long long nzcv = 0xf0000000ull;
++	unsigned int t0 = w[0] & 31, t1 = (w[0] >> 10) & 31;
++	unsigned int t2 = w[1] & 31, t3 = (w[1] >> 10) & 31;
++	unsigned int i, check;
++	unsigned long ret;		/* the instruction after the site */
++	int done;
++
++	ret = stub + 4UL * (n - 1) + ((long)((unsigned long)w[n - 1] << 38) >> 36);
++	if (at == n - 1)
++		return ret;
++
++	/* The loop's last word: cbnz t2, back. */
++	for (check = n - 1; (w[check] & 0xff800000u) != 0xb5800000u; check--)
++		if (!check)
++			return 0;
++
++	/* t2 is the store's status (0: it went through) there, and at CASP's B to it. */
++	done = at > check ||
++	       ((at == check || (w[at] & 0xfc000000u) == 0x14000000u) && !x[t2]);
++
++	if (!done) {
++		if (at > 2 && w[2] == (0xd53b4200u | t3))	/* mrs t3, nzcv */
++			*pstate = (*pstate & ~nzcv) | (x[t3] & nzcv);
++		if (at > 1) {
++			x[t2] = saved[2];
++			x[t3] = saved[3];
++		}
++		if (at > 0) {
++			x[t0] = saved[0];
++			x[t1] = saved[1];
++			*sp += 32;
++		}
++		return ret - 4;
++	}
++
++	for (i = at > check ? at : check + 1; i < n - 1; i++) {
++		if (w[i] == LSE_I_CLREX) {
++			;			/* the return to user space clears the monitor */
++		} else if (w[i] == LSE_I_DMB_ISH) {
++			asm volatile("dmb ish" : : : "memory");
++		} else if ((w[i] & 0xffe0ffe0u) == 0xaa0003e0u) {	/* mov */
++			x[w[i] & 31] = x[(w[i] >> 16) & 31];
++		} else if (w[i] == (0xd51b4200u | t3)) {	/* msr nzcv, t3 */
++			*pstate = (*pstate & ~nzcv) | (x[t3] & nzcv);
++		} else if (w[i] == (0xa94103e0u | t3 << 10 | t2)) {	/* ldp t2, t3, [sp, #16] */
++			x[t2] = saved[2];
++			x[t3] = saved[3];
++		} else if (w[i] == (0xa8c203e0u | t1 << 10 | t0)) {	/* ldp t0, t1, [sp], #32 */
++			x[t0] = saved[0];
++			x[t1] = saved[1];
++			*sp += 32;
++		} else {
++			return 0;
++		}
++	}
++	return ret;
++}
++
 +/* The word that replaces insn in place (LDAPR -> LDAR), or 0. */
 +static inline unsigned int lse_stub_inplace(unsigned int insn)
 +{
@@ -706,3 +877,15 @@ diff -ruN a/arch/arm64/kernel/lse_stub.h b/arch/arm64/kernel/lse_stub.h
 +}
 +
 +#endif /* __LSE_STUB_H */
+diff -ruN a/arch/arm64/kernel/signal.c b/arch/arm64/kernel/signal.c
+--- a/arch/arm64/kernel/signal.c
++++ b/arch/arm64/kernel/signal.c
+@@ -1642,6 +1642,8 @@
+ 			regs->pc = restart_addr;
+ 			break;
+ 		}
++	} else {
++		lse_leave_stub(regs);
+ 	}
+ 
+ 	/*

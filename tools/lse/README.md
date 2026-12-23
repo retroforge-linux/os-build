@@ -18,9 +18,19 @@ remember the arenas its stubs went into last, so a site near one skips the searc
 `abi/lse_patch_failed` attempts that could not patch. Sites in JIT code and SP-based forms keep
 trapping.
 
+A signal never shows a stub. The kernel first takes a thread stopped in one back to the site, or, once
+the store went through, on past it (`lse_stub_leave` in `lse_stub.h`), so a handler, a debugger or a
+core dump sees what it would with the one instruction the site had. Wine needs that: under ARM64EC it
+took a thread stopped in a stub for one in x86 code, and FEX ran the stub as x86, which ended Hades
+within a minute (MANGMI Air X, 2026-12-22). `abi/lse_stub_signals` counts them. A debugger's single
+steps still go through the stub.
+
 - **`lsetest.c`** — checks an LSE implementation: every LDADD/LDCLR/LDEOR/LDSET/LD{S,U}{MAX,MIN},
   SWP, CAS, CASP form at every size and ordering, over edge values, against a C reference
-  (55,288 checks), plus 4-thread contended LDADDAL and CAS-lock counters that must come out exact.
+  (55,288 checks), plus 4-thread contended LDADDAL and CAS-lock counters that must come out exact,
+  alone and under a storm of signals, and an atomic on a page that turns read-only or inaccessible.
+  No signal handler may see an address in an `[lse_stubs]` mapping: on the Air X about half of them did
+  before the kernel took threads out of the stubs, and none of 1.2 million after (2026-12-22).
   On native LSE hardware it passes; on an ARMv8.0 kernel without 0025 it dies with SIGILL; with
   0025 (or the shim below) it must pass.
 
@@ -43,9 +53,12 @@ trapping.
   HAS LSE (an Apple Silicon Mac's arm64 Docker will do). Each case runs a random LSE form natively
   and through its stub on the same registers, flags and memory and compares all of them; register
   overlaps, XZR operands and the stubs' x9-x17 scratch range are covered. Then 4 threads hammer
-  LDADDAL, CASAL and CASPAL stubs, and objdump must decode sample stubs. `stubtest.sh` takes
+  LDADDAL, CASAL and CASPAL stubs, and objdump must decode sample stubs. For signals, each case's
+  stub is stopped at every one of its words and taken out by `lse_stub_leave`, which must give the
+  state before the instruction or after it, and the threads hammer again under a storm of signals
+  that does the same. `stubtest.sh` takes
   `lse_stub.h` out of the 0026 patch, so it always tests what the kernel builds.
-  300,000 cases, 0 mismatches (2026-11-21).
+  300,000 cases stopped at 3.9 million words, 0 mismatches (2026-12-22).
 
   ```sh
   docker run --rm -v "$PWD":/repo:ro debian:trixie sh -c \
