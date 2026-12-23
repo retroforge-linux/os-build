@@ -1030,16 +1030,16 @@ each launch when the game has no Proton of its own: one download serves both. Lo
 a device with LSE atomics to one without them, or back, has only the other one's. Every Windows game then
 refused to start and the shell only came back (AYN Odin -> MANGMI Air X). Now `retroforge-session` downloads
 this CPU's build once the shell is up (`steam-compat-tools moved`, then `retroforge-proton install
---background`: frozen while a game runs, and tried again until it is there). Until then a device with LSE
-atomics runs games with the ARMv8.0 build, which `status` names as `run`. An ARMv8.0 CPU has nothing safe to
-run them with. The ARMv8.1 build does start there through the kernel's LSE emulation, but once the kernel has
-rewritten its atomics (0026, `abi.lse_patch`) a signal that lands in one of the `[lse_stubs]` shows Wine an
-address outside its native code, and Wine hands the thread to FEX as x86 code ("NoExec instruction in entry
-block": in the log of the one death it was caught in). Hades died within a minute in 4 of 7 starts on the
-Air X; with `abi.lse_patch=0` it stayed up in 5 of 5. Both builds stay on the card, for the way back. A
-Steam game that cannot start for any reason now says why: `retroforge-steam-direct launch` leaves a line in
-`~/.local/share/retroforge/stores/notices-steam`, which the plugin shows when the launch has ended, as it
-does the stores'.
+--background`: frozen while a game runs, and tried again until it is there). Until then games run with the other
+build, which `status` names as `run`: the ARMv8.0 one runs anywhere, and the ARMv8.1 one runs on an ARMv8.0
+CPU through the kernel's LSE emulation. That took a kernel fix. Once the kernel has rewritten its atomics
+(0026, `abi.lse_patch`), a signal that landed in one of the `[lse_stubs]` showed Wine an address outside its
+native code, and Wine handed the thread to FEX as x86 code ("NoExec instruction in entry block"): Hades died
+within a minute in 4 of 7 starts on the Air X, and with `abi.lse_patch=0` in none of 5. Now a signal never
+shows a stub (`tools/lse/README.md`), and it stayed up in 14 of 14, at 60 fps on the title screen. Both
+builds stay on the card, for the way back. A Steam game that cannot start for any reason now says why:
+`retroforge-steam-direct launch` leaves a line in `~/.local/share/retroforge/stores/notices-steam`, which
+the plugin shows when the launch has ended, as it does the stores'.
 
 **Which release: a channel.** `/usr/share/retroforge/steam/proton-cachyos-arm64.pin` names a channel,
 not a version: the device resolves what is published now. Each `install` makes one request to GitHub's

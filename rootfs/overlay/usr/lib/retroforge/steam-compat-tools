@@ -116,10 +116,9 @@
 #
 # ANOTHER CPU'S TOOL. A card moved to a device with the other kind of CPU brings only the tool of the one
 # it left, and no Windows game started there (AYN Odin -> MANGMI Air X, 2026-12-22). So retroforge-session
-# installs this CPU's (`moved`). Until it is there, a CPU with LSE atomics runs games with the ARMv8.0 build
-# (`status`' "run"). An ARMv8.0 CPU has none: the ARMv8.1 build starts there through the kernel's LSE
-# emulation, but a signal that lands in one of the kernel's stubs (kernel 0026) shows Wine an address it takes
-# for x86 code, and Hades crashed that way within a minute (Air X). Both stay on the card, for the way back.
+# installs this CPU's (`moved`). Until it is there, games run with the other one (`status`' "run"): the
+# ARMv8.0 build runs anywhere, and the ARMv8.1 one runs on an ARMv8.0 CPU through the kernel's LSE emulation
+# (kernel 0025-0027). Both stay on the card, for the way back.
 #
 # TEST SEAMS (tests/test-steam-compat-tools.sh): RETROFORGE_STEAM_ROOT (also set by retroforge-steam-direct launch),
 # RETROFORGE_STEAM_COMPAT_PIN (whose releases: can point at a fake API), RETROFORGE_STEAM_PINS (the pins'
@@ -864,13 +863,12 @@ def status(pin):
     m = re.match(r"https://api\.github\.com/repos/([^/]+)/([^/]+)/releases$", pin["releases"])
     final = os.path.join(TOOLS, pin["dir"])
     have = marker(final) if ours(final, pin) and complete(final) else None
-    old = lacks_atomics()
     return {"name": pin["name"], "display_name": pin["display_name"],
             "author": m.group(1) if m else None,
             "homepage": f"https://github.com/{m.group(1)}/{m.group(2)}" if m else None,
             "installed": have["tag"] if have and have["tag"] else None, "path": final if have else None,
-            "run": final if have else None if old else other_cpu_tool(pin),
-            "armv8": old, "steam_default": bool(steam_tool.our_proton(CPUINFO))}
+            "run": final if have else other_cpu_tool(pin),
+            "armv8": lacks_atomics(), "steam_default": bool(steam_tool.our_proton(CPUINFO))}
 
 
 def main(argv):

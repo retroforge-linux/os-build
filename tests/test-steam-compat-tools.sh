@@ -40,7 +40,7 @@
 #   status: the tool this CPU takes (Proton-CachyOS, or its ARMv8.0 rebuild), credited to its GitHub
 #   owner, and its installed release (only from a folder RetroForge installed), as JSON;
 #   moved: a card from a device with the other kind of CPU has only that one's tool. Until this CPU's is
-#   there, status names the ARMv8.0 one as games' on a CPU with LSE atomics, and none on an ARMv8.0 CPU;
+#   there, status names that one as games';
 #   retroforge-proton: status is the helper's; install runs the helper as the user unit with --wait
 #   after any run of it already going, else in the foreground, and fails with the log's last line.
 # GitHub's API is a local fake (a pin's releases: points at it) and the downloads are file:// URLs;
@@ -806,12 +806,12 @@ tools8 "$T/cpuinfo-v80" - moved; rc=$RC; tools8 "$T/cpuinfo-v80" - status
 [ "$rc" = 1 ] && [ "$(of run)" = None ] && ok "a folder RetroForge did not install is not taken for one" || bad "rc=$rc out=$OUT"
 printf 'name: proton-cachyos-arm64\ntag: %s\n' "$R1" >"$TOOLS8/$STABLE/.retroforge-pin"
 tools8 "$T/cpuinfo-v80" - moved; rc=$RC; reqs="$(cat "$API/requests.log")"; tools8 "$T/cpuinfo-v80" - status
-[ "$rc" = 0 ] && [ "$(of installed)" = None ] && [ "$(of path)" = None ] && [ "$(of run)" = None ] \
-  && ok "an ARMv8.0 CPU with only the ARMv8.1 tool: moved, and no tool for games yet" || bad "rc=$rc out=$OUT"
+[ "$rc" = 0 ] && [ "$(of installed)" = None ] && [ "$(of path)" = None ] && [ "$(of run)" = "$TOOLS8/$STABLE" ] \
+  && ok "an ARMv8.0 CPU with only the ARMv8.1 tool: moved, and games run with it" || bad "rc=$rc out=$OUT"
 [ -z "$reqs" ] && [ ! -s "$API/requests.log" ] && ok "without the network" || bad "asked: $reqs"
 rm "$TOOLS8/$STABLE/proton"
 tools8 "$T/cpuinfo-v80" - moved; rc=$RC; tools8 "$T/cpuinfo-v80" - status
-[ "$rc" = 1 ] && ok "half a tool is none" || bad "rc=$rc out=$OUT"
+[ "$rc" = 1 ] && [ "$(of run)" = None ] && ok "half a tool is none" || bad "rc=$rc out=$OUT"
 touch "$TOOLS8/$STABLE/proton"
 tools8 "$T/cpuinfo-v80" - install; tools8 "$T/cpuinfo-v80" - moved; rc=$RC; tools8 "$T/cpuinfo-v80" - status
 [ "$rc" = 1 ] && [ "$(of path)" = "$TOOLS8/$DIR8" ] && [ "$(of run)" = "$TOOLS8/$DIR8" ] && [ -e "$TOOLS8/$STABLE/proton" ] \

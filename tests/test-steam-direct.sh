@@ -1167,12 +1167,6 @@ printf '#!/bin/sh\necho "{\\"path\\": null, \\"run\\": \\"%s\\"}"\n' "$UP" >"$T/
 reset_built; direct "${BENV[@]}" RETROFORGE_STEAM_COMPAT_TOOLS="$T/compat-moved" -- launch steam://rungameid/5550
 [ "$RC" = 0 ] && grep -qx -- "$UP/proton" "$T/built.args" && grep -q "this CPU's Proton is not installed yet: $(basename "$UP") runs the game" <<<"$ERR" && [ ! -s "$NOTE" ] \
   && ok "only another device's Proton on the card: the game runs with it, said in the log" || bad "rc=$RC err=$ERR"
-# No Proton that can run it here (an ARMv8.0 CPU): the notice says the right one is on its way.
-printf '#!/bin/sh\n[ "$1" = moved ] || echo "{\\"path\\": null, \\"run\\": null}"\n' >"$T/compat-none"; chmod +x "$T/compat-none"
-reset_built; direct "${BENV[@]}" RETROFORGE_STEAM_COMPAT_TOOLS="$T/compat-none" -- launch steam://rungameid/5550
-[ "$RC" = 1 ] && [ ! -e "$T/built.args" ] && [ "$(cat "$NOTE")" = "could not start: this device needs its own Proton, which downloads by itself while online. See Apps > Proton" ] \
-  && ok "none that runs on this CPU: refused, and the player told it is downloading" || bad "rc=$RC note=$(cat "$NOTE" 2>&1) err=$ERR"
-: >"$NOTE"
 acf "$S" 5550 Built 1026
 direct "${BENV[@]}" -- check 5550
 [ "$RC" = 1 ] && grep -q "its files are not ready (StateFlags 1026)" <<<"$ERR" && ok "while it updates: refused" || bad "rc=$RC err=$ERR"

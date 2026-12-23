@@ -884,16 +884,6 @@ def proton_dir(sl, appid):
     return (path if isinstance(path, str) and umu_proton(path) else None), note
 
 
-def proton_missing():
-    """What the player reads when no Proton here can run a game: on a card from a device with the other kind
-    of CPU, retroforge-session is downloading this one's (steam-compat-tools moved)."""
-    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-        if subprocess.run([COMPAT_TOOLS, "moved"], env=dict(os.environ, RETROFORGE_STEAM_ROOT=STEAM_ROOT),
-                          capture_output=True, timeout=30).returncode == 0:
-            return "this device needs its own Proton, which downloads by itself while online. See Apps > Proton"
-    return "Proton is not installed. Download it in Apps > Proton"
-
-
 # Environment a Windows game needs (python/game_fixes.py), added to its launch (built_plan) unless the
 # player's own environment sets the variable.
 def game_env(appid, game, exe=None):
@@ -942,7 +932,7 @@ def built_plan(appid):
         raise Refused("Steam Linux Runtime 4 arm64 is not set up")
     proton, note = proton_dir(sl, appid)
     if not proton:
-        raise Refused(proton_missing())
+        raise Refused("Proton is not installed. Download it in Apps > Proton")
     args = steam_words(entry["arguments"])
     api = choice["api"]
     extra = graphics_api.args(game, exe, api) if api != "default" else []
