@@ -1,0 +1,35 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 16 Nov 2026 20:00:00 +0000
+Subject: [PATCH] cpufreq: dt-platdev: block SM7675 and SM8750
+
+Both SoCs carry OPP tables here for the bandwidth votes their cpufreq
+drivers make. cpufreq-dt-platdev sees the tables and registers cpufreq-dt
+as well, which cannot drive these CPUs.
+
+Block them, as SM8550 and SM8650 already are.
+---
+ drivers/cpufreq/cpufreq-dt-platdev.c |    2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/cpufreq/cpufreq-dt-platdev.c b/drivers/cpufreq/cpufreq-dt-platdev.c
+index 371ca1fe9..7045e5199 100644
+--- a/drivers/cpufreq/cpufreq-dt-platdev.c
++++ b/drivers/cpufreq/cpufreq-dt-platdev.c
+@@ -181,12 +181,14 @@ static const struct of_device_id blocklist[] __initconst = {
+ 	{ .compatible = "qcom,sm7125", },
+ 	{ .compatible = "qcom,sm7225", },
+ 	{ .compatible = "qcom,sm7325", },
++	{ .compatible = "qcom,sm7675", },
+ 	{ .compatible = "qcom,sm8150", },
+ 	{ .compatible = "qcom,sm8250", },
+ 	{ .compatible = "qcom,sm8350", },
+ 	{ .compatible = "qcom,sm8450", },
+ 	{ .compatible = "qcom,sm8550", },
+ 	{ .compatible = "qcom,sm8650", },
++	{ .compatible = "qcom,sm8750", },
+ 
+ 	{ .compatible = "st,stih407", },
+ 	{ .compatible = "st,stih410", },
+--
+2.47.3
+

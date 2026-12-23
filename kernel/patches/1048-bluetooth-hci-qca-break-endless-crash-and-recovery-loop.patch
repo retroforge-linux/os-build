@@ -1,0 +1,46 @@
+From: Zijun Hu <zijun.hu@oss.qualcomm.com>
+Date: Sun, 13 Dec 2026 23:50:29 -0800
+Subject: [PATCH] Bluetooth: hci_qca: Break endless crash and recovery loop
+
+Fix the version read failure and the endless crash and setup loop after
+a failed first setup by:
+
+- Flushing pending TX data with hdev->flush() before closing the serdev
+  port. Otherwise, the stale data would make the version read fail on
+  the next attempt and cause a standalone hardware error event.
+
+- Cancelling the pending error_reset work, which would otherwise crash
+  the controller after setup completes. The hardware error event that
+  follows the memory dump would queue error_reset again, and the cycle
+  would repeat.
+
+Fixes: bb2500ab0270 ("Bluetooth: hci_qca: Retry btsoc initialize when it fails")
+Signed-off-by: Zijun Hu <zijun.hu@oss.qualcomm.com>
+Link: https://lore.kernel.org/all/20261213-fix_qca-v1-1-d19d2caf9d39@oss.qualcomm.com/
+---
+ drivers/bluetooth/hci_qca.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
+index 8006ab74d730..a0b6823f361f 100644
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -2129,12 +2129,18 @@ static int qca_setup(struct hci_uart *hu)
+ 		if (retries < MAX_INIT_RETRIES) {
+ 			bt_dev_warn(hdev, "Retry BT power ON:%d", retries);
+ 			if (hu->serdev) {
++				if (hdev->flush)
++					hdev->flush(hdev);
+ 				serdev_device_close(hu->serdev);
+ 				ret = serdev_device_open(hu->serdev);
+ 				if (ret) {
+ 					bt_dev_err(hdev, "failed to open port");
+ 					return ret;
+ 				}
++				flush_work(&hdev->rx_work);
++				if (cancel_work(&hdev->error_reset))
++					bt_dev_warn(hdev, "Cancel hardware error 0x%2.2x recovery on retry",
++						    hdev->hw_error_code);
+ 			}
+ 			retries++;
+ 			goto retry;
