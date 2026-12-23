@@ -1762,6 +1762,14 @@ if [ -f "$P0132" ] && grep -q "^patches: .* 0132-power-saver-each-screen-wakes-t
   ok "every backlight gets the level it had, one that could not be read none"
 else bad "a dim leaves both screens at the first one's brightness"; fi
 
+# 0134: apps but no games (a freshly flashed card) left All Games with no card list; reading it crashed OGUI at every start.
+CASE="a library with apps but no games does not crash the refresh (0134)"
+P0134="$PATCHES/0134-library-no-games-does-not-crash-the-refresh.patch"
+if [ -f "$P0134" ] && grep -q "^patches: .* 0134-library-no-games-does-not-crash-the-refresh.patch" "$ROOT/packages/opengamepadui/source.pin" \
+  && grep -q '^+var _library := {0: {}, 1: {}}' "$P0134"; then
+  ok "Installed and All Games have a card list before their first card"
+else bad "the refresh reads a card list All Games does not have, and OGUI restarts forever"; fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
