@@ -23,6 +23,9 @@ extends VBoxContainer
 ## page (which stays visible), so what cancels the wizard is losing the focus to whatever opened,
 ## or the page being hidden.
 ##
+## The texts name the buttons as OGUI's prompts do: A and B, X and Y trade letters with `swap_letters`
+## (button_layout.gd's letters_swapped()). The actions need nothing: the loaded profile swaps them.
+##
 ## No OGUI types: `client` is gamepad_client.gd or anything with its methods and `replied` signal.
 
 signal finished(saved: bool)
@@ -34,7 +37,7 @@ const SECTORS := 24
 const COVER_RADIUS := 0.6
 const ACCEPT := ["ogui_south", "ui_accept"]
 const CANCEL := ["ogui_east", "ui_cancel"]
-const RETRY := ["ogui_north"]
+const RETRY := ["ogui_west"]  # Y; ogui_north is X
 const LINE := Color(1, 1, 1, 0.35)
 const ACTIVE := Color(1, 1, 1, 0.85)
 const DOT := Color(0.35, 0.7, 1.0)
@@ -47,6 +50,7 @@ const STICK_AXES := {"left": ["left_x", "left_y"], "right": ["right_x", "right_y
 enum Step { CENTER, SAMPLING, RANGE, WAITING, TEST }
 
 var client
+var swap_letters := false  # set before start()
 var active := false
 var step := Step.CENTER
 var device := {}
@@ -142,11 +146,11 @@ func _set_step(next: Step) -> void:
 	match step:
 		Step.CENTER:
 			_title.text = "Calibrate · 1/3 Center"
-			_text.text = "Let go of %s, then press A." % what
-			_hint.text = "A Start · B Cancel"
+			_text.text = _keys("Let go of %s, then press {a}." % what)
+			_hint.text = _keys("{a} Start · {b} Cancel")
 		Step.SAMPLING:
 			_text.text = "Keep them still…"
-			_hint.text = "B Cancel"
+			_hint.text = _keys("{b} Cancel")
 			_elapsed = 0.0
 			_count = 0
 			for axis in _axes:
@@ -156,7 +160,7 @@ func _set_step(next: Step) -> void:
 		Step.RANGE:
 			_item = 0
 			_chimed = {}
-			_hint.text = "A Next · B Cancel"
+			_hint.text = _keys("{a} Next · {b} Cancel")
 			for axis in _axes:
 				_low[axis] = _rest[axis]
 				_high[axis] = _rest[axis]
@@ -172,8 +176,13 @@ func _set_step(next: Step) -> void:
 			if triggers:
 				checks.append("Press the triggers: the bars should fill all the way and empty when you let go.")
 			_text.text = " ".join(checks)
-			_hint.text = "A Save · Y Retry · B Cancel"
+			_hint.text = _keys("{a} Save · {y} Retry · {b} Cancel")
 	_view.queue_redraw()
+
+
+## `text` with {a}, {b} and {y} as the letters of the buttons that do the job.
+func _keys(text: String) -> String:
+	return text.format({"a": "B", "b": "A", "y": "X"} if swap_letters else {"a": "A", "b": "B", "y": "Y"})
 
 
 func _process(delta: float) -> void:
@@ -264,11 +273,12 @@ func _range_text() -> void:
 	var title := "Calibrate · 2/3 %s (%d/%d)" % [name_, _item + 1, _items.size()]
 	var text: String
 	if item_done(item):
-		text = "%s done. Press A for the %s." % [name_, _item_name(_items[_item + 1]).to_lower() if _item + 1 < _items.size() else "test"]
+		text = "%s done. Press {a} for the %s." % [name_, _item_name(_items[_item + 1]).to_lower() if _item + 1 < _items.size() else "test"]
 	elif item in STICK_AXES:
-		text = "Rotate the %s slowly around its edge until the ring is full, then press A." % name_.to_lower()
+		text = "Rotate the %s slowly around its edge until the ring is full, then press {a}." % name_.to_lower()
 	else:
-		text = "Press the %s all the way and release it, then press A." % name_.to_lower()
+		text = "Press the %s all the way and release it, then press {a}." % name_.to_lower()
+	text = _keys(text)
 	if _title.text != title:
 		_title.text = title
 	if _text.text != text:
@@ -294,7 +304,7 @@ func build_candidate() -> Dictionary:
 			short.append(axis.replace("_", " "))
 		out[axis] = r
 	if not short.is_empty():
-		_status.text = "Not far enough: %s. Keep going, then press A." % ", ".join(short)
+		_status.text = _keys("Not far enough: %s. Keep going, then press {a}." % ", ".join(short))
 		return {}
 	return out
 
@@ -376,7 +386,7 @@ func _wait(method: String, text: String) -> void:
 	_waiting_for = method
 	step = Step.WAITING
 	_status.text = text
-	_hint.text = "B Cancel"
+	_hint.text = _keys("{b} Cancel")
 
 
 func _on_replied(method: String, result: Dictionary) -> void:
@@ -401,7 +411,7 @@ func _on_replied(method: String, result: Dictionary) -> void:
 func _resume(to: Step, reason: String) -> void:
 	step = to
 	_status.text = reason
-	_hint.text = "A Save · Y Retry · B Cancel" if to == Step.TEST else "A Next · B Cancel"
+	_hint.text = _keys("{a} Save · {y} Retry · {b} Cancel" if to == Step.TEST else "{a} Next · {b} Cancel")
 
 
 func _finish(saved: bool) -> void:

@@ -3242,6 +3242,28 @@ func wizard() -> void:
 
 	c.calls.clear()
 	w.start(pad())
+	check("the texts name A and B", [w._text.text.ends_with("then press A."), w._hint.text], [true, "A Start · B Cancel"])
+	w.cancel()
+	w.swap_letters = true
+	w.start(pad())
+	check("letters swapped: B starts, A cancels", [w._text.text.ends_with("then press B."), w._hint.text], [true, "B Start · A Cancel"])
+	to_range(w)
+	check("letters swapped: the range step", [w._text.text.ends_with("then press B."), w._hint.text], [true, "B Next · A Cancel"])
+	sweep(w)
+	check("letters swapped: a part done", w._text.text, "Right Trigger done. Press B for the test.")
+	w.accept()
+	c.replied.emit("Preview", {"applied": {}})
+	check("letters swapped: the test step", w._hint.text, "B Save · X Retry · A Cancel")
+	w._input(released("ogui_north"))
+	check("X's action does not retry", w.step, GamepadWizard.Step.TEST)
+	w._input(released("ogui_west"))
+	check("Y's action retries", w.step, GamepadWizard.Step.CENTER)
+	w.cancel()
+	w.swap_letters = false
+	done.assign([true])
+	c.calls.clear()
+
+	w.start(pad())
 	w._input(released("ui_left"))
 	check("a stick direction is swallowed", [w.active, w.step], [true, GamepadWizard.Step.CENTER])
 	w._input(released("ogui_east"))

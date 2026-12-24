@@ -192,7 +192,8 @@ cannot be used: while OGUI has focus its `ogui_focus.json` profile turns the sti
 
 While it runs the wizard is a focus trap: it holds the focus (OGUI's InputManager otherwise finds
 a new one when a stick tilts) and consumes every action reaching it (stick directions,
-L1/R1/L2/R2, B before the page's Back). A, B and Y act on release. Guide, the quick bar and the
+L1/R1/L2/R2, B before the page's Back). A, B and Y act on release. The letters in its texts follow
+"Nintendo button layout" and the board's print, as OGUI's prompts do (`button_layout.gd`). Guide, the quick bar and the
 keyboard are handled by OGUI's InputManager first. The main menu opens over the page without
 hiding it, so the wizard cancels (and reverts) when it loses the focus or the page hides.
 

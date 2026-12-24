@@ -65,8 +65,6 @@ var launch_manager := load("res://core/global/launch_manager.tres") as LaunchMan
 var _unswappable := {}  # profile names that cannot be swapped: not retried every poll
 var input_plumber := load("res://core/systems/input/input_plumber.tres") as InputPlumberInstance
 var input_icons := load("res://core/systems/input/input_icon_manager.tres") as InputIconManager
-## The board's face buttons are printed Nintendo-style (B bottom, A right), see the header
-var _nintendo_print := OS.get_environment("RETROFORGE_FACE_LABELS") == "nintendo"
 var gamepad_settings_state := load("res://assets/state/states/gamepad_settings.tres") as State
 var toggle_scene := load("res://core/ui/components/toggle.tscn") as PackedScene
 var logger := Log.get_logger("RetroForgeButtons", Log.LEVEL.INFO)
@@ -143,6 +141,12 @@ func detach() -> void:
 
 func enabled() -> bool:
 	return settings.get_value(SECTION, KEY, false) as bool
+
+
+## Whether a prompt names A's button B (and X's Y): the layout or the board's print, not both (see the header).
+static func letters_swapped(settings_manager: SettingsManager) -> bool:
+	var nintendo_print := OS.get_environment("RETROFORGE_FACE_LABELS") == "nintendo"
+	return (settings_manager.get_value(SECTION, KEY, false) as bool) != nintendo_print
 
 
 func _recheck() -> void:
@@ -234,7 +238,7 @@ func _sync_icons(swap: Variant = null) -> void:
 	if not input_icons or not "_loaded" in input_icons:
 		return
 	if swap == null:
-		swap = enabled() != _nintendo_print
+		swap = letters_swapped(settings)
 	var changed := false
 	for mapping in input_icons._loaded.values():
 		if not mapping is InputIconMapping or bool(mapping.get_meta(ICON_META, false)) == swap:

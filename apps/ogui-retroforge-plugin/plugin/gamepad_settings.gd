@@ -15,6 +15,7 @@ extends RefCounted
 const GamepadMath := preload("gamepad_math.gd")
 const GamepadClient := preload("gamepad_client.gd")
 const GamepadWizard := preload("gamepad_wizard.gd")
+const ButtonLayout := preload("button_layout.gd")
 const INPUT_DIR := "/sys/class/input"
 ## A deadzone change is saved once the slider rests this long.
 const SAVE_DELAY_S := 0.6
@@ -219,6 +220,7 @@ func _start_wizard() -> void:
 		if child is Control and child != _wizard and child.visible:
 			child.visible = false
 			_hidden.append(child)
+	_wizard.swap_letters = ButtonLayout.letters_swapped(settings)
 	_wizard.start(_device)
 
 
