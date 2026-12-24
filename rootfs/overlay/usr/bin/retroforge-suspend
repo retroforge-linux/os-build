@@ -428,6 +428,36 @@ kernel_sleep() {
   return 1
 }
 
+# True when the lid switch reads closed. evtest exits 10 for a switch that is set.
+lid_closed() {
+  ldev=$(find_lid_dev) && command -v evtest >/dev/null 2>&1 || return 1
+  evtest --query "$ldev" EV_SW SW_LID >/dev/null 2>&1
+  [ $? = 10 ]
+}
+
+# Suspend the kernel until the player wakes it. A cable or an alarm also wakes it, and with the lid
+# closed nobody would notice, so go back to sleep while the lid is closed. The second look gives the
+# switch time to settle and a power key press time to arrive. After five short sleeps in a row the
+# wait goes on in userspace.
+RESLEEP_SHORT_MS=5000
+sleep_mem() {
+  _short=0
+  while :; do
+    _t0=$(now_ms)
+    kernel_sleep || { lower_for_wait; wait_for_wake; return 0; }
+    lid_closed || return 0
+    sleep 0.2
+    lid_closed || return 0
+    grep -q "$RETROFORGE_WAKE_KEY" "$GRAB_OUT" 2>/dev/null && return 0
+    if [ $((woke_ms - _t0)) -lt "$RESLEEP_SHORT_MS" ]; then _short=$((_short + 1)); else _short=0; fi
+    if [ "$_short" -ge 5 ]; then
+      log "woken $_short times in a row with the lid closed; waiting in userspace"
+      release_key; lower_for_wait; wait_for_wake; return 0
+    fi
+    log "the lid is still closed; back to sleep"
+  done
+}
+
 # Let the key go RETROFORGE_WAKE_DEBOUNCE_MS after the kernel resumed. Runs after do_resume, so the
 # screen does not wait for it.
 release_after_debounce() {
@@ -488,7 +518,7 @@ case "${1:-sleep}" in
     trap 'wake_cleanup; do_resume; exit 0' INT TERM
     do_suspend
     if [ "$RETROFORGE_SUSPEND_MODE" = mem ]; then
-      kernel_sleep || { lower_for_wait; wait_for_wake; }
+      sleep_mem
     else
       wait_for_wake
     fi

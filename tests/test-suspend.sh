@@ -291,7 +291,7 @@ out="$(ks "$W/pw2")"
 mkdir -p "$W/pw3"
 out="$(ks "$W/pw3")"
 [ "$out" != rc=0 ] && ok "fails when there is no writable state ($out)" || bad "returned 0 with no state file"
-if grep -qE '^\s*kernel_sleep \|\| \{ lower_for_wait; wait_for_wake; \}\s*$' "$SUSPEND"; then
+if grep -qE '^\s*kernel_sleep \|\| \{ lower_for_wait; wait_for_wake; return 0; \}\s*$' "$SUSPEND"; then
   ok "a refused kernel suspend lowers power and falls back to waiting for the power key"
 else
   bad "the mem dispatch does not fall back to lower_for_wait + wait_for_wake"
@@ -301,6 +301,26 @@ if grep -qE 'RETROFORGE_SUSPEND_MODE:=.*device-env.*RETROFORGE_SUSPEND_MODE=' "$
 else
   bad "retroforge-suspend does not read RETROFORGE_SUSPEND_MODE from device-env"
 fi
+
+CASE="a-closed-lid-goes-back-to-sleep"
+# An alarm or a cable woke the RG DDS with the lid closed, and it stayed on until the lid was opened.
+# $1 = what the lid reads at each look (c/o), $2 = length of each sleep in ms,
+# $3 = what the key grab has printed. Prints the number of sleeps, and "wait" for the userspace wait.
+{
+  echo 'log() { :; }; sleep() { :; }; release_key() { :; }; lower_for_wait() { :; }'
+  echo 'wait_for_wake() { echo wait; }; now_ms() { echo 1000; }'
+  echo 'kernel_sleep() { n=$((n + 1)); woke_ms=$((1000 + LEN)); }'
+  echo 'lid_closed() { r=${LID%"${LID#?}"}; LID=${LID#?}; [ "$r" = c ]; }'
+  echo 'RESLEEP_SHORT_MS=5000; RETROFORGE_WAKE_KEY=KEY_POWER; n=0; woke_ms=0'
+  extract sleep_mem
+} > "$W/lid.sh"
+lid() { printf '%s\n' "$3" > "$W/lidgrab"; timeout 10 sh -c ". $W/lid.sh; LID=$1; LEN=$2; GRAB_OUT=$W/lidgrab; sleep_mem; echo \$n" | xargs; }
+is() { [ "$2" = "$3" ] && ok "$1" || bad "$1: got '$2', want '$3'"; }
+is "an open lid wakes at once" "$(lid o 60000 DEVICE_ADDED)" 1
+is "a closed lid sleeps again, until it opens" "$(lid cccco 60000 DEVICE_ADDED)" 3
+is "a lid that opens between the two looks wakes" "$(lid co 60000 DEVICE_ADDED)" 1
+is "the power key wakes with the lid closed" "$(lid cc 60000 'KEY_POWER (116) pressed')" 1
+is "five short sleeps in a row end in the userspace wait" "$(lid cccccccccccccccc 1000 DEVICE_ADDED)" "wait 5"
 
 CASE="kernel-suspend-keeps-the-cpus"
 # The kernel stops the CPUs itself in a suspend. Offlining them and pinning the last one first cost the
