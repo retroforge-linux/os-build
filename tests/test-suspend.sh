@@ -387,6 +387,16 @@ deb() {  # $1 = grab, $2 = woke_ms, $3 = now
 [ -z "$(deb "''" 1000 1300)" ] && ok "nothing to do when no key was grabbed" \
   || bad "no grab: '$(deb "''" 1000 1300)'"
 
+CASE="a-forced-wake-ends-the-engine"
+# systemd refuses "systemctl stop" on the unit ("transaction is destructive") while suspend.target
+# waits on it. The engine then kept the power key, and logind refused every later suspend.
+_res="$(sed -n '/^  resume)/,/;;/p' "$SUSPEND" | grep -v '^ *#')"
+case "$_res" in
+  *"systemctl stop"*) bad "resume still asks systemd to stop the unit" ;;
+  *"systemctl kill --kill-whom=main --signal=TERM systemd-suspend.service"*) ok "resume signals the engine itself" ;;
+  *) bad "resume does not end the engine" ;;
+esac
+
 CASE="a-forced-wake-restores-with-the-default-IFS"
 # Stopping the unit while it waited for the key left every governor on powersave. The INT/TERM trap runs
 # inside the wait loop's read, and that read had "IFS=" in front, so power_leave's "read -r policy

@@ -497,9 +497,14 @@ case "${1:-sleep}" in
     trap - INT TERM
     ;;
   resume)
-    # Manual/override resume: stop the blocked engine (its trap releases the grab + resumes), then
-    # resume here too (idempotent) in case the engine already exited.
-    systemctl stop systemd-suspend.service 2>/dev/null || true
+    # Manual/override resume: end the blocked engine (its trap releases the grab and resumes), then
+    # resume here too (idempotent) in case it already exited. systemd refuses "systemctl stop" while
+    # suspend.target waits on the unit, so signal the engine instead.
+    systemctl kill --kill-whom=main --signal=TERM systemd-suspend.service 2>/dev/null || true
+    _i=0
+    while [ "$(systemctl show -P ActiveState systemd-suspend.service 2>/dev/null)" = activating ] && [ "$_i" -lt 100 ]; do
+      sleep 0.1; _i=$((_i + 1))
+    done
     do_resume ;;
   status)  if [ -e "$STATE" ]; then echo suspended; else echo awake; fi ;;
   *) echo "usage: retroforge-suspend {sleep|resume|status}" >&2; exit 2 ;;
