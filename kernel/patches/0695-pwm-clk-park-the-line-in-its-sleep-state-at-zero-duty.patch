@@ -15,12 +15,16 @@ GP1 (gpio53); its Android DT has the same default/sleep pair
 
 retroforge: not posted. HW 2026-12-13 on a Duo Lite Plus: the bottom
 backlight lit faintly at brightness 0 before this.
+
+[retroforge: the clock is prepared only while the PWM is enabled. Qualcomm
+SoCs vote for the crystal in prepare, so a stopped fan kept it on through
+system suspend.]
 ---
-  drivers/pwm/pwm-clk.c | 48 +++++++++++++++++++++++++++++++++++++++++++++++-
-  1 file changed, 47 insertions(+), 1 deletion(-)
+ drivers/pwm/pwm-clk.c |   56 +++++++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 51 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/pwm/pwm-clk.c b/drivers/pwm/pwm-clk.c
-index 1907f2f10..a1160db33 100644
+index 1907f2f10..c52bb1196 100644
 --- a/drivers/pwm/pwm-clk.c
 +++ b/drivers/pwm/pwm-clk.c
 @@ -16,6 +16,8 @@
@@ -69,14 +73,22 @@ index 1907f2f10..a1160db33 100644
  static int pwm_clk_apply(struct pwm_chip *chip, struct pwm_device *pwm,
  			 const struct pwm_state *state)
  {
-@@ -51,6 +69,7 @@ static int pwm_clk_apply(struct pwm_chip *chip, struct pwm_device *pwm,
- 			clk_disable(pcchip->clk);
+@@ -48,12 +66,13 @@ static int pwm_clk_apply(struct pwm_chip *chip, struct pwm_device *pwm,
+ 
+ 	if (!state->enabled) {
+ 		if (pwm->state.enabled) {
+-			clk_disable(pcchip->clk);
++			clk_disable_unprepare(pcchip->clk);
  			pcchip->clk_enabled = false;
  		}
 +		pwm_clk_park(pcchip, true);
  		return 0;
  	} else if (!pwm->state.enabled) {
- 		ret = clk_enable(pcchip->clk);
+-		ret = clk_enable(pcchip->clk);
++		ret = clk_prepare_enable(pcchip->clk);
+ 		if (ret)
+ 			return ret;
+ 		pcchip->clk_enabled = true;
 @@ -74,7 +93,21 @@ static int pwm_clk_apply(struct pwm_chip *chip, struct pwm_device *pwm,
  	if (state->polarity == PWM_POLARITY_INVERSED)
  		duty_cycle = period - duty_cycle;
@@ -100,7 +112,13 @@ index 1907f2f10..a1160db33 100644
  }
  
  static const struct pwm_ops pwm_clk_ops = {
-@@ -97,6 +130,19 @@ static int pwm_clk_probe(struct platform_device *pdev)
+@@ -92,11 +125,24 @@ static int pwm_clk_probe(struct platform_device *pdev)
+ 		return PTR_ERR(chip);
+ 	pcchip = to_pwm_clk_chip(chip);
+ 
+-	pcchip->clk = devm_clk_get_prepared(&pdev->dev, NULL);
++	pcchip->clk = devm_clk_get(&pdev->dev, NULL);
+ 	if (IS_ERR(pcchip->clk))
  		return dev_err_probe(&pdev->dev, PTR_ERR(pcchip->clk),
  				     "Failed to get clock\n");
  
@@ -120,3 +138,12 @@ index 1907f2f10..a1160db33 100644
  	chip->ops = &pwm_clk_ops;
  
  	ret = pwmchip_add(chip);
+@@ -115,7 +161,7 @@ static void pwm_clk_remove(struct platform_device *pdev)
+ 	pwmchip_remove(chip);
+ 
+ 	if (pcchip->clk_enabled)
+-		clk_disable(pcchip->clk);
++		clk_disable_unprepare(pcchip->clk);
+ }
+ 
+ static const struct of_device_id pwm_clk_dt_ids[] = {
