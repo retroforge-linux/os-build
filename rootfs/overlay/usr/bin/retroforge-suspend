@@ -162,16 +162,20 @@ freeze() {  # $1 = 1 (freeze) | 0 (thaw) — direct sysfs write, no dbus/systemc
 # freeze it until the blank has truly landed (freezing mid-apply traps it lit). Poll the connector's
 # sysfs `enabled` attr (plain attribute read — not debugfs, no display hitch).
 : "${RETROFORGE_PANEL_WAIT_DS:=30}"   # max wait, deciseconds (3s); generous over the ~300ms apply
-PANEL_GLOB="/sys/class/drm/card*-DSI-*"
+# A second screen that is off but still bound to its CRTC reads "enabled" with dpms "Off", so dpms Off
+# also counts as dark. Without it every sleep of the RG DDS waited the full 3 s.
+: "${RETROFORGE_PANEL_GLOB:=/sys/class/drm/card*-DSI-*}"
 wait_panel() {  # $1 = enabled|disabled
   _i=0
   while [ "$_i" -lt "$RETROFORGE_PANEL_WAIT_DS" ]; do
     _all=1; _seen=0
-    for _c in $PANEL_GLOB; do
+    for _c in $RETROFORGE_PANEL_GLOB; do
       [ -r "$_c/enabled" ] || continue
       [ "$(cat "$_c/status" 2>/dev/null)" = connected ] || continue
       _seen=1
-      [ "$(cat "$_c/enabled" 2>/dev/null)" = "$1" ] || _all=0
+      [ "$(cat "$_c/enabled" 2>/dev/null)" = "$1" ] && continue
+      [ "$1" = disabled ] && [ "$(cat "$_c/dpms" 2>/dev/null)" = Off ] && continue
+      _all=0
     done
     [ "$_seen" = 1 ] && [ "$_all" = 1 ] && return 0
     sleep 0.1; _i=$((_i + 1))

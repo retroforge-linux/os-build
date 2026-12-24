@@ -80,6 +80,44 @@ case "$out" in
   *)    bad "panel() never ran (output: '${out:-<nothing>}') -- the case proves nothing" ;;
 esac
 
+CASE="wait_panel-counts-a-powered-off-second-screen-as-dark"
+# RG DDS: with the bottom screen unused, DSI-2 stays "enabled" with dpms Off, so the wait for
+# "disabled" ran its full 3 s at every sleep.
+[ -n "$(extract wait_panel)" ] || { echo "could not extract wait_panel() from the shipped script" >&2; exit 1; }
+extract wait_panel > "$W/wait.sh"
+conn() { mkdir -p "$W/drm/$1"; echo connected >"$W/drm/$1/status"; echo "$2" >"$W/drm/$1/enabled"; echo "$3" >"$W/drm/$1/dpms"; }
+waitp() { RETROFORGE_PANEL_WAIT_DS=2 RETROFORGE_PANEL_GLOB="$W/drm/*" sh -c ". $W/wait.sh; wait_panel $1"; }
+conn DSI-1 disabled Off; conn DSI-2 enabled Off
+waitp disabled && ok "top disabled, bottom enabled with dpms Off is dark" || bad "still waits on the unused screen"
+conn DSI-2 enabled On
+waitp disabled && bad "reported dark with the second screen lit" || ok "a lit second screen is not dark"
+conn DSI-1 enabled On; conn DSI-2 enabled Off
+waitp disabled && bad "reported dark with the first screen lit" || ok "a lit first screen is not dark"
+waitp enabled && ok "the wake still waits for enabled only" || bad "the wake wait changed"
+
+CASE="bluetooth-that-is-off-stays-off"
+# BlueZ powers an adapter on when its rfkill block is lifted, so Bluetooth that was off before a sleep
+# was on after it (RG DDS).
+mkdir -p "$W/bin"
+cat > "$W/bin/busctl" <<'EOF'
+#!/bin/sh
+[ -n "$BT_REPLY" ] || exit 1
+echo "$BT_REPLY"
+EOF
+chmod +x "$W/bin/busctl"
+rf() {  # $1 = BlueZ's reply; prints the soft state of bluetooth, wlan during and after the sleep
+  for n in 0 1; do mkdir -p "$W/rf/rfkill$n"; echo 0 >"$W/rf/rfkill$n/soft"; done
+  echo bluetooth >"$W/rf/rfkill0/type"; echo hci0 >"$W/rf/rfkill0/name"
+  echo wlan >"$W/rf/rfkill1/type"; echo phy0 >"$W/rf/rfkill1/name"
+  mkdir -p "$W/pow"
+  BT_REPLY="$1" PATH="$W/bin:$PATH" POWER_STATE_DIR="$W/pow" POWER_RFKILL_GLOB="$W/rf/rfkill*" sh -c "
+    . '$ROOT/rootfs/overlay/usr/lib/retroforge/power-ops.sh'
+    _pow_rf_enter; cat '$W/rf/rfkill0/soft' '$W/rf/rfkill1/soft' '$W/pow/rfkill' | tr '\n' ' '"
+}
+got="$(rf 'b false')"; [ "$got" = "0 1 rfkill1 " ] && ok "off: not blocked, Wi-Fi is" || bad "off: got '$got'"
+got="$(rf 'b true')";  [ "$got" = "1 1 rfkill0 rfkill1 " ] && ok "on: blocked for the sleep" || bad "on: got '$got'"
+got="$(rf '')";        [ "$got" = "1 1 rfkill0 rfkill1 " ] && ok "no answer: blocked, as before" || bad "no answer: got '$got'"
+
 CASE="the-wiring"
 # STRUCTURAL, and deliberately so: do_suspend freezes cgroups, so executing it here would freeze the
 # machine running the tests. These assert that the two call sites exist at all -- weaker than running
