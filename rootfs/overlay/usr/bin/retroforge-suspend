@@ -198,11 +198,12 @@ AUDIO_STATE=/run/retroforge/audio-profiles
 # emulator's stream 119 on Speaker 65 came back as 146 on Headphones 64; moving it to 65 by index
 # brought the sound back.
 AUDIO_STREAMS=/run/retroforge/audio-streams
+# setpriv, because runuser opens a logind session for every call, about 0.1 s each.
 pa() {  # pactl as the session user; non-zero when there is no sound server
   for d in /run/user/*; do
     [ -S "$d/pulse/native" ] || continue
-    u=$(stat -c %U "$d") || continue
-    XDG_RUNTIME_DIR="$d" LC_ALL=C timeout 3 runuser -u "$u" -- pactl "$@"
+    u=$(stat -c %u "$d") && g=$(stat -c %g "$d") || continue
+    HOME="$d" XDG_RUNTIME_DIR="$d" LC_ALL=C timeout 3 setpriv --reuid "$u" --regid "$g" --clear-groups pactl "$@"
     return
   done
   return 1
