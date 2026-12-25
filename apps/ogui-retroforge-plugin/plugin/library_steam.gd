@@ -10,10 +10,8 @@ extends Library
 ##
 ## Signed out, the list is /usr/lib/retroforge/steam-library's (no arguments): the games installed in
 ## Steam's folder, from their app manifests, so they stay playable; an Install opens Settings > Stores
-## and nothing uninstalls. The tab then also has one card, "Sign in to Steam" (SIGN_IN_ID): never installed, tagged "cloud" so
-## OGUI 0071 keeps it off Installed and All Games; pressing it opens Settings > Stores (plugin.gd
-## _build_card, or install() here through sign_in_requested). Signing in reloads this library, and the
-## card goes.
+## and nothing uninstalls. No card asks for the sign-in: with no game installed there is no Steam tab, as
+## for the other stores. Signing in reloads this library.
 
 const SteamApps := preload("steam_apps.gd")
 const Runner := preload("store_runner.gd")
@@ -22,13 +20,8 @@ const RomNames := preload("rom_names.gd")
 const BoxArt := preload("boxart_retroforge.gd")
 const Xdg := preload("xdg.gd")
 const HELPER := "/usr/lib/retroforge/steam-library"
-## The "Sign in to Steam" card's provider_app_id: no Steam app id (those are numbers), so no install,
-## update, art or Downloads entry is ever looked up for it.
-const SIGN_IN_ID := "retroforge-steam-sign-in"
-const SIGN_IN_NAME := "Sign in to Steam"
 
-## An Install that needs Steam's sign-in (the "Sign in to Steam" card's, any while signed out): plugin.gd
-## opens Settings > Stores.
+## An Install while signed out of Steam: plugin.gd opens Settings > Stores.
 signal sign_in_requested
 
 var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
@@ -95,8 +88,6 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
 		games = await _run_helper(HELPER, [])
 		partial = true
 	var items: Array[LibraryLaunchItem] = []
-	if not signed_in:
-		items.append(sign_in_item())
 	if games == null:  # a failed listing is not an empty library (as library_store.gd, issue #32)
 		logger.warn("Steam library not listed: its games stay as they were")
 		return items
@@ -114,20 +105,9 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
 		_update_art(items)
 	if signed_in:
 		_prefetch_art(games)
-	logger.info("Found %d Steam game(s), %d installed%s" % [items.size() - (0 if signed_in else 1), installed,
+	logger.info("Found %d Steam game(s), %d installed%s" % [items.size(), installed,
 		"" if signed_in else ", signed out of Steam"])
 	return items
-
-
-## The "Sign in to Steam" card (SIGN_IN_ID), listed while steamcli is signed out.
-static func sign_in_item() -> LibraryLaunchItem:
-	var item := LibraryLaunchItem.new()
-	item.name = SIGN_IN_NAME
-	item.provider_app_id = SIGN_IN_ID
-	item.tags = PackedStringArray(["retroforge", "steam", "cloud"])
-	item.installed = false
-	item.metadata = {}
-	return item
 
 
 ## Whether steamcli is signed in (no network): its saved login is there.
@@ -253,13 +233,9 @@ func _launch_item(game: Dictionary) -> LibraryLaunchItem:
 	return item
 
 
-## OGUI's Install (Library.install_to calls this): through steamcli. The "Sign in to Steam" card's
-## Install opens Settings > Stores instead, and so does any Install while signed out.
+## OGUI's Install (Library.install_to calls this): through steamcli. Signed out, it opens
+## Settings > Stores instead.
 func install(item: LibraryLaunchItem) -> void:
-	if item.provider_app_id == SIGN_IN_ID:
-		sign_in_requested.emit()
-		install_completed.emit(item, false)
-		return
 	var done := false
 	_busy[item.provider_app_id] = item.installed
 	if steamcli_signed_in():
@@ -277,7 +253,7 @@ func install(item: LibraryLaunchItem) -> void:
 func update(item: LibraryLaunchItem) -> void:
 	var done := false
 	_busy[item.provider_app_id] = item.installed
-	if steamcli_signed_in() and item.provider_app_id != SIGN_IN_ID:
+	if steamcli_signed_in():
 		done = await _through_steamcli(item, "install")
 	_busy.erase(item.provider_app_id)
 	_updates_stamp = -1
@@ -349,7 +325,7 @@ func install_step(item: LibraryLaunchItem) -> String:
 func uninstall(item: LibraryLaunchItem) -> void:
 	var done := false
 	_busy[item.provider_app_id] = item.installed
-	if steamcli_signed_in() and item.provider_app_id != SIGN_IN_ID:
+	if steamcli_signed_in():
 		done = await _through_steamcli(item, "uninstall")
 	else:
 		logger.info("%s: not uninstalled: signed out of Steam" % item.name)

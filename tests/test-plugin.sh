@@ -581,7 +581,7 @@ python3 - "$SRC/library_steam.gd" <<'PY2' \
   || bad "library_steam.gd drops every Steam card when its listing fails"
 import sys
 s = open(sys.argv[1]).read()
-get = s[s.index("func get_library_launch_items()"):s.index("static func sign_in_item(")]
+get = s[s.index("func get_library_launch_items()"):s.index("func steamcli_signed_in(")]
 helper = s[s.index("func _run_helper("):s.index("func _drop_stale(")]
 sys.exit(0 if "if games == null:" in get and get.index("if games == null:") < get.index("_drop_stale(items)")
          and get.index("if games == null and signed_in:") < get.index("games = await _run_helper(HELPER, [])\n\t\tpartial = true")
@@ -934,7 +934,7 @@ python3 - "$SRC/library_steam.gd" <<'PY2' \
   || bad "library_steam.gd does not route Steam through steamcli, or still hands installs to Valve's client"
 import sys
 s = open(sys.argv[1]).read()
-get = s[s.index("func get_library_launch_items()"):s.index("static func sign_in_item(")]
+get = s[s.index("func get_library_launch_items()"):s.index("func steamcli_signed_in(")]
 inst = s[s.index("func install("):s.index("func uninstall(")]
 uninst = s[s.index("func uninstall("):s.index("func _through_steamcli(")]
 cli = s[s.index("func _through_steamcli("):s.index("func can_cancel(")]
@@ -948,35 +948,22 @@ ok = (get.index("if signed_in:") < get.index('_run_helper(store_tool, ["steam", 
                                     "client_running", "Big Picture", "the client's list")))
 sys.exit(0 if ok else 1)
 PY2
-# Signed out of steamcli, the Steam tab has one "Sign in to Steam" card (user, 2026-12-10): never
-# installed, tagged "cloud" (OGUI 0071: off Installed and All Games), first on the tab; pressing it (or
-# its Install) opens Settings > Stores, where the Steam sign-in is. Signing in reloads the library and
-# the card goes (_drop_stale). Its id is no app id, so nothing installs, updates or uninstalls it.
-python3 - "$SRC/library_steam.gd" "$SRC/plugin.gd" "$SRC/steam_settings.gd" <<'PY2' \
-  && ok "signed out: a 'Sign in to Steam' card on the Steam tab opens Settings > Stores, and goes once signed in" \
-  || bad "no 'Sign in to Steam' card, or it does not open Settings > Stores, or it installs, updates or stays after sign-in"
+# Signed out of steamcli, no "Sign in to Steam" card (user, 2026-12-24; it was one from 2026-12-10): the
+# sign-in is Settings > Stores' Steam row, as the other stores'. An Install while signed out opens that page.
+python3 - "$SRC/library_steam.gd" "$SRC/plugin.gd" "$SRC/steam_settings.gd" "$SRC/store_settings.gd" <<'PY2' \
+  && ok "signed out: no 'Sign in to Steam' card; the sign-in is in Settings > Stores, which an Install opens" \
+  || bad "a 'Sign in to Steam' card is back, or Settings > Stores has no Steam row, or a signed-out Install does not open it"
 import sys
-s, p, t = (open(f).read() for f in sys.argv[1:4])
-get = s[s.index("func get_library_launch_items()"):s.index("static func sign_in_item(")]
-item = s[s.index("static func sign_in_item("):s.index("func steamcli_signed_in(")]
+s, p, t, r = (open(f).read() for f in sys.argv[1:5])
+get = s[s.index("func get_library_launch_items()"):s.index("func steamcli_signed_in(")]
 inst = s[s.index("func install("):s.index("func update(")]
-upd = s[s.index("func update("):s.index("func has_update(")]
-uninst = s[s.index("func uninstall("):s.index("func _through_steamcli(")]
-card = p[p.index("func _build_card("):p.index("func _remember_card(")]
-refresh = p[p.index("func _refresh_system("):p.index("func _watch_steam_tab(")]
 opened = t[t.index("func open() -> bool:"):t.index("func detach()")]
-ok = ('const SIGN_IN_ID := "retroforge-steam-sign-in"' in s and 'const SIGN_IN_NAME := "Sign in to Steam"' in s
+ok = (not any(x in f for f in (s, p) for x in ("SIGN_IN_ID", "sign_in_item", "Sign in to Steam", "retroforge-steam-sign-in"))
+      and get.count("items.append(") == 1 and "items.append(_launch_item(game))" in get
+      and 'const STORES := {"steam": "Steam", ' in r
       and "signal sign_in_requested" in s
-      and get.index("if not signed_in:\n\t\titems.append(sign_in_item())") < get.index("if games == null:")
-      and get.index("items.append(sign_in_item())") < get.index("_drop_stale(items)")
-      and "item.provider_app_id = SIGN_IN_ID" in item and 'PackedStringArray(["retroforge", "steam", "cloud"])' in item
-      and "item.installed = false" in item and "steam_app" not in item
-      and inst.index("if item.provider_app_id == SIGN_IN_ID:") < inst.index("sign_in_requested.emit()")
-      < inst.index("install_completed.emit(item, false)") < inst.index("return") < inst.index("_through_steamcli(")
-      and "item.provider_app_id != SIGN_IN_ID" in upd and "item.provider_app_id != SIGN_IN_ID" in uninst
-      and card.index("steam_launch.provider_app_id == steam.SIGN_IN_ID") < card.index("_open_stores()")
-      < card.index("menu_state_machine.push_state(launcher_state)")
-      and "STEAM_TAB: [STEAM_LIBRARY_ID, steam.SIGN_IN_ID]" in refresh and "items.push_front(items.pop_at(i))" in refresh
+      and inst.index("if steamcli_signed_in():") < inst.index("else:") < inst.index("sign_in_requested.emit()")
+      < inst.index("install_completed.emit(item, done)")
       and "steam.sign_in_requested.connect(_open_stores)" in p
       and '_store_rows.changed.connect(func(store: String) -> void: library_manager.load_library("retroforge-" + store))' in p
       and "if not (_stores_page and _stores_page.open()):" in p
@@ -986,10 +973,10 @@ ok = ('const SIGN_IN_ID := "retroforge-steam-sign-in"' in s and 'const SIGN_IN_N
 sys.exit(0 if ok else 1)
 PY2
 # store_settings.gd says when the Steam sign-in (or sign-out) is done (`changed`), which reloads the
-# Steam library: the card goes (or comes back).
+# Steam library.
 grep -q 'changed.emit(store)' "$SRC/store_settings.gd" \
   && ok "a Steam sign-in or sign-out reloads the Steam library (store_settings.gd changed)" \
-  || bad "store_settings.gd no longer says when a sign-in is done: the Sign in to Steam card would stay"
+  || bad "store_settings.gd no longer says when a sign-in is done: the Steam tab would stay as it was"
 # Main menu > Steam opened Valve's client's Big Picture; the client is gone, and so is the entry. The
 # generic main menu entry helper stays: Main menu > Steam Link uses it.
 python3 - "$SRC/plugin.gd" <<'PY2' \

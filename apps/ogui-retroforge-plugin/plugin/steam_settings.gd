@@ -3,7 +3,7 @@ extends RefCounted
 ## its page. Built as settings_menu.tscn builds General: the button replaces the settings state and, on
 ## focus, sets the TabContainer's tab and the section title; the page focuses its FocusGroup when the
 ## state is entered, and Back pops it. The rows attach to `box`. open() shows the page from elsewhere
-## (the Steam tab's "Sign in to Steam" card).
+## (a Steam game's Install while signed out).
 
 var title := "Steam"
 

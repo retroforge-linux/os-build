@@ -306,7 +306,7 @@ func _ready() -> void:
 	_stores_page = load(plugin_base.path_join("steam_settings.gd")).new().setup(get_tree(), "Stores")
 	_store_rows = load(plugin_base.path_join("store_settings.gd")).new().setup(get_tree())
 	if _stores_page.attach() and _store_rows.attach(_stores_page.box):
-		# A sign-in or sign-out lists the store's games again: Steam's "Sign in to Steam" card goes or comes.
+		# A sign-in or sign-out lists the store's games again.
 		_store_rows.changed.connect(func(store: String) -> void: library_manager.load_library("retroforge-" + store))
 		steam.sign_in_requested.connect(_open_stores)
 	else:
@@ -739,12 +739,11 @@ func _build_pending_tabs() -> void:
 ## build lists the tab as it is then.
 func _refresh_system(system: String) -> void:
 	var items := _items_for(system)
-	# Remote Play first, before the Xbox catalog's games; "Sign in to Steam" first, before the installed games.
-	var first := {"xbox": ["retroforge-xbox", "remoteplay"], STEAM_TAB: [STEAM_LIBRARY_ID, steam.SIGN_IN_ID]}
-	if system in first:
+	# Remote Play first, before the Xbox catalog's games.
+	if system == "xbox":
 		for i in items.size():
-			var launch := items[i].get_launch_item(first[system][0])
-			if launch != null and launch.provider_app_id == first[system][1]:
+			var launch := items[i].get_launch_item("retroforge-xbox")
+			if launch != null and launch.provider_app_id == "remoteplay":
 				items.push_front(items.pop_at(i))
 				break
 	if items.is_empty():
@@ -850,8 +849,7 @@ func _make_tab() -> Dictionary:
 	return {"tab": tab, "grid": grid}
 
 
-## As library_menu.gd's _build_card: pressing the card opens OGUI's game launch menu, except the Steam
-## tab's "Sign in to Steam" card (library_steam.gd SIGN_IN_ID), which opens Settings > Stores. Its art is
+## As library_menu.gd's _build_card: pressing the card opens OGUI's game launch menu. Its art is
 ## not awaited: the card goes in the grid at once and its texture lands when ready, so cards whose
 ## card image must be composed (boxart_retroforge.gd, on worker threads) build in parallel instead
 ## of one after another (300 new cards: 15.9 s one by one on the ACE, 2026-10-17).
@@ -860,11 +858,7 @@ func _make_tab() -> Dictionary:
 func _build_card(item: LibraryItem, tab: ScrollContainer) -> Control:
 	var card = card_scene.instantiate()
 	card.set_library_item(item)
-	var steam_launch := item.get_launch_item(STEAM_LIBRARY_ID)
 	var on_button_up := func():
-		if steam_launch and steam_launch.provider_app_id == steam.SIGN_IN_ID:
-			_open_stores()
-			return
 		launcher_state.data = {"item": item}
 		menu_state_machine.push_state(launcher_state)
 	card.button_up.connect(on_button_up)
@@ -873,7 +867,8 @@ func _build_card(item: LibraryItem, tab: ScrollContainer) -> Control:
 	return card
 
 
-## Settings > Stores, where Steam's sign-in is (store_settings.gd): the "Sign in to Steam" card's target.
+## Settings > Stores, where Steam's sign-in is (store_settings.gd): opened by an Install while
+## signed out.
 func _open_stores() -> void:
 	if not (_stores_page and _stores_page.open()):
 		logger.warn("no Settings > Stores to open for Steam's sign-in")
