@@ -2393,6 +2393,13 @@ func test_steam_apps() -> void:
 	check("steam art: the URL a card's metadata has for a layout; none for the others, a bad layout, or no art",
 		[SteamApps.art_url(meta, 0), SteamApps.art_url(meta, 3), SteamApps.art_url(meta, 9), SteamApps.art_url({}, 0)],
 		["https://cdn/3527290/480bd8/library_600x900.jpg", "", "", ""])
+	# Same-named games were one card, the others never shown (a fake 1,600-game account, 2026-12-24).
+	var names := func(list: Array) -> Array: return SteamApps.parse_library(JSON.stringify({"games": list})).map(func(g): return g["name"])
+	check("steam library: same-named games (case ignored): the lowest app id keeps the name, the others get theirs in it",
+		names.call([{"appid": 3970, "name": "Prey"}, {"appid": 480490, "name": "PREY"}, {"appid": 5, "name": "Braid"}, {"appid": 700000, "name": "Prey"}]),
+		["Prey", "PREY (480490)", "Braid", "Prey (700000)"])
+	check("steam library: the names stay when the other copy is listed first (installed)",
+		names.call([{"appid": 480490, "name": "Prey", "installed": true}, {"appid": 3970, "name": "Prey"}]), ["Prey (480490)", "Prey"])
 	check("steam library: anything that is not its JSON is no games",
 		[SteamApps.parse_library(""), SteamApps.parse_library("[1]"), SteamApps.parse_library('{"games": 3}')], [[], [], []])
 	write(sd + "/steamapps/appmanifest_268910.acf", acf("268910", "Cuphead", 1026, "Cuphead", '\t"BytesToDownload"\t\t"4000"\n\t"BytesDownloaded"\t\t"1000"\n'))

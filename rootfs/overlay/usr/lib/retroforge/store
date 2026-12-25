@@ -2603,14 +2603,30 @@ def steam_art(art):
     return {k: art[k] for k in STEAM_ART_KEYS if isinstance(art.get(k), str) and art[k].startswith("https://")}
 
 
-def steam_list_owned():
-    """The account's games as steamcli lists them now ([{"appid", "name", "art"}], no tools), kept in
-    STEAM_OWNED."""
+def steam_ask_owned():
+    """The account's games as steamcli lists them now: [{"appid", "name", "art"}], no tools."""
     listed = steamcli(["apps", "list"]) or []
-    owned = [{"appid": int(a["app_id"]), "name": str(a.get("name", "")), "art": steam_art(a.get("art"))}
-             for a in listed
-             if isinstance(a, dict) and str(a.get("kind", "game")).lower() == "game" and a.get("app_id")]
-    write_private(STEAM_OWNED, json.dumps(owned))
+    return [{"appid": int(a["app_id"]), "name": str(a.get("name", "")), "art": steam_art(a.get("art"))}
+            for a in listed
+            if isinstance(a, dict) and str(a.get("kind", "game")).lower() == "game" and a.get("app_id")]
+
+
+def steam_list_owned():
+    """steam_ask_owned's games, kept in STEAM_OWNED. An answer with none, or under half, of the games
+    kept is asked for once more: taken as it is, it removed every card and the Steam tab with them. Then
+    a short one counts if both answers name the same games; an empty one never replaces a kept list
+    (Failed), nor is it kept, so the next listing asks again."""
+    kept = read_json(STEAM_OWNED, None)
+    kept = kept if isinstance(kept, list) else []
+    owned = steam_ask_owned()
+    if len(owned) * 2 < len(kept):
+        log(f"steamcli listed {len(owned)} game(s), {len(kept)} before: asking again")
+        first, owned = owned, steam_ask_owned()
+        same = {g["appid"] for g in first} == {g["appid"] for g in owned}
+        if len(owned) * 2 < len(kept) and not (owned and same):
+            raise Failed(f"Steam listed {len(owned)} of {len(kept)} game(s): the list stays as it was")
+    if owned:
+        write_private(STEAM_OWNED, json.dumps(owned))
     return owned
 
 
@@ -2630,7 +2646,7 @@ def steam_games():
     age = time.time() - os.path.getmtime(STEAM_OWNED) if owned is not None else None
     # A list kept before steamcli gave art (0.1.6) has no "art": listed again.
     artless = isinstance(owned, list) and owned and not any(isinstance(g, dict) and "art" in g for g in owned)
-    if owned is None or age > STEAM_OWNED_AGE or artless:
+    if not owned or age > STEAM_OWNED_AGE or artless:
         try:
             owned = steam_list_owned()
         except Failed as err:

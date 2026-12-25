@@ -2173,6 +2173,7 @@ SC_CONF = os.path.join(HOME, ".config", "steamcli")
 SC_HANG = os.path.join(FAKE, "steamcli.hang")
 SC_OFFLINE = os.path.join(FAKE, "steamcli.offline")
 SC_CERT = os.path.join(FAKE, "steamcli.cert")
+SC_ANSWERS = os.path.join(FAKE, "steamcli.answers")
 STEAMCLI = script("steamcli", r'''
 import signal, time
 call(os.environ.get("STEAMCLI_TOKEN_STORE", ""))
@@ -2208,6 +2209,13 @@ elif a[0] == "logout":
 elif a[:2] == ["apps", "list"]:
     if os.path.exists(''' + repr(SC_OFFLINE) + r'''):
         fail("network", "no route to host")
+    answers = ''' + repr(SC_ANSWERS) + r'''
+    if os.path.exists(answers):  # the next answers' app ids, one list a call
+        left = json.load(open(answers))
+        ids = left.pop(0)
+        json.dump(left, open(answers, "w"))
+        out(type="result", command="apps list", data=[{"app_id": i, "name": f"Game {i}", "kind": "game"} for i in ids])
+        sys.exit(0)
     out(type="result", command="apps list", data=[
         {"app_id": 10, "name": "Owned One", "kind": "game", "os_list": ["windows"],
          "art": {"portrait": "https://cdn.example/steam/apps/10/portrait.png?t=1", "header": "", "hero": "file:///etc/x",
@@ -2394,6 +2402,43 @@ before = open(OWNED).read()
 r = store("steam", "owned", env=SENV)
 ok(r.returncode == 4 and open(OWNED).read() == before, "no network: offline (4), the kept list as it was", r.stderr)
 os.remove(SC_OFFLINE)
+
+CASE = "steam owned, a short answer"
+# An empty answer to the listing the Steam tab starts as it opens dropped every game and the tab
+# (reproduced with a fake 1,600-game account, 2026-12-24).
+ALL = list(range(1000, 2600))
+
+
+def listing(verb, kept, *answers):
+    """(result, app ids kept after, answers not asked for) of `store steam <verb>` over a kept list."""
+    if kept is None:
+        if os.path.exists(OWNED):
+            os.remove(OWNED)
+    else:
+        with open(OWNED, "w") as f:
+            json.dump([{"appid": i, "name": f"Game {i}", "art": {}} for i in kept], f)
+    json.dump(answers, open(SC_ANSWERS, "w"))
+    res = store("steam", verb, env=SENV)
+    left = json.load(open(SC_ANSWERS))
+    os.remove(SC_ANSWERS)
+    return res, [g["appid"] for g in json.load(open(OWNED))] if os.path.exists(OWNED) else None, left
+
+
+r, now, left = listing("owned", ALL, [], [])
+ok(r.returncode == 1 and now == ALL and not left, "none, twice: failed, the kept list as it was", r.stdout + r.stderr)
+r, now, left = listing("owned", ALL, ALL[:10], ALL)
+ok(r.returncode == 0 and json.loads(r.stdout) == {"changed": False} and now == ALL, "10 of 1,600, then all: all", r.stdout + r.stderr)
+r, now, left = listing("owned", ALL, ALL[:10], ALL[5:30])
+ok(r.returncode == 1 and now == ALL, "two short answers that differ: failed, the kept list as it was", r.stdout + r.stderr)
+r, now, left = listing("owned", ALL, ALL[:10], ALL[:10])
+ok(r.returncode == 0 and now == ALL[:10], "the same short answer twice: taken", r.stdout + r.stderr)
+r, now, left = listing("owned", ALL, ALL[1:], [])
+ok(r.returncode == 0 and now == ALL[1:] and left == [[]], "a game refunded: taken, asked once", r.stdout + r.stderr)
+r, now, left = listing("games", None, [])
+ok(r.returncode == 0 and now is None, "a first answer with none is not kept", r.stdout + r.stderr)
+r, now, left = listing("games", [], ALL)
+ok(r.returncode == 0 and now == ALL, "an empty kept list: listed again within 6 h", r.stdout[:200] + r.stderr)
+os.remove(OWNED)
 
 CASE = "steam install"
 reset_calls()

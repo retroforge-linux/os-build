@@ -61,7 +61,22 @@ static func parse_library(text: String) -> Array:
 			continue
 		games.append({"appid": int(g["appid"]), "name": str(g["name"]), "installed": g.get("installed") == true,
 				"dir": str(g.get("dir", "")), "art": _art_urls(g.get("art"))})
+	_name_copies(games)
 	return games
+
+
+## Games of the same name told apart: the lowest app id keeps the name, the others get theirs in it
+## ("Prey (480490)"). OGUI keys its library by name and dropped every copy after the first
+## (rom_names.gd). By app id, not by place in the list: installed games come first there, so the names
+## would swap once the other copy is installed. Compared without case, as OGUI keeps per-game settings.
+static func _name_copies(games: Array) -> void:
+	var first := {}  # lower-cased name -> the lowest app id with it
+	for game in games:
+		var key: String = game["name"].to_lower()
+		first[key] = mini(first.get(key, game["appid"]), game["appid"])
+	for game in games:
+		if first[game["name"].to_lower()] != game["appid"]:
+			game["name"] = "%s (%d)" % [game["name"], game["appid"]]
 
 
 ## The https URLs of a game's "art", by ART_KEYS.
