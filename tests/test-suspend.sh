@@ -135,7 +135,7 @@ CASE="audio-park"
 # resume, then puts the default sink and the streams back. The shipped audio_park/audio_unpark/
 # audio_restreams run against a stub pa() that plays pactl: SINKS is "index name" pairs, SINK_INPUTS
 # "stream sink" pairs, DEFAULT the default sink's name; what it is asked to set goes to PA_LOG.
-for fn in audio_park audio_unpark audio_restreams; do
+for fn in audio_close audio_park audio_unpark audio_restreams; do
   [ -n "$(extract "$fn")" ] || { echo "could not extract $fn() from the shipped script" >&2; exit 1; }
 done
 {
@@ -148,6 +148,7 @@ pa() {
     get-default-sink) echo "$DEFAULT" ;;
     set-default-sink) printf 'default %s\n' "$2" >> "$PA_LOG" ;;
     move-sink-input) printf 'move %s|%s\n' "$2" "$3" >> "$PA_LOG" ;;
+    suspend-sink) printf 'suspend %s|%s\n' "$2" "$3" >> "$PA_LOG" ;;
     set-card-profile) printf '%s|%s\n' "$2" "$3" >> "$PA_LOG" ;;
     list)
       case "$2 $3" in
@@ -158,7 +159,7 @@ pa() {
   esac
 }
 STUB
-  extract audio_park; extract audio_unpark; extract audio_restreams
+  extract audio_close; extract audio_park; extract audio_unpark; extract audio_restreams
 } > "$W/audio.sh"
 HP=alsa_output.platform-sound.HiFi__Headphones__sink
 SPK=alsa_output.platform-sound.HiFi__Speaker__sink
@@ -189,6 +190,17 @@ sh -c ". $W/audio.sh; PA_LOG=$W/pa.log; SINKS='31 retroforge-fallback 131 $HP'; 
 [ ! -s "$W/pa.log" ] && [ ! -e "$W/audio-streams" ] \
   && ok "touches nothing when the old default and sinks are gone" \
   || bad "calls with the sinks gone: '$(cat "$W/pa.log")'"
+: > "$W/pa.log"
+sh -c ". $W/audio.sh; RETROFORGE_SOC_CLASS=SM8250; PA_LOG=$W/pa.log; SINKS='31 retroforge-fallback 64 $HP 65 $SPK'; DEFAULT=$SPK; SINK_INPUTS='84 65 90 64'; audio_park"
+[ "$(cat "$W/pa.log")" = "$(printf 'move 84|31\nmove 90|31\nsuspend 64|1\nsuspend 65|1')" ] \
+  && ok "SM8250 moves the streams to the fallback, then suspends the real sinks, and leaves the card alone" \
+  || bad "SM8250 park calls: '$(cat "$W/pa.log")'"
+: > "$W/pa.log"
+sh -c ". $W/audio.sh; RETROFORGE_SOC_CLASS=SM8250; PA_LOG=$W/pa.log; SINKS='31 retroforge-fallback 64 $HP 65 $SPK'; SINK_INPUTS='84 31 90 31'; audio_unpark"
+[ "$(cat "$W/pa.log")" = "$(printf 'default 65\nmove 84|65\nmove 90|64')" ] \
+  && [ ! -e "$W/audio-profiles" ] && [ ! -e "$W/audio-streams" ] \
+  && ok "SM8250 puts each stream back on its sink and removes the state files" \
+  || bad "SM8250 restore calls: '$(cat "$W/pa.log")'"
 if grep -qE '^\s*audio_park\s*$' "$SUSPEND" && grep -qE '^\s*audio_unpark\s*$' "$SUSPEND"; then
   ok "do_suspend parks and do_resume unparks"
 else

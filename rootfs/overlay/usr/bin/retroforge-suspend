@@ -44,6 +44,8 @@ CONF=/etc/retroforge/rest.conf
 # fake (default) or mem, from the board profile; rest.conf can override it.
 : "${RETROFORGE_SUSPEND_MODE:=$("${RETROFORGE_DEVICE_ENV:-/usr/lib/retroforge/device-env}" 2>/dev/null | sed -n 's/^RETROFORGE_SUSPEND_MODE=//p')}"
 : "${RETROFORGE_POWER_DIR:=/sys/power}"
+# From the board profile: SM8250 stops the sound its own way (audio_park).
+: "${RETROFORGE_SOC_CLASS:=$("${RETROFORGE_DEVICE_ENV:-/usr/lib/retroforge/device-env}" 2>/dev/null | sed -n 's/^RETROFORGE_SOC_CLASS=//p')}"
 # No XDG_RUNTIME_DIR default here: this runs as root, the session as `player`, and gs_resolve_display
 # exports the runtime dir it finds the live socket in.
 
@@ -194,6 +196,22 @@ pa() {  # pactl as the session user; non-zero when there is no sound server
   done
   return 1
 }
+# SM8250: the streams go to the fallback sink and the real sinks are suspended, which closes the PCM. The
+# card stays on: on the Pocket 5 "off" left the PCM open and the amps came back in the wrong gain mode.
+# A suspended sink opens again at once while a stream still plays on it, so the
+# move comes first. audio_restreams moves them back; 50-retroforge-dont-restore-target.conf keeps
+# WirePlumber from saving the fallback as a stream's output.
+# HW 2026-12-26, Pocket 5: ADSP asleep in every suspend (never with the card on "off").
+audio_close() {
+  _fb=$(pa list short sinks 2>/dev/null | awk -F'\t' '$2 == "retroforge-fallback" { print $1; exit }')
+  [ -n "$_fb" ] || { log "audio: no fallback sink, streams left open"; return 0; }
+  pa list short sink-inputs 2>/dev/null | cut -f1 | while read -r stream; do
+    pa move-sink-input "$stream" "$_fb" || log "audio: could not move stream $stream to the fallback sink"
+  done
+  pa list short sinks 2>/dev/null | cut -f1 | while read -r sink; do
+    [ "$sink" = "$_fb" ] || pa suspend-sink "$sink" 1 || log "audio: could not suspend sink $sink"
+  done
+}
 audio_park() {
   mkdir -p "$(dirname "$AUDIO_STATE")"
   : > "$AUDIO_STATE"
@@ -202,6 +220,7 @@ audio_park() {
   _def=$(pa list short sinks 2>/dev/null | awk -F'\t' -v n="$_def" '$2 == n { print $1; exit }')
   { [ -n "$_def" ] && printf 'default\t%s\n' "$_def"
     pa list short sink-inputs 2>/dev/null | cut -f1,2; } > "$AUDIO_STREAMS"
+  if [ "$RETROFORGE_SOC_CLASS" = SM8250 ]; then audio_close; return 0; fi
   pa list cards 2>/dev/null \
     | sed -n -e 's/^\tName: //p' -e 's/^\tActive Profile: //p' \
     | while read -r card && read -r prof; do
@@ -215,6 +234,7 @@ audio_park() {
 # 50-retroforge-dont-restore-off.conf keeps that from surviving a reboot, this keeps it from lasting
 # until one).
 audio_unpark() {
+  if [ "$RETROFORGE_SOC_CLASS" = SM8250 ]; then rm -f "$AUDIO_STATE"; audio_restreams; return 0; fi
   [ -s "$AUDIO_STATE" ] || { rm -f "$AUDIO_STATE" "$AUDIO_STREAMS"; return 0; }
   while IFS="$(printf '\t')" read -r card prof; do
     _t=1
