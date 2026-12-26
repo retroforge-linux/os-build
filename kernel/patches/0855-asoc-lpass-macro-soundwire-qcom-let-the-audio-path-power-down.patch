@@ -20,17 +20,34 @@ the fsgen/swclk gate paths, autosuspend after probe) for all four macros, so
 this patch is reduced to the system-sleep handlers (four macros + the SoundWire
 controller).
 
+retroforge, 2026-12-26: leave the controller and the macros that clock it up
+for system sleep while a stream has ports on the bus, as downstream does
+(swrm_runtime_suspend() gives up when swrm_is_port_en()). Suspending them reset
+the bus under the stream, and its ports stayed off after the wake.
+
 diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
-index 55678a30c..6be7890b9 100644
 --- a/drivers/soundwire/qcom.c
 +++ b/drivers/soundwire/qcom.c
-@@ -1825,7 +1825,24 @@ static int __maybe_unused swrm_runtime_suspend(struct device *dev)
+@@ -1825,9 +1825,38 @@
+ 	}
+ 
  	return 0;
++}
++
++/*
++ * Resuming a controller without clock stop resets the bus, and nothing sets
++ * the ports of an open stream up again. Leave the link up while one has ports.
++ * Port 0 is reserved.
++ */
++static bool __maybe_unused swrm_ports_in_use(struct qcom_swrm_ctrl *ctrl)
++{
++	return ctrl->port_mask & ~BIT(0);
  }
  
 +static int __maybe_unused swrm_suspend(struct device *dev)
 +{
-+	if (pm_runtime_status_suspended(dev))
++	if (pm_runtime_status_suspended(dev) ||
++	    swrm_ports_in_use(dev_get_drvdata(dev)))
 +		return 0;
 +
 +	return swrm_runtime_suspend(dev);
@@ -38,7 +55,8 @@ index 55678a30c..6be7890b9 100644
 +
 +static int __maybe_unused swrm_resume(struct device *dev)
 +{
-+	if (pm_runtime_status_suspended(dev))
++	if (pm_runtime_status_suspended(dev) ||
++	    swrm_ports_in_use(dev_get_drvdata(dev)))
 +		return 0;
 +
 +	return swrm_runtime_resume(dev);
@@ -50,16 +68,20 @@ index 55678a30c..6be7890b9 100644
  };
  
 diff --git a/sound/soc/codecs/lpass-rx-macro.c b/sound/soc/codecs/lpass-rx-macro.c
-index 282a6aaa9..30688aff3 100644
 --- a/sound/soc/codecs/lpass-rx-macro.c
 +++ b/sound/soc/codecs/lpass-rx-macro.c
-@@ -3996,7 +3996,24 @@ static int rx_macro_runtime_resume(struct device *dev)
- 	return 0;
- }
+@@ -3994,9 +3994,31 @@
+ 	}
  
+ 	return 0;
++}
++
++/* The clock is in use while a SoundWire link stays up for an open stream */
 +static int rx_macro_suspend(struct device *dev)
 +{
-+	if (pm_runtime_status_suspended(dev))
++	struct rx_macro *rx = dev_get_drvdata(dev);
++
++	if (pm_runtime_status_suspended(dev) || clk_hw_is_enabled(&rx->hw))
 +		return 0;
 +
 +	return rx_macro_runtime_suspend(dev);
@@ -67,28 +89,34 @@ index 282a6aaa9..30688aff3 100644
 +
 +static int rx_macro_resume(struct device *dev)
 +{
-+	if (pm_runtime_status_suspended(dev))
++	struct rx_macro *rx = dev_get_drvdata(dev);
++
++	if (pm_runtime_status_suspended(dev) || clk_hw_is_enabled(&rx->hw))
 +		return 0;
 +
 +	return rx_macro_runtime_resume(dev);
-+}
-+
+ }
+ 
  static const struct dev_pm_ops rx_macro_pm_ops = {
 +	SYSTEM_SLEEP_PM_OPS(rx_macro_suspend, rx_macro_resume)
  	RUNTIME_PM_OPS(rx_macro_runtime_suspend, rx_macro_runtime_resume, NULL)
  };
  
 diff --git a/sound/soc/codecs/lpass-tx-macro.c b/sound/soc/codecs/lpass-tx-macro.c
-index a8e83eb60..7e2b63e33 100644
 --- a/sound/soc/codecs/lpass-tx-macro.c
 +++ b/sound/soc/codecs/lpass-tx-macro.c
-@@ -2434,7 +2434,24 @@ static int tx_macro_runtime_resume(struct device *dev)
- 	return 0;
- }
+@@ -2432,9 +2432,31 @@
+ 	}
  
+ 	return 0;
++}
++
++/* The clock is in use while a SoundWire link stays up for an open stream */
 +static int tx_macro_suspend(struct device *dev)
 +{
-+	if (pm_runtime_status_suspended(dev))
++	struct tx_macro *tx = dev_get_drvdata(dev);
++
++	if (pm_runtime_status_suspended(dev) || clk_hw_is_enabled(&tx->hw))
 +		return 0;
 +
 +	return tx_macro_runtime_suspend(dev);
@@ -96,36 +124,45 @@ index a8e83eb60..7e2b63e33 100644
 +
 +static int tx_macro_resume(struct device *dev)
 +{
-+	if (pm_runtime_status_suspended(dev))
++	struct tx_macro *tx = dev_get_drvdata(dev);
++
++	if (pm_runtime_status_suspended(dev) || clk_hw_is_enabled(&tx->hw))
 +		return 0;
 +
 +	return tx_macro_runtime_resume(dev);
-+}
-+
+ }
+ 
  static const struct dev_pm_ops tx_macro_pm_ops = {
 +	SYSTEM_SLEEP_PM_OPS(tx_macro_suspend, tx_macro_resume)
  	RUNTIME_PM_OPS(tx_macro_runtime_suspend, tx_macro_runtime_resume, NULL)
  };
  
 diff --git a/sound/soc/codecs/lpass-va-macro.c b/sound/soc/codecs/lpass-va-macro.c
-index dbc5795b9..075f2011b 100644
 --- a/sound/soc/codecs/lpass-va-macro.c
 +++ b/sound/soc/codecs/lpass-va-macro.c
-@@ -1764,7 +1764,24 @@ static int va_macro_runtime_resume(struct device *dev)
- }
+@@ -1761,10 +1761,32 @@
+ 	}
  
- 
+ 	return 0;
++}
++
++
++/* The clock is in use while a SoundWire link stays up for an open stream */
 +static int va_macro_suspend(struct device *dev)
 +{
-+	if (pm_runtime_status_suspended(dev))
++	struct va_macro *va = dev_get_drvdata(dev);
++
++	if (pm_runtime_status_suspended(dev) || clk_hw_is_enabled(&va->hw))
 +		return 0;
 +
 +	return va_macro_runtime_suspend(dev);
-+}
-+
+ }
+ 
 +static int va_macro_resume(struct device *dev)
 +{
-+	if (pm_runtime_status_suspended(dev))
++	struct va_macro *va = dev_get_drvdata(dev);
+ 
++	if (pm_runtime_status_suspended(dev) || clk_hw_is_enabled(&va->hw))
 +		return 0;
 +
 +	return va_macro_runtime_resume(dev);
@@ -137,16 +174,20 @@ index dbc5795b9..075f2011b 100644
  };
  
 diff --git a/sound/soc/codecs/lpass-wsa-macro.c b/sound/soc/codecs/lpass-wsa-macro.c
-index 38e37908b..61c6b1d5a 100644
 --- a/sound/soc/codecs/lpass-wsa-macro.c
 +++ b/sound/soc/codecs/lpass-wsa-macro.c
-@@ -2880,7 +2880,24 @@ static int wsa_macro_runtime_resume(struct device *dev)
- 	return 0;
- }
+@@ -2886,9 +2886,31 @@
+ 	}
  
+ 	return 0;
++}
++
++/* The clock is in use while a SoundWire link stays up for an open stream */
 +static int wsa_macro_suspend(struct device *dev)
 +{
-+	if (pm_runtime_status_suspended(dev))
++	struct wsa_macro *wsa = dev_get_drvdata(dev);
++
++	if (pm_runtime_status_suspended(dev) || clk_hw_is_enabled(&wsa->hw))
 +		return 0;
 +
 +	return wsa_macro_runtime_suspend(dev);
@@ -154,12 +195,14 @@ index 38e37908b..61c6b1d5a 100644
 +
 +static int wsa_macro_resume(struct device *dev)
 +{
-+	if (pm_runtime_status_suspended(dev))
++	struct wsa_macro *wsa = dev_get_drvdata(dev);
++
++	if (pm_runtime_status_suspended(dev) || clk_hw_is_enabled(&wsa->hw))
 +		return 0;
 +
 +	return wsa_macro_runtime_resume(dev);
-+}
-+
+ }
+ 
  static const struct dev_pm_ops wsa_macro_pm_ops = {
 +	SYSTEM_SLEEP_PM_OPS(wsa_macro_suspend, wsa_macro_resume)
  	RUNTIME_PM_OPS(wsa_macro_runtime_suspend, wsa_macro_runtime_resume, NULL)

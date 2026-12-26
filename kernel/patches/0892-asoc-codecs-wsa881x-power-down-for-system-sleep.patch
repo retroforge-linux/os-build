@@ -1,0 +1,83 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Fri, 25 Dec 2026 22:15:00 -0800
+Subject: [PATCH] ASoC: codecs: wsa881x: power down for system sleep
+
+The amp only has runtime PM callbacks. When the system goes to sleep within
+the 3 s autosuspend delay after playback, the amp stays powered for the
+whole sleep, while the SoundWire controller suspends and resets the bus on
+resume.
+
+Use the runtime callbacks for system sleep too. With a stream open the
+controller keeps the bus up, so leave the amp on as well, or it would lose
+its port setup.
+---
+--- a/sound/soc/codecs/wsa881x.c
++++ b/sound/soc/codecs/wsa881x.c
+@@ -675,6 +675,7 @@
+ 	bool hw_init;
+ 	bool port_prepared[WSA881X_MAX_SWR_PORTS];
+ 	bool port_enable[WSA881X_MAX_SWR_PORTS];
++	bool stream_open;
+ 	bool dre_with_comp;
+ };
+ 
+@@ -984,7 +985,7 @@
+ 			     struct snd_soc_dai *dai)
+ {
+ 	struct wsa881x_priv *wsa881x = dev_get_drvdata(dai->dev);
+-	int i;
++	int i, ret;
+ 
+ 	wsa881x->active_ports = 0;
+ 	for (i = 0; i < WSA881X_MAX_SWR_PORTS; i++) {
+@@ -996,9 +997,13 @@
+ 		wsa881x->active_ports++;
+ 	}
+ 
+-	return sdw_stream_add_slave(wsa881x->slave, &wsa881x->sconfig,
+-				    wsa881x->port_config, wsa881x->active_ports,
+-				    wsa881x->sruntime);
++	ret = sdw_stream_add_slave(wsa881x->slave, &wsa881x->sconfig,
++				   wsa881x->port_config, wsa881x->active_ports,
++				   wsa881x->sruntime);
++	if (!ret)
++		wsa881x->stream_open = true;
++
++	return ret;
+ }
+ 
+ static int wsa881x_hw_free(struct snd_pcm_substream *substream,
+@@ -1007,6 +1012,7 @@
+ 	struct wsa881x_priv *wsa881x = dev_get_drvdata(dai->dev);
+ 
+ 	sdw_stream_remove_slave(wsa881x->slave, wsa881x->sruntime);
++	wsa881x->stream_open = false;
+ 
+ 	return 0;
+ }
+@@ -1206,9 +1212,25 @@
+ 	}
+ 
+ 	return 0;
++}
++
++/* The controller keeps the bus up for an open stream, so the amp stays too */
++static int wsa881x_suspend(struct device *dev)
++{
++	struct wsa881x_priv *wsa881x = dev_get_drvdata(dev);
++
++	return wsa881x->stream_open ? 0 : pm_runtime_force_suspend(dev);
+ }
+ 
++static int wsa881x_resume(struct device *dev)
++{
++	struct wsa881x_priv *wsa881x = dev_get_drvdata(dev);
++
++	return wsa881x->stream_open ? 0 : pm_runtime_force_resume(dev);
++}
++
+ static const struct dev_pm_ops wsa881x_pm_ops = {
++	SYSTEM_SLEEP_PM_OPS(wsa881x_suspend, wsa881x_resume)
+ 	RUNTIME_PM_OPS(wsa881x_runtime_suspend, wsa881x_runtime_resume, NULL)
+ };
+ 

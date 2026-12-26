@@ -1,0 +1,118 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Fri, 25 Dec 2026 22:40:00 -0800
+Subject: [PATCH] ASoC: codecs: wsa881x: restore the registers on every attach
+
+An amp that loses power or sits on a bus that is reset comes back with its
+reset values. Only runtime resume restores them, and it can run too early:
+the SoundWire controller takes some 40 ms to report the amp gone, and a
+resume in that time does not wait for it to enumerate again. The register
+sync is lost, wsa881x_init() skips every value the cache already holds, and
+the speaker plays with the reset values.
+
+Playback that starts just as the autosuspend delay runs out hits this, for
+example a stream put back after a system resume.
+
+Sync the cache whenever the amp attaches, as downstream does after a bus
+reset, and wait in runtime suspend until the bus has seen the amp leave, so
+that every power cycle ends in an attach.
+---
+--- a/sound/soc/codecs/wsa881x.c
++++ b/sound/soc/codecs/wsa881x.c
+@@ -7,6 +7,9 @@
+ #include <linux/module.h>
+ #include <linux/regmap.h>
+ #include <linux/slab.h>
++#include <linux/cleanup.h>
++#include <linux/iopoll.h>
++#include <linux/mutex.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/soundwire/sdw.h>
+ #include <linux/soundwire/sdw_registers.h>
+@@ -196,6 +199,7 @@
+ #define WSA881X_OCP_CTL_TEMP_CELSIUS 25
+ #define WSA881X_OCP_CTL_POLL_TIMER_SEC 60
+ #define WSA881X_PROBE_TIMEOUT 1000
++#define WSA881X_DETACH_TIMEOUT_US 100000
+ 
+ #define WSA881X_PA_GAIN_TLV(xname, reg, shift, max, invert, tlv_array) \
+ 	SOC_SINGLE_EXT_TLV(xname, reg, shift, max, invert, \
+@@ -673,6 +677,8 @@
+ 	struct gpio_desc *sd_n;
+ 	int active_ports;
+ 	bool hw_init;
++	struct mutex sync_lock;	/* protects powered and the cache sync */
++	bool powered;
+ 	bool port_prepared[WSA881X_MAX_SWR_PORTS];
+ 	bool port_enable[WSA881X_MAX_SWR_PORTS];
+ 	bool stream_open;
+@@ -724,6 +730,19 @@
+ 	regmap_update_bits(rm, WSA881X_OTP_REG_28, 0x3F, 0x3A);
+ 	regmap_update_bits(rm, WSA881X_BONGO_RESRV_REG1, 0xFF, 0xB2);
+ 	regmap_update_bits(rm, WSA881X_BONGO_RESRV_REG2, 0xFF, 0x05);
++
++	/*
++	 * The amp comes back with its reset values, and the updates above skip
++	 * what the cache already holds: write the cache out. While the amp is
++	 * runtime suspended the cache is held back, and resume syncs it.
++	 */
++	scoped_guard(mutex, &wsa881x->sync_lock) {
++		if (wsa881x->powered) {
++			regcache_mark_dirty(rm);
++			if (regcache_sync(rm))
++				dev_err(wsa881x->dev, "Failed to restore the registers\n");
++		}
++	}
+ 
+ 	wsa881x->hw_init = true;
+ }
+@@ -1129,6 +1148,9 @@
+ 	wsa881x = devm_kzalloc(dev, sizeof(*wsa881x), GFP_KERNEL);
+ 	if (!wsa881x)
+ 		return -ENOMEM;
++
++	mutex_init(&wsa881x->sync_lock);
++	wsa881x->powered = true;
+ 
+ 	/*
+ 	 * The powerdown GPIO may be shared between several amplifiers. Request
+@@ -1178,12 +1200,27 @@
+ {
+ 	struct regmap *regmap = dev_get_regmap(dev, NULL);
+ 	struct wsa881x_priv *wsa881x = dev_get_drvdata(dev);
++	enum sdw_slave_status status;
+ 
+ 	gpiod_set_value_cansleep(wsa881x->sd_n, 1);
+ 
+-	regcache_cache_only(regmap, true);
+-	regcache_mark_dirty(regmap);
++	scoped_guard(mutex, &wsa881x->sync_lock) {
++		wsa881x->powered = false;
++		regcache_cache_only(regmap, true);
++		regcache_mark_dirty(regmap);
++	}
+ 
++	/*
++	 * Let the bus see the amp leave, or it may miss that the amp was off
++	 * and not set it up again. An amp that shares its powerdown line may
++	 * stay on the bus, so no error.
++	 */
++	if (wsa881x->sd_n)
++		read_poll_timeout(READ_ONCE, status,
++				  status == SDW_SLAVE_UNATTACHED,
++				  1000, WSA881X_DETACH_TIMEOUT_US, false,
++				  wsa881x->slave->status);
++
+ 	return 0;
+ }
+ 
+@@ -1202,8 +1239,10 @@
+ 		return ret;
+ 	}
+ 
++	guard(mutex)(&wsa881x->sync_lock);
+ 	regcache_cache_only(regmap, false);
+ 	ret = regcache_sync(regmap);
++	wsa881x->powered = !ret;
+ 	if (ret) {
+ 		regcache_cache_only(regmap, true);
+ 		regcache_mark_dirty(regmap);
