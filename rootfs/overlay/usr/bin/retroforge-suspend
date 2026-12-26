@@ -224,6 +224,15 @@ audio_close() {
     [ "$sink" = "$_fb" ] || pa suspend-sink "$sink" 1 || log "audio: could not suspend sink $sink"
   done
 }
+# A sound that starts while the panel goes down opens a sink again, so look once more right before the
+# freeze. audio_restreams sends a stream it has no record of to the default sink.
+audio_recheck() {
+  [ "$RETROFORGE_SOC_CLASS" = SM8250 ] || return 0
+  _open=$(pa list short sinks 2>/dev/null | awk -F'\t' '$2 != "retroforge-fallback" && $NF != "SUSPENDED" { print $2 }')
+  [ -n "$_open" ] || return 0
+  log "audio: opened again before the freeze, closing: $(echo $_open)"
+  audio_close
+}
 audio_park() {
   mkdir -p "$(dirname "$AUDIO_STATE")"
   : > "$AUDIO_STATE"
@@ -308,6 +317,7 @@ do_suspend() {
     log "no KMS blank and no writable bl_power — SLEEPING WITH THE PANEL LIT"
   fi
   log "freezing: $RETROFORGE_SUSPEND_FREEZE_CGROUPS"
+  if [ "$RETROFORGE_SUSPEND_MODE" = mem ]; then audio_recheck; fi
   freeze 1
   if [ "$RETROFORGE_SUSPEND_MODE" != mem ]; then
     # After the freeze, when no workload is left to schedule: offline the other CPUs, block the
