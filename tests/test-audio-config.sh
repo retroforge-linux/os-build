@@ -60,7 +60,7 @@ body "$NO_OFF" | grep -q 'session.dont-restore-off-profile *= *true' \
 # opened S16LE too, or the output is noise (Thor Lite) or silent (Odin, HW A/B 2026-12-13). The rule
 # matches the card by name, so the name must stay the `model` of a sound node in the board's DTS.
 CASE="S16LE pins"
-for f in "$WPD/51-ayn-thor-lite.conf" "$WPD/51-ayn-odin.conf" "$WPD/51-mangmi-air-x-y.conf"; do
+for f in "$WPD/51-ayn-thor-lite.conf" "$WPD/51-ayn-odin.conf" "$WPD/51-mangmi-air-x-y.conf" "$WPD/51-retroid-pocket.conf"; do
   [ -f "$f" ] || { bad "missing $f"; continue; }
   b="$(body "$f")"
   grep -q 'audio.format *= *"S16LE"' <<<"$b" \
@@ -74,6 +74,16 @@ for f in "$WPD/51-ayn-thor-lite.conf" "$WPD/51-ayn-odin.conf" "$WPD/51-mangmi-ai
       || bad "$(basename "$f"): card name '$name' is no DTS model, so the pin would never match"
   done <<<"$names"
 done
+
+# The amps' volume in PipeWire's hands keeps the stream near full scale, which the digital gain clips.
+CASE="Retroid speaker level"
+RP="$ROOT/rootfs/overlay/usr/share/alsa/ucm2/Qualcomm/sm8250/RetroidPocket/HiFi.conf"
+! grep -q 'PlaybackMixerElem "Speakers"' "$RP" && [ "$(grep -cE "Spkr(Left|Right) PA Volume' 12\"" "$RP")" -eq 2 ] \
+  && ok "the amps are fixed at 18 dB" || bad "the amps' gain follows the volume, or is not 18 dB"
+# The codec's half of the compander without the amps' (or the other way round) is a wrong gain.
+[ "$(grep -cE "WSA_COMP[12] Switch' 1\"" "$RP")" -eq 2 ] \
+  && [ "$(grep -c '^[[:space:]]*qcom,dre-with-compander;' "$ROOT/kernel/dts/qcom/sm8250-retroidpocket-common.dtsi")" -eq 2 ] \
+  && ok "the compander is on in the codec and in both amps" || bad "the compander is not on in both the codec and the amps"
 
 printf '\ntest-audio-config.sh: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

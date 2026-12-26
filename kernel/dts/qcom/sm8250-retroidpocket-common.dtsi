@@ -1273,6 +1273,8 @@
 		#thermal-sensor-cells = <0>;
 		sound-name-prefix = "SpkrLeft";
 		#sound-dai-cells = <0>;
+		/* Stock runs the compander, which then sets the amp's gain (patch 0891). */
+		qcom,dre-with-compander;
 	};
 
 	right_spkr: speaker@0,2 {
@@ -1282,6 +1284,7 @@
 		#thermal-sensor-cells = <0>;
 		sound-name-prefix = "SpkrRight";
 		#sound-dai-cells = <0>;
+		qcom,dre-with-compander;
 	};
 };
 
