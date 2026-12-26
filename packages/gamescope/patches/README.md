@@ -826,6 +826,29 @@ still paced by the main output's vblanks: with the main at 60 and the secondary 
 with the main at 120 and the secondary at 60 the client drew 120 and 60 were shown. A frame limit still
 rounds up to a whole divisor of the refresh, as before: 40 holds at 120 Hz and gives 60 at 60 Hz.
 
+`0069` — **LCD overdrive on a changed frame** (ours, 2026-12-24; offered on the RG DDS only, off by default). The
+RG DDS's LCDs smear because a pixel does not reach its new level in one refresh. When the base layer has
+changed and is 1:1 with the panel, a shader draws it past its levels, from the shown and the wanted
+frame, and that copy is scanned out instead, already turned. The next refresh scans the frame out as it is.
+The other layers stay on their planes. A layer that is scaled, YCbCr or drawn pre-rotated is left alone. The
+secondary output does the same for one window of its size.
+
+The copy is drawn as soon as the frame is ready. Drawn at the refresh, gamescope waited for it, and turnip asks for
+the top GPU clock on such a wait: 950 MHz and about 0.27 W, against 255 MHz and 0.06 W. It is still drawn at the refresh
+when the frame, the one before it, the strength or the target has changed. At most one is drawn ahead per refresh,
+and none for 30 refreshes after one went unused.
+
+`gamescopectl drm_overdrive` and `drm_overdrive_secondary` set the strength, 0 to 1. The plugin's Settings >
+Display > LCD overdrive gives them the profile's `RETROFORGE_PANEL_OVERDRIVE` and
+`RETROFORGE_SECONDARY_PANEL_OVERDRIVE`. `--lcd-overdrive` and `--secondary-lcd-overdrive` set it from the start (we do not
+pass them), `drm_overdrive_ahead 0` draws at the refresh only, and `drm_debug_overdrive 1` logs what was drawn.
+
+The tables are for the RG DDS's panels; another panel needs its own. They start from rg-dds-overdrive (MIT,
+ctyldsley) and were adjusted to 240 fps films of both screens (2026-12-26), so that 0.8 suits every step. On
+the top one the steps up from 0 are lowered, as they overshot. The bottom one is faster and has a weaker table.
+Steps above 128 on the top screen, and up to 192 and 224 on the bottom one, were not measured. Falls to black gain
+little, as there is no level below 0.
+
 Drop the patch files here with those exact names (or rename and update `source.pin`'s
 `patches:` line). **Until a declared patch is present, `make overlay` / `make base` fail fast**
 with a clear "missing patch" message from `build-overlay.sh`.

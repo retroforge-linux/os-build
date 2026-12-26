@@ -3900,6 +3900,7 @@ func run() -> void:
 	check("a panel no bigger than the design size (Air Y, 1280x960) keeps its size", d.reduced_size(), Vector2i(1280, 960))
 	await test_renderer(DisplaySettings)
 	await test_pixel_shift(DisplaySettings)
+	await test_overdrive(DisplaySettings)
 	quit(failed)
 
 func gamescopectl_calls() -> Array:
@@ -3936,6 +3937,45 @@ func test_pixel_shift(DisplaySettings) -> void:
 	toggle.button_pressed = true
 	toggle.toggled.emit(true)
 	check("pixel shift: on again", gamescopectl_calls().slice(4), ["pixel_shift 1", "pixel_shift_secondary 1"])
+	d.detach()
+
+# LCD overdrive: offered only where the board's profile sets a strength (the RG DDS); gamescope starts
+# with it off, so a switch turned on is turned on again at every start of the shell.
+func test_overdrive(DisplaySettings) -> void:
+	OS.set_environment("RETROFORGE_PANEL_OLED", "0")
+	OS.set_environment("RETROFORGE_SECONDARY_PANEL_OLED", "0")
+	var menu: Node = root.get_node("DisplaySettings")
+	await process_frame
+	var had := gamescopectl_calls().size()
+	for strength in ["", "0"]:
+		OS.set_environment("RETROFORGE_PANEL_OVERDRIVE", strength)
+		var other = DisplaySettings.new()
+		other.tree = self
+		other.attach()
+		check("overdrive: no switch on another board (strength '%s')" % strength, menu.find_child("RetroForgeOverdrive", true, false), null)
+		other.apply_overdrive(false)
+		other.detach()
+		await process_frame
+	check("overdrive: and gamescope is not called there", gamescopectl_calls().size(), had)
+	OS.set_environment("RETROFORGE_PANEL_OVERDRIVE", "0.8")
+	var d = DisplaySettings.new()
+	d.tree = self
+	d.attach()
+	var toggle: Node = menu.find_child("RetroForgeOverdrive", true, false)
+	check("overdrive: on the RG DDS, off by default, under Reduced UI resolution", [toggle != null, toggle.button_pressed if toggle else null, toggle.get_index() if toggle else -1], [true, false, menu.find_child("RetroForgeReducedUI", true, false).get_index() + 1])
+	DisplaySettings.new().apply_all(self)
+	check("overdrive: gamescope is left as it started", gamescopectl_calls().slice(had).filter(func(c): return "overdrive" in c), [])
+	had = gamescopectl_calls().size()
+	OS.set_environment("RETROFORGE_SECONDARY_PANEL_OVERDRIVE", "0.5")
+	var both := ["drm_overdrive 0.8", "drm_overdrive_secondary 0.5"]
+	toggle.button_pressed = true
+	toggle.toggled.emit(true)
+	check("overdrive: on is applied at the profile's strength on both panels, and stored", [gamescopectl_calls().slice(had), d.overdrive_enabled()], [both, true])
+	DisplaySettings.new().apply_all(self)
+	check("overdrive: stored on is turned on again at the shell's start", gamescopectl_calls().slice(had + 2), both)
+	toggle.button_pressed = false
+	toggle.toggled.emit(false)
+	check("overdrive: off again", [gamescopectl_calls().slice(had + 4), d.overdrive_enabled()], [["drm_overdrive 0", "drm_overdrive_secondary 0"], false])
 	d.detach()
 
 # Vulkan renderer: offered only where the board starts the shell on OpenGL; the choice goes to

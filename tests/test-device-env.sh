@@ -174,6 +174,9 @@ for m in "AYN Thor" "AYN Thor Lite"; do
 done
 [ "$(value "AYANEO Pocket DS" RETROFORGE_SECONDARY_PANEL_OLED)" = 0 ] && ok "AYANEO Pocket DS: the bottom IPS panel is not" \
   || bad "AYANEO Pocket DS: RETROFORGE_SECONDARY_PANEL_OLED is not 0"
+[ "$(value "Anbernic RG DDS" RETROFORGE_PANEL_OVERDRIVE)" = 0.8 ] && ok "Anbernic RG DDS: overdrive offered at 0.8" || bad "Anbernic RG DDS: RETROFORGE_PANEL_OVERDRIVE is not 0.8"
+[ "$(value "Anbernic RG DDS" RETROFORGE_SECONDARY_PANEL_OVERDRIVE)" = 0.8 ] && ok "Anbernic RG DDS: overdrive offered on the bottom panel" || bad "Anbernic RG DDS: RETROFORGE_SECONDARY_PANEL_OVERDRIVE is not 0.8"
+[ "$(value "Anbernic RG 55G1" RETROFORGE_PANEL_OVERDRIVE)" = 0 ] && ok "another LCD: overdrive not offered" || bad "Anbernic RG 55G1: RETROFORGE_PANEL_OVERDRIVE is not 0"
 for conf in "$DEVICES"/*.conf; do
   grep -qx 'RETROFORGE_SECONDARY_PANEL_OLED=1' "$conf" || continue
   grep -q '^RETROFORGE_SECONDARY_CONNECTOR=.' "$conf" && ok "$(basename "$conf" .conf): an OLED second panel it drives" \
