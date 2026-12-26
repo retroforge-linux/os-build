@@ -327,8 +327,10 @@
 #         twice (snapped to its step, then as given), and a write that changed the level was
 #         announced again. They raced: a press moved the speaker by 0 to 10, and a level set
 #         elsewhere jumped (0.30 to 0.97 on one press; Air X, 2026-11-27). A press now reads the
-#         system's level, moves to the next multiple of 5 that way and writes once; a slider shown a
-#         level set elsewhere does not write it back.
+#         system's level, moves to the next of fifteen steps that way (as Android) and writes once; a
+#         slider shown a level set elsewhere does not write it back. 100 is the most there is (it was
+#         200, all software gain that clips). RetroForge-only in it: a board's stock volume curves
+#         (RETROFORGE_VOLUME_CURVE_*, volume_curve.gd).
 #   0049  ours, with 0017: a launcher's declared profile was loaded for whichever app had the focus
 #         (Hollow Knight beside a 3DS game got Azahar's hotkeys; Air X, 2026-11-27): now only for the
 #         launcher's own app (its OGUI_ID), or, declared outside OGUI, for an app OGUI did not start.

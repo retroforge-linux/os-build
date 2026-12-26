@@ -2,7 +2,7 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sunshineinabox <aqemail@gmail.com>
 Date: Fri, 27 Nov 2026 19:00:00 +0000
 Subject: [PATCH] fix(AudioManager): a volume key press is written once,
- on the 5 grid
+ in fifteen steps to full volume
 
 One press of a volume key ran nine `wpctl set-volume` and nine `wpctl
 set-mute` (MANGMI Air X, 2026-11-27). The key's relative change was
@@ -18,28 +18,47 @@ went unnoticed: with the speaker set to 0.30, one press put it at 0.97.
 Upstream has the same echo (its Audio slider already steps by 5),
 without 0023's unmutes.
 
-A press now reads the level the system has, moves to the next multiple
-of 5 in its direction (52 to 55 up, to 50 down: volume_step.gd) and
-writes that once: three processes (the read, the write, 0023's unmute).
-Presses that come while one is written follow it in order. A slider
-shown a level set elsewhere no longer writes it back; moving a slider
-writes once, as before. On the same device after: 0.52, 0.55, 0.60, 0.65
-up and 0.60, 0.55 down; 0.30 set elsewhere, then 0.35; five quick
-presses took 0.35 to 0.60 with one read and five writes.
+A press now reads the level the system has, moves to the next of fifteen
+steps in its direction (volume_step.gd; Android's media steps) and writes
+that once: the read, the write, 0023's unmute. Presses that come while one
+is written follow it in order. A slider shown a level set elsewhere no
+longer writes it back; moving a slider writes once, as before, on the same
+fifteen steps.
+
+Full volume is now the most there is, for keys, sliders and levels set
+elsewhere. The limit was 200 %, but above 100 the system only adds software
+gain: the sliders stayed at 100 while presses went on and clipped.
+
+A device can name its stock system's volume curves (volume_curve.gd):
+RETROFORGE_VOLUME_CURVE_SPEAKER and _HEADPHONES, "percent:decibels" points.
+Without one a level is PipeWire's own cubic volume, on which a Retroid
+Pocket 5 at 20 % is 12 dB quieter than its stock Android.
 ---
 diff --git a/core/global/audio_manager.gd b/core/global/audio_manager.gd
-index 6d4d4b3..11d6eb8 100644
+index 6d4d4b3..74dc1cd 100644
 --- a/core/global/audio_manager.gd
 +++ b/core/global/audio_manager.gd
-@@ -8,6 +8,7 @@ class_name AudioManager
+@@ -8,6 +8,8 @@ class_name AudioManager
  
  ## The system's silent fallback sink (RetroForge), kept while WirePlumber restarts; not a device to pick.
  const FALLBACK_SINK := "retroforge-fallback"
 +const VolumeStep := preload("res://core/global/volume_step.gd")
++const VolumeCurve := preload("res://core/global/volume_curve.gd")
  
  signal volume_changed(value: float)
  ## Emitted when the system volume has been read, e.g. once WirePlumber has a default sink at startup.
-@@ -33,6 +34,10 @@ var current_volume := 0.0
+@@ -21,8 +23,8 @@ enum VOLUME {
+ 	RELATIVE,
+ }
+ 
+-## Limit the maximum volume to 200%
+-const volume_limit := "2.0"
++## Full volume is the most there is: above it the system only adds software gain, which clips
++const volume_limit := "1.0"
+ 
+ ## How long to keep trying to read the startup volume, one try a second: the shell can start before
+ ## WirePlumber has picked the default sink, and until then `wpctl get-volume` fails.
+@@ -33,6 +35,14 @@ var current_volume := 0.0
  ## True once the system volume has been read (or set from here)
  var volume_known := false
  var _muted := false
@@ -47,15 +66,65 @@ index 6d4d4b3..11d6eb8 100644
 +## working through them
 +var _steps_due := 0
 +var _stepping := false
++## The stock volume curves of the device's speakers and headphones (RetroForge device profile), empty
++## when it has none
++var _speaker_curve := VolumeCurve.parse(OS.get_environment("RETROFORGE_VOLUME_CURVE_SPEAKER"))
++var _headphone_curve := VolumeCurve.parse(OS.get_environment("RETROFORGE_VOLUME_CURVE_HEADPHONES"))
  var _output_devices := PackedStringArray()
  var _current_output := ""
  
-@@ -126,6 +131,29 @@ func set_volume(value: float, type: VOLUME = VOLUME.ABSOLUTE) -> int:
+@@ -77,38 +87,19 @@ func supports_audio() -> bool:
+ ##     AudioManager.set_volume(-0.05, AudioManager.TYPE.RELATIVE) # Decrease volume by 5%
+ ##     [/codeblock]
+ func set_volume(value: float, type: VOLUME = VOLUME.ABSOLUTE) -> int:
+-	var is_negative := false
+-	if value < 0:
+-		is_negative = true
+-		value = abs(value)
+-		
+-	# Clamp the value to min and max values
+-	value = minf(volume_limit.to_float(), value)
+-	value = maxf(0, value)
+-	if is_negative:
+-		value *= -1
+-	
+ 	# Set the volume immediately and async control the system volume
+ 	var last_volume := current_volume
+-	if type == VOLUME.ABSOLUTE:
+-		current_volume = value
+-	else:
+-		current_volume = clampf(current_volume + value, 0, volume_limit.to_float())
++	if type == VOLUME.RELATIVE:
++		value += current_volume
++	current_volume = clampf(value, 0, volume_limit.to_float())
+ 	volume_known = true
+ 	if last_volume != current_volume:
+ 		volume_changed.emit(current_volume)
+ 
+-	# Build the wireplumber arguments
+-	var suffix := "%"
+-	if type == VOLUME.RELATIVE:
+-		if value < 0:
+-			suffix = "%-"
+-			value = abs(value)
+-		else:
+-			suffix = "%+"
+-		
+-	var percent := value * 100
+-	var args: Array[String] = ["set-volume", "--limit", volume_limit, "@DEFAULT_AUDIO_SINK@", str(percent) + suffix]
++	# Build the wireplumber arguments. A level set while the output was looked up is written instead.
++	var curve := await _get_volume_curve()
++	var percent := VolumeCurve.to_system(current_volume, curve) * 100
++	var args: Array[String] = ["set-volume", "--limit", volume_limit, "@DEFAULT_AUDIO_SINK@", str(percent) + "%"]
+ 	var cmd := Command.create("wpctl", args)
+ 	cmd.timeout = 5.0
+ 	cmd.execute()
+@@ -126,6 +117,26 @@ func set_volume(value: float, type: VOLUME = VOLUME.ABSOLUTE) -> int:
  	return code
  
  
-+## One press of a volume key: up (direction > 0) or down to the next multiple of VolumeStep.STEP
-+## percent, from the level the system has now, written once. The level is read first because it can
++## One press of a volume key: up (direction > 0) or down to the next of the VolumeStep.STEPS steps,
++## from the level the system has now, written once. The level is read first because it can
 +## have changed elsewhere (another client, a WirePlumber restart): a press then started from the last
 +## level set here (the speaker went from 0.30 to 0.97 on one press, MANGMI Air X, 2026-11-27).
 +## Presses that come while one is being written are written after it, each from the one before.
@@ -67,42 +136,130 @@ index 6d4d4b3..11d6eb8 100644
 +	var level := await _get_current_volume()
 +	if level >= 0:
 +		current_volume = level
-+	var percent := roundi(current_volume * 100)
-+	var limit := roundi(volume_limit.to_float() * 100)
 +	while _steps_due != 0:
 +		var step := signi(_steps_due)
 +		_steps_due -= step
-+		percent = VolumeStep.next(percent, step, limit)
-+		await set_volume(percent / 100.0)
++		await set_volume(VolumeStep.next(current_volume, step))
 +	_stepping = false
 +
 +
  ## Toggles mute on the current audio device
  func toggle_mute() -> int:
  	_muted = !_muted
-diff --git a/core/global/volume_step.gd b/core/global/volume_step.gd
+@@ -201,7 +212,21 @@ func _get_current_volume() -> float:
+ 	var vol_text := parts[1].strip_edges()
+ 	if not vol_text.is_valid_float():
+ 		return -1
+-	return vol_text.to_float()
++	return VolumeCurve.from_system(vol_text.to_float(), await _get_volume_curve())
++
++
++# The volume curve of the current output: the speakers' or the headphones' of a device that has them
++func _get_volume_curve() -> PackedVector2Array:
++	if _speaker_curve.is_empty() and _headphone_curve.is_empty():
++		return PackedVector2Array()
++	for line in await _wpctl_inspect("@DEFAULT_AUDIO_SINK@"):
++		if not line.contains("node.name"):
++			continue
++		if line.contains("__Speaker__"):
++			return _speaker_curve
++		if line.contains("__Headphones__"):
++			return _headphone_curve
++	return PackedVector2Array()
+ 
+ 
+ ## Returns a list of audio output devices
+diff --git a/core/global/volume_curve.gd b/core/global/volume_curve.gd
 new file mode 100644
-index 0000000..492955f
+index 0000000..430dc61
 --- /dev/null
-+++ b/core/global/volume_step.gd
-@@ -0,0 +1,17 @@
++++ b/core/global/volume_curve.gd
+@@ -0,0 +1,60 @@
 +extends RefCounted
 +
-+## What one press of a volume key does to the volume.
++## How loud each volume level is, where a device's stock system says so. A curve is a list of
++## "percent:decibels" points in rising order, as in Android's volume tables ("1:-58 20:-40 60:-17
++## 100:0"), with straight lines between them. Without one a level is the system's own volume, which
++## PipeWire cubes: 50 % is -18 dB there, and -9 dB on a stock Retroid Pocket 5.
 +
-+## The keys' step, in percent of full volume
-+const STEP := 5
++const VolumeStep := preload("res://core/global/volume_step.gd")
++## `wpctl get-volume` prints two decimals
++const READ_ERROR := 0.0051
 +
 +
-+## The level a key press moves `percent` to: the next multiple of STEP above it (direction > 0) or
-+## below it (direction < 0), within 0..limit. A level off that grid (one set elsewhere) lands on it
-+## at the first press.
-+static func next(percent: int, direction: int, limit: int = 100) -> int:
++## The points of a curve; none when `text` is not one
++static func parse(text: String) -> PackedVector2Array:
++	var points := PackedVector2Array()
++	for word in text.split(" ", false):
++		var pair := word.split(":")
++		if pair.size() != 2 or not pair[0].is_valid_float() or not pair[1].is_valid_float():
++			return PackedVector2Array()
++		var point := Vector2(pair[0].to_float(), pair[1].to_float())
++		if not points.is_empty() and (point.x <= points[-1].x or point.y < points[-1].y):
++			return PackedVector2Array()
++		points.append(point)
++	return points if points.size() > 1 else PackedVector2Array()
++
++
++## The system volume that plays `level` (0.0 to 1.0) as loud as the curve says
++static func to_system(level: float, curve: PackedVector2Array) -> float:
++	level = clampf(level, 0.0, 1.0)
++	if curve.is_empty() or level == 0.0:
++		return level
++	var percent := level * 100
++	var decibels := curve[-1].y
++	if percent <= curve[0].x:
++		decibels = curve[0].y
++	else:
++		for i in range(1, curve.size()):
++			if percent <= curve[i].x:
++				decibels = remap(percent, curve[i - 1].x, curve[i].x, curve[i - 1].y, curve[i].y)
++				break
++	return minf(pow(10, decibels / 60), 1.0)
++
++
++## The level (0.0 to 1.0) the system volume `volume` plays at: the volume step it was written for when
++## it is one, as the volume read is rounded, or the nearest hundredth. More than full is full.
++static func from_system(volume: float, curve: PackedVector2Array) -> float:
++	var steps := range(VolumeStep.STEPS + 1).map(func(i: int) -> float: return float(i) / VolumeStep.STEPS)
++	var hundredths := range(101).map(func(i: int) -> float: return i / 100.0)
++	var step := _nearest(volume, steps, curve)
++	if absf(to_system(step, curve) - volume) <= READ_ERROR:
++		return step
++	return _nearest(volume, hundredths, curve)
++
++
++static func _nearest(volume: float, levels: Array, curve: PackedVector2Array) -> float:
++	var nearest := 0.0
++	for level: float in levels:
++		if absf(to_system(level, curve) - volume) < absf(to_system(nearest, curve) - volume):
++			nearest = level
++	return nearest
+diff --git a/core/global/volume_step.gd b/core/global/volume_step.gd
+new file mode 100644
+index 0000000..0db6540
+--- /dev/null
++++ b/core/global/volume_step.gd
+@@ -0,0 +1,19 @@
++extends RefCounted
++
++## What one press of a volume key does to the volume: fifteen steps from silence to full, as Android
++## has for media. Full is the top; there is no software gain above it.
++const STEPS := 15
++## One step in percent, for the volume sliders
++const STEP := 100.0 / STEPS
++
++
++## The level (0.0 to 1.0) a key press moves `level` to: the next step above it (direction > 0) or
++## below it (direction < 0). A level between two steps (one set elsewhere) lands on a step at the
++## first press; one above full comes back to full or below.
++static func next(level: float, direction: int) -> float:
++	var position := clampf(level, 0.0, 1.0) * STEPS
 +	if direction > 0:
-+		return mini((floori(float(percent) / STEP) + 1) * STEP, limit)
++		return minf(floorf(position + 0.01) + 1, STEPS) / STEPS
 +	if direction < 0:
-+		return maxi((ceili(float(percent) / STEP) - 1) * STEP, 0)
-+	return clampi(percent, 0, limit)
++		return maxf(ceilf(position - 0.01) - 1, 0) / STEPS
++	return clampf(level, 0.0, 1.0)
 diff --git a/core/systems/input/input_manager.gd b/core/systems/input/input_manager.gd
 index 1362684..6a28f01 100644
 --- a/core/systems/input/input_manager.gd
@@ -141,19 +298,29 @@ index b7393b4..45b13e3 100644
  		return
  
 diff --git a/core/ui/common/quick_bar/quick_settings_menu.gd b/core/ui/common/quick_bar/quick_settings_menu.gd
-index 96deb2e..78c9089 100644
+index 96deb2e..86fbf5f 100644
 --- a/core/ui/common/quick_bar/quick_settings_menu.gd
 +++ b/core/ui/common/quick_bar/quick_settings_menu.gd
-@@ -7,6 +7,8 @@ var gamescope := load("res://core/systems/gamescope/gamescope.tres") as Gamescop
+@@ -7,6 +7,10 @@ var gamescope := load("res://core/systems/gamescope/gamescope.tres") as Gamescop
  var backlights := DisplayManager.get_backlight_paths()
  
  var logger := Log.get_logger("QuickSettings", Log.LEVEL.INFO)
 +## The volume slider is being given a level to show, not moved
 +var _showing_volume := false
++
++const VolumeStep := preload("res://core/global/volume_step.gd")
  
  @onready var output_volume := $%VolumeSlider
  @onready var brightness_slider := $%BrightnessSlider
-@@ -35,18 +37,28 @@ func _ready() -> void:
+@@ -16,6 +20,7 @@ var logger := Log.get_logger("QuickSettings", Log.LEVEL.INFO)
+ 
+ # Called when the node enters the scene tree for the first time.
+ func _ready() -> void:
++	output_volume.step = VolumeStep.STEP
+ 	# Set the volume sliders
+ 	var current_volume := AudioManager.get_current_volume()
+ 	output_volume.value = current_volume * 100
+@@ -35,18 +40,28 @@ func _ready() -> void:
  	brightness_slider.value_changed.connect(_on_brightness_slider_changed)
  
  
@@ -186,19 +353,29 @@ index 96deb2e..78c9089 100644
  	AudioManager.set_volume(percent)
  
 diff --git a/core/ui/common/settings/audio_settings_menu.gd b/core/ui/common/settings/audio_settings_menu.gd
-index ba692cd..6ef41e3 100644
+index ba692cd..857ff35 100644
 --- a/core/ui/common/settings/audio_settings_menu.gd
 +++ b/core/ui/common/settings/audio_settings_menu.gd
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,10 @@
  extends Control
  
  var AudioManager := load("res://core/global/audio_manager.tres") as AudioManager
 +## The volume slider is being given a level to show, not moved
 +var _showing_volume := false
++
++const VolumeStep := preload("res://core/global/volume_step.gd")
  
  @onready var output_volume := $%VolumeSlider
  @onready var output_device := $%OutputDevice
-@@ -27,15 +29,23 @@ func _ready() -> void:
+@@ -10,6 +14,7 @@ var AudioManager := load("res://core/global/audio_manager.tres") as AudioManager
+ 
+ # Called when the node enters the scene tree for the first time.
+ func _ready() -> void:
++	output_volume.step = VolumeStep.STEP
+ 	if not AudioManager.supports_audio():
+ 		output_volume.visible = false
+ 		output_device.visible = false
+@@ -27,15 +32,23 @@ func _ready() -> void:
  	_update_output_devices()
  
  
@@ -225,7 +402,7 @@ index ba692cd..6ef41e3 100644
  
  
  # Updates the list of output devices
-@@ -62,5 +72,7 @@ func _on_output_device_changed(idx: int) -> void:
+@@ -62,5 +75,7 @@ func _on_output_device_changed(idx: int) -> void:
  
  
  func _on_output_volume_slider_changed(value: float) -> void:

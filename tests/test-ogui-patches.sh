@@ -25,8 +25,8 @@
 #     take looked broken on the 1080p panels (a 640 px wheel stretched to 1150 px, a 320 px PS1
 #     screenshot to 1920); RPCS3's icon is an SVG sized in pt, which read as its 4096 viewBox drew it
 #     16 times too small.
-#   - 0048 VolumeStep: what one press of a volume key does to the level. Off the 5 grid it must land
-#     on it, in the key's direction; a press wrote nine racing levels before, and the speaker moved by
+#   - 0048 VolumeStep: what one press of a volume key does to the level. Between two of the fifteen
+#     steps it must land on one, in the key's direction, and never pass full volume; a press wrote nine racing levels before, and the speaker moved by
 #     0 to 10 (Air X).
 #   - 0049 DeclaredProfile: whose game a launcher's declared gamepad profile is for. Given to any
 #     focused app, a game started beside an emulator got the emulator's hotkeys (Air X); given to
@@ -653,15 +653,23 @@ else
     && ok "the patch adds core/global/volume_step.gd" || bad "volume_step.gd not found in the patch"
   # The keys go through it, and a slider shown a level does not write it back (both menus).
   [ "$(grep -c '^+.*audio_manager.call_deferred("step_volume", -\{0,1\}1)' "$P0061" | tr -d ' ')" -eq 4 ] \
-    && ! grep -q '^+.*VOLUME.RELATIVE' "$P0061" \
+    && ! grep -q '^+.*set_volume.*VOLUME.RELATIVE' "$P0061" \
     && ok "both input managers' volume keys call step_volume()" || bad "a volume key still makes a relative change"
   [ "$(grep -c '^+	if _showing_volume:$' "$P0061" | tr -d ' ')" -eq 2 ] \
     && ok "neither menu writes back a level it is shown" || bad "a volume slider still writes back the level it is shown"
+  mkdir -p "$P61/core/global"; mv "$P61/volume_step.gd" "$P61/core/global/"
+  added_file "$P0061" core/global/volume_curve.gd > "$P61/core/global/volume_curve.gd"
+  grep -q '^+const volume_limit := "1.0"$' "$P0061" \
+    && ok "nothing sets a volume above 100" || bad "AudioManager's limit is not 1.0"
+  RP5="$ROOT/rootfs/overlay/usr/lib/retroforge/devices/retroid-pocket-5.conf"
+  CURVE="$(sed -n 's/^RETROFORGE_VOLUME_CURVE_SPEAKER="\(.*\)"$/\1/p' "$RP5")"
+  HP_CURVE="$(sed -n 's/^RETROFORGE_VOLUME_CURVE_HEADPHONES="\(.*\)"$/\1/p' "$RP5")"
   printf 'config_version=5\n[application]\nconfig/name="ogui-patches-test"\n' > "$P61/project.godot"
   cat > "$P61/volume_step_test.gd" <<GD
 extends SceneTree
 
-const VolumeStep := preload("res://volume_step.gd")
+const VolumeStep := preload("res://core/global/volume_step.gd")
+const VolumeCurve := preload("res://core/global/volume_curve.gd")
 var failed := 0
 
 
@@ -674,23 +682,34 @@ func check(what: String, got, want) -> void:
 
 
 func _init() -> void:
-	check("up from the grid: one step", VolumeStep.next(55, 1), 60)
-	check("down from the grid: one step", VolumeStep.next(55, -1), 50)
-	check("up from off the grid: the next multiple of 5", VolumeStep.next(52, 1), 55)
-	check("down from off the grid: the one below", VolumeStep.next(52, -1), 50)
-	check("just under a multiple, up: that multiple", VolumeStep.next(59, 1), 60)
-	check("just over a multiple, down: that multiple", VolumeStep.next(51, -1), 50)
-	check("never below silence", VolumeStep.next(0, -1), 0)
-	check("3 down is silence, not -5", VolumeStep.next(3, -1), 0)
-	check("never above the limit", VolumeStep.next(100, 1), 100)
-	check("98 up stops at the limit", VolumeStep.next(98, 1), 100)
-	check("a higher limit is reached in steps", VolumeStep.next(100, 1, 200), 105)
-	var level := 52
-	var seen := []
-	for i in 4:
-		level = VolumeStep.next(level, 1)
-		seen.append(level)
-	check("presses in a row stay on the grid", seen, [55, 60, 65, 70])
+	check("up from a step: the next", roundi(VolumeStep.next(8 / 15.0, 1) * 15), 9)
+	check("down from a step: the one before", roundi(VolumeStep.next(8 / 15.0, -1) * 15), 7)
+	check("up from between steps: the one above", roundi(VolumeStep.next(0.50, 1) * 15), 8)
+	check("down from between steps: the one below", roundi(VolumeStep.next(0.50, -1) * 15), 7)
+	check("never below silence", VolumeStep.next(0.0, -1), 0.0)
+	check("never above full", VolumeStep.next(1.0, 1), 1.0)
+	check("from above full, up: full", VolumeStep.next(1.55, 1), 1.0)
+	check("from above full, down: one step below full", roundi(VolumeStep.next(1.55, -1) * 15), 14)
+	check("a level above full reads as full", VolumeCurve.from_system(1.55, PackedVector2Array()), 1.0)
+	for text in ["", "20:-40", "20:-40 x", "20:-40 10:-50", "20:-40 60:-50"]:
+		check("no curve from '%s'" % text, VolumeCurve.parse(text).size(), 0)
+	var speaker := VolumeCurve.parse("$CURVE")
+	check("the Pocket 5's speaker curve is read whole", speaker.size(), 17)
+	check("its headphone curve too", VolumeCurve.parse("$HP_CURVE").size(), 4)
+	check("stock's 20 % is -29.91 dB", snappedf(60 * log(VolumeCurve.to_system(0.2, speaker)) / log(10), 0.01), -29.91)
+	check("silence is silence", VolumeCurve.to_system(0.0, speaker), 0.0)
+	check("full is full", VolumeCurve.to_system(1.0, speaker), 1.0)
+	# Fifteen presses each way, each read back through wpctl's two decimals.
+	for curve: PackedVector2Array in [PackedVector2Array(), speaker, VolumeCurve.parse("$HP_CURVE")]:
+		for direction in [1, -1]:
+			var level := 0.0 if direction > 0 else 1.0
+			var seen := []
+			for i in 15:
+				level = VolumeStep.next(level, direction)
+				level = VolumeCurve.from_system(("%.2f" % VolumeCurve.to_system(level, curve)).to_float(), curve)
+				seen.append(roundi(level * 15))
+			check("fifteen presses %s, %d-point curve" % ["up" if direction > 0 else "down", curve.size()], seen,
+				range(1, 16) if direction > 0 else range(14, -1, -1))
 	quit(1 if failed else 0)
 GD
   out="$(HOME="$T/home" XDG_CONFIG_HOME="$T/config" timeout 60 "$GODOT" --headless --path "$P61" --script res://volume_step_test.gd 2>&1)"; rc=$?
