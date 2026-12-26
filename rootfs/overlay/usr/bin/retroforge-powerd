@@ -34,6 +34,16 @@ STATE_FILE = Path("/var/lib/retroforge/powerd.state")
 # a restarted powerd (Restart=always) off the governors PowerStation has set since.
 BOOT_GOVERNOR_MARKER = Path(os.environ.get(
     "RETROFORGE_POWERD_RUN", "/run/retroforge-powerd")) / "boot-governor-applied"
+# Wi-Fi power save is off while a game is streamed to this device: with it on, every reply waits for
+# the radio to wake (RG DDS: 19 ms to the router, 4 ms without). These are the streaming programs' names
+# as /proc/<pid>/comm has them (15 characters): Moonlight, Steam's and Steam Link's streaming_client,
+# chiaki-ng, and the Chromium that Xbox Cloud Gaming runs in. Steam starts its client itself, so powerd
+# looks for the processes. The marker lists the interfaces it switched off, so that a restarted powerd
+# can switch them back on.
+STREAM_COMMS = {"moonlight", "streaming_clien", "chiaki", "chromium"}
+WIFI_MARKER = BOOT_GOVERNOR_MARKER.with_name("wifi-power-save-off")
+PROC = Path(os.environ.get("RETROFORGE_POWERD_PROC", "/proc"))
+NET = Path(os.environ.get("RETROFORGE_POWERD_NET", "/sys/class/net"))
 # Overridable so tests/test-fan-curve.sh can drive the real parse/write paths against a
 # fabricated tree.
 FACTORY_CONFIG_FILE = Path(os.environ.get(
@@ -663,6 +673,10 @@ class RetroForgePower:
         # There is no per-game (per-ROM) layer: emulators carry their own per-game settings.
         # What is left on this cadence is noticing a scheduler the kernel ejected.
         GLib.timeout_add_seconds(3, self.scheduler_tick)
+        self.proc_looks = {}
+        self.stream_pids = set()
+        self.streaming = WIFI_MARKER.exists()
+        GLib.timeout_add_seconds(3, self.stream_tick)
 
     def discover(self):
         # The GPU devfreq node is still discovered, but only for the suspend clamp: its
@@ -1318,6 +1332,61 @@ class RetroForgePower:
                     })
         except Exception as exc:
             print(f"retroforge-powerd: scheduler tick failed: {exc}", file=sys.stderr)
+        return True
+
+    def find_streams(self):
+        """The pids of the running streaming programs. Only new processes have their name read,
+        since reading all of them takes 7 ms, and on two ticks, as one may not have exec'd yet."""
+        pids = {name for name in os.listdir(PROC) if name.isdigit()}
+        self.proc_looks = {pid: looks for pid, looks in self.proc_looks.items() if pid in pids}
+        self.stream_pids &= pids
+        for pid in pids:
+            looks = self.proc_looks.get(pid, 0)
+            if looks < 2:
+                self.proc_looks[pid] = looks + 1
+                if read_text(PROC / pid / "comm") in STREAM_COMMS:
+                    self.stream_pids.add(pid)
+        return self.stream_pids
+
+    def iw(self, *args):
+        return subprocess.run(["iw", "dev", *args], check=True, text=True, timeout=5,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+
+    def set_wifi_streaming(self, streaming):
+        """Power save off on each Wi-Fi interface that has it on, or back on where powerd did that. A
+        board whose profile keeps it off (wifi-powersave) is left alone."""
+        if streaming:
+            names = [path.parent.name for path in sorted(NET.glob("*/phy80211"))]
+        else:
+            names = read_text(WIFI_MARKER).split()
+        done = []
+        for name in names:
+            try:
+                if streaming and "Power save: on" not in self.iw(name, "get", "power_save"):
+                    continue
+                self.iw(name, "set", "power_save", "off" if streaming else "on")
+                done.append(name)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"retroforge-powerd: Wi-Fi power save on {name} failed: {exc}", file=sys.stderr)
+        if streaming and done:
+            WIFI_MARKER.parent.mkdir(parents=True, exist_ok=True)
+            write_text(WIFI_MARKER, " ".join(done))
+        elif not streaming:
+            WIFI_MARKER.unlink(missing_ok=True)
+        if done:
+            print(f"retroforge-powerd: Wi-Fi power save {'off for a stream' if streaming else 'on again'}: "
+                  f"{' '.join(done)}", file=sys.stderr)
+
+    def stream_tick(self):
+        # Never lets an exception kill the timer. Suspended = session frozen, nothing starts or ends.
+        try:
+            if not self.suspended:
+                streaming = bool(self.find_streams())
+                if streaming != self.streaming:
+                    self.streaming = streaming
+                    self.set_wifi_streaming(streaming)
+        except Exception as exc:
+            print(f"retroforge-powerd: stream tick failed: {exc}", file=sys.stderr)
         return True
 
     def fan_safe(self):

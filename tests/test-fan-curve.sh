@@ -563,6 +563,44 @@ pd.RetroForgePower.on_prepare_for_sleep(sleepy, None, None, None, None, None, An
 check("PrepareForSleep(false) switches them back on",
       [(bls / n / "bl_power").read_text().strip() for n in ("panel0", "panel1")], ["0", "0"])
 
+# Wi-Fi power save goes off while a streaming program runs, and back on after it.
+proc, net = tmp / "proc", tmp / "net"
+(net / "wlan0" / "phy80211").mkdir(parents=True); (net / "eth0").mkdir()
+def process(pid, comm):
+    (proc / pid).mkdir(parents=True, exist_ok=True); (proc / pid / "comm").write_text(comm + "\n")
+def end(pid):
+    (proc / pid / "comm").unlink(); (proc / pid).rmdir()
+pd.PROC, pd.NET, pd.WIFI_MARKER = proc, net, tmp / "run" / "wifi-power-save-off"
+radio, sets = {"wlan0": "on"}, []
+def powerd():
+    obj = fresh()
+    obj.suspended, obj.proc_looks, obj.stream_pids = False, {}, set()
+    obj.streaming = pd.WIFI_MARKER.exists()
+    def iw(name, verb, _what, value=None):
+        if verb == "set":
+            radio[name] = value; sets.append(value)
+        return f"Power save: {radio[name]}\n"
+    obj.iw = iw
+    return obj
+process("1", "systemd"); process("40", "retroarch"); (proc / "self").mkdir()
+w = powerd(); w.stream_tick()
+check("no stream: Wi-Fi power save is not touched", (radio["wlan0"], sets), ("on", []))
+process("50", "env"); w.stream_tick(); process("50", "moonlight"); w.stream_tick(); w.stream_tick()
+check("a program that execs into Moonlight turns it off, once", (radio["wlan0"], sets), ("off", ["off"]))
+w = powerd(); w.stream_tick()
+check("a powerd restarted mid-stream leaves it off", (radio["wlan0"], sets), ("off", ["off"]))
+process("51", "streaming_clien"); w.stream_tick(); end("50"); w.stream_tick()
+check("it stays off while another stream runs", radio["wlan0"], "off")
+end("51"); w.stream_tick(); w.stream_tick()
+check("the last stream's end turns it back on, once",
+      (radio["wlan0"], sets, pd.WIFI_MARKER.exists()), ("on", ["off", "on"], False))
+process("52", "chiaki"); w.stream_tick(); end("52"); w = powerd(); w.stream_tick()
+check("a stream that ended while powerd was down is cleaned up", radio["wlan0"], "on")
+radio["wlan0"], sets[:] = "off", []
+process("53", "chromium"); w.stream_tick(); end("53"); w.stream_tick()
+check("a board that keeps power save off is left alone", (radio["wlan0"], sets), ("off", []))
+check("the names fit /proc's 15 characters", max(map(len, pd.STREAM_COMMS)) <= 15, True)
+
 for status, name in results:
     print(f"{status} {name}")
 sys.exit(1 if any(s.startswith("FAIL") for s, _ in results) else 0)
