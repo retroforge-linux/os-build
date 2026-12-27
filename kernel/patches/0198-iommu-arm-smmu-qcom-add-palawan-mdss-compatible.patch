@@ -1,0 +1,22 @@
+From: ROCKNIX <noreply@rocknix.org>
+Date: Wed, 23 Dec 2026 12:00:00 +0000
+Subject: [PATCH] iommu/arm-smmu-qcom: add Palawan MDSS compatible
+
+Give the display an identity default domain so the bootloader's splash
+does not fault before the DPU driver takes over.
+---
+ drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c b/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
+index ae11c289061a..1c8a2aae0ac6 100644
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
+@@ -414,6 +414,7 @@ static const struct of_device_id qcom_smmu_client_of_match[] __maybe_unused = {
+ 	{ .compatible = "qcom,glymur-mdss" },
+ 	{ .compatible = "qcom,mdp4" },
+ 	{ .compatible = "qcom,mdss" },
++	{ .compatible = "qcom,palawan-mdss" },
+ 	{ .compatible = "qcom,qcm2290-mdss" },
+ 	{ .compatible = "qcom,sar2130p-mdss" },
+ 	{ .compatible = "qcom,sc7180-mdss" },

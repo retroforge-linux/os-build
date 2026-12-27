@@ -19,7 +19,7 @@
 
 	backlight_top: backlight-top {
 		compatible = "pwm-backlight";
-		pwms = <&pm7550_pwm 3 100000>;
+		pwms = <&pm7550_pwm 3 106459>;
 		brightness-levels = <0 4095>;
 		num-interpolated-steps = <4095>;
 		default-brightness-level = <2048>;

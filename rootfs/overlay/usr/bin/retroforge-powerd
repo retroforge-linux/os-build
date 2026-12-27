@@ -34,6 +34,16 @@ STATE_FILE = Path("/var/lib/retroforge/powerd.state")
 # a restarted powerd (Restart=always) off the governors PowerStation has set since.
 BOOT_GOVERNOR_MARKER = Path(os.environ.get(
     "RETROFORGE_POWERD_RUN", "/run/retroforge-powerd")) / "boot-governor-applied"
+# Wi-Fi power save is off while a game is streamed to this device: with it on, every reply waits for
+# the radio to wake (RG DDS: 19 ms to the router, 4 ms without). These are the streaming programs' names
+# as /proc/<pid>/comm has them (15 characters): Moonlight, Steam's and Steam Link's streaming_client,
+# chiaki-ng, and the Chromium that Xbox Cloud Gaming runs in. Steam starts its client itself, so powerd
+# looks for the processes. The marker lists the interfaces it switched off, so that a restarted powerd
+# can switch them back on.
+STREAM_COMMS = {"moonlight", "streaming_clien", "chiaki", "chromium"}
+WIFI_MARKER = BOOT_GOVERNOR_MARKER.with_name("wifi-power-save-off")
+PROC = Path(os.environ.get("RETROFORGE_POWERD_PROC", "/proc"))
+NET = Path(os.environ.get("RETROFORGE_POWERD_NET", "/sys/class/net"))
 # Overridable so tests/test-fan-curve.sh can drive the real parse/write paths against a
 # fabricated tree.
 FACTORY_CONFIG_FILE = Path(os.environ.get(
@@ -124,6 +134,9 @@ XML = f"""
   <interface name="{IFACE}">
     <method name="Reload"/>
     <method name="Suspend"/>
+    <!-- For a kernel suspend: like Suspend, but without the frequency pin and without the LEDs
+         the kernel turns off itself. Resume ends either. -->
+    <method name="Park"/>
     <method name="Resume"/>
     <method name="GetStatus">
       <arg type="a{{sv}}" name="status" direction="out"/>
@@ -182,6 +195,15 @@ def write_text(path, value):
     except OSError as exc:
         print(f"retroforge-powerd: write failed {path}: {exc}", file=sys.stderr)
         return False
+
+
+BACKLIGHTS = Path(os.environ.get("RETROFORGE_POWERD_BACKLIGHTS", "/sys/class/backlight"))
+
+
+def backlight_power(value):
+    """bl_power on every backlight: 4 is off, 0 is on. The brightness level is not touched."""
+    for path in sorted(BACKLIGHTS.glob("*/bl_power")):
+        try_write(path, value)
 
 
 def try_write(path, value):
@@ -427,6 +449,30 @@ def discover_leds(root=Path("/sys/class/leds"), hw=None):
                   and not INPUT_LED.match(p.name))
 
 
+# LED drivers that turn their LEDs off for a kernel suspend and back on after it (they set
+# LED_CORE_SUSPENDRESUME; aw200xx also powers its chip down). Park leaves those LEDs to the kernel.
+# Others keep their LEDs lit while the SoC sleeps, so powerd turns them off: the PMIC's LPG
+# (qcom-spmi-lpg, the AYN and AYANEO power LED) and the gamepad MCU drivers (RG 55G1 rings, AYANEO,
+# KONKR).
+LED_DRIVERS_OFF_IN_SUSPEND = {"aw200xx", "htr3212", "leds-gpio", "leds_pwm", "leds_pwm_multicolor"}
+
+
+def led_drivers(led):
+    """The kernel driver(s) behind an LED: its own, or for a multicolor group the drivers of the
+    controllers that supply its LEDs (the group's device links). Empty when it cannot be told."""
+    dev = Path(os.path.realpath(led / "device"))
+    name = os.path.basename(os.path.realpath(dev / "driver"))
+    if name != "leds_group_multicolor":
+        return {name} if (dev / "driver").exists() else set()
+    return {os.path.basename(os.path.realpath(link / "supplier" / "driver"))
+            for link in dev.glob("supplier:*") if (link / "supplier" / "driver").exists()}
+
+
+def kernel_suspends_led(led):
+    drivers = led_drivers(led)
+    return bool(drivers) and drivers <= LED_DRIVERS_OFF_IN_SUSPEND
+
+
 def discover_fan(hw=None, hwmon_root=Path("/sys/class/hwmon")):
     """The fan's hwmon directory, if it can be driven (pwm1). The hardware map's `fan` link
     first; otherwise a hwmon named pwmfan, then the first hwmon with a pwm1."""
@@ -627,6 +673,10 @@ class RetroForgePower:
         # There is no per-game (per-ROM) layer: emulators carry their own per-game settings.
         # What is left on this cadence is noticing a scheduler the kernel ejected.
         GLib.timeout_add_seconds(3, self.scheduler_tick)
+        self.proc_looks = {}
+        self.stream_pids = set()
+        self.streaming = WIFI_MARKER.exists()
+        GLib.timeout_add_seconds(3, self.stream_tick)
 
     def discover(self):
         # The GPU devfreq node is still discovered, but only for the suspend clamp: its
@@ -1081,12 +1131,25 @@ class RetroForgePower:
         lit = on and self.led_config["enabled"]
         apply_leds(self.leds, self.led_config["color"], self.led_config["brightness"] if lit else 0)
 
-    def suspend(self):
-        if self.suspend_save:
+    def suspend(self, pin=True):
+        """LEDs off and the fan on the suspend curve. pin also holds the CPU and the GPU at their
+        lowest frequency, for a suspend that waits in userspace. A kernel suspend stops both
+        itself, and pinning them only slows the code around it, so Park passes pin=False. Park also
+        skips the LEDs the kernel turns off by itself; resume() turns them all back on."""
+        if pin and self.suspend_save:
             return
-        self.set_leds(False)
-        self.suspended = True
-        self.suspend_fan_active = False
+        if pin:
+            self.set_leds(False)
+        elif not self.suspended:
+            lit = [led for led in getattr(self, "leds", None) or [] if not kernel_suspends_led(led)]
+            if lit:
+                apply_leds(lit, self.led_config["color"], 0)
+        if not self.suspended:
+            self.suspended = True
+            self.suspend_fan_active = False
+        if not pin:
+            self.fan_tick()
+            return
         self.suspend_save = {"cpu": [], "gpu": {}}
         for policy in self.cpu_policies:
             freqs = self.cpu_available_freqs(policy)
@@ -1271,6 +1334,61 @@ class RetroForgePower:
             print(f"retroforge-powerd: scheduler tick failed: {exc}", file=sys.stderr)
         return True
 
+    def find_streams(self):
+        """The pids of the running streaming programs. Only new processes have their name read,
+        since reading all of them takes 7 ms, and on two ticks, as one may not have exec'd yet."""
+        pids = {name for name in os.listdir(PROC) if name.isdigit()}
+        self.proc_looks = {pid: looks for pid, looks in self.proc_looks.items() if pid in pids}
+        self.stream_pids &= pids
+        for pid in pids:
+            looks = self.proc_looks.get(pid, 0)
+            if looks < 2:
+                self.proc_looks[pid] = looks + 1
+                if read_text(PROC / pid / "comm") in STREAM_COMMS:
+                    self.stream_pids.add(pid)
+        return self.stream_pids
+
+    def iw(self, *args):
+        return subprocess.run(["iw", "dev", *args], check=True, text=True, timeout=5,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+
+    def set_wifi_streaming(self, streaming):
+        """Power save off on each Wi-Fi interface that has it on, or back on where powerd did that. A
+        board whose profile keeps it off (wifi-powersave) is left alone."""
+        if streaming:
+            names = [path.parent.name for path in sorted(NET.glob("*/phy80211"))]
+        else:
+            names = read_text(WIFI_MARKER).split()
+        done = []
+        for name in names:
+            try:
+                if streaming and "Power save: on" not in self.iw(name, "get", "power_save"):
+                    continue
+                self.iw(name, "set", "power_save", "off" if streaming else "on")
+                done.append(name)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"retroforge-powerd: Wi-Fi power save on {name} failed: {exc}", file=sys.stderr)
+        if streaming and done:
+            WIFI_MARKER.parent.mkdir(parents=True, exist_ok=True)
+            write_text(WIFI_MARKER, " ".join(done))
+        elif not streaming:
+            WIFI_MARKER.unlink(missing_ok=True)
+        if done:
+            print(f"retroforge-powerd: Wi-Fi power save {'off for a stream' if streaming else 'on again'}: "
+                  f"{' '.join(done)}", file=sys.stderr)
+
+    def stream_tick(self):
+        # Never lets an exception kill the timer. Suspended = session frozen, nothing starts or ends.
+        try:
+            if not self.suspended:
+                streaming = bool(self.find_streams())
+                if streaming != self.streaming:
+                    self.streaming = streaming
+                    self.set_wifi_streaming(streaming)
+        except Exception as exc:
+            print(f"retroforge-powerd: stream tick failed: {exc}", file=sys.stderr)
+        return True
+
     def fan_safe(self):
         if not self.fan_pwm:
             return
@@ -1397,6 +1515,10 @@ class RetroForgePower:
             self.suspend()
             invocation.return_value(None)
             return
+        if method == "Park":
+            self.suspend(pin=False)
+            invocation.return_value(None)
+            return
         if method == "Resume":
             self.resume()
             invocation.return_value(None)
@@ -1424,8 +1546,21 @@ class RetroForgePower:
             print(f"retroforge-powerd: set {prop} failed: {exc}", file=sys.stderr)
             return False
 
+    def on_prepare_for_sleep(self, _conn, _sender, _path, _iface, _signal, params):
+        """logind announces a suspend, then waits for the delay locks (NetworkManager, UPower and
+        rtkit hold one, about 0.4 s on the Air X) before it starts retroforge-suspend. Turning the
+        backlight off here makes the screen dark at once. False means the suspend is over or never
+        started, so the backlight goes back on."""
+        try:
+            backlight_power(4 if params.unpack()[0] else 0)
+        except Exception as exc:
+            print(f"retroforge-powerd: PrepareForSleep failed: {exc}", file=sys.stderr)
+
     def register(self, connection):
         self.connection = connection
+        connection.signal_subscribe(
+            "org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
+            "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE, self.on_prepare_for_sleep)
         # Keep a reference to the node: Gio does not own the DBusInterfaceInfo we hand it, and a
         # collected node takes the registration's interface info with it.
         self.node = Gio.DBusNodeInfo.new_for_xml(XML)

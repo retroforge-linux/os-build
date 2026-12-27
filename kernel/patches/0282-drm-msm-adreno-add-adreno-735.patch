@@ -1,0 +1,133 @@
+From: Alexandr Zubtsov <devizure@mainlining.org>
+Date: Thu, 4 Jun 2026 11:08:39 +0300
+Subject: [PATCH] drm/msm/adreno: add Adreno 735
+
+Add the Adreno 735 of Palawan and Lamma (KGSL's gen7_11_0).
+
+[on 7.3's a6xx_catalog.c; from KGSL: power collapse between frames, the
+secure call for the always-on and BCL registers, no CP instruction
+prefetch, and the 2196 KB preemption record]
+---
+ drivers/gpu/drm/msm/adreno/a6xx_catalog.c     | 37 +++++++++++++++++++++++++++
+ drivers/gpu/drm/msm/adreno/a6xx_gmu.c         | 11 ++++++++
+ drivers/gpu/drm/msm/adreno/a6xx_gpu.c         |  7 +++++
+ drivers/gpu/drm/msm/adreno/adreno_gpu.h       |  5 ++++
+ drivers/gpu/drm/msm/registers/adreno/a6xx.xml |  1 +
+ 5 files changed, 61 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+index d354751446b2..b039a52be919 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+@@ -1552,6 +1552,43 @@ static const struct adreno_info a7xx_gpus[] = {
+ 			.gmu_cgc_mode = 0x00020000,
+ 		},
+ 		.preempt_record_size = 2860 * SZ_1K,
++	}, {
++		.chip_ids = ADRENO_CHIP_IDS(0x43030b00),
++		.family = ADRENO_7XX_GEN2,
++		.fw = {
++			[ADRENO_FW_SQE] = "gen71100_sqe.fw",
++			[ADRENO_FW_GMU] = "gen71100_gmu.bin",
++		},
++		.gmem = SZ_1M + SZ_512K,
++		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
++		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
++			  ADRENO_QUIRK_HAS_HW_APRIV |
++			  ADRENO_QUIRK_PREEMPTION |
++			  ADRENO_QUIRK_IFPC,
++		.funcs = &a7xx_gpu_funcs,
++		.zapfw = "gen71100_zap.mbn",
++		.a6xx = &(const struct a6xx_info) {
++			.hwcg = a740_hwcg,
++			.protect = &a730_protect,
++			.pwrup_reglist = &a7xx_pwrup_reglist,
++			.dyn_pwrup_reglist = &a7xx_dyn_pwrup_reglist,
++			.ifpc_reglist = &a750_ifpc_reglist,
++			.gbif_cx = a640_gbif,
++			.gmu_chipid = 0x70b0000,
++			.gmu_cgc_mode = 0x00020202,
++			.bcms = (const struct a6xx_bcm[]) {
++				{ .name = "SH0", .buswidth = 16 },
++				{ .name = "MC0", .buswidth = 4 },
++				{
++					.name = "ACV",
++					.fixed = true,
++					.perfmode = BIT(2),
++					.perfmode_bw = 16500000,
++				},
++				{ /* sentinel */ },
++			},
++		},
++		.preempt_record_size = 2196 * SZ_1K,
+ 	}, {
+ 		.chip_ids = ADRENO_CHIP_IDS(0x43020100),
+ 		.family = ADRENO_7XX_GEN1,
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+index 52b487e5f4a1..f728a603f108 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+@@ -1384,6 +1384,17 @@ static int a6xx_gmu_secure_init(struct a6xx_gpu *a6xx_gpu)
+ 	if (test_bit(GMU_STATUS_SECURE_INIT, &gmu->status))
+ 		return 0;
+ 
++	/* No fuse register to read back here, only the always-on and BCL setup */
++	if (adreno_is_a735(adreno_gpu) && qcom_scm_is_available()) {
++		ret = qcom_scm_gpu_init_regs(QCOM_SCM_GPU_ALWAYS_EN_REQ |
++					     QCOM_SCM_GPU_BCL_EN_REQ);
++		if (ret && ret != -EOPNOTSUPP) {
++			dev_warn_once(gpu->dev->dev, "SCM call failed\n");
++			return ret;
++		}
++		goto done;
++	}
++
+ 	if (adreno_is_a750(adreno_gpu) || adreno_is_a8xx(adreno_gpu)) {
+ 		/*
+ 		 * Assume that if qcom scm isn't available, that whatever
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+index 4a5a1bac50b1..eec49bd6c9d9 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -1407,6 +1407,13 @@ static int hw_init(struct msm_gpu *gpu)
+ 		gpu_write(gpu, REG_A6XX_CP_CHICKEN_DBG, BIT(24));
+ 	}
+ 
++	/* As KGSL: instruction cache prefetch does not help on this GPU */
++	if (adreno_is_a735(adreno_gpu)) {
++		gpu_write(gpu, REG_A6XX_CP_CHICKEN_DBG, 0x1);
++		gpu_write(gpu, REG_A7XX_CP_BV_CHICKEN_DBG, 0x1);
++		gpu_write(gpu, REG_A7XX_CP_LPAC_CHICKEN_DBG, 0x1);
++	}
++
+ 	if (adreno_is_a690(adreno_gpu))
+ 		gpu_write(gpu, REG_A6XX_UCHE_CMDQ_CONFIG, 0x90);
+ 	/* Set dualQ + disable afull for A660 GPU */
+diff --git a/drivers/gpu/drm/msm/adreno/adreno_gpu.h b/drivers/gpu/drm/msm/adreno/adreno_gpu.h
+index 7b23eae53d0b..3d7abd1cb5b8 100644
+--- a/drivers/gpu/drm/msm/adreno/adreno_gpu.h
++++ b/drivers/gpu/drm/msm/adreno/adreno_gpu.h
+@@ -555,6 +555,11 @@ static inline int adreno_is_a730(struct adreno_gpu *gpu)
+ 	return gpu->info->chip_ids[0] == 0x07030001;
+ }
+ 
++static inline int adreno_is_a735(struct adreno_gpu *gpu)
++{
++	return gpu->info->chip_ids[0] == 0x43030b00;
++}
++
+ static inline int adreno_is_a740(struct adreno_gpu *gpu)
+ {
+ 	return gpu->info->chip_ids[0] == 0x43050a01;
+diff --git a/drivers/gpu/drm/msm/registers/adreno/a6xx.xml b/drivers/gpu/drm/msm/registers/adreno/a6xx.xml
+index 69dd0446f8d2..01fb42227a07 100644
+--- a/drivers/gpu/drm/msm/registers/adreno/a6xx.xml
++++ b/drivers/gpu/drm/msm/registers/adreno/a6xx.xml
+@@ -521,6 +521,7 @@ by a particular renderpass/blit.
+ 	<reg32 offset="0x0b29" name="CP_SQE_AC_STAT_ADDR" variants="A7XX"/>
+ 	<reg32 offset="0x0b2a" name="CP_SQE_AC_STAT_DATA" variants="A7XX"/>
+ 
++	<reg32 offset="0x0b30" name="CP_LPAC_CHICKEN_DBG" variants="A7XX"/>
+ 	<reg32 offset="0x0b31" name="CP_LPAC_APRIV_CNTL" variants="A7XX"/>
+ 	<reg32 offset="0x0b34" name="CP_LPAC_PROG_FIFO_SIZE" variants="A7XX"/>
+ 	<reg32 offset="0x0b35" name="CP_LPAC_ROQ_DBG_DATA" variants="A7XX"/>

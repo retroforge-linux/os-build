@@ -1,0 +1,69 @@
+From: Alexandr Zubtsov <devizure@mainlining.org>
+Date: Thu, 4 Jun 2026 11:08:39 +0300
+Subject: [PATCH] soc: qcom: socinfo: add the Palawan SoC IDs
+
+Add SM8635, SM8635P, SM7675 and SM7675P, and the SG6275P that the
+Anbernic RG DDS reports (from Daniel Martin).
+---
+ drivers/soc/qcom/socinfo.c         | 5 +++++
+ include/dt-bindings/arm/qcom,ids.h | 5 +++++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/drivers/soc/qcom/socinfo.c b/drivers/soc/qcom/socinfo.c
+index 9558af16064f..86afd48622a6 100644
+--- a/drivers/soc/qcom/socinfo.c
++++ b/drivers/soc/qcom/socinfo.c
+@@ -564,12 +564,16 @@ static const struct soc_id soc_id[] = {
+ 	{ qcom_board_id(SG8275) },
+ 	{ qcom_board_id(QCS8550) },
+ 	{ qcom_board_id(QCM8550) },
++	{ qcom_board_id(SM8635) },
+ 	{ qcom_board_id(SM8750)  },
+ 	{ qcom_board_id(IPQ5300) },
++	{ qcom_board_id(SM7675) },
+ 	{ qcom_board_id(SM7635) },
+ 	{ qcom_board_id(SM8750P) },
+ 	{ qcom_board_id(SM6650) },
+ 	{ qcom_board_id(SM6650P) },
++	{ qcom_board_id(SM8635P) },
++	{ qcom_board_id(SM7675P) },
+ 	{ qcom_board_id(IPQ5321) },
+ 	{ qcom_board_id(IPQ5424) },
+ 	{ qcom_board_id(SG4250P) },
+@@ -586,6 +590,7 @@ static const struct soc_id soc_id[] = {
+ 	{ qcom_board_id(QCS615) },
+ 	{ qcom_board_id(SG8350P) },
+ 	{ qcom_board_id(SA8797P) },
++	{ qcom_board_id(SG6275P) },
+ 	{ qcom_board_id(CQ7790M) },
+ 	{ qcom_board_id(CQ7790S) },
+ 	{ qcom_board_id(CQ2390M) },
+diff --git a/include/dt-bindings/arm/qcom,ids.h b/include/dt-bindings/arm/qcom,ids.h
+index a573010dab43..2225f6059638 100644
+--- a/include/dt-bindings/arm/qcom,ids.h
++++ b/include/dt-bindings/arm/qcom,ids.h
+@@ -284,12 +284,16 @@
+ #define QCOM_ID_SG8275			601
+ #define QCOM_ID_QCS8550			603
+ #define QCOM_ID_QCM8550			604
++#define QCOM_ID_SM8635			614
+ #define QCOM_ID_SM8750			618
+ #define QCOM_ID_IPQ5300			624
++#define QCOM_ID_SM7675			632
+ #define QCOM_ID_SM7635			636
+ #define QCOM_ID_SM8750P			639
+ #define QCOM_ID_SM6650			640
+ #define QCOM_ID_SM6650P			641
++#define QCOM_ID_SM8635P			642
++#define QCOM_ID_SM7675P			643
+ #define QCOM_ID_IPQ5321			650
+ #define QCOM_ID_IPQ5424			651
+ #define QCOM_ID_SG4250P			654
+@@ -306,6 +310,7 @@
+ #define QCOM_ID_QCS615			680
+ #define QCOM_ID_SG8350P			682
+ #define QCOM_ID_SA8797P			690
++#define QCOM_ID_SG6275P			700
+ #define QCOM_ID_CQ7790M			731
+ #define QCOM_ID_CQ7790S			732
+ #define QCOM_ID_CQ2390M			756

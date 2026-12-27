@@ -1,0 +1,164 @@
+From da7cb8a0547ce10a10a3b35d279d44c877132555 Mon Sep 17 00:00:00 2001
+From: redzrush101 <yassinrsocial@proton.me>
+Date: Thu, 29 Oct 2026 16:09:36 +0100
+Subject: [PATCH] wifi: ath11k: Rebuild the IV of group addressed frames on
+ WCN6750
+
+For decrypted group addressed frames, ath11k leaves the PN check to
+mac80211 and puts the crypto header back in front of the payload. It
+copies the header from the 802.11 header that the hardware saves in the
+header status TLV. WCN6750 firmware leaves those bytes zero, so the
+rebuilt CCMP header carries key ID 0 without the Ext IV bit. mac80211
+finds no group key with that index and drops every broadcast and
+multicast data frame as unprotected: the station does not answer ARP
+requests from other hosts and never sees IPv6 router advertisements or
+mDNS. Unicast traffic is not affected, as the hardware checks its PN.
+
+The MPDU start TLV carries the PN and the key ID of the frame. Rebuild
+the header from it on WCN6750, as ath12k does.
+
+Tested-on: WCN6750 hw1.0 AHB WLAN.MSL.3.0-00506.4-QCABMSLSWPLZ-1
+
+Assisted-by: Claude:claude-opus-5-5
+---
+ drivers/net/wireless/ath/ath11k/dp_rx.c | 42 ++++++++++++++++++-------
+ drivers/net/wireless/ath/ath11k/hw.c    | 38 ++++++++++++++++++++++
+ drivers/net/wireless/ath/ath11k/hw.h    |  2 ++
+ 3 files changed, 70 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/net/wireless/ath/ath11k/dp_rx.c b/drivers/net/wireless/ath/ath11k/dp_rx.c
+index 28af36d5743af0..75617be3f5f866 100644
+--- a/drivers/net/wireless/ath/ath11k/dp_rx.c
++++ b/drivers/net/wireless/ath/ath11k/dp_rx.c
+@@ -1928,6 +1928,30 @@ static int ath11k_dp_rx_crypto_param_len(struct ath11k *ar,
+ 	return 0;
+ }
+ 
++/* Restore the crypto header the hardware removed, so mac80211 can check
++ * the PN of group addressed frames.
++ */
++static void ath11k_dp_rx_h_push_crypto_hdr(struct ath11k *ar,
++					   struct sk_buff *msdu,
++					   const u8 *hdr_status_iv,
++					   enum hal_encrypt_type enctype)
++{
++	const struct ath11k_hw_ops *hw_ops = ar->ab->hw_params.hw_ops;
++	struct ath11k_skb_rxcb *rxcb = ATH11K_SKB_RXCB(msdu);
++	int len = ath11k_dp_rx_crypto_param_len(ar, enctype);
++	u8 crypto_hdr[IEEE80211_CCMP_HDR_LEN] = {};
++
++	if (WARN_ON_ONCE(len > sizeof(crypto_hdr)))
++		return;
++
++	if (hw_ops->rx_desc_get_crypto_hdr)
++		hw_ops->rx_desc_get_crypto_hdr(rxcb->rx_desc, crypto_hdr, enctype);
++	else
++		memcpy(crypto_hdr, hdr_status_iv, len);
++
++	memcpy(skb_push(msdu, len), crypto_hdr, len);
++}
++
+ static int ath11k_dp_rx_crypto_icv_len(struct ath11k *ar,
+ 				       enum hal_encrypt_type enctype)
+ {
+@@ -2007,12 +2031,9 @@ static void ath11k_dp_rx_h_undecap_nwifi(struct ath11k *ar,
+ 		memcpy(decap_hdr, (uint8_t *)hdr, hdr_len);
+ 	}
+ 
+-	if (!(status->flag & RX_FLAG_IV_STRIPPED)) {
+-		memcpy(skb_push(msdu,
+-				ath11k_dp_rx_crypto_param_len(ar, enctype)),
+-		       (void *)hdr + hdr_len,
+-		       ath11k_dp_rx_crypto_param_len(ar, enctype));
+-	}
++	if (!(status->flag & RX_FLAG_IV_STRIPPED))
++		ath11k_dp_rx_h_push_crypto_hdr(ar, msdu, (u8 *)hdr + hdr_len,
++					       enctype);
+ 
+ 	if (!rxcb->is_first_msdu) {
+ 		memcpy(skb_push(msdu,
+@@ -2149,12 +2170,9 @@ static void ath11k_dp_rx_h_undecap_eth(struct ath11k *ar,
+ 	hdr = (struct ieee80211_hdr *)first_hdr;
+ 	hdr_len = ieee80211_hdrlen(hdr->frame_control);
+ 
+-	if (!(status->flag & RX_FLAG_IV_STRIPPED)) {
+-		memcpy(skb_push(msdu,
+-				ath11k_dp_rx_crypto_param_len(ar, enctype)),
+-		       (void *)hdr + hdr_len,
+-		       ath11k_dp_rx_crypto_param_len(ar, enctype));
+-	}
++	if (!(status->flag & RX_FLAG_IV_STRIPPED))
++		ath11k_dp_rx_h_push_crypto_hdr(ar, msdu, (u8 *)hdr + hdr_len,
++					       enctype);
+ 
+ 	memcpy(skb_push(msdu, hdr_len), hdr, hdr_len);
+ 
+diff --git a/drivers/net/wireless/ath/ath11k/hw.c b/drivers/net/wireless/ath/ath11k/hw.c
+index 93f9a03c48dc0f..ca8eb0eeb24c3d 100644
+--- a/drivers/net/wireless/ath/ath11k/hw.c
++++ b/drivers/net/wireless/ath/ath11k/hw.c
+@@ -431,6 +431,43 @@ static u8 *ath11k_hw_qcn9074_rx_desc_get_hdr_status(struct hal_rx_desc *desc)
+ 	return desc->u.qcn9074.hdr_status;
+ }
+ 
++static void ath11k_hw_qcn9074_rx_desc_get_crypto_hdr(struct hal_rx_desc *desc,
++						     u8 *crypto_hdr,
++						     enum hal_encrypt_type enctype)
++{
++	struct rx_mpdu_start_qcn9074 *mpdu_start = &desc->u.qcn9074.mpdu_start;
++	u32 pn_lo = __le32_to_cpu(mpdu_start->pn[0]);
++	u32 pn_hi = __le32_to_cpu(mpdu_start->pn[1]);
++	u8 key_id = FIELD_GET(RX_MPDU_START_INFO12_KEY_ID,
++			      __le32_to_cpu(mpdu_start->info12));
++
++	switch (enctype) {
++	case HAL_ENCRYPT_TYPE_TKIP_NO_MIC:
++	case HAL_ENCRYPT_TYPE_TKIP_MIC:
++		crypto_hdr[0] = pn_lo >> 8;
++		crypto_hdr[1] = ((pn_lo >> 8) | 0x20) & 0x7f;
++		crypto_hdr[2] = pn_lo;
++		break;
++	case HAL_ENCRYPT_TYPE_CCMP_128:
++	case HAL_ENCRYPT_TYPE_CCMP_256:
++	case HAL_ENCRYPT_TYPE_GCMP_128:
++	case HAL_ENCRYPT_TYPE_AES_GCMP_256:
++		crypto_hdr[0] = pn_lo;
++		crypto_hdr[1] = pn_lo >> 8;
++		crypto_hdr[2] = 0;
++		break;
++	default:
++		return;
++	}
++
++	/* Key ID and Ext IV */
++	crypto_hdr[3] = ((key_id & 0x3) << 6) | 0x20;
++	crypto_hdr[4] = pn_lo >> 16;
++	crypto_hdr[5] = pn_lo >> 24;
++	crypto_hdr[6] = pn_hi;
++	crypto_hdr[7] = pn_hi >> 8;
++}
++
+ static bool ath11k_hw_qcn9074_rx_desc_encrypt_valid(struct hal_rx_desc *desc)
+ {
+ 	return __le32_to_cpu(desc->u.qcn9074.mpdu_start.info11) &
+@@ -1138,6 +1175,7 @@ const struct ath11k_hw_ops wcn6750_ops = {
+ 	.rx_desc_mac_addr2_valid = ath11k_hw_ipq9074_rx_desc_mac_addr2_valid,
+ 	.rx_desc_mpdu_start_addr2 = ath11k_hw_ipq9074_rx_desc_mpdu_start_addr2,
+ 	.get_ring_selector = ath11k_hw_wcn6750_get_tcl_ring_selector,
++	.rx_desc_get_crypto_hdr = ath11k_hw_qcn9074_rx_desc_get_crypto_hdr,
+ };
+ 
+ /* IPQ5018 hw ops is similar to QCN9074 except for the dest ring remap */
+diff --git a/drivers/net/wireless/ath/ath11k/hw.h b/drivers/net/wireless/ath/ath11k/hw.h
+index f5329ded895c60..e26b956abd33cf 100644
+--- a/drivers/net/wireless/ath/ath11k/hw.h
++++ b/drivers/net/wireless/ath/ath11k/hw.h
+@@ -275,6 +275,8 @@ struct ath11k_hw_ops {
+ 	bool (*rx_desc_mac_addr2_valid)(struct hal_rx_desc *desc);
+ 	u8* (*rx_desc_mpdu_start_addr2)(struct hal_rx_desc *desc);
+ 	u32 (*get_ring_selector)(struct sk_buff *skb);
++	void (*rx_desc_get_crypto_hdr)(struct hal_rx_desc *desc, u8 *crypto_hdr,
++				       enum hal_encrypt_type enctype);
+ };
+ 
+ extern const struct ath11k_hw_ops ipq8074_ops;

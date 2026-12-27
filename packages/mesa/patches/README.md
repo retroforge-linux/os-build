@@ -713,3 +713,30 @@ keep today's GPU clock, an uncapped GPU-bound game should not lose fps.
   A722 driver writes the LPAC CS registers that `has_lpac` controls), no-UAV-UBWC and the a7xx gen1
   no-early-preamble patch. Their 32-row A722 tiles (`0009`) disagree with the stock driver. Applies
   at fuzz 0 on top of 0003-0055 without 0045. Drop both when Mesa carries MR 47662.
+
+## A735 registers from the stock blob (0058), added 2026-12-23
+
+- **0058-freedreno-a735-registers-from-the-stock-blob.patch**
+
+  Mesa gives FD735 (0x43030B00, the Anbernic RG DDS) the Adreno X1-45's register table. The stock driver
+  (Android 16, `~/Documents/adreno-blob-captures/adreno22-rg-dds/README.md`) writes four of those registers
+  differently and leaves EOLM/EOGM off:
+
+  | | Mesa (X1-45) | stock |
+  |---|---|---|
+  | SP_CHICKEN_BITS | 10001402 | 10000400 |
+  | TPL1_DBG_ECO_CNTL1 | 00040724 | 00040700 |
+  | UCHE 0E11 | 00000000 | 00000080 |
+  | UCHE 0E12 | 00000000 | 40000000 |
+
+  0058 gives the 735 its own entry with the stock values; the X1-45 and 0x43030E01 keep theirs. 36 of the table's 38
+  registers then match every capture. Stock changes the other two, RB_CCU_DBG_ECO_CNTL and PC_MODE_CNTL, within a
+  frame, as on the A722, so they stay as they are.
+
+  UCHE 0E12 is KGSL's `UCHE_DBG_CNTL_1`: KGSL sets the same bit 30 when LPAC is on, "to fix lock up issue when BR/BV event
+  fifo is full" (`adreno_gen7.c:739`, and in the device's own `msm_kgsl.ko`). KGSL does not write the other three.
+
+  EOLM/EOGM stay off: none of the shaders in 35 stock captures has either flag. The same test programs on stock drivers
+  give both flags on the A740 and A830, `(eogm)` alone on the A750 and neither on the A722.
+
+  Runs on the RG DDS. Applies at fuzz 0 on top of 0003-0057. Drop when Mesa has the 735's values.

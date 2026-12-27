@@ -35,7 +35,8 @@ repo:   https://github.com/retroforge-linux/qcom-firmwares
 # module, and the WSA2 SM8650 topologies no board loads are gone.
 # de95755 adds the Duo's topology (Retroid's m4 with armada's S32_LE speaker path), since the
 # device has none of its own.
-commit: de95755038a63080c68d190b3af191d73a018ee3
+# 5611d4e adds the RG DDS's topology: the Odin 3's graph, whose audio links are the same.
+commit: 5611d4e1a8940b582bb4c537ed1de30ea9752e2b
 
 # --- SM8250: OPEN, with one exception, and one still-open gap ----------------------------
 # The six SM8250 boards need almost nothing from this repo. Their GPU microcode, zap shader,

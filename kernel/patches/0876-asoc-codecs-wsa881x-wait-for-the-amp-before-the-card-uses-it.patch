@@ -1,0 +1,38 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sun, 27 Dec 2026 07:30:00 +0000
+Subject: [PATCH] ASoC: codecs: wsa881x: wait for the amp before the card uses it
+
+The card reads amp registers as soon as the component has probed. The
+SoundWire controller only waits for the first device to attach, so the
+second amp may not have its device number yet, and the reads go to device 0,
+where nothing answers.
+
+Wait until the amp is initialized in the component probe, as the WCD938x
+and WCD939x codecs do.
+---
+--- a/sound/soc/codecs/wsa881x.c
++++ b/sound/soc/codecs/wsa881x.c
+@@ -750,9 +750,23 @@ static void wsa881x_init(struct wsa881x_priv *wsa881x)
+ static int wsa881x_component_probe(struct snd_soc_component *comp)
+ {
+ 	struct wsa881x_priv *wsa881x = snd_soc_component_get_drvdata(comp);
++	int ret;
+ 
+ 	snd_soc_component_init_regmap(comp, wsa881x->regmap);
+ 
++	/*
++	 * The card reads registers right after this. The amp may not be on the
++	 * bus yet: the controller only waits for the first device to attach.
++	 */
++	ret = pm_runtime_resume_and_get(comp->dev);
++	if (ret < 0)
++		return ret == -ETIMEDOUT ? 0 : ret;
++
++	if (sdw_slave_wait_for_init(wsa881x->slave, WSA881X_PROBE_TIMEOUT))
++		dev_warn(comp->dev, "Not on the bus yet\n");
++
++	pm_runtime_put_autosuspend(comp->dev);
++
+ 	return 0;
+ }
+ 

@@ -1,0 +1,742 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Thu, 24 Dec 2026 12:00:00 +0000
+Subject: [PATCH] DRMBackend: LCD overdrive on a changed frame
+
+A slow LCD smears a moving picture because its pixels do not reach the
+next level within one refresh. When the base layer changes and is 1:1
+with the panel, scan out a copy drawn past its levels, from a table of the
+shown and wanted level. The next refresh shows the frame as it is, so a
+still picture costs nothing. The other layers stay on their planes.
+
+The secondary output does the same when it shows one window of its size.
+
+The copy is drawn as soon as the frame is ready. Drawing it at the refresh
+made gamescope wait for the GPU, and turnip asks for the top GPU clock on
+every such wait. It is still drawn there when the frame, the one before it
+or the strength has changed since. After a copy that was not used, as with
+a client above the refresh rate, none is drawn ahead for 30 refreshes.
+
+Off by default. --lcd-overdrive and --secondary-lcd-overdrive, or
+drm_overdrive and drm_overdrive_secondary, set the strength, 0 to 1. The
+tables are for the RG DDS's two panels, from rg-dds-overdrive (MIT,
+ctyldsley), adjusted to films of both.
+---
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index bb4fc55..2b800cd 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -64,6 +64,10 @@ extern int g_nPreferredOutputWidth;
+ extern int g_nPreferredOutputHeight;
+ 
+ gamescope::ConVar<bool> cv_drm_single_plane_optimizations( "drm_single_plane_optimizations", true, "Whether or not to enable optimizations for single plane usage." );
++gamescope::ConVar<float> cv_drm_overdrive( "drm_overdrive", 0.0f, "LCD overdrive on the main panel, 0 (off) to 1. A changed frame is drawn past its levels for one refresh, then scanned out as it is." );
++gamescope::ConVar<float> cv_drm_overdrive_secondary( "drm_overdrive_secondary", 0.0f, "The same on the secondary output's panel." );
++gamescope::ConVar<bool> cv_drm_overdrive_ahead( "drm_overdrive_ahead", true, "Draw the overdriven copy as soon as the frame is ready, not at the refresh." );
++gamescope::ConVar<bool> cv_drm_debug_overdrive( "drm_debug_overdrive", false, "Log once a second how many frames were overdriven." );
+ // On: a visible cursor would otherwise composite every frame, which an Adreno 610 cannot do at 60 Hz.
+ gamescope::ConVar<bool> cv_drm_cursor_plane( "drm_cursor_plane", true, "Scan out the cursor with the DRM cursor plane instead of forcing composition while a cursor is visible. Known driver issues on AMDGPU." );
+ 
+@@ -2314,6 +2318,8 @@ bool init_drm(struct drm_t *drm, int width, int height, int refresh)
+ 	setup_secondary_output( drm );
+ 
+ 	// The command line sets where pixel shift starts; gamescopectl turns it on and off later.
++	cv_drm_overdrive = g_flLcdOverdrive;
++	cv_drm_overdrive_secondary = g_flSecondaryLcdOverdrive;
+ 	cv_pixel_shift = g_bPixelShift;
+ 	cv_pixel_shift_secondary = g_bSecondaryPixelShift && g_DRMSecondary.pConnector;
+ 	if ( cv_pixel_shift || cv_pixel_shift_secondary )
+@@ -5080,6 +5086,7 @@ namespace gamescope
+ 			bNeedsFullComposite |= !drm_scanout_is_color_managed( &g_DRM, pFrameInfo->outputLuts );
+ 
+ 			bool bDoComposite = true;
++			bool bOverdriven = false;
+ 			FrameInfo_t scanoutFrameInfo = {};
+ 			if ( !bNeedsFullComposite && !bWantsPartialComposite )
+ 			{
+@@ -5094,7 +5101,20 @@ namespace gamescope
+ 				drm_update_crtc_ctm( &g_DRM, !pFrameInfo->outputLuts );
+ 
+ 				scanoutFrameInfo = *pFrameInfo;
++				bOverdriven = OverdriveBaseLayer( &scanoutFrameInfo );
+ 				int ret = PrepareScanout( &scanoutFrameInfo, bAsync );
++				if ( ret != 0 && ret != -EACCES && bOverdriven )
++				{
++					static bool s_bLogged = false;
++					if ( !s_bLogged )
++						drm_log.infof( "overdrive: the display refused the layout, frames go out as they are" );
++					s_bLogged = true;
++					bOverdriven = false;
++					if ( g_DRM.needs_modeset )
++						g_DRM.pending.mode_id = pPendingModeId;
++					scanoutFrameInfo = *pFrameInfo;
++					ret = PrepareScanout( &scanoutFrameInfo, bAsync );
++				}
+ 				if ( ret == 0 )
+ 					bDoComposite = false;
+ 				else if ( ret == -EACCES )
+@@ -5108,7 +5128,18 @@ namespace gamescope
+ 			bool bBlitted = false;
+ 			for ( int i = 0; i < scanoutFrameInfo.layers.count(); i++ )
+ 				bBlitted |= scanoutFrameInfo.layers.get( i ).pBlitRotatedTex != nullptr;
+-			GetVBlankTimer().UpdateWasCompositing( bDoComposite || bBlitted );
++			GetVBlankTimer().UpdateWasCompositing( bDoComposite || bBlitted || bOverdriven );
++
++			// What the panel settles on, held until the next frame is drawn against it.
++			m_pOverdriveShown = !bDoComposite && cv_drm_overdrive > 0.0f && pFrameInfo->layers.count() ? pFrameInfo->layers.get( 0 ).tex : nullptr;
++			if ( !m_pOverdriveShown || m_Ahead.pWanted == m_pOverdriveShown )
++				m_Ahead = {};
++			m_bDrewAhead = false;
++			if ( m_uAheadPause )
++				m_uAheadPause--;
++			// The next refresh shows the frame as it is, or the panel would settle past it.
++			if ( bOverdriven )
++				force_repaint();
+ 
+ 			if ( !bDoComposite )
+ 			{
+@@ -5387,6 +5418,92 @@ namespace gamescope
+ 			return Commit( &compositeFrameInfo );
+ 		}
+ 
++		virtual bool WantsDrawAhead() override
++		{
++			return cv_drm_overdrive_ahead && cv_drm_overdrive > 0.0f && m_pOverdriveShown != nullptr && !m_bDrewAhead && !m_uAheadPause;
++		}
++
++		virtual void DrawAhead( CVulkanTexture *pNext ) override
++		{
++			const float flStrength = std::clamp( float( cv_drm_overdrive ), 0.0f, 1.0f );
++			if ( !pNext || m_pOverdriveShown == pNext || pNext->isYcbcr() ||
++				 pNext->width() != g_nOutputWidth || pNext->height() != g_nOutputHeight ||
++				 ( m_Ahead.pWanted == pNext && m_Ahead.pShown == m_pOverdriveShown && m_Ahead.flStrength == flStrength ) )
++				return;
++
++			m_Ahead = {};
++			if ( std::optional<uint64_t> oSequence = vulkan_overdrive( pNext, m_pOverdriveShown, flStrength ) )
++			{
++				m_Ahead = { pNext, m_pOverdriveShown, vulkan_next_output_image(), flStrength, *oSequence };
++				m_bDrewAhead = true;
++			}
++		}
++
++		// Swaps the base layer for a copy driven past its levels, if it changed and is 1:1 with the
++		// panel. The other layers stay on their planes and the DPU still colour manages the frame.
++		bool OverdriveBaseLayer( FrameInfo_t *pFrameInfo )
++		{
++			const float flStrength = std::clamp( float( cv_drm_overdrive ), 0.0f, 1.0f );
++			if ( flStrength <= 0.0f || !pFrameInfo->layers.count() )
++				return false;
++
++			FrameInfo_t::Layer_t &layer = pFrameInfo->layers.get( 0 );
++			const bool bEligible = layer.tex && !layer.isYcbcr() && !layer.bPreRotated && !layer.ctm && layer.opacity == 1.0f &&
++				layer.isScreenSize() && layer.offset.x == 0.0f && layer.offset.y == 0.0f &&
++				layer.tex->width() == g_nOutputWidth && layer.tex->height() == g_nOutputHeight &&
++				( layer.colorspace == GAMESCOPE_APP_TEXTURE_COLORSPACE_SRGB || layer.colorspace == GAMESCOPE_APP_TEXTURE_COLORSPACE_LINEAR ||
++				  layer.colorspace == GAMESCOPE_APP_TEXTURE_COLORSPACE_PASSTHRU );
++			const bool bChanged = m_pOverdriveShown != nullptr && m_pOverdriveShown != layer.tex;
++
++			static uint32_t s_uAhead, s_uWasted;
++			bool bDrawn = false;
++			uint64_t ulTook = 0;
++			if ( bEligible && bChanged )
++			{
++				const uint64_t ulStart = get_time_in_nanos();
++				const bool bAhead = m_Ahead.pWanted == layer.tex && m_Ahead.pShown == m_pOverdriveShown &&
++					m_Ahead.flStrength == flStrength && m_Ahead.pTarget == vulkan_next_output_image();
++				std::optional<uint64_t> oSequence = bAhead ? m_Ahead.ulSequence : vulkan_overdrive( layer.tex, m_pOverdriveShown, flStrength );
++				// Another frame took its place: one without vsync, above the refresh rate. Leave it for a while.
++				if ( m_Ahead.pWanted && !bAhead )
++				{
++					m_uAheadPause = 30;
++					s_uWasted++;
++				}
++				m_Ahead = {};
++				s_uAhead += bAhead;
++				if ( oSequence )
++				{
++					vulkan_advance_output_image();
++					vulkan_wait( *oSequence, true );
++					ulTook = get_time_in_nanos() - ulStart;
++					layer.tex = vulkan_get_last_output_image( false, false );
++					layer.bPreRotated = g_uOutputRotation != 0 && g_uPreRotation != 0;
++					bDrawn = true;
++				}
++			}
++
++			if ( cv_drm_debug_overdrive )
++			{
++				static uint32_t s_uDrawn, s_uUnchanged, s_uOther;
++				static uint64_t s_ulTook, s_ulLast;
++				s_uDrawn += bDrawn;
++				s_uUnchanged += bEligible && !bChanged;
++				s_uOther += !bEligible || ( bChanged && !bDrawn );
++				s_ulTook += ulTook;
++				const uint64_t ulNow = get_time_in_nanos();
++				if ( ulNow - s_ulLast >= 1'000'000'000ul )
++				{
++					drm_log.infof( "overdrive: %u drawn, %u of them ahead (%.2f ms wait each), %u drawn ahead for nothing, %u unchanged, %u not eligible", s_uDrawn, s_uAhead,
++						s_uDrawn ? double( s_ulTook ) / s_uDrawn / 1e6 : 0.0, s_uWasted, s_uUnchanged, s_uOther );
++					s_uDrawn = s_uAhead = s_uWasted = s_uUnchanged = s_uOther = 0;
++					s_ulTook = 0;
++					s_ulLast = ulNow;
++				}
++			}
++			return bDrawn;
++		}
++
+ 		// Where the panel is rotated, the plane rotates a client layer, or a blit rotates it into a
+ 		// panel-oriented copy when the plane can't: the overlays first, so the base keeps a pipe
+ 		// that rotates, then every layer. The blits only run once the display takes the layout.
+@@ -5764,6 +5881,16 @@ namespace gamescope
+ 		bool m_bWasCompositing = false;
+ 		bool m_bWasPartialCompositing = false;
+ 		bool m_bForceFullComposite = false;
++		gamescope::Rc<CVulkanTexture> m_pOverdriveShown;
++		// An overdriven copy drawn before its refresh, not shown yet.
++		struct
++		{
++			gamescope::Rc<CVulkanTexture> pWanted, pShown, pTarget;
++			float flStrength = 0.0f;
++			uint64_t ulSequence = 0;
++		} m_Ahead;
++		bool m_bDrewAhead = false; // since the last refresh
++		uint32_t m_uAheadPause = 0; // refreshes to go without
+ 		int m_nLastSingleOverlayZPos = 0;
+ 
+ 		uint32_t m_uNextPresentCtx = 0;
+diff --git a/src/backend.h b/src/backend.h
+index 5e76527..f750a04 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -25,6 +25,8 @@ struct FrameInfo_t;
+ 
+ extern bool steamMode;
+ 
++class CVulkanTexture;
++
+ namespace gamescope
+ {
+     struct VBlankScheduleTime;
+@@ -364,6 +366,12 @@ namespace gamescope
+ 			return Algorithm::Contains( this->GetSupportedModifiers( uDrmFormat ), DRM_FORMAT_MOD_INVALID );
+ 		}
+ 
++        // Whether DrawAhead() has a use for the base layer's next frame.
++        virtual bool WantsDrawAhead() { return false; }
++        // Draws what the next refresh needs of a frame that is ready but not latched yet, so the refresh
++        // does not wait for the GPU.
++        virtual void DrawAhead( CVulkanTexture *pNext ) {}
++
+         virtual IBackendConnector *GetCurrentConnector() = 0;
+         virtual IBackendConnector *GetCurrentMouseConnector()
+         {
+diff --git a/src/main.cpp b/src/main.cpp
+index 4ce02a1..3a6851c 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -94,6 +94,8 @@ const struct option *gamescope_options = (struct option[]){
+ 	{ "secondary-output", required_argument, nullptr, 0 },
+ 	{ "secondary-touch-device", required_argument, nullptr, 0 },
+ 	{ "pixel-shift", no_argument, nullptr, 0 },
++	{ "lcd-overdrive", required_argument, nullptr, 0 },
++	{ "secondary-lcd-overdrive", required_argument, nullptr, 0 },
+ 	{ "secondary-pixel-shift", no_argument, nullptr, 0 },
+ 	{ "refresh-rate", required_argument, nullptr, 0 },
+ 	{ "secondary-refresh-rate", required_argument, nullptr, 0 },
+@@ -250,6 +252,8 @@ const char usage[] =
+ 	"  --secondary-touch-device       the touchscreen of the secondary output, by input device name (ex: bottom_touchscreen)\n"
+ 	"  --pixel-shift                  move the internal panel's picture by 2 px once a minute (OLED burn-in)\n"
+ 	"  --secondary-pixel-shift        the same on the secondary output's panel\n"
++	"  --lcd-overdrive                drive a changed frame past its levels on the internal panel, 0 (off) to 1\n"
++	"  --secondary-lcd-overdrive      the same on the secondary output's panel\n"
+ 	"  --refresh-rate                 run the internal panel at this rate in Hz, or its next lower one (default: its highest)\n"
+ 	"  --secondary-refresh-rate       the same for the secondary output's panel (default: its preferred mode)\n"
+ 	"  --default-touch-mode           0: hover, 1: left, 2: right, 3: middle, 4: passthrough\n"
+@@ -730,6 +734,8 @@ const char *g_sOutputName = nullptr;
+ const char *g_sSecondaryOutputName = nullptr;
+ const char *g_sSecondaryTouchDevice = nullptr;
+ bool g_bPixelShift = false;
++float g_flLcdOverdrive = 0.0f;
++float g_flSecondaryLcdOverdrive = 0.0f;
+ bool g_bSecondaryPixelShift = false;
+ int g_nPickedRefreshRate = 0;
+ int g_nSecondaryPickedRefreshRate = 0;
+@@ -855,6 +861,10 @@ int main(int argc, char **argv)
+ 					g_sSecondaryTouchDevice = optarg;
+ 				} else if (strcmp(opt_name, "pixel-shift") == 0) {
+ 					g_bPixelShift = true;
++				} else if (strcmp(opt_name, "lcd-overdrive") == 0) {
++					g_flLcdOverdrive = parse_float( optarg, opt_name );
++				} else if (strcmp(opt_name, "secondary-lcd-overdrive") == 0) {
++					g_flSecondaryLcdOverdrive = parse_float( optarg, opt_name );
+ 				} else if (strcmp(opt_name, "secondary-pixel-shift") == 0) {
+ 					g_bSecondaryPixelShift = true;
+ 				} else if (strcmp(opt_name, "refresh-rate") == 0) {
+diff --git a/src/main.hpp b/src/main.hpp
+index 9484a4e..886005e 100644
+--- a/src/main.hpp
++++ b/src/main.hpp
+@@ -43,6 +43,8 @@ extern const char *g_sOutputName;
+ extern const char *g_sSecondaryOutputName;
+ extern const char *g_sSecondaryTouchDevice;
+ extern bool g_bPixelShift;
++extern float g_flLcdOverdrive;
++extern float g_flSecondaryLcdOverdrive;
+ extern bool g_bSecondaryPixelShift;
+ extern int g_nPickedRefreshRate;
+ extern int g_nSecondaryPickedRefreshRate;
+diff --git a/src/meson.build b/src/meson.build
+index 6d3e4b4..7d3daed 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -76,6 +76,7 @@ shader_src = [
+   'shaders/fs_composite_blur.frag',
+   'shaders/fs_composite_blur_cond.frag',
+   'shaders/fs_composite_rcas.frag',
++  'shaders/fs_overdrive.frag',
+   'shaders/fullscreen_tri.vert',
+   'shaders/cs_sgsr.comp',
+ ]
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index 9b02f04..89d16a0 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -52,6 +52,7 @@
+ #include "cs_nis_hdr_linear_fp16.h"
+ #include "cs_rgb_to_nv12.h"
+ #include "fs_composite_blit.h"
++#include "fs_overdrive.h"
+ #include "fs_composite_blur.h"
+ #include "fs_composite_blur_cond.h"
+ #include "fs_composite_rcas.h"
+@@ -1020,12 +1021,13 @@ bool CVulkanDevice::createShaders()
+ 		}
+ 	}
+ 
+-	const std::array<std::pair<ShaderInfo_t, VkShaderModule *>, 5> gfxShaders = {{
++	const std::array<std::pair<ShaderInfo_t, VkShaderModule *>, 6> gfxShaders = {{
+ 		{ { fullscreen_tri, sizeof(fullscreen_tri) }, &m_vsFullscreenModule },
+ 		{ { fs_composite_blit, sizeof(fs_composite_blit) }, &m_gfxShaderModules[GFX_SHADER_TYPE_BLIT] },
+ 		{ { fs_composite_rcas, sizeof(fs_composite_rcas) }, &m_gfxShaderModules[GFX_SHADER_TYPE_RCAS] },
+ 		{ { fs_composite_blur, sizeof(fs_composite_blur) }, &m_gfxShaderModules[GFX_SHADER_TYPE_BLUR] },
+ 		{ { fs_composite_blur_cond, sizeof(fs_composite_blur_cond) }, &m_gfxShaderModules[GFX_SHADER_TYPE_BLUR_COND] },
++		{ { fs_overdrive, sizeof(fs_overdrive) }, &m_gfxShaderModules[GFX_SHADER_TYPE_OVERDRIVE] },
+ 	}};
+ 
+ 	for (auto& [info, pModule] : gfxShaders)
+@@ -5145,6 +5147,66 @@ static bool vulkan_composite_blit( CVulkanCmdBuffer *cmdBuffer, const struct Fra
+ 	return true;
+ }
+ 
++struct OverdrivePushData_t
++{
++	uint32_t u_rotation;
++	uint32_t u_physSize[2];
++	float u_rise;
++	float u_fall;
++	uint32_t u_table;
++};
++
++gamescope::Rc<CVulkanTexture> vulkan_next_output_image()
++{
++	return g_output.outputImages.empty() ? nullptr : gamescope::Rc<CVulkanTexture>( g_output.outputImages[ g_output.nOutImage ] );
++}
++
++void vulkan_advance_output_image()
++{
++	g_output.nOutImage = ( g_output.nOutImage + 1 ) % 3;
++}
++
++std::optional<uint64_t> vulkan_overdrive( gamescope::Rc<CVulkanTexture> pWanted, gamescope::Rc<CVulkanTexture> pShown, float flStrength, gamescope::Rc<CVulkanTexture> pSecondaryTarget, uint32_t uSecondaryRotation )
++{
++	const bool bSecondary = pSecondaryTarget != nullptr;
++	if ( !bSecondary && !vulkan_ensure_output_images() )
++		return std::nullopt;
++
++	gamescope::Rc<CVulkanTexture> pTarget = bSecondary ? pSecondaryTarget : gamescope::Rc<CVulkanTexture>( g_output.outputImages[ g_output.nOutImage ] );
++	const uint32_t uRotation = bSecondary ? uSecondaryRotation : g_uOutputRotation;
++	const bool bTransposed = ( uRotation & 1u ) != 0;
++	const uint32_t uWidth = bTransposed ? pTarget->height() : pTarget->width();
++	const uint32_t uHeight = bTransposed ? pTarget->width() : pTarget->height();
++	if ( pWanted->width() != uWidth || pWanted->height() != uHeight || pShown->width() != uWidth || pShown->height() != uHeight )
++		return std::nullopt;
++
++	VkPipeline pipeline = g_device.gfxPipeline( GFX_SHADER_TYPE_OVERDRIVE, pTarget->format(), 1, 0, 0, 0, EOTF_Count );
++	if ( pipeline == VK_NULL_HANDLE )
++		return std::nullopt;
++
++	auto cmdBuffer = g_device.commandBuffer();
++	for ( uint32_t i = 0; i < EOTF_Count; i++ )
++		cmdBuffer->bindColorMgmtLuts( i, nullptr, nullptr );
++	cmdBuffer->bindGfxPipeline( pipeline );
++	uint32_t uSlot = 0;
++	for ( auto &pTexture : { pWanted, pShown } )
++	{
++		cmdBuffer->bindTexture( uSlot, pTexture );
++		cmdBuffer->setTextureSrgb( uSlot, true ); // the encoded levels, as the panel gets them
++		cmdBuffer->setSamplerUnnormalized( uSlot, false );
++		cmdBuffer->setSamplerNearest( uSlot, true );
++		uSlot++;
++	}
++	for ( ; uSlot < VKR_SAMPLER_SLOTS; uSlot++ )
++		cmdBuffer->bindTexture( uSlot, nullptr );
++	cmdBuffer->bindTarget( pTarget );
++	// The panel falls slower than it rises (rg-dds-overdrive: 100% and 115%).
++	cmdBuffer->uploadConstants<OverdrivePushData_t>( OverdrivePushData_t{ uRotation, { pTarget->width(), pTarget->height() }, flStrength, flStrength * 1.15f, bSecondary ? 81u : 0u } );
++	cmdBuffer->draw();
++
++	return g_device.submit( std::move( cmdBuffer ) );
++}
++
+ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamescope::Rc<CVulkanTexture> pPipewireTexture, bool partial, gamescope::Rc<CVulkanTexture> pOutputOverride, bool increment, std::unique_ptr<CVulkanCmdBuffer> pInCommandBuffer, bool bAllowGfxBlit, uint32_t uOverrideRotation )
+ {
+ 	UnrotatedFrameScope_t unrotated( frameInfo );
+diff --git a/src/rendervulkan.hpp b/src/rendervulkan.hpp
+index 06c652b..42287b8 100644
+--- a/src/rendervulkan.hpp
++++ b/src/rendervulkan.hpp
+@@ -484,6 +484,14 @@ gamescope::OwningRc<CVulkanTexture> vulkan_create_texture_from_bits( uint32_t wi
+ void vulkan_upload_texture_rect( gamescope::Rc<CVulkanTexture> pTex, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void *bits );
+ gamescope::OwningRc<CVulkanTexture> vulkan_create_texture_from_wlr_buffer( struct wlr_buffer *buf, gamescope::OwningRc<gamescope::IBackendFb> pBackendFb );
+ 
++// Draws pWanted turned to the panel and driven past its levels, to speed up an LCD that still shows
++// pShown: into the next output image, which vulkan_get_last_output_image() returns, or into
++// pSecondaryTarget, turned by uSecondaryRotation, with the secondary panel's table.
++// The next output image, and the step past it once something is drawn there to be shown.
++gamescope::Rc<CVulkanTexture> vulkan_next_output_image();
++void vulkan_advance_output_image();
++// Draws to the next output image without the step, or to pSecondaryTarget.
++std::optional<uint64_t> vulkan_overdrive( gamescope::Rc<CVulkanTexture> pWanted, gamescope::Rc<CVulkanTexture> pShown, float flStrength, gamescope::Rc<CVulkanTexture> pSecondaryTarget = nullptr, uint32_t uSecondaryRotation = 0 );
+ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamescope::Rc<CVulkanTexture> pScreenshotTexture, bool partial, gamescope::Rc<CVulkanTexture> pOutputOverride = nullptr, bool increment = true, std::unique_ptr<CVulkanCmdBuffer> pInCommandBuffer = nullptr, bool bAllowGfxBlit = false, uint32_t uOverrideRotation = 0 );
+ // The next of a ring of three scanout images for the secondary output (dual-screen boards).
+ gamescope::Rc<CVulkanTexture> vulkan_acquire_secondary_output_image( uint32_t uWidth, uint32_t uHeight );
+@@ -660,6 +668,7 @@ enum GfxShaderType {
+ 	GFX_SHADER_TYPE_RCAS,
+ 	GFX_SHADER_TYPE_BLUR,
+ 	GFX_SHADER_TYPE_BLUR_COND,
++	GFX_SHADER_TYPE_OVERDRIVE,
+ 
+ 	GFX_SHADER_TYPE_COUNT
+ };
+diff --git a/src/shaders/fs_overdrive.frag b/src/shaders/fs_overdrive.frag
+new file mode 100644
+index 0000000..b621f95
+--- /dev/null
++++ b/src/shaders/fs_overdrive.frag
+@@ -0,0 +1,81 @@
++#version 450
++
++#extension GL_GOOGLE_include_directive : require
++#extension GL_EXT_scalar_block_layout : require
++
++#define GAMESCOPE_FRAGMENT_PATH 1
++#include "descriptor_set.h"
++
++layout(binding = 0, scalar)
++uniform overdrive_t {
++    uint u_rotation;
++    uvec2 u_physSize;
++    float u_rise;
++    float u_fall;
++    uint u_table; // 0: the main panel, 81: the secondary one
++};
++
++layout(location = 0) out vec4 o_color;
++
++// The level to drive for one refresh so the panel reaches the wanted one, [shown][wanted], every
++// 32 levels and 255: the RG DDS's top NV3051F panel, then its bottom one. From rg-dds-overdrive's
++// measurement of the top panel (MIT License, Copyright (c) 2026 ctyldsley), adjusted to 240 fps films
++// of both so that every step lands at strength 0.8.
++const float c_lut[162] = float[162](
++    0.0, 51.8, 116.3, 169.0, 202.6, 223.6, 239.9, 251.9, 255.0,
++    0.0, 32.0, 89.3, 145.2, 190.6, 214.1, 232.6, 247.7, 255.0,
++    0.0, 16.2, 64.0, 119.5, 169.7, 202.6, 226.0, 243.6, 255.0,
++    0.0, 0.0, 44.3, 96.0, 150.4, 192.8, 219.7, 240.4, 255.0,
++    0.0, 0.0, 25.5, 70.2, 128.0, 172.7, 212.6, 237.7, 255.0,
++    0.0, 0.0, 8.5, 52.2, 104.9, 160.0, 203.7, 234.3, 255.0,
++    0.0, 0.0, 0.0, 33.0, 85.9, 135.5, 192.0, 230.3, 255.0,
++    0.0, 0.0, 0.0, 7.7, 62.8, 111.6, 173.5, 224.0, 255.0,
++    0.0, 0.0, 0.0, 0.0, 21.6, 65.6, 132.0, 206.4, 255.0,
++
++    0.0, 47.8, 104.5, 154.7, 189.3, 213.0, 231.9, 247.2, 255.0,
++    0.0, 32.0, 86.1, 139.0, 182.8, 207.3, 227.5, 244.7, 255.0,
++    0.0, 13.0, 64.0, 119.5, 169.7, 202.6, 226.0, 243.6, 255.0,
++    0.0, 0.0, 40.4, 96.0, 150.4, 192.8, 219.7, 240.4, 255.0,
++    0.0, 0.0, 17.8, 65.0, 128.0, 172.7, 212.6, 237.7, 255.0,
++    0.0, 0.0, 0.0, 43.4, 100.3, 160.0, 203.7, 234.3, 255.0,
++    0.0, 0.0, 0.0, 20.4, 77.5, 130.6, 192.0, 230.3, 255.0,
++    0.0, 0.0, 0.0, 0.0, 49.8, 101.9, 169.8, 224.0, 255.0,
++    0.0, 0.0, 0.0, 0.0, 0.3, 46.7, 120.0, 202.9, 255.0
++);
++
++uvec2 unrotate(uvec2 coord) {
++    switch (u_rotation) {
++        case 1u: return uvec2(u_physSize.y - 1u - coord.y, coord.x);
++        case 2u: return uvec2(u_physSize.x - 1u - coord.x, u_physSize.y - 1u - coord.y);
++        case 3u: return uvec2(coord.y, u_physSize.x - 1u - coord.x);
++        default: return coord;
++    }
++}
++
++float drive(float shown, float wanted) {
++    if (shown == wanted)
++        return wanted;
++
++    uint s = uint(min(int(shown) / 32, 7));
++    uint w = uint(min(int(wanted) / 32, 7));
++    float fs = (shown - float(s) * 32.0f) / (s == 7u ? 31.0f : 32.0f);
++    float fw = (wanted - float(w) * 32.0f) / (w == 7u ? 31.0f : 32.0f);
++
++    // Each cell is split along the shown == wanted diagonal, so a small step gets a small boost.
++    float corner = c_lut[u_table + s * 9u + w];
++    float opposite = c_lut[u_table + (s + 1u) * 9u + w + 1u];
++    float target = fw >= fs
++        ? corner * (1.0f - fw) + c_lut[u_table + s * 9u + w + 1u] * (fw - fs) + opposite * fs
++        : corner * (1.0f - fs) + c_lut[u_table + (s + 1u) * 9u + w] * (fs - fw) + opposite * fw;
++
++    return wanted + (target - wanted) * (wanted > shown ? u_rise : u_fall);
++}
++
++void main() {
++    ivec2 coord = ivec2(unrotate(uvec2(gl_FragCoord.xy)));
++    vec3 wanted = round(texelFetch(s_samplers[0], coord, 0).rgb * 255.0f);
++    vec3 shown = round(texelFetch(s_samplers[1], coord, 0).rgb * 255.0f);
++
++    vec3 color = vec3(drive(shown.r, wanted.r), drive(shown.g, wanted.g), drive(shown.b, wanted.b));
++    o_color = vec4(clamp(color / 255.0f, 0.0f, 1.0f), 1.0f);
++}
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index ae12e29..69e15e7 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -6197,6 +6197,31 @@ static bool paint_boot_splash( bool vblank )
+ // on the plane as is. Otherwise (a rotated panel, other sizes, or a buffer the plane refuses) the
+ // frame is composited into a panel-sized image, the composite rotating it (with one unscaled layer,
+ // a rotated-copy blit). The plane is never asked to rotate, see drm_secondary_t.
++// With drm_overdrive_secondary, a changed frame the size of the output is drawn past its levels for
++// one refresh, as OverdriveBaseLayer() does on the main panel, and shown as it is on the next.
++extern gamescope::ConVar<float> cv_drm_overdrive_secondary;
++extern gamescope::ConVar<bool> cv_drm_debug_overdrive;
++extern gamescope::ConVar<bool> cv_drm_overdrive_ahead;
++static gamescope::Rc<CVulkanTexture> s_pSecondaryShown;  // what the panel settles on
++// Its next overdriven copy, drawn before the refresh as DrawAhead() does for the main panel.
++static struct
++{
++	gamescope::Rc<CVulkanTexture> pWanted, pShown;
++	gamescope::Rc<CVulkanTexture> pImage;  // kept for the next frame if this one goes unused
++	float flStrength = 0.0f;
++	uint64_t ulSequence = 0;
++	bool bDrawn = false;  // since the last present
++	uint32_t uPause = 0;  // presents to go without
++	uint32_t uUsed = 0, uWasted = 0;
++} s_SecondaryAhead;
++
++static gamescope::Rc<CVulkanTexture> take_secondary_image( uint32_t uWidth, uint32_t uHeight )
++{
++	if ( gamescope::Rc<CVulkanTexture> pImage = std::exchange( s_SecondaryAhead.pImage, nullptr ) )
++		return pImage;
++	return vulkan_acquire_secondary_output_image( uWidth, uHeight );
++}
++
+ static void paint_secondary_output()
+ {
+ 	bool bNeedsFrame = false;
+@@ -6207,7 +6232,8 @@ static void paint_secondary_output()
+ 	static const steamcompmgr_win_t *s_pLastWindow = nullptr;
+ 	static uint64_t s_ulLastCommitId = UINT64_MAX;
+ 	const uint64_t ulCommitId = window_last_done_commit_id( w );
+-	if ( !bNeedsFrame && w == s_pLastWindow && ulCommitId == s_ulLastCommitId )
++	static bool s_bSettle = false;  // the frame on screen is an overdriven one
++	if ( !bNeedsFrame && !s_bSettle && w == s_pLastWindow && ulCommitId == s_ulLastCommitId )
+ 		return;
+ 
+ 	struct FrameInfo_t frameInfo = {};
+@@ -6234,13 +6260,55 @@ static void paint_secondary_output()
+ 	if ( w )
+ 		paint_window( &g_SecondaryFocus, w, w, &frameInfo, nullptr, 0, 1.0f, nullptr );
+ 
+-	enum class SecondaryPath { Unset, DirectScanout, DirectScanoutRotated, Composited };
++	enum class SecondaryPath { Unset, DirectScanout, DirectScanoutRotated, Composited, Overdriven };
+ 	static SecondaryPath s_eLastPath = SecondaryPath::Unset;
+ 	SecondaryPath ePath = SecondaryPath::DirectScanout;
+ 
+ 	const uint32_t uRotation = GetBackend()->GetSecondaryOutputRotation();
++	const bool bTransposed = ( uRotation & 1u ) != 0;
++	const uint32_t uPanelWidth = bTransposed ? g_uSecondaryOutputHeight : g_uSecondaryOutputWidth;
++	const uint32_t uPanelHeight = bTransposed ? g_uSecondaryOutputWidth : g_uSecondaryOutputHeight;
+ 	gamescope::SecondaryPresentResult eResult = gamescope::SecondaryPresentResult::Refused;
+-	if ( uRotation == 0 && frameInfo.layers.count() == 1 )
++
++	const float flOverdrive = g_bCompositeGraphics ? std::clamp( float( cv_drm_overdrive_secondary ), 0.0f, 1.0f ) : 0.0f;
++	gamescope::Rc<CVulkanTexture> pWanted;
++	if ( flOverdrive > 0.0f && frameInfo.layers.count() == 1 )
++	{
++		const FrameInfo_t::Layer_t &layer = frameInfo.layers.get( 0 );
++		if ( layer.tex && !layer.isYcbcr() && !layer.bPreRotated && layer.opacity >= 1.0f && layer.isScreenSize() &&
++		     layer.offset.x == 0.0f && layer.offset.y == 0.0f &&
++		     layer.tex->width() == g_uSecondaryOutputWidth && layer.tex->height() == g_uSecondaryOutputHeight )
++			pWanted = layer.tex;
++	}
++	if ( pWanted && s_pSecondaryShown && s_pSecondaryShown != pWanted )
++	{
++		auto &ahead = s_SecondaryAhead;
++		const bool bAhead = ahead.pWanted == pWanted && ahead.pShown == s_pSecondaryShown && ahead.flStrength == flOverdrive;
++		if ( ahead.pWanted && !bAhead )
++		{
++			ahead.uPause = 30;
++			ahead.uWasted++;
++		}
++		ahead.uUsed += bAhead;
++		ahead.pWanted = ahead.pShown = nullptr;
++		if ( gamescope::Rc<CVulkanTexture> pImage = take_secondary_image( uPanelWidth, uPanelHeight ) )
++		{
++			std::optional<uint64_t> oSequence = ahead.ulSequence;
++			if ( !bAhead )
++				oSequence = vulkan_overdrive( pWanted, s_pSecondaryShown, flOverdrive, pImage, uRotation );
++			if ( oSequence )
++			{
++				vulkan_wait( *oSequence, true );
++				ePath = SecondaryPath::Overdriven;
++				eResult = GetBackend()->PresentSecondary( pImage->GetBackendFb(), pImage->width(), pImage->height(), false );
++			}
++		}
++	}
++
++	if ( ePath == SecondaryPath::Overdriven )
++	{
++	}
++	else if ( uRotation == 0 && frameInfo.layers.count() == 1 )
+ 	{
+ 		const FrameInfo_t::Layer_t &layer = frameInfo.layers.get( 0 );
+ 		if ( layer.tex && layer.tex->GetBackendFb() && !layer.isYcbcr() && !layer.bPreRotated &&
+@@ -6270,10 +6338,8 @@ static void paint_secondary_output()
+ 	{
+ 		ePath = SecondaryPath::Composited;
+ 
+-		const bool bTransposed = ( uRotation & 1u ) != 0;
+-		gamescope::Rc<CVulkanTexture> pImage = vulkan_acquire_secondary_output_image(
+-			bTransposed ? g_uSecondaryOutputHeight : g_uSecondaryOutputWidth,
+-			bTransposed ? g_uSecondaryOutputWidth : g_uSecondaryOutputHeight );
++		gamescope::Rc<CVulkanTexture> pImage = take_secondary_image( uPanelWidth, uPanelHeight );
++		s_SecondaryAhead.pWanted = s_SecondaryAhead.pShown = nullptr;
+ 		if ( !pImage )
+ 			return;
+ 
+@@ -6288,7 +6354,30 @@ static void paint_secondary_output()
+ 	if ( eResult != gamescope::SecondaryPresentResult::Presented )
+ 		return;
+ 
+-	if ( ePath != s_eLastPath )
++	s_bSettle = ePath == SecondaryPath::Overdriven;
++	s_pSecondaryShown = pWanted;
++	if ( !pWanted || s_SecondaryAhead.pWanted == pWanted )
++		s_SecondaryAhead.pWanted = s_SecondaryAhead.pShown = nullptr;
++	s_SecondaryAhead.bDrawn = false;
++	if ( s_SecondaryAhead.uPause )
++		s_SecondaryAhead.uPause--;
++	if ( cv_drm_debug_overdrive )
++	{
++		static uint32_t s_uDrawn, s_uPlain;
++		static uint64_t s_ulLast;
++		s_uDrawn += s_bSettle;
++		s_uPlain += !s_bSettle;
++		const uint64_t ulNow = get_time_in_nanos();
++		if ( ulNow - s_ulLast >= 1'000'000'000ul )
++		{
++			xwm_log.infof( "Secondary output: %u overdriven, %u of them ahead, %u drawn ahead for nothing, %u as they are", s_uDrawn,
++				s_SecondaryAhead.uUsed, s_SecondaryAhead.uWasted, s_uPlain );
++			s_uDrawn = s_uPlain = s_SecondaryAhead.uUsed = s_SecondaryAhead.uWasted = 0;
++			s_ulLast = ulNow;
++		}
++	}
++
++	if ( ePath != s_eLastPath && ePath != SecondaryPath::Overdriven )
+ 	{
+ 		xwm_log.infof( "Secondary output: %s", ePath == SecondaryPath::DirectScanout ? "direct scanout" :
+ 			ePath == SecondaryPath::DirectScanoutRotated ? "direct scanout, rotated on the plane" : "composited" );
+@@ -9058,6 +9147,73 @@ void handle_done_commits_xwayland( xwayland_ctx_t *ctx, bool vblank, uint64_t vb
+ 	ctx->doneCommits->listCommitsDone.swap( commits_before_their_time );
+ }
+ 
++// The window's oldest frame that is ready and waits for its vblank.
++static gamescope::Rc<CVulkanTexture> next_ready_texture( steamcompmgr_win_t *w )
++{
++	CommitDoneList_t *pDone = w->xwayland().ctx->doneCommits.get();
++	std::lock_guard<std::mutex> lock( pDone->listCommitsDoneLock );
++	for ( const CommitDoneEntry_t &entry : pDone->listCommitsDone )
++	{
++		if ( entry.winSeq != w->seq )
++			continue;
++		for ( const auto &commit : w->commit_queue )
++		{
++			if ( commit->commitID == entry.commitID )
++				return commit->vulkanTex;
++		}
++	}
++	return nullptr;
++}
++
++// The base layer's next frame: latched but not painted, or ready and waiting for its vblank.
++static gamescope::Rc<CVulkanTexture> next_base_texture()
++{
++	global_focus_t *pFocus = GetCurrentFocus();
++	steamcompmgr_win_t *w = pFocus ? pFocus->focusWindow : nullptr;
++	if ( !w || w->type != steamcompmgr_win_type_t::XWAYLAND )
++		return nullptr;
++
++	if ( hasRepaint )
++		return pFocus->HeldCommits[ HELD_COMMIT_BASE ] ? pFocus->HeldCommits[ HELD_COMMIT_BASE ]->vulkanTex : nullptr;
++
++	return next_ready_texture( w );
++}
++
++static void draw_secondary_ahead()
++{
++	auto &ahead = s_SecondaryAhead;
++	const float flStrength = std::clamp( float( cv_drm_overdrive_secondary ), 0.0f, 1.0f );
++	steamcompmgr_win_t *w = g_SecondaryFocus.focusWindow;
++	if ( flStrength <= 0.0f || !cv_drm_overdrive_ahead || !g_bCompositeGraphics || !s_pSecondaryShown || ahead.bDrawn || ahead.uPause ||
++	     !w || w->type != steamcompmgr_win_type_t::XWAYLAND )
++		return;
++
++	// Latched but not painted, or the next one.
++	gamescope::Rc<commit_t> pLatched;
++	get_window_last_done_commit( w, pLatched );
++	gamescope::Rc<CVulkanTexture> pNext = pLatched && pLatched->vulkanTex != s_pSecondaryShown ? pLatched->vulkanTex : next_ready_texture( w );
++	if ( !pNext || pNext == s_pSecondaryShown || pNext->isYcbcr() ||
++	     pNext->width() != g_uSecondaryOutputWidth || pNext->height() != g_uSecondaryOutputHeight ||
++	     ( ahead.pWanted == pNext && ahead.pShown == s_pSecondaryShown && ahead.flStrength == flStrength ) )
++		return;
++
++	const uint32_t uRotation = GetBackend()->GetSecondaryOutputRotation();
++	const bool bTransposed = ( uRotation & 1u ) != 0;
++	ahead.pWanted = ahead.pShown = nullptr;
++	ahead.pImage = take_secondary_image( bTransposed ? g_uSecondaryOutputHeight : g_uSecondaryOutputWidth,
++		bTransposed ? g_uSecondaryOutputWidth : g_uSecondaryOutputHeight );
++	if ( !ahead.pImage )
++		return;
++	if ( std::optional<uint64_t> oSequence = vulkan_overdrive( pNext, s_pSecondaryShown, flStrength, ahead.pImage, uRotation ) )
++	{
++		ahead.pWanted = pNext;
++		ahead.pShown = s_pSecondaryShown;
++		ahead.flStrength = flStrength;
++		ahead.ulSequence = *oSequence;
++		ahead.bDrawn = true;
++	}
++}
++
+ void handle_done_commits_xdg( bool vblank, uint64_t vblank_idx )
+ {
+ 	std::lock_guard<std::mutex> lock( g_steamcompmgr_xdg_done_commits->listCommitsDoneLock );
+@@ -11951,6 +12107,11 @@ steamcompmgr_main(int argc, char **argv)
+ 			}
+ 		}
+ 
++		if ( GetBackend()->WantsDrawAhead() )
++			GetBackend()->DrawAhead( next_base_texture().get() );
++		if ( g_bSecondaryOutput )
++			draw_secondary_ahead();
++
+ 		publish_mangoapp_snapshot();
+ 		publish_mangoapp_connector_snapshots();
+ 		relay_mangoapp_control();

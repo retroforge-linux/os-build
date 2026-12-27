@@ -57,6 +57,15 @@ _pow_cpu_leave() {
 # lost power, rebooted, or took an update while asleep (post-install copies /var into the new slot)
 # came back with Wi-Fi and Bluetooth soft-blocked (Air X, 2026-10-23). The player's own choices do not
 # live in rfkill: OGUI sets NetworkManager's WirelessEnabled (kept in its state file) and BlueZ's Powered.
+#
+# A Bluetooth adapter that is switched off is left alone: BlueZ powers an adapter on when its block is
+# lifted, so blocking it here turned Bluetooth on at every wake.
+_pow_bt_off() {  # $1 = rfkill dir; true only when BlueZ says the adapter is off
+  [ "$(cat "$1/type" 2>/dev/null)" = bluetooth ] || return 1
+  [ "$(busctl --timeout=2 --auto-start=no get-property org.bluez "/org/bluez/$(cat "$1/name" 2>/dev/null)" \
+       org.bluez.Adapter1 Powered 2>/dev/null)" = "b false" ]
+}
+: "${POWER_RFKILL_GLOB:=/sys/class/rfkill/rfkill*}"
 _pow_rf_enter() {
   # Save the connected AP's freq (while still associated) so _pow_rf_leave can prime the
   # scan cache on that one channel at resume instead of eating ath12k/WCN7850's slow
@@ -71,9 +80,10 @@ _pow_rf_enter() {
   fi
 
   : > "$POWER_STATE_DIR/rfkill"
-  for d in /sys/class/rfkill/rfkill*; do
+  for d in $POWER_RFKILL_GLOB; do
     [ -w "$d/soft" ] || continue
     [ "$(cat "$d/soft" 2>/dev/null)" = 0 ] || continue
+    _pow_bt_off "$d" && continue
     echo 1 > "$d/soft" 2>/dev/null && basename "$d" >> "$POWER_STATE_DIR/rfkill"
   done
 }

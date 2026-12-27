@@ -27,9 +27,13 @@ extends RefCounted
 ##    RETROFORGE_SECONDARY_PANEL_OLED for its second panel). gamescope moves the picture 2 px a minute
 ##    there from its start (retroforge-session --pixel-shift, gamescope 0061); turned off here, it is
 ##    turned off through gamescopectl at every start of the shell.
+##  - LCD overdrive: only on a board whose profile sets RETROFORGE_PANEL_OVERDRIVE (or
+##    RETROFORGE_SECONDARY_PANEL_OVERDRIVE for its second panel), so far the RG DDS. gamescope starts
+##    with it off (gamescope 0069); turned on here, it is turned on through gamescopectl at the
+##    profile's strength, at every start of the shell.
 ##
-## The first two and Pixel shift are stored in OGUI's settings (section "retroforge"); absent = the
-## profile default (Pixel shift: on).
+## The first two, Pixel shift and LCD overdrive are stored in OGUI's settings (section "retroforge");
+## absent = the profile default (Pixel shift: on, LCD overdrive: off).
 
 const DisplayConf := preload("display_conf.gd")
 const SECTION := "retroforge"
@@ -51,6 +55,7 @@ var _resolution: Control  # OGUI Dropdown
 var _reduced_ui: Control  # OGUI Toggle
 var _vulkan: Control  # OGUI Toggle, only where the board starts the shell on OpenGL
 var _pixel_shift: Control  # OGUI Toggle, only on a board with an OLED panel
+var _overdrive: Control  # OGUI Toggle, only on a board that drives a slow LCD harder
 var gamescope_tool := "gamescopectl"  # a seam for tests
 var _backgrounded := false  # a game has the foreground; the shell is only an overlay
 ## The output size, read once before the shell's display is first resized; shared with the game
@@ -67,6 +72,8 @@ func apply_all(scene_tree: SceneTree) -> void:
 	apply_reduced_ui(reduced_ui_enabled())
 	if not pixel_shift_enabled():
 		apply_pixel_shift(false)
+	if overdrive_enabled():
+		apply_overdrive(true)
 
 
 ## Add the two rows to Settings > Display. False when its layout is not the expected one.
@@ -121,11 +128,22 @@ func attach() -> bool:
 		box.move_child(_pixel_shift, index + (3 if _vulkan else 2))
 		_pixel_shift.button_pressed = pixel_shift_enabled()
 		_pixel_shift.toggled.connect(_on_pixel_shift_toggled)
+
+	if not overdrive_switches().is_empty():
+		_overdrive = toggle_scene.instantiate()
+		_overdrive.name = "RetroForgeOverdrive"
+		_overdrive.text = "LCD overdrive"
+		_overdrive.description = "Push the screen's pixels harder when the picture changes, so moving things smear less."
+		_overdrive.separator_visible = false
+		box.add_child(_overdrive)
+		box.move_child(_overdrive, index + (3 if _vulkan else 2))
+		_overdrive.button_pressed = overdrive_enabled()
+		_overdrive.toggled.connect(_on_overdrive_toggled)
 	return true
 
 
 func detach() -> void:
-	for n in [_resolution, _reduced_ui, _vulkan, _pixel_shift]:
+	for n in [_resolution, _reduced_ui, _vulkan, _pixel_shift, _overdrive]:
 		if is_instance_valid(n):
 			n.queue_free()
 
@@ -155,6 +173,34 @@ func _on_pixel_shift_toggled(on: bool) -> void:
 	settings.set_value(SECTION, "pixel_shift", on)
 	apply_pixel_shift(on)
 	logger.info("pixel shift " + ("on" if on else "off"))
+
+
+## gamescope's overdrive switches of this board's slow LCDs, each with the profile's strength.
+static func overdrive_switches() -> Dictionary:
+	var out := {}
+	for pair in [["drm_overdrive", "RETROFORGE_PANEL_OVERDRIVE"], ["drm_overdrive_secondary", "RETROFORGE_SECONDARY_PANEL_OVERDRIVE"]]:
+		var strength := OS.get_environment(pair[1])
+		if strength.to_float() > 0.0:
+			out[pair[0]] = strength
+	return out
+
+
+func overdrive_enabled() -> bool:
+	return settings.get_value(SECTION, "lcd_overdrive", false) as bool
+
+
+func apply_overdrive(on: bool) -> void:
+	var switches := overdrive_switches()
+	for switch in switches:
+		var out := []
+		if OS.execute(gamescope_tool, [switch, switches[switch] if on else "0"], out, true) != 0:
+			logger.warn("could not set %s: %s" % [switch, "".join(out).strip_edges()])
+
+
+func _on_overdrive_toggled(on: bool) -> void:
+	settings.set_value(SECTION, "lcd_overdrive", on)
+	apply_overdrive(on)
+	logger.info("LCD overdrive " + ("on" if on else "off"))
 
 
 static func _keys() -> Array:

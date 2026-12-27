@@ -1,0 +1,203 @@
+From: Alexandr Zubtsov <devizure@mainlining.org>
+Date: Thu, 4 Jun 2026 11:08:39 +0300
+Subject: [PATCH] soc: qcom: llcc: add Lamma
+
+Add the system cache table of Lamma, the smaller Palawan (SM7675).
+
+[ISLAND1: reserve ways 0xff, as the vendor's cliffs7 table does]
+---
+ drivers/soc/qcom/llcc-qcom.c | 160 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 160 insertions(+)
+
+diff --git a/drivers/soc/qcom/llcc-qcom.c b/drivers/soc/qcom/llcc-qcom.c
+index 733999867bbf..7413ff106876 100644
+--- a/drivers/soc/qcom/llcc-qcom.c
++++ b/drivers/soc/qcom/llcc-qcom.c
+@@ -433,6 +433,151 @@ static const struct llcc_slice_config eliza_data[] = {
+ 	},
+ };
+ 
++static const struct llcc_slice_config lamma_data[] = {
++	{
++		.usecase_id = LLCC_CPUSS,
++		.slice_id = 1,
++		.max_cap = 3200,
++		.priority = 0,
++		.bonus_ways = 0x3fff,
++		.cache_mode = 0,
++		.activate_on_init = true,
++	}, {
++		.usecase_id = LLCC_VIDSC0,
++		.slice_id = 2,
++		.max_cap = 128,
++		.priority = 3,
++		.fixed_size = true,
++		.bonus_ways = 0x3fff,
++		.cache_mode = 0,
++	}, {
++		.usecase_id = LLCC_AUDIO,
++		.slice_id = 6,
++		.max_cap = 256,
++		.priority = 1,
++		.fixed_size = true,
++		.bonus_ways = 0x3fff,
++		.cache_mode = 0,
++	}, {
++		.usecase_id = LLCC_MDMHPGRW,
++		.slice_id = 25,
++		.max_cap = 1024,
++		.priority = 3,
++		.bonus_ways = 0x3fff,
++		.cache_mode = 0,
++	}, {
++		.usecase_id = LLCC_GPUHTW,
++		.slice_id = 11,
++		.max_cap = 256,
++		.priority = 1,
++		.fixed_size = true,
++		.bonus_ways = 0x3fff,
++		.cache_mode = 0,
++	}, {
++		.usecase_id = LLCC_GPU,
++		.slice_id = 9,
++		.max_cap = 3200,
++		.priority = 1,
++		.bonus_ways = 0x3fff,
++		.cache_mode = 0,
++		.write_scid_en = true,
++		.write_scid_cacheable_en = true,
++	}, {
++		.usecase_id = LLCC_MMUHWT,
++		.slice_id = 18,
++		.max_cap = 512,
++		.priority = 1,
++		.fixed_size = true,
++		.bonus_ways = 0x3fff,
++		.cache_mode = 0,
++		.activate_on_init = true,
++	}, {
++		.usecase_id = LLCC_DISP,
++		.slice_id = 16,
++		.max_cap = 3584,
++		.priority = 1,
++		.fixed_size = true,
++		.bonus_ways = 0x3fff,
++		.cache_mode = 2,
++	}, {
++		.usecase_id = LLCC_MDMHPFX,
++		.slice_id = 24,
++		.max_cap = 1024,
++		.priority = 3,
++		.fixed_size = true,
++		.bonus_ways = 0x3fff,
++		.cache_mode = 0,
++	}, {
++		.usecase_id = LLCC_MDMPNG,
++		.slice_id = 27,
++		.max_cap = 256,
++		.priority = 3,
++		.fixed_size = true,
++		.bonus_ways = 0x3fff,
++		.cache_mode = 0,
++	}, {
++		.usecase_id = LLCC_MODPE,
++		.slice_id = 29,
++		.max_cap = 64,
++		.priority = 1,
++		.fixed_size = true,
++		.bonus_ways = 0x3c00,
++		.cache_mode = 0,
++		.alloc_oneway_en = true,
++	}, {
++		.usecase_id = LLCC_WRCACHE,
++		.slice_id = 31,
++		.max_cap = 512,
++		.priority = 1,
++		.fixed_size = true,
++		.bonus_ways = 0x3fff,
++		.cache_mode = 0,
++		.activate_on_init = true,
++	}, {
++		.usecase_id = LLCC_CAMEXP0,
++		.slice_id = 4,
++		.max_cap = 256,
++		.priority = 3,
++		.fixed_size = true,
++		.bonus_ways = 0xf,
++		.cache_mode = 0,
++	}, {
++		.usecase_id = LLCC_CAMEXP1,
++		.slice_id = 7,
++		.max_cap = 1536,
++		.priority = 2,
++		.fixed_size = true,
++		.bonus_ways = 0x3ff0,
++		.cache_mode = 2,
++	}, {
++		.usecase_id = LLCC_LCPDARE,
++		.slice_id = 30,
++		.max_cap = 128,
++		.priority = 3,
++		.fixed_size = true,
++		.bonus_ways = 0x3fff,
++		.cache_mode = 0,
++		.activate_on_init = true,
++		.alloc_oneway_en = true,
++	}, {
++		.usecase_id = LLCC_AENPU,
++		.slice_id = 3,
++		.max_cap = 2048,
++		.priority = 1,
++		.fixed_size = true,
++		.bonus_ways = 0x3fff,
++		.cache_mode = 2,
++	}, {
++		.usecase_id = LLCC_ISLAND1,
++		.slice_id = 12,
++		.max_cap = 2048,
++		.priority = 7,
++		.fixed_size = true,
++		.res_ways = 0xff,
++		.cache_mode = 0,
++	},
++};
++
+ static const struct llcc_slice_config glymur_data[] = {
+ 	{
+ 		.usecase_id = LLCC_CPUSS,
+@@ -4434,6 +4579,15 @@ static const struct qcom_llcc_config kaanapali_cfg[] = {
+ 	},
+ };
+ 
++static const struct qcom_llcc_config lamma_cfg[] = {
++	{
++		.sct_data	= lamma_data,
++		.size		= ARRAY_SIZE(lamma_data),
++		.reg_offset	= llcc_v2_1_reg_offset,
++		.edac_reg_offset = &llcc_v2_1_edac_reg_offset,
++	},
++};
++
+ static const struct qcom_llcc_config glymur_cfg[] = {
+ 	{
+ 		.sct_data	= glymur_data,
+@@ -4706,6 +4860,11 @@ static const struct qcom_sct_config kaanapali_cfgs = {
+ 	.num_config	= ARRAY_SIZE(kaanapali_cfg),
+ };
+ 
++static const struct qcom_sct_config lamma_cfgs = {
++	.llcc_config	= lamma_cfg,
++	.num_config	= ARRAY_SIZE(lamma_cfg),
++};
++
+ static const struct qcom_sct_config glymur_cfgs = {
+ 	.llcc_config	= glymur_cfg,
+ 	.num_config	= ARRAY_SIZE(glymur_cfg),
+@@ -5646,6 +5805,7 @@ static int qcom_llcc_probe(struct platform_device *pdev)
+ static const struct of_device_id qcom_llcc_of_match[] = {
+ 	{ .compatible = "qcom,eliza-llcc", .data = &eliza_cfgs },
+ 	{ .compatible = "qcom,glymur-llcc", .data = &glymur_cfgs },
++	{ .compatible = "qcom,lamma-llcc", .data = &lamma_cfgs },
+ 	{ .compatible = "qcom,hawi-llcc", .data = &hawi_sct_cfgs },
+ 	{ .compatible = "qcom,ipq5424-llcc", .data = &ipq5424_cfgs},
+ 	{ .compatible = "qcom,kaanapali-llcc", .data = &kaanapali_cfgs},

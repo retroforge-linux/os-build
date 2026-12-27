@@ -1,0 +1,90 @@
+From: sunshineinabox <aqemail@gmail.com>
+Subject: [PATCH] freedreno: A735 registers from the stock blob
+
+FD735 shares its table with the Adreno X1-45. The stock driver on the
+Anbernic RG DDS writes four of those registers differently and leaves
+EOLM/EOGM off. Give 43030B00 its own entry with the stock values.
+---
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index a7337ff692c..beb6a07e181 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -1269,7 +1269,6 @@ add_gpus([
+ 
+ add_gpus([
+         GPUId(chip_id=0xffff43030c00, name="Adreno X1-45"),
+-        GPUId(chip_id=0xffff43030B00, name="FD735"),
+         GPUId(chip_id=0xffff43030E01, name="Adreno (TM) 735"),
+     ], A6xxGPUInfo(
+         CHIP.A7XX,
+@@ -1329,6 +1328,70 @@ add_gpus([
+         ],
+     ))
+ 
++# Adreno 735 in the Snapdragon G2 Gen 2 (Anbernic RG DDS), with the values its
++# stock driver writes.
++add_gpus([
++        GPUId(chip_id=0xffff43030B00, name="FD735"),
++    ], A6xxGPUInfo(
++        CHIP.A7XX,
++        # The stock driver leaves EOLM/EOGM off.
++        [a7xx_base, a7xx_gen2,
++         GPUProps(enable_tp_ubwc_flag_hint = True, has_eolm_eogm = False)],
++        num_ccu = 3,
++        tile_align_w = 96,
++        tile_align_h = 32,
++        tile_max_w = 2016,
++        tile_max_h = 2032,
++        num_vsc_pipes = 32,
++        cs_shared_mem_size = 32 * 1024,
++        wave_granularity = 2,
++        fibers_per_sp = 128 * 2 * 16,
++        raw_magic_regs = [
++            [A6XXRegs.REG_A6XX_UCHE_CACHE_WAYS, 0x00000000],
++            [A6XXRegs.REG_A6XX_TPL1_DBG_ECO_CNTL, 0x11100000],
++            [A6XXRegs.REG_A6XX_TPL1_DBG_ECO_CNTL1, 0x00040700],
++
++            [A6XXRegs.REG_A6XX_SP_CHICKEN_BITS, 0x10000400],
++            [A6XXRegs.REG_A7XX_SP_CHICKEN_BITS_1, 0x00400400],
++            [A6XXRegs.REG_A7XX_SP_CHICKEN_BITS_2, 0x00430800],
++            [A6XXRegs.REG_A7XX_SP_CHICKEN_BITS_3, 0x00000000],
++            [A6XXRegs.REG_A7XX_UCHE_UNKNOWN_0E10, 0x00000000],
++            [A6XXRegs.REG_A7XX_UCHE_UNKNOWN_0E11, 0x00000080],
++            [A6XXRegs.REG_A7XX_SP_HLSQ_DBG_ECO_CNTL, 0x00000000],
++            [A6XXRegs.REG_A6XX_SP_DBG_ECO_CNTL, 0x10000000],
++            [A6XXRegs.REG_A6XX_PC_MODE_CNTL, 0x1f1f],
++            [A6XXRegs.REG_A6XX_PC_DBG_ECO_CNTL, 0x00100000],
++            [A6XXRegs.REG_A7XX_PC_UNKNOWN_9E24, 0x01585600],
++            [A6XXRegs.REG_A7XX_VFD_DBG_ECO_CNTL, 0x00008000],
++            [A6XXRegs.REG_A7XX_SP_ISDB_CNTL, 0x00000000],
++            [A6XXRegs.REG_A7XX_SP_UNKNOWN_AE6A, 0x00000000],
++            [A6XXRegs.REG_A7XX_SP_HLSQ_TIMEOUT_THRESHOLD_DP, 0x00000080],
++            [A6XXRegs.REG_A7XX_SP_HLSQ_DBG_ECO_CNTL_1, 0x00000000],
++            [A6XXRegs.REG_A7XX_SP_HLSQ_MODE_CNTL, 0x00000000],
++            [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB01, 0x00000000],
++            [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
++            [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
++
++            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2,   0x00000000],
++            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2+1, 0x00000000],
++            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4,   0x00000000],
++            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4+1, 0x00000000],
++            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6,   0x00000000],
++            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6+1, 0x00000000],
++
++            [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
++            [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00004800],
++
++            [A6XXRegs.REG_A6XX_RB_RBP_CNTL,       0x0],
++            [A6XXRegs.REG_A7XX_RB_UNKNOWN_8E79,   0x00000000],
++            [A6XXRegs.REG_A7XX_RB_LRZ_CNTL2,      0x00000000],
++            [A6XXRegs.REG_A7XX_RB_CCU_DBG_ECO_CNTL, 0x02080000],
++            [A6XXRegs.REG_A6XX_VPC_DBG_ECO_CNTL,  0x02000000],
++            [A6XXRegs.REG_A6XX_UCHE_UNKNOWN_0E12, 0x40000000],
++            [A6XXRegs.REG_A6XX_RB_DBG_ECO_CNTL,   0x00000001],
++        ],
++    ))
++
+ add_gpus([
+         GPUId(740), # Deprecated, used for dev kernels.
+         GPUId(chip_id=0x43050a01, name="FD740"), # KGSL, no speedbin data

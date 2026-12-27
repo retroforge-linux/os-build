@@ -1,0 +1,90 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Sat, 26 Dec 2026 22:20:00 -0800
+Subject: [PATCH] ASoC: codecs: lpass-tx-macro: track every active decimator
+
+The driver remembers one active decimator per DAI. With two of them on,
+switching the first off makes it ignore the second, which stays on, and
+only the last one is muted. Use active_ch_mask for all of them, as the
+va macro and the vendor driver do.
+
+mute_stream() also unmuted a decimator right after power up, before the
+40 or 100 ms the microphone needs to settle, so a capture could start with
+a pop. Leave it to the delayed unmute while that is pending.
+
+Signed-off-by: sunshineinabox <aqemail@gmail.com>
+---
+diff --git a/sound/soc/codecs/lpass-tx-macro.c b/sound/soc/codecs/lpass-tx-macro.c
+index 0a63166ec..bcd2e52e5 100644
+--- a/sound/soc/codecs/lpass-tx-macro.c
++++ b/sound/soc/codecs/lpass-tx-macro.c
+@@ -272,7 +272,6 @@ struct tx_macro {
+ 	struct tx_mute_work tx_mute_dwork[NUM_DECIMATORS];
+ 	unsigned long active_ch_mask[TX_MACRO_MAX_DAIS];
+ 	unsigned long active_ch_cnt[TX_MACRO_MAX_DAIS];
+-	int active_decimator[TX_MACRO_MAX_DAIS];
+ 	struct regmap *regmap;
+ 	struct clk *mclk;
+ 	struct clk *npl;
+@@ -888,20 +887,15 @@ static int tx_macro_tx_mixer_put(struct snd_kcontrol *kcontrol,
+ 	u32 enable = ucontrol->value.integer.value[0];
+ 	struct tx_macro *tx = snd_soc_component_get_drvdata(component);
+ 
+-	if (enable) {
+-		if (tx->active_decimator[dai_id] == dec_id)
+-			return 0;
++	if (!!enable == test_bit(dec_id, &tx->active_ch_mask[dai_id]))
++		return 0;
+ 
++	if (enable) {
+ 		set_bit(dec_id, &tx->active_ch_mask[dai_id]);
+ 		tx->active_ch_cnt[dai_id]++;
+-		tx->active_decimator[dai_id] = dec_id;
+ 	} else {
+-		if (tx->active_decimator[dai_id] == -1)
+-			return 0;
+-
+ 		tx->active_ch_cnt[dai_id]--;
+ 		clear_bit(dec_id, &tx->active_ch_mask[dai_id]);
+-		tx->active_decimator[dai_id] = -1;
+ 	}
+ 	snd_soc_dapm_mixer_update_power(widget->dapm, kcontrol, enable, update);
+ 
+@@ -1194,20 +1188,15 @@ static int tx_macro_digital_mute(struct snd_soc_dai *dai, int mute, int stream)
+ 	struct tx_macro *tx = snd_soc_component_get_drvdata(component);
+ 	u8 decimator;
+ 
+-	/* active decimator not set yet */
+-	if (tx->active_decimator[dai->id] == -1)
+-		return 0;
+-
+-	decimator = tx->active_decimator[dai->id];
++	for_each_set_bit(decimator, &tx->active_ch_mask[dai->id], TX_MACRO_DEC_MAX) {
++		/* Just powered up: tx_mute_dwork unmutes it once it has settled */
++		if (!mute && delayed_work_pending(&tx->tx_mute_dwork[decimator].dwork))
++			continue;
+ 
+-	if (mute)
+ 		snd_soc_component_write_field(component,
+ 					      CDC_TXn_TX_PATH_CTL(decimator),
+-					      CDC_TXn_PGA_MUTE_MASK, 0x1);
+-	else
+-		snd_soc_component_update_bits(component,
+-					      CDC_TXn_TX_PATH_CTL(decimator),
+-					      CDC_TXn_PGA_MUTE_MASK, 0x0);
++					      CDC_TXn_PGA_MUTE_MASK, !!mute);
++	}
+ 
+ 	return 0;
+ }
+@@ -2314,11 +2303,6 @@ static int tx_macro_probe(struct platform_device *pdev)
+ 
+ 	tx->dev = dev;
+ 
+-	/* Set active_decimator default value */
+-	tx->active_decimator[TX_MACRO_AIF1_CAP] = -1;
+-	tx->active_decimator[TX_MACRO_AIF2_CAP] = -1;
+-	tx->active_decimator[TX_MACRO_AIF3_CAP] = -1;
+-
+ 	/* set MCLK and NPL rates */
+ 	ret = clk_set_rate(tx->mclk, MCLK_FREQ);
+ 	if (ret)

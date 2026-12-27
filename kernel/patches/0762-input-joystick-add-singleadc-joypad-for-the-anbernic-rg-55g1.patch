@@ -27,11 +27,13 @@ confirmed on hardware.
  the start-up zero sampling now moves the stick defaults and gives each trigger its
  rest point are gone; the old defaults
  are the compiled joypad-cal defaults.]
+[retroforge: for the RG DDS, the highest GPIO comes from the pin controller's gpio-ranges
+ (as in ROCKNIX's patch for it), and the direct SE3 register path is the SM4450's only.]
 ---
- drivers/input/joystick/Kconfig            |   14 +
- drivers/input/joystick/Makefile           |    1 +
- drivers/input/joystick/singleadc-joypad.c | 1350 +++++++++++++++++++++++++++++
- 3 files changed, 1365 insertions(+)
+ drivers/input/joystick/Kconfig            |   14 
+ drivers/input/joystick/Makefile           |    1 
+ drivers/input/joystick/singleadc-joypad.c | 1356 +++++++++++++++++++++++++++++
+ 3 files changed, 1371 insertions(+)
 
 diff --git a/drivers/input/joystick/Kconfig b/drivers/input/joystick/Kconfig
 index 269bcd961..0653b54b6 100644
@@ -72,10 +74,10 @@ index a10dd050d..cf1a09ad1 100644
  obj-$(CONFIG_JOYSTICK_SPACEBALL)	+= spaceball.o
 diff --git a/drivers/input/joystick/singleadc-joypad.c b/drivers/input/joystick/singleadc-joypad.c
 new file mode 100644
-index 000000000..d3e9924e9
+index 000000000..069e70736
 --- /dev/null
 +++ b/drivers/input/joystick/singleadc-joypad.c
-@@ -0,0 +1,1350 @@
+@@ -0,0 +1,1356 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +/*
 + * Anbernic single-ADC / MCU-SPI dual-joystick gamepad driver
@@ -117,7 +119,6 @@ index 000000000..d3e9924e9
 +#define TLMM_CTL_PULL_UP	0x3
 +#define TLMM_IO_IN		BIT(0)
 +#define TLMM_IO_OUT		BIT(1)
-+#define TLMM_MAX_GPIO		136
 +
 +/* GENI SE3 @ 0x98c000 — MCU analog sticks / LT / RT */
 +#define RG55_GENI_SPI_PHYS	0x0098c000UL
@@ -706,6 +707,7 @@ index 000000000..d3e9924e9
 +				  int *gpio, bool *active_low)
 +{
 +	struct of_phandle_args args;
++	u32 ngpio = 0;
 +	int ret;
 +
 +	ret = of_parse_phandle_with_args(np, prop, "#gpio-cells", 0, &args);
@@ -715,9 +717,11 @@ index 000000000..d3e9924e9
 +	*gpio = args.args[0];
 +	*active_low = args.args_count > 1 &&
 +		      (args.args[1] & GPIO_ACTIVE_LOW);
++	/* The TLMM's own line count: 137 on SM4450, 179 on Palawan */
++	of_property_read_u32_index(args.np, "gpio-ranges", 3, &ngpio);
 +	of_node_put(args.np);
 +
-+	if (*gpio < 0 || *gpio > TLMM_MAX_GPIO)
++	if (*gpio < 0 || *gpio >= ngpio)
 +		return -EINVAL;
 +	return 0;
 +}
@@ -768,7 +772,7 @@ index 000000000..d3e9924e9
 +{
 +	u32 val;
 +
-+	if (!jp->gpio_live || gpio < 0 || gpio > TLMM_MAX_GPIO)
++	if (!jp->gpio_live || gpio < 0)
 +		return;
 +
 +	if (tlmm_read(jp, gpio, 0x0, &val))
@@ -782,7 +786,7 @@ index 000000000..d3e9924e9
 +{
 +	u32 ctl, io;
 +
-+	if (!jp->gpio_live || gpio < 0 || gpio > TLMM_MAX_GPIO)
++	if (!jp->gpio_live || gpio < 0)
 +		return;
 +
 +	if (tlmm_read(jp, gpio, 0x0, &ctl) || tlmm_read(jp, gpio, 0x4, &io))
@@ -1266,7 +1270,11 @@ index 000000000..d3e9924e9
 +#ifdef SUPPORT_MCU_SPI_ADC
 +	/* MCU needs 3V3 (gpio95) from power_setup; give it time to boot. */
 +	msleep(30);
-+	if (joypad_mmio_spi_init(dev))
++	/*
++	 * The MMIO path is SM4450's SE3 at a fixed address. Other SoCs have
++	 * another block there and use the mcu,spi_joystick SPI client.
++	 */
++	if (of_machine_is_compatible("qcom,sm4450") && joypad_mmio_spi_init(dev))
 +		dev_warn(dev, "MCU SPI MMIO init failed; LT/RT/sticks off\n");
 +#endif
 +

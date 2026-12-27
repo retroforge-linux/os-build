@@ -184,6 +184,9 @@ fi
 if [ -n "${RETROFORGE_SECONDARY_CONNECTOR:-}" ] && [ "$RETROFORGE_SECONDARY_PANEL_OLED" = 1 ]; then
   GS_ARGS="$GS_ARGS --secondary-pixel-shift"
 fi
+# LCD overdrive strengths, 0 to 1, for the plugin's switch to give gamescope (patches/0069). Off until
+# the switch is turned on.
+export RETROFORGE_PANEL_OVERDRIVE="${RETROFORGE_PANEL_OVERDRIVE:-0}" RETROFORGE_SECONDARY_PANEL_OVERDRIVE="${RETROFORGE_SECONDARY_PANEL_OVERDRIVE:-0}"
 
 # Seat access: let libseat AUTO-PICK its backend — inside our logind session it selects the
 # LOGIND backend, exactly like SteamOS (which enables seatd but never forces it). This is

@@ -211,6 +211,11 @@ oled() { env -i "$@" /bin/sh -c 'GS_ARGS=; . "$1"; printf "%s" "$GS_ARGS"' sh "$
 [ "$(oled RETROFORGE_PANEL_OLED=1 RETROFORGE_SECONDARY_PANEL_OLED=1)" = " --pixel-shift" ] \
   && ok "no second output driven: no --secondary-pixel-shift" || bad "--secondary-pixel-shift without a second output"
 rm -f "$OLEDB"
+grep -q 'lcd-overdrive' "$SESSION" && bad "LCD overdrive is on from the start, not from the plugin's switch" || ok "LCD overdrive: off until the plugin's switch turns it on"
+grep -q '^export RETROFORGE_PANEL_OVERDRIVE=.* RETROFORGE_SECONDARY_PANEL_OVERDRIVE=' "$SESSION" && ok "a slow LCD's strengths reach the plugin" || bad "RETROFORGE_PANEL_OVERDRIVE is not exported to the shell"
+grep -q '"drm_overdrive_secondary"' "$ROOT/packages/gamescope/patches/0069-drmbackend-lcd-overdrive-on-a-changed-frame.patch" \
+  && grep -q '0069-drmbackend-lcd-overdrive-on-a-changed-frame.patch' "$ROOT/packages/gamescope/source.pin" \
+  && ok "the switch's drm_overdrive comes from gamescope 0069, which source.pin applies" || bad "the plugin sets drm_overdrive but gamescope 0069 is not applied"
 grep -q '0061-drmbackend-pixel-shift-for-oled-panels.patch' "$ROOT/packages/gamescope/source.pin" \
   && grep -q '"pixel-shift", no_argument' "$ROOT/packages/gamescope/patches/0061-drmbackend-pixel-shift-for-oled-panels.patch" \
   && ok "--pixel-shift comes from gamescope 0061, which source.pin applies" || bad "--pixel-shift is passed but gamescope 0061 is not applied"

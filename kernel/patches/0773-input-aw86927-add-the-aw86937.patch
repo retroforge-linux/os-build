@@ -1,0 +1,189 @@
+From: Qianhui Xu <xiaqinghuan@mail.ustc.edu.cn>
+Date: Tue, 8 Dec 2026 08:39:33 +0800
+Subject: [PATCH] Input: aw86927 - add the AW86937 and fix the AW8693x register layout
+
+The AW86937 (chip ID 0x9370) is register compatible with the AW86938. Both
+differ from the AW86927 in ways the driver did not handle:
+
+  - 0x11 selects a 9 V boost, not 7 V; 7 V is 0x09
+  - the boost mode in PLAYCFG1 is bits 6:5, not bit 7 or bit 5 alone
+  - PLAYCFG3 bit 2 is BRK_BST_MD and has to be clear for RAM playback
+  - there is no STOP bit: select stop mode in PLAYCFG3, then GO
+
+Signed-off-by: Qianhui Xu <xiaqinghuan@mail.ustc.edu.cn>
+Tested-by: Joonhoe Kim <26rote@gmail.com> # Lenovo Y700 Gen 5 (TB323FU)
+[ patches 1-5 of the v5 series in one, on top of the AW8692x support ]
+[ a new level during playback only changes the gain; a restart for each one
+  made a changing rumble feel like separate pulses ]
+---
+ .../devicetree/bindings/input/awinic,aw86927.yaml  |    1 
+ drivers/input/misc/aw86927.c                       |   70 +++++++++++++++-----
+ 2 files changed, 54 insertions(+), 17 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/input/awinic,aw86927.yaml b/Documentation/devicetree/bindings/input/awinic,aw86927.yaml
+index 3ae535c..5fc6031 100644
+--- a/Documentation/devicetree/bindings/input/awinic,aw86927.yaml
++++ b/Documentation/devicetree/bindings/input/awinic,aw86927.yaml
+@@ -18,6 +18,7 @@ properties:
+               - awinic,aw86925
+               - awinic,aw86926
+               - awinic,aw86928
++              - awinic,aw86937
+               - awinic,aw86938
+           - const: awinic,aw86927
+ 
+diff --git a/drivers/input/misc/aw86927.c b/drivers/input/misc/aw86927.c
+index b8eb20251..e6870f673 100644
+--- a/drivers/input/misc/aw86927.c
++++ b/drivers/input/misc/aw86927.c
+@@ -49,17 +49,19 @@
+ #define AW86927_PLAYCFG1_BST_8500MV		0x50
+ 
+ #define AW86938_PLAYCFG1_REG			0x06
+-#define AW86938_PLAYCFG1_BST_MODE_MASK		GENMASK(5, 5)
++#define AW86938_PLAYCFG1_BST_MODE_MASK		GENMASK(6, 5)
+ #define AW86938_PLAYCFG1_BST_MODE_BYPASS	0
+ #define AW86938_PLAYCFG1_BST_VOUT_VREFSET_MASK	GENMASK(4, 0)
+-#define AW86938_PLAYCFG1_BST_7000MV		0x11
++#define AW86938_PLAYCFG1_BST_7000MV		0x09
++
++/* AW8693x: PLAYCFG3 bit 2 is BRK_BST_MD, keep clear during RAM playback */
++#define AW8693X_PLAYCFG3_BRK_BST_MD_MASK	BIT(2)
+ 
+ #define AW86927_PLAYCFG2_REG			0x07
+ 
+ #define AW86927_PLAYCFG3_REG			0x08
+ #define AW86927_PLAYCFG3_AUTO_BST_MASK		GENMASK(4, 4)
+ #define AW86927_PLAYCFG3_AUTO_BST_ENABLE	1
+-#define AW86927_PLAYCFG3_AUTO_BST_DISABLE	0
+ #define AW86927_PLAYCFG3_BRK_EN_MASK		GENMASK(2, 2)
+ #define AW86927_PLAYCFG3_PLAY_MODE_MASK		GENMASK(1, 0)
+ #define AW86927_PLAYCFG3_PLAY_MODE_RAM		0
+@@ -173,6 +175,7 @@
+ #define AW86926_CHIPID				0x9260
+ #define AW86927_CHIPID				0x9270
+ #define AW86928_CHIPID				0x9280
++#define AW86937_CHIPID				0x9370
+ #define AW86938_CHIPID				0x9380
+ 
+ #define AW86927_TMCFG_REG			0x5b
+@@ -347,7 +350,10 @@ static int aw86927_play_mode(struct aw86927_data *haptics, u8 play_mode)
+ 	case AW86927_RAM_MODE:
+ 		err = regmap_update_bits(haptics->regmap,
+ 					 AW86927_PLAYCFG3_REG,
+-					 AW86927_PLAYCFG3_PLAY_MODE_MASK,
++					 haptics->model == AW86927 ?
++					 AW86927_PLAYCFG3_PLAY_MODE_MASK :
++					 AW86927_PLAYCFG3_PLAY_MODE_MASK |
++					 AW8693X_PLAYCFG3_BRK_BST_MD_MASK,
+ 					 FIELD_PREP(AW86927_PLAYCFG3_PLAY_MODE_MASK,
+ 						    AW86927_PLAYCFG3_PLAY_MODE_RAM));
+ 		if (err)
+@@ -355,9 +361,14 @@ static int aw86927_play_mode(struct aw86927_data *haptics, u8 play_mode)
+ 
+ 		err = regmap_update_bits(haptics->regmap,
+ 					 AW86927_PLAYCFG1_REG,
+-					 AW86927_PLAYCFG1_BST_MODE_MASK,
++					 haptics->model == AW86927 ?
++					 AW86927_PLAYCFG1_BST_MODE_MASK :
++					 AW86938_PLAYCFG1_BST_MODE_MASK,
++					 haptics->model == AW86927 ?
+ 					 FIELD_PREP(AW86927_PLAYCFG1_BST_MODE_MASK,
+-						    AW86927_PLAYCFG1_BST_MODE_BYPASS));
++						    AW86927_PLAYCFG1_BST_MODE_BYPASS) :
++					 FIELD_PREP(AW86938_PLAYCFG1_BST_MODE_MASK,
++						    AW86938_PLAYCFG1_BST_MODE_BYPASS));
+ 		if (err)
+ 			return err;
+ 
+@@ -377,23 +388,39 @@ static int aw86927_play_mode(struct aw86927_data *haptics, u8 play_mode)
+ 
+ static int aw86927_stop(struct aw86927_data *haptics)
+ {
++	bool aw8693x = haptics->model != AW86927;
+ 	int err;
+ 
+-	err = regmap_write(haptics->regmap, AW86927_PLAYCFG4_REG, AW86927_PLAYCFG4_STOP);
++	haptics->playing = false;
++
++	/* The AW8693x has no STOP bit: select stop mode, then GO */
++	if (aw8693x) {
++		err = regmap_update_bits(haptics->regmap, AW86927_PLAYCFG3_REG,
++					 AW86927_PLAYCFG3_PLAY_MODE_MASK,
++					 FIELD_PREP(AW86927_PLAYCFG3_PLAY_MODE_MASK,
++						    AW86927_PLAYCFG3_PLAY_MODE_STOP));
++		if (err)
++			return err;
++	}
++
++	err = regmap_write(haptics->regmap, AW86927_PLAYCFG4_REG,
++			   aw8693x ? AW86927_PLAYCFG4_GO : AW86927_PLAYCFG4_STOP);
+ 	if (err) {
+ 		dev_err(haptics->dev, "Failed to stop playback: %d\n", err);
+ 		return err;
+ 	}
+ 
+ 	err = aw86927_wait_enter_standby(haptics);
+-	if (err) {
+-		dev_err(haptics->dev, "Failed to enter standby, trying to force it\n");
+-		err = aw86927_play_mode(haptics, AW86927_STANDBY_MODE);
+-		if (err)
+-			return err;
+-	}
++	if (!err)
++		return 0;
+ 
+-	return 0;
++	/* Stop mode reliably reaches standby; the AW86927 sometimes needs the nudge */
++	if (aw8693x)
++		return err;
++
++	dev_err(haptics->dev, "Failed to enter standby, trying to force it\n");
++
++	return aw86927_play_mode(haptics, AW86927_STANDBY_MODE);
+ }
+ 
+ static int aw86927_haptics_play(struct input_dev *dev, void *data, struct ff_effect *effect)
+@@ -420,6 +447,11 @@ static int aw86927_play_sine(struct aw86927_data *haptics)
+ {
+ 	int err;
+ 
++	/* A new level while playing only changes the gain */
++	if (haptics->playing)
++		return regmap_write(haptics->regmap, AW86927_PLAYCFG2_REG,
++				    haptics->level * 0x80 / 0xffff);
++
+ 	err = aw86927_stop(haptics);
+ 	if (err)
+ 		return err;
+@@ -466,6 +498,8 @@ static int aw86927_play_sine(struct aw86927_data *haptics)
+ 	if (err)
+ 		return err;
+ 
++	haptics->playing = true;
++
+ 	return 0;
+ }
+ 
+@@ -902,9 +936,10 @@ static int aw86927_haptic_init(struct aw86927_data *haptics)
+ 
+ 	err = regmap_update_bits(haptics->regmap,
+ 				 AW86927_PLAYCFG3_REG,
+-				 AW86927_PLAYCFG3_AUTO_BST_MASK,
+-				 FIELD_PREP(AW86927_PLAYCFG3_AUTO_BST_MASK,
+-					    AW86927_PLAYCFG3_AUTO_BST_DISABLE));
++				 haptics->model == AW86927 ?
++				 AW86927_PLAYCFG3_AUTO_BST_MASK :
++				 AW86927_PLAYCFG3_AUTO_BST_MASK |
++				 AW8693X_PLAYCFG3_BRK_BST_MD_MASK, 0);
+ 	if (err)
+ 		return err;
+ 
+@@ -1267,6 +1302,7 @@ static const struct {
+ 	{ AW86926_CHIPID, AW86927, "AW86926" },
+ 	{ AW86927_CHIPID, AW86927, "AW86927" },
+ 	{ AW86928_CHIPID, AW86927, "AW86928" },
++	{ AW86937_CHIPID, AW86938, "AW86937" },
+ 	{ AW86938_CHIPID, AW86938, "AW86938" },
+ };
+ 

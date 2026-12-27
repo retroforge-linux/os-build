@@ -44,14 +44,12 @@ CONF=/etc/retroforge/rest.conf
 # fake (default) or mem, from the board profile; rest.conf can override it.
 : "${RETROFORGE_SUSPEND_MODE:=$("${RETROFORGE_DEVICE_ENV:-/usr/lib/retroforge/device-env}" 2>/dev/null | sed -n 's/^RETROFORGE_SUSPEND_MODE=//p')}"
 : "${RETROFORGE_POWER_DIR:=/sys/power}"
-# Power ops mem mode leaves out on top of RETROFORGE_SUSPEND_SKIP. The kernel's s2idle puts every CPU
-# in its deepest idle state itself, so offlining them and dropping the governors saves nothing while
-# asleep and costs time on both sides: the hotplug going down, then the kernel's resume and ours up to
-# power_leave running on one core at its lowest clock. Retroid Pocket 5, 2026-12-25: ~0.3 s offlining,
-# 2.4 s from the kernel's "suspend exit" to the CPUs coming back. rest.conf can set it empty.
+# Power ops a kernel suspend leaves out on top of RETROFORGE_SUSPEND_SKIP. They run only when the kernel
+# refuses to suspend: it stops the CPUs and the GPU itself, and doing it first left the code around the
+# suspend on one core at its lowest frequency, which took seconds. rest.conf can set it empty.
 : "${RETROFORGE_SUSPEND_MEM_SKIP=cpu governor gpugov}"
-# From the board profile: SM8250 stops the sound its own way (audio_park).
-: "${RETROFORGE_SOC_CLASS:=$("${RETROFORGE_DEVICE_ENV:-/usr/lib/retroforge/device-env}" 2>/dev/null | sed -n 's/^RETROFORGE_SOC_CLASS=//p')}"
+# 1 = take the ath11k Wi-Fi driver out for a kernel suspend (wifi_out).
+: "${RETROFORGE_SUSPEND_UNLOAD_WIFI:=$("${RETROFORGE_DEVICE_ENV:-/usr/lib/retroforge/device-env}" 2>/dev/null | sed -n 's/^RETROFORGE_SUSPEND_UNLOAD_WIFI=//p')}"
 # No XDG_RUNTIME_DIR default here: this runs as root, the session as `player`, and gs_resolve_display
 # exports the runtime dir it finds the live socket in.
 
@@ -71,21 +69,22 @@ GS_LIB=/usr/lib/retroforge/gamescope-display.sh
 if [ -r "$GS_LIB" ]; then . "$GS_LIB"; else gs_resolve_display() { :; }; fi
 
 # Reversible power-lowering primitives (cpu offline / rfkill / cpufreq+devfreq governors), shared
-# verbatim with retroforge-rest. Applied AFTER the freeze and restored BEFORE the thaw. State records
+# verbatim with retroforge-rest. For a wait in userspace they are applied after the freeze and
+# restored before the thaw. State records
 # share retroforge-rest's dir (the two states are mutually exclusive). RETROFORGE_SUSPEND_SKIP maps to POWER_SKIP.
 POWER_STATE_DIR=/run/retroforge/rest.d
 POWER_SKIP=$RETROFORGE_SUSPEND_SKIP
-[ "$RETROFORGE_SUSPEND_MODE" = mem ] && POWER_SKIP="$POWER_SKIP $RETROFORGE_SUSPEND_MEM_SKIP"
 POW_LIB=/usr/lib/retroforge/power-ops.sh
 if [ -r "$POW_LIB" ]; then . "$POW_LIB"; else power_enter() { :; }; power_leave() { :; }; fi
 
 # Hand the fan + clocks to retroforge-powerd for the sleep window: its Suspend() parks the fan on the
 # suspend curve (closing the "fan keeps spinning during fake-suspend" gap — power-ops.sh never owned
-# the fan) and pins CPU/GPU to minimum; Resume() restores the limits that were in force before (whatever
+# the fan) and pins CPU/GPU to minimum; Park() is the same without the pin, for a kernel suspend;
+# Resume() restores the limits that were in force before (whatever
 # PowerStation or the kernel defaults had set). powerd is in
 # system.slice, never frozen, so this D-Bus call lands even while user.slice is frozen. Best-effort:
 # a down/absent powerd must NOT block the freeze/thaw. Skip via RETROFORGE_SUSPEND_SKIP="powerd".
-powerd_call() {  # $1 = Suspend | Resume
+powerd_call() {  # $1 = Suspend | Park | Resume
   case " $POWER_SKIP " in *" powerd "*) return 0 ;; esac
   command -v busctl >/dev/null 2>&1 || { log "busctl missing; powerd $1 skipped"; return 0; }
   busctl call org.retroforge.Power /org/retroforge/Power org.retroforge.Power1 "$1" >/dev/null 2>&1 \
@@ -162,16 +161,20 @@ freeze() {  # $1 = 1 (freeze) | 0 (thaw) — direct sysfs write, no dbus/systemc
 # freeze it until the blank has truly landed (freezing mid-apply traps it lit). Poll the connector's
 # sysfs `enabled` attr (plain attribute read — not debugfs, no display hitch).
 : "${RETROFORGE_PANEL_WAIT_DS:=30}"   # max wait, deciseconds (3s); generous over the ~300ms apply
-PANEL_GLOB="/sys/class/drm/card*-DSI-*"
+# A second screen that is off but still bound to its CRTC reads "enabled" with dpms "Off", so dpms Off
+# also counts as dark. Without it every sleep of the RG DDS waited the full 3 s.
+: "${RETROFORGE_PANEL_GLOB:=/sys/class/drm/card*-DSI-*}"
 wait_panel() {  # $1 = enabled|disabled
   _i=0
   while [ "$_i" -lt "$RETROFORGE_PANEL_WAIT_DS" ]; do
     _all=1; _seen=0
-    for _c in $PANEL_GLOB; do
+    for _c in $RETROFORGE_PANEL_GLOB; do
       [ -r "$_c/enabled" ] || continue
       [ "$(cat "$_c/status" 2>/dev/null)" = connected ] || continue
       _seen=1
-      [ "$(cat "$_c/enabled" 2>/dev/null)" = "$1" ] || _all=0
+      [ "$(cat "$_c/enabled" 2>/dev/null)" = "$1" ] && continue
+      [ "$1" = disabled ] && [ "$(cat "$_c/dpms" 2>/dev/null)" = Off ] && continue
+      _all=0
     done
     [ "$_seen" = 1 ] && [ "$_all" = 1 ] && return 0
     sleep 0.1; _i=$((_i + 1))
@@ -179,37 +182,27 @@ wait_panel() {  # $1 = enabled|disabled
   return 1
 }
 
-# Park the sound cards for a kernel suspend: an open playback stream keeps the ADSP awake, and an
-# awake ADSP holds the SoC out of its low power states. The shell holds one open the whole time it
-# runs, so waiting for idle never closes the device. Switching each card's profile to "off" closes
-# it at once and moves the streams to the fallback sink, where they stay alive; putting the profile
-# back moves them home. The sound server is the session user's and is not frozen.
-# HW 2026-11-12, Retroid Pocket Nova: off -> PCM closed, ADSP asleep 100 % of 6 s (0 % before);
-# restored -> the shell's stream back on the speaker sink at its old volume.
-AUDIO_STATE=/run/retroforge/audio-profiles
-# The default sink and each playback stream's sink before the park, as pulse indices: a first line
-# "default<TAB>sink", then "stream<TAB>sink". The card's old sinks survive the park and the restore
-# adds a second copy of each, so after the wake WirePlumber can make the Headphones sink the default.
-# A client that drops its stream while the card is off (an emulator does) then opens its new one on
-# Headphones, silent with nothing in the jack. HW 2026-12-13, Retroid Pocket Duo Lite Plus: the
-# emulator's stream 119 on Speaker 65 came back as 146 on Headphones 64; moving it to 65 by index
-# brought the sound back.
+# Close the sound outputs for a kernel suspend: an open playback stream keeps the ADSP awake, and an
+# awake ADSP holds the SoC out of its low power states. The shell always has one open. So the streams
+# go to the fallback sink, where they stay alive, and the real sinks are suspended, which closes the
+# PCM. A suspended sink opens again while a stream still plays on it, so the move comes first. The
+# sound server is the session user's and is not frozen. 50-retroforge-dont-restore-target.conf keeps
+# WirePlumber from saving the fallback as a stream's output.
+# The cards keep their profile. Switching it to "off" could leave the PCM open (Pocket 5, RG DDS), and
+# WirePlumber 0.5.16 never removes the old sinks, so every sleep left another copy of each.
+# AUDIO_STREAMS has the sinks from before, as pulse indices: first "default<TAB>sink", then a
+# "stream<TAB>sink" line for each playback stream.
 AUDIO_STREAMS=/run/retroforge/audio-streams
+# setpriv, because runuser opens a logind session for every call, about 0.1 s each.
 pa() {  # pactl as the session user; non-zero when there is no sound server
   for d in /run/user/*; do
     [ -S "$d/pulse/native" ] || continue
-    u=$(stat -c %U "$d") || continue
-    XDG_RUNTIME_DIR="$d" LC_ALL=C timeout 3 runuser -u "$u" -- pactl "$@"
+    u=$(stat -c %u "$d") && g=$(stat -c %g "$d") || continue
+    HOME="$d" XDG_RUNTIME_DIR="$d" LC_ALL=C timeout 3 setpriv --reuid "$u" --regid "$g" --clear-groups pactl "$@"
     return
   done
   return 1
 }
-# SM8250: the streams go to the fallback sink and the real sinks are suspended, which closes the PCM. The
-# card stays on: on the Pocket 5 "off" left the PCM open and the amps came back in the wrong gain mode.
-# A suspended sink opens again at once while a stream still plays on it, so the
-# move comes first. audio_restreams moves them back; 50-retroforge-dont-restore-target.conf keeps
-# WirePlumber from saving the fallback as a stream's output.
-# HW 2026-12-26, Pocket 5: ADSP asleep in every suspend (never with the card on "off").
 audio_close() {
   _fb=$(pa list short sinks 2>/dev/null | awk -F'\t' '$2 == "retroforge-fallback" { print $1; exit }')
   [ -n "$_fb" ] || { log "audio: no fallback sink, streams left open"; return 0; }
@@ -220,89 +213,171 @@ audio_close() {
     [ "$sink" = "$_fb" ] || pa suspend-sink "$sink" 1 || log "audio: could not suspend sink $sink"
   done
 }
+# A sound that starts while the panel goes down opens a sink again, so look once more right before the
+# freeze. audio_unpark sends a stream it has no record of to the default sink.
+audio_recheck() {
+  _open=$(pa list short sinks 2>/dev/null | awk -F'\t' '$2 != "retroforge-fallback" && $NF != "SUSPENDED" { print $2 }')
+  [ -n "$_open" ] || return 0
+  log "audio: opened again before the freeze, closing: $(echo $_open)"
+  audio_close
+}
 audio_park() {
-  mkdir -p "$(dirname "$AUDIO_STATE")"
-  : > "$AUDIO_STATE"
+  mkdir -p "$(dirname "$AUDIO_STREAMS")"
   # The default by name to index; with two sinks of one name the first listed is the older, live one.
   _def=$(pa get-default-sink 2>/dev/null)
   _def=$(pa list short sinks 2>/dev/null | awk -F'\t' -v n="$_def" '$2 == n { print $1; exit }')
   { [ -n "$_def" ] && printf 'default\t%s\n' "$_def"
     pa list short sink-inputs 2>/dev/null | cut -f1,2; } > "$AUDIO_STREAMS"
-  if [ "$RETROFORGE_SOC_CLASS" = SM8250 ]; then audio_close; return 0; fi
-  pa list cards 2>/dev/null \
-    | sed -n -e 's/^\tName: //p' -e 's/^\tActive Profile: //p' \
-    | while read -r card && read -r prof; do
-        [ "$prof" = off ] && continue
-        printf '%s\t%s\n' "$card" "$prof" >> "$AUDIO_STATE"
-        pa set-card-profile "$card" off || log "audio: could not park $card"
-      done
-}
-# The restore is retried: just after the thaw pipewire-pulse can miss pactl's 3 s timeout, and a card
-# left "off" here stays off (pactl's profile is a saved one, so WirePlumber also stores "off" for it;
-# 50-retroforge-dont-restore-off.conf keeps that from surviving a reboot, this keeps it from lasting
-# until one).
-audio_unpark() {
-  if [ "$RETROFORGE_SOC_CLASS" = SM8250 ]; then rm -f "$AUDIO_STATE"; audio_restreams; return 0; fi
-  [ -s "$AUDIO_STATE" ] || { rm -f "$AUDIO_STATE" "$AUDIO_STREAMS"; return 0; }
-  while IFS="$(printf '\t')" read -r card prof; do
-    _t=1
-    until pa set-card-profile "$card" "$prof"; do
-      if [ "$_t" -ge 5 ]; then log "audio: could not restore $card to $prof"; break; fi
-      sleep 0.5; _t=$((_t + 1))
-    done
-  done < "$AUDIO_STATE"
-  rm -f "$AUDIO_STATE"
-  audio_restreams
+  audio_close
 }
 # Put the default sink back first, so a stream opened from here on lands on it, then move each stream
-# that is still open back to its old sink, and each stream opened since the park to the default. A
-# sink that went away during the sleep is skipped; WirePlumber has already placed its streams.
-audio_restreams() {
+# that is still open back to its old sink, and each stream opened since the park to the default. When
+# the old sink went away during the sleep (a Bluetooth headset), the present default takes its place, or
+# the stream would stay on the silent fallback. The first call is retried: just after the thaw
+# pipewire-pulse can miss pactl's 3 s timeout.
+audio_unpark() {
   [ -s "$AUDIO_STREAMS" ] || { rm -f "$AUDIO_STREAMS"; return 0; }
-  _sinks=$(pa list short sinks 2>/dev/null | cut -f1)
+  _t=1
+  until _list=$(pa list short sinks 2>/dev/null); do
+    if [ "$_t" -ge 5 ]; then log "audio: no answer from the sound server; streams left on the fallback"; break; fi
+    sleep 0.5; _t=$((_t + 1))
+  done
+  _sinks=$(printf '%s\n' "$_list" | cut -f1)
   _def=$(sed -n 's/^default\t//p' "$AUDIO_STREAMS")
   printf '%s\n' "$_sinks" | grep -qx "${_def:-x}" || _def=
   if [ -n "$_def" ]; then
     pa set-default-sink "$_def" || log "audio: could not set the default sink to $_def"
+  else
+    _name=$(pa get-default-sink 2>/dev/null)
+    _def=$(printf '%s\n' "$_list" | awk -F'\t' -v n="$_name" '$2 == n && n != "retroforge-fallback" { print $1; exit }')
   fi
   pa list short sink-inputs 2>/dev/null | cut -f1,2 | while IFS="$(printf '\t')" read -r stream now; do
     sink=$(awk -F'\t' -v s="$stream" '$1 == s { print $2; exit }' "$AUDIO_STREAMS")
-    [ -n "$sink" ] || sink=$_def
+    printf '%s\n' "$_sinks" | grep -qx "${sink:-x}" || sink=$_def
     [ -n "$sink" ] && [ "$sink" != "$now" ] || continue
-    printf '%s\n' "$_sinks" | grep -qx "$sink" || continue
     pa move-sink-input "$stream" "$sink" || log "audio: could not move stream $stream to sink $sink"
   done
   rm -f "$AUDIO_STREAMS"
+}
+
+# RETROFORGE_SUSPEND_UNLOAD_WIFI=1 (WCN6750): once ath11k has started the Wi-Fi processor (WPSS), it
+# never sleeps again and keeps the DDR awake through a kernel suspend. Started without the driver it
+# does sleep, so the driver comes out for the sleep. The wake skips the driver's cold boot
+# calibration, which takes 9 s at every load.
+# The driver stays in while a charger is connected: without it the RG DDS then wakes every 30 s, with
+# no interrupt to show why.
+WIFI_OUT=/run/retroforge/wifi-out
+: "${RETROFORGE_RPROC_GLOB:=/sys/class/remoteproc/remoteproc*}"
+: "${RETROFORGE_CHARGER_GLOB:=/sys/class/power_supply/*/online}"
+wpss() {  # $1 = start | stop
+  for _r in $RETROFORGE_RPROC_GLOB; do
+    [ "$(cat "$_r/name" 2>/dev/null)" = wpss ] && echo "$1" > "$_r/state"
+  done 2>/dev/null
+}
+wifi_out() {
+  [ "$RETROFORGE_SUSPEND_UNLOAD_WIFI" = 1 ] || return 0
+  case " $RETROFORGE_SUSPEND_SKIP $RETROFORGE_SUSPEND_MEM_SKIP " in *" rfkill "*) return 0 ;; esac
+  [ -d "${RETROFORGE_MODULE_DIR:-/sys/module}/ath11k_ahb" ] || return 0
+  if cat $RETROFORGE_CHARGER_GLOB 2>/dev/null | grep -q '^1'; then log "wifi: charging, the driver stays"; return 0; fi
+  timeout 5 modprobe -r ath11k_ahb ath11k 2>/dev/null   # stops the WPSS too
+  if [ -d "${RETROFORGE_MODULE_DIR:-/sys/module}/ath11k_ahb" ]; then
+    log "wifi: the driver did not unload; this sleep will be less deep"
+    return 0
+  fi
+  : > "$WIFI_OUT"
+  wpss start
+  log "wifi: driver out"
+}
+wifi_in() {
+  [ -e "$WIFI_OUT" ] || return 0
+  rm -f "$WIFI_OUT"
+  wpss stop   # the driver starts it itself, and waits 5 s at its next unload if it was running
+  modprobe ath11k cold_boot_cal=0 && modprobe ath11k_ahb && log "wifi: driver back" \
+    || log "wifi: the driver did not load"
 }
 
 do_suspend() {
   [ -e "$STATE" ] && { log "already suspended"; return 0; }
   mkdir -p "$(dirname "$STATE")"
   log "suspending: blank panel"
-  # SHORT-CIRCUIT ON PURPOSE: when panel 1 reports gamescope unreachable there is nothing that will
-  # ever flip the connector, so waiting the full RETROFORGE_PANEL_WAIT_DS for it is 3s of the suspend
-  # path spent proving a foregone conclusion. Go straight to the backlight instead.
-  if panel 1 && wait_panel disabled; then
-    log "panel blank confirmed"
-  else
-    log "no KMS blank; falling back to the backlight"
-    bl_power 4 || log "no writable bl_power either — SLEEPING WITH THE PANEL LIT"
-  fi
+  # The backlight goes off first, so the screen is dark at once: gamescope needs about half a second
+  # to take the panel down. It is also the fallback when gamescope cannot be reached. do_resume always
+  # turns it back on.
+  bl_power 4; _dark=$?
+  panel 1; _kms=$?
   if [ "$RETROFORGE_SUSPEND_MODE" = mem ]; then
+    # Done while gamescope takes the panel down. None of it needs the session frozen, and before a
+    # kernel suspend only the LED and the radios go.
     log "parking audio"
     audio_park
+    log "lowering power for a kernel suspend (skip='${RETROFORGE_SUSPEND_SKIP}')"
+    POWER_SKIP="$RETROFORGE_SUSPEND_SKIP $RETROFORGE_SUSPEND_MEM_SKIP"; power_enter; POWER_SKIP=$RETROFORGE_SUSPEND_SKIP
+    wifi_out & _wifi=$!
+    powerd_call Park
+    grab_key
+  fi
+  # Do not wait when gamescope could not be reached: nothing will turn the connector off then, and
+  # the wait would add its full 3 s to the suspend.
+  if [ "$_kms" = 0 ] && wait_panel disabled; then
+    log "panel blank confirmed"
+  elif [ "$_dark" = 0 ]; then
+    log "no KMS blank; the backlight is off"
+  else
+    log "no KMS blank and no writable bl_power — SLEEPING WITH THE PANEL LIT"
   fi
   log "freezing: $RETROFORGE_SUSPEND_FREEZE_CGROUPS"
+  if [ "$RETROFORGE_SUSPEND_MODE" = mem ]; then wait "$_wifi"; audio_recheck; fi
   freeze 1
-  # Lower power AFTER the freeze (no frozen workload left to schedule): offline non-boot CPUs, block
-  # radios, drop cpufreq + GPU devfreq governors to powersave. Records prior state for do_resume;
-  # honours RETROFORGE_SUSPEND_SKIP.
-  log "lowering power (skip='${RETROFORGE_SUSPEND_SKIP}')"
-  power_enter
-  # Park the fan (and pin clocks) via powerd's suspend mode, after our own power_enter.
-  powerd_call Suspend
+  if [ "$RETROFORGE_SUSPEND_MODE" != mem ]; then
+    # After the freeze, when no workload is left to schedule: offline the other CPUs, block the
+    # radios, drop the CPU and GPU governors to powersave. do_resume restores what was recorded here.
+    # Honours RETROFORGE_SUSPEND_SKIP.
+    log "lowering power (skip='${RETROFORGE_SUSPEND_SKIP}')"
+    power_enter
+    # Park the fan (and pin clocks) via powerd's suspend mode, after our own power_enter.
+    powerd_call Suspend
+  fi
   : > "$STATE"
   log "suspended"
+}
+
+# The kernel refused to suspend, so wait in userspace and lower what the kernel would have stopped.
+# What went down before the suspend stays down and keeps its records.
+lower_for_wait() {
+  log "lowering power for the wait"
+  _done=""
+  for _op in led governor gpugov cpu rfkill; do
+    case " $RETROFORGE_SUSPEND_MEM_SKIP " in *" $_op "*) ;; *) _done="$_done $_op" ;; esac
+  done
+  POWER_SKIP="$RETROFORGE_SUSPEND_SKIP$_done"; power_enter; POWER_SKIP=$RETROFORGE_SUSPEND_SKIP
+  powerd_call Suspend
+}
+
+# Grab the power key and return once the grab is in place, so the press that wakes the kernel never
+# reaches retroforge-powerbuttond. libinput grabs a device as it opens it and then prints
+# DEVICE_ADDED, so its first line is the signal. Without the wait the kernel froze libinput while it
+# was still starting, and powerbuttond got the wake press too.
+GRAB_OUT=/run/retroforge/wake-grab
+grab=""
+grab_key() {
+  [ -n "$grab" ] && return 0
+  command -v libinput >/dev/null 2>&1 || return 0
+  pdev=$(find_power_dev || true)
+  : > "$GRAB_OUT"
+  if [ -n "$pdev" ]; then
+    libinput debug-events --grab --device "$pdev" > "$GRAB_OUT" 2>/dev/null &
+  else
+    libinput debug-events --grab > "$GRAB_OUT" 2>/dev/null &
+  fi
+  grab=$!
+  _i=0
+  while [ ! -s "$GRAB_OUT" ] && [ "$_i" -lt 40 ]; do sleep 0.05; _i=$((_i + 1)); done
+  [ -s "$GRAB_OUT" ] || log "power key grab not confirmed in 2 s"
+}
+release_key() {
+  [ -n "$grab" ] || return 0
+  kill "$grab" 2>/dev/null; wait "$grab" 2>/dev/null
+  grab=""; rm -f "$GRAB_OUT"
 }
 
 # Block until the power key (or opening the lid, on a board with a lid switch) wakes us. The key is grabbed EXCLUSIVELY (EVIOCGRAB via libinput --grab)
@@ -313,6 +388,7 @@ wake_cleanup() {
   [ -n "$li" ] && kill "$li" 2>/dev/null; li=""
   [ -n "$lli" ] && kill "$lli" 2>/dev/null; lli=""
   rm -f "$FIFO"
+  release_key
 }
 wait_for_wake() {
   command -v libinput >/dev/null 2>&1 || { log "libinput missing; cannot arm wake — resuming"; return 0; }
@@ -335,7 +411,9 @@ wait_for_wake() {
     lli=$!
   fi
   t0=$(now_ms)
-  while IFS= read -r line; do
+  # No "IFS= read" here: the INT/TERM trap runs inside this read, and an empty IFS keeps power_leave's
+  # "read -r policy governor" from splitting, which left every governor on powersave.
+  while read -r line; do
     case "$line" in
       *"$RETROFORGE_WAKE_KEY"*pressed*)
         [ $(( $(now_ms) - t0 )) -lt "$RETROFORGE_WAKE_DEBOUNCE_MS" ] && continue
@@ -349,47 +427,83 @@ wait_for_wake() {
 
 # RETROFORGE_SUSPEND_MODE=mem: suspend the kernel to RAM, "deep" where the platform offers it, else
 # s2idle. The write blocks until a wakeup source (the power key) resumes the kernel. The key stays
-# grabbed across the sleep and for the debounce after it, so the wake press never reaches
-# retroforge-powerbuttond (which acts on a release it saw pressed) and suspends us again. The debounce
-# runs in the background so do_resume overlaps it (it used to hold the whole resume for a second);
-# the caller waits for it before exiting, as systemd would otherwise kill the grab with the unit.
-# Non-zero when the kernel refuses; the grab is then dropped at once, since wait_for_wake grabs the
-# same key next and there was no wake press to debounce.
+# grabbed across the sleep and for the debounce after it (release_after_debounce), so the wake press
+# never reaches retroforge-powerbuttond (which acts on a release it saw pressed) and suspends us
+# again. Non-zero when the kernel refuses; the caller then waits for the key as in fake suspend.
+woke_ms=0
 kernel_sleep() {
-  [ -w "$RETROFORGE_POWER_DIR/state" ] || { log "no writable $RETROFORGE_POWER_DIR/state"; return 1; }
+  [ -w "$RETROFORGE_POWER_DIR/state" ] || { log "no writable $RETROFORGE_POWER_DIR/state"; release_key; return 1; }
   grep -qw deep "$RETROFORGE_POWER_DIR/mem_sleep" 2>/dev/null \
     && echo deep > "$RETROFORGE_POWER_DIR/mem_sleep" 2>/dev/null
-  grab=""
-  if command -v libinput >/dev/null 2>&1; then
-    pdev=$(find_power_dev || true)
-    if [ -n "$pdev" ]; then
-      libinput debug-events --grab --device "$pdev" >/dev/null 2>&1 &
-    else
-      libinput debug-events --grab >/dev/null 2>&1 &
-    fi
-    grab=$!
-  fi
+  grab_key
   log "kernel suspend ($(cat "$RETROFORGE_POWER_DIR/mem_sleep" 2>/dev/null))"
   if echo mem > "$RETROFORGE_POWER_DIR/state" 2>/dev/null; then
+    woke_ms=$(now_ms)
     log "kernel resumed"
-  else
-    log "kernel suspend refused"
-    [ -n "$grab" ] && kill "$grab" 2>/dev/null
-    return 1
+    return 0
   fi
-  [ -n "$grab" ] && { sleep "$(( (RETROFORGE_WAKE_DEBOUNCE_MS + 999) / 1000 ))"; kill "$grab" 2>/dev/null; } &
-  return 0
+  log "kernel suspend refused"
+  release_key   # wait_for_wake takes its own grab
+  return 1
+}
+
+# True when the lid switch reads closed. evtest exits 10 for a switch that is set.
+lid_closed() {
+  ldev=$(find_lid_dev) && command -v evtest >/dev/null 2>&1 || return 1
+  evtest --query "$ldev" EV_SW SW_LID >/dev/null 2>&1
+  [ $? = 10 ]
+}
+
+# Suspend the kernel until the player wakes it. A cable or an alarm also wakes it, and with the lid
+# closed nobody would notice, so go back to sleep while the lid is closed. The second look gives the
+# switch time to settle and a power key press time to arrive. After five short sleeps in a row the
+# wait goes on in userspace.
+RESLEEP_SHORT_MS=5000
+sleep_mem() {
+  _short=0
+  while :; do
+    _t0=$(now_ms)
+    kernel_sleep || { lower_for_wait; wait_for_wake; return 0; }
+    lid_closed || return 0
+    sleep 0.2
+    lid_closed || return 0
+    grep -q "$RETROFORGE_WAKE_KEY" "$GRAB_OUT" 2>/dev/null && return 0
+    if [ $((woke_ms - _t0)) -lt "$RESLEEP_SHORT_MS" ]; then _short=$((_short + 1)); else _short=0; fi
+    if [ "$_short" -ge 5 ]; then
+      log "woken $_short times in a row with the lid closed; waiting in userspace"
+      release_key; lower_for_wait; wait_for_wake; return 0
+    fi
+    log "the lid is still closed; back to sleep"
+    wifi_out   # the wake may have been the charger going
+  done
+}
+
+# Let the key go RETROFORGE_WAKE_DEBOUNCE_MS after the kernel resumed. Runs after do_resume, so the
+# screen does not wait for it.
+release_after_debounce() {
+  [ -n "$grab" ] || return 0
+  _left=$(( RETROFORGE_WAKE_DEBOUNCE_MS - ($(now_ms) - woke_ms) ))
+  [ "$_left" -gt "$RETROFORGE_WAKE_DEBOUNCE_MS" ] && _left=$RETROFORGE_WAKE_DEBOUNCE_MS  # clock stepped
+  [ "$_left" -gt 0 ] && sleep "$(printf '%d.%03d' "$((_left / 1000))" "$((_left % 1000))")"
+  release_key
+}
+
+restore_power() {
+  # Resume powerd first so the fan spins back up on its active-profile curve as we restore.
+  powerd_call Resume
+  log "restoring power"
+  power_leave
 }
 
 do_resume() {
   [ -e "$STATE" ] || { log "not suspended"; return 0; }
   rm -f "$STATE"
-  # Resume powerd first so the fan spins back up on its active-profile curve as we restore.
-  powerd_call Resume
-  # Restore power BEFORE the thaw so the workload wakes onto its full CPU/governor budget (reverse of
-  # power_enter; restores exactly what was changed).
-  log "restoring power"
-  power_leave
+  # CPUs offline means the wait was in userspace. Power then comes back before the thaw, so the
+  # workload wakes with its full CPU budget. A kernel suspend lowered nothing the session runs on, so
+  # there the screen goes first.
+  _power_first=""
+  [ -s "$POWER_STATE_DIR/cpus" ] && _power_first=1
+  [ -n "$_power_first" ] && restore_power
   log "resuming: thaw"
   freeze 0
   log "unblank panel"
@@ -397,13 +511,18 @@ do_resume() {
   # backlight is already on, and if the blank came from the fallback then nothing else will undo it —
   # gamescope never knew the screen was off. Getting this wrong strands a woken device dark.
   bl_power 0
-  if panel 0 && wait_panel enabled; then
+  panel 0; _unblank=$?
+  # gamescope needs a few hundred ms to light the panel; the rest comes back meanwhile.
+  [ -n "$_power_first" ] || restore_power
+  # The sound takes longer than the panel, so it comes back in the background.
+  wifi_in & _wifi=$!
+  audio_unpark & _audio=$!
+  if [ "$_unblank" = 0 ] && wait_panel enabled; then
     log "panel restore confirmed"
   else
     log "panel restore NOT confirmed in ${RETROFORGE_PANEL_WAIT_DS}ds"
   fi
-  # After the panel: each pactl is a runuser round trip, and the screen should not wait on them.
-  audio_unpark
+  wait "$_audio"
   # post-resume hooks (run un-frozen, after thaw): generic extension point. None ship by default (NM
   # re-associates unaided after the rfkill-unblock). Missing dir = no hooks, no-op.
   for h in /etc/retroforge/resume.d/*; do
@@ -411,6 +530,7 @@ do_resume() {
     log "resume hook: $h"
     "$h" >> "$LOG" 2>&1 || log "resume hook failed: $h"
   done
+  wait "$_wifi"
   log "resumed"
 }
 
@@ -422,18 +542,23 @@ case "${1:-sleep}" in
     trap 'wake_cleanup; do_resume; exit 0' INT TERM
     do_suspend
     if [ "$RETROFORGE_SUSPEND_MODE" = mem ]; then
-      kernel_sleep || wait_for_wake
+      sleep_mem
     else
       wait_for_wake
     fi
     do_resume
+    release_after_debounce
     trap - INT TERM
-    wait   # kernel_sleep's background debounce, if it is still holding the power key
     ;;
   resume)
-    # Manual/override resume: stop the blocked engine (its trap releases the grab + resumes), then
-    # resume here too (idempotent) in case the engine already exited.
-    systemctl stop systemd-suspend.service 2>/dev/null || true
+    # Manual/override resume: end the blocked engine (its trap releases the grab and resumes), then
+    # resume here too (idempotent) in case it already exited. systemd refuses "systemctl stop" while
+    # suspend.target waits on the unit, so signal the engine instead.
+    systemctl kill --kill-whom=main --signal=TERM systemd-suspend.service 2>/dev/null || true
+    _i=0
+    while [ "$(systemctl show -P ActiveState systemd-suspend.service 2>/dev/null)" = activating ] && [ "$_i" -lt 100 ]; do
+      sleep 0.1; _i=$((_i + 1))
+    done
     do_resume ;;
   status)  if [ -e "$STATE" ]; then echo suspended; else echo awake; fi ;;
   *) echo "usage: retroforge-suspend {sleep|resume|status}" >&2; exit 2 ;;

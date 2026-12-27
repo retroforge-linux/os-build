@@ -1,12 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sunshineinabox <aqemail@gmail.com>
 Date: Sat, 5 Dec 2026 18:40:00 -0800
-Subject: [PATCH] msm-firmware-loader: serve the WCN7750's Wi-Fi files under
- ath12k's names
+Subject: [PATCH] msm-firmware-loader: serve the WCN7750's and WCN6750's Wi-Fi
+ files under the mainline names
 
-Android keeps the WCN7750's Wi-Fi files in the modem's image/wcn7750/
-under icnss2's names. Link them where ath12k looks, from that folder
-itself, since qca6750/ and wcn7760/ hold files with the same names.
+Android keeps the Wi-Fi files of these chips in the modem's image/wcn7750/
+and image/qca6750/, under icnss2's names. Link them where ath12k and
+ath11k look, from the chip's own folder, since the others hold files with
+the same names.
 
 Android also loads the unit's calibrated bdwlan.elf from persist, so
 mount persist read-only for it when the board has one, and fall back to
@@ -40,16 +41,16 @@ index 7a5054a..8ea1bee 100644
  	ln -s "$@" "$BASEDIR/target/qca/" 2>/dev/null || :
  done
  
-+# Wi-Fi files Android keeps in a modem image/ subfolder, linked under ath12k's
-+# names. The subfolder is read directly, since other chips' folders have
-+# files of the same names.
-+set -- WCN7750/hw1.0 wcn7750
++# Wi-Fi files Android keeps in a modem image/ subfolder, linked under the
++# mainline driver's names. The subfolder is read directly, since other chips'
++# folders have files of the same names.
++set -- ath12k/WCN7750/hw1.0 wcn7750 ath11k/WCN6750/hw1.0 qca6750
 +while [ $# -ge 2 ]
 +do
 +	for src in "$BASEDIR"/mnt/*/image/"$2"
 +	do
 +		if ! [ -d "$src" ]; then continue; fi
-+		dst="$BASEDIR/target/ath12k/$1"
++		dst="$BASEDIR/target/$1"
 +		mkdir -p "$dst"
 +		link_path "$src/regdb.bin" "$dst/regdb.bin"
 +		link_path "$src/phy_ucode.elf" "$dst/m3.bin"
