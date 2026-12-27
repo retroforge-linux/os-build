@@ -177,16 +177,14 @@ else
 fi
 
 CASE="audio-park"
-# A kernel suspend parks every sound card on its "off" profile and puts the old profile back on
-# resume, then puts the default sink and the streams back. The shipped audio_park/audio_unpark/
-# audio_restreams run against a stub pa() that plays pactl: SINKS is "index name" pairs, SINK_INPUTS
+# A kernel suspend moves the streams to the fallback sink and suspends the real ones; the wake puts the
+# default sink and the streams back. The shipped audio_park/audio_unpark run against a stub pa() that plays pactl: SINKS is "index name" pairs, SINK_INPUTS
 # "stream sink" pairs, DEFAULT the default sink's name; what it is asked to set goes to PA_LOG.
-for fn in audio_close audio_recheck audio_park audio_unpark audio_restreams; do
+for fn in audio_close audio_recheck audio_park audio_unpark; do
   [ -n "$(extract "$fn")" ] || { echo "could not extract $fn() from the shipped script" >&2; exit 1; }
 done
 {
   echo 'log() { :; }'
-  echo "AUDIO_STATE=$W/audio-profiles"
   echo "AUDIO_STREAMS=$W/audio-streams"
   cat <<'STUB'
 pa() {
@@ -195,18 +193,17 @@ pa() {
     set-default-sink) printf 'default %s\n' "$2" >> "$PA_LOG" ;;
     move-sink-input) printf 'move %s|%s\n' "$2" "$3" >> "$PA_LOG" ;;
     suspend-sink) printf 'suspend %s|%s\n' "$2" "$3" >> "$PA_LOG" ;;
-    set-card-profile) printf '%s|%s\n' "$2" "$3" >> "$PA_LOG" ;;
     list)
       case "$2 $3" in
         'short sink-inputs') [ -z "$SINK_INPUTS" ] || printf '%s\t%s\tclient\tdriver\tspec\n' $SINK_INPUTS ;;
-        'short sinks') printf '%s\t%s\tPipeWire\tspec\tSUSPENDED\n' $SINKS \
+        'short sinks') [ ! -e "$BUSY" ] || { rm "$BUSY"; return 124; }
+          printf '%s\t%s\tPipeWire\tspec\tSUSPENDED\n' $SINKS \
           | awk -v open="$OPEN" 'open != "" && index($0, open) { sub(/SUSPENDED$/, "RUNNING") } { print }' ;;
-        *) printf 'Card #0\n\tName: alsa_card.platform-sound\n\tDriver: alsa\n\tProfiles:\n\t\toff: Off (sinks: 0)\n\t\tHiFi (Headphones, Speaker): x\n\tActive Profile: HiFi (Headphones, Speaker)\nCard #1\n\tName: alsa_card.usb-dongle\n\tActive Profile: off\n' ;;
       esac ;;
   esac
 }
 STUB
-  extract audio_close; extract audio_recheck; extract audio_park; extract audio_unpark; extract audio_restreams
+  extract audio_close; extract audio_recheck; extract audio_park; extract audio_unpark
 } > "$W/audio.sh"
 HP=alsa_output.platform-sound.HiFi__Headphones__sink
 SPK=alsa_output.platform-sound.HiFi__Speaker__sink
@@ -214,51 +211,42 @@ SPK=alsa_output.platform-sound.HiFi__Speaker__sink
 # Before the park: Speaker 65 is the default; the shell's stream 84 and the emulator's 119 play on it,
 # a stream 90 was sent to Headphones 64 on purpose.
 sh -c ". $W/audio.sh; PA_LOG=$W/pa.log; SINKS='31 retroforge-fallback 64 $HP 65 $SPK'; DEFAULT=$SPK; SINK_INPUTS='84 65 119 65 90 64'; audio_park"
-[ "$(cat "$W/pa.log")" = 'alsa_card.platform-sound|off' ] \
-  && ok "parks the active card on off and leaves a card that is already off alone" \
-  || bad "set-card-profile calls: '$(cat "$W/pa.log")'"
-[ "$(cat "$W/audio-profiles")" = "$(printf 'alsa_card.platform-sound\tHiFi (Headphones, Speaker)')" ] \
-  && ok "records the profile to restore, spaces and all" \
-  || bad "state file: '$(cat "$W/audio-profiles")'"
+[ "$(cat "$W/pa.log")" = "$(printf 'move 84|31\nmove 119|31\nmove 90|31\nsuspend 64|1\nsuspend 65|1')" ] \
+  && ok "moves the streams to the fallback, then suspends the real sinks" \
+  || bad "park calls: '$(cat "$W/pa.log")'"
 [ "$(cat "$W/audio-streams")" = "$(printf 'default\t65\n84\t65\n119\t65\n90\t64')" ] \
   && ok "records the default sink and the sink of each stream" \
   || bad "streams file: '$(cat "$W/audio-streams")'"
-: > "$W/pa.log"
-# After the wake (HW 2026-12-13): the old sinks survived and the restore added Headphones 131; the
-# emulator dropped 119 and opened 146 on Headphones 64; 84 and 90 sit where they were.
-sh -c ". $W/audio.sh; PA_LOG=$W/pa.log; SINKS='31 retroforge-fallback 64 $HP 65 $SPK 131 $HP'; SINK_INPUTS='84 65 146 64 90 64'; audio_unpark"
-[ "$(cat "$W/pa.log")" = "$(printf 'alsa_card.platform-sound|HiFi (Headphones, Speaker)\ndefault 65\nmove 146|65')" ] \
-  && [ ! -e "$W/audio-profiles" ] && [ ! -e "$W/audio-streams" ] \
-  && ok "restores the profile and the default, moves the new stream onto it, leaves the others, removes the state files" \
-  || bad "restore calls: '$(cat "$W/pa.log")', state files left: $(ls "$W"/audio-profiles "$W"/audio-streams 2>/dev/null)"
-: > "$W/pa.log"
-printf 'default\t65\n90\t64\n' > "$W/audio-streams"
-sh -c ". $W/audio.sh; PA_LOG=$W/pa.log; SINKS='31 retroforge-fallback 131 $HP'; SINK_INPUTS='90 131 150 131'; audio_restreams"
-[ ! -s "$W/pa.log" ] && [ ! -e "$W/audio-streams" ] \
-  && ok "touches nothing when the old default and sinks are gone" \
-  || bad "calls with the sinks gone: '$(cat "$W/pa.log")'"
-: > "$W/pa.log"
-sh -c ". $W/audio.sh; RETROFORGE_SOC_CLASS=SM8250; PA_LOG=$W/pa.log; SINKS='31 retroforge-fallback 64 $HP 65 $SPK'; DEFAULT=$SPK; SINK_INPUTS='84 65 90 64'; audio_park"
-[ "$(cat "$W/pa.log")" = "$(printf 'move 84|31\nmove 90|31\nsuspend 64|1\nsuspend 65|1')" ] \
-  && ok "SM8250 moves the streams to the fallback, then suspends the real sinks, and leaves the card alone" \
-  || bad "SM8250 park calls: '$(cat "$W/pa.log")'"
-: > "$W/pa.log"
-sh -c ". $W/audio.sh; RETROFORGE_SOC_CLASS=SM8250; PA_LOG=$W/pa.log; SINKS='31 retroforge-fallback 64 $HP 65 $SPK'; SINK_INPUTS='84 31 90 31'; audio_unpark"
-[ "$(cat "$W/pa.log")" = "$(printf 'default 65\nmove 84|65\nmove 90|64')" ] \
-  && [ ! -e "$W/audio-profiles" ] && [ ! -e "$W/audio-streams" ] \
-  && ok "SM8250 puts each stream back on its sink and removes the state files" \
-  || bad "SM8250 restore calls: '$(cat "$W/pa.log")'"
-# A sound that starts while the panel goes down (stream 146 on Speaker 65) is closed before the freeze.
-recheck() {  # $1 = SoC class, $2 = the sink that is open
+unpark() {  # $1 = SINKS, $2 = SINK_INPUTS, $3 = DEFAULT
   : > "$W/pa.log"
-  sh -c ". $W/audio.sh; RETROFORGE_SOC_CLASS=$1; OPEN=$2; PA_LOG=$W/pa.log; SINKS='31 retroforge-fallback 65 $SPK'; SINK_INPUTS='146 65'; audio_recheck"
+  sh -c ". $W/audio.sh; sleep() { :; }; BUSY=$W/busy; PA_LOG=$W/pa.log; SINKS='$1'; SINK_INPUTS='$2'; DEFAULT='$3'; audio_unpark"
+}
+# After the wake: the emulator dropped 119 and opened 146 on Headphones 64. The first call times out.
+: > "$W/busy"
+unpark "31 retroforge-fallback 64 $HP 65 $SPK" '84 31 146 64 90 31' "$SPK"
+[ "$(cat "$W/pa.log")" = "$(printf 'default 65\nmove 84|65\nmove 146|65\nmove 90|64')" ] && [ ! -e "$W/audio-streams" ] \
+  && ok "puts each stream back on its sink, a new one on the default, after a first call that timed out" \
+  || bad "restore calls: '$(cat "$W/pa.log")'"
+printf 'default\t70\n84\t70\n90\t64\n' > "$W/audio-streams"
+unpark "31 retroforge-fallback 64 $HP 65 $SPK" '84 31 90 31' "$SPK"
+[ "$(cat "$W/pa.log")" = "$(printf 'move 84|65\nmove 90|64')" ] \
+  && ok "a stream whose sink went away (Bluetooth) goes to the present default" \
+  || bad "calls with the sink gone: '$(cat "$W/pa.log")'"
+printf 'default\t70\n84\t70\n' > "$W/audio-streams"
+unpark "31 retroforge-fallback" '84 31' retroforge-fallback
+[ ! -s "$W/pa.log" ] && [ ! -e "$W/audio-streams" ] \
+  && ok "touches nothing when only the fallback is left" || bad "calls with no real sink: '$(cat "$W/pa.log")'"
+# A sound that starts while the panel goes down (stream 146 on Speaker 65) is closed before the freeze.
+recheck() {  # $1 = the sink that is open
+  : > "$W/pa.log"
+  sh -c ". $W/audio.sh; OPEN=$1; PA_LOG=$W/pa.log; SINKS='31 retroforge-fallback 65 $SPK'; SINK_INPUTS='146 65'; audio_recheck"
   cat "$W/pa.log"
 }
-[ "$(recheck SM8250 Speaker)" = "$(printf 'move 146|31\nsuspend 65|1')" ] \
-  && ok "SM8250 closes a sink that opened again before the freeze" \
-  || bad "SM8250 recheck calls: '$(cat "$W/pa.log")'"
-[ -z "$(recheck SM8250 '')$(recheck SM8250 fallback)$(recheck SM8550 Speaker)" ] \
-  && ok "the recheck does nothing when only the fallback plays, or on another SoC" \
+[ "$(recheck Speaker)" = "$(printf 'move 146|31\nsuspend 65|1')" ] \
+  && ok "closes a sink that opened again before the freeze" \
+  || bad "recheck calls: '$(cat "$W/pa.log")'"
+[ -z "$(recheck '')$(recheck fallback)" ] \
+  && ok "the recheck does nothing when only the fallback plays" \
   || bad "the recheck acted when it had nothing to close"
 if extract do_suspend | grep -B1 -E '^ *freeze 1$' | grep -qF 'audio_recheck; fi'; then
   ok "the recheck runs right before the freeze"

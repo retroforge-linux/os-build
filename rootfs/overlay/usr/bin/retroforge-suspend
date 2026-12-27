@@ -50,8 +50,6 @@ CONF=/etc/retroforge/rest.conf
 : "${RETROFORGE_SUSPEND_MEM_SKIP=cpu governor gpugov}"
 # 1 = take the ath11k Wi-Fi driver out for a kernel suspend (wifi_out).
 : "${RETROFORGE_SUSPEND_UNLOAD_WIFI:=$("${RETROFORGE_DEVICE_ENV:-/usr/lib/retroforge/device-env}" 2>/dev/null | sed -n 's/^RETROFORGE_SUSPEND_UNLOAD_WIFI=//p')}"
-# From the board profile: SM8250 stops the sound its own way (audio_park).
-: "${RETROFORGE_SOC_CLASS:=$("${RETROFORGE_DEVICE_ENV:-/usr/lib/retroforge/device-env}" 2>/dev/null | sed -n 's/^RETROFORGE_SOC_CLASS=//p')}"
 # No XDG_RUNTIME_DIR default here: this runs as root, the session as `player`, and gs_resolve_display
 # exports the runtime dir it finds the live socket in.
 
@@ -184,21 +182,16 @@ wait_panel() {  # $1 = enabled|disabled
   return 1
 }
 
-# Park the sound cards for a kernel suspend: an open playback stream keeps the ADSP awake, and an
-# awake ADSP holds the SoC out of its low power states. The shell holds one open the whole time it
-# runs, so waiting for idle never closes the device. Switching each card's profile to "off" closes
-# it at once and moves the streams to the fallback sink, where they stay alive; putting the profile
-# back moves them home. The sound server is the session user's and is not frozen.
-# HW 2026-11-12, Retroid Pocket Nova: off -> PCM closed, ADSP asleep 100 % of 6 s (0 % before);
-# restored -> the shell's stream back on the speaker sink at its old volume.
-AUDIO_STATE=/run/retroforge/audio-profiles
-# The default sink and each playback stream's sink before the park, as pulse indices: a first line
-# "default<TAB>sink", then "stream<TAB>sink". The card's old sinks survive the park and the restore
-# adds a second copy of each, so after the wake WirePlumber can make the Headphones sink the default.
-# A client that drops its stream while the card is off (an emulator does) then opens its new one on
-# Headphones, silent with nothing in the jack. HW 2026-12-13, Retroid Pocket Duo Lite Plus: the
-# emulator's stream 119 on Speaker 65 came back as 146 on Headphones 64; moving it to 65 by index
-# brought the sound back.
+# Close the sound outputs for a kernel suspend: an open playback stream keeps the ADSP awake, and an
+# awake ADSP holds the SoC out of its low power states. The shell always has one open. So the streams
+# go to the fallback sink, where they stay alive, and the real sinks are suspended, which closes the
+# PCM. A suspended sink opens again while a stream still plays on it, so the move comes first. The
+# sound server is the session user's and is not frozen. 50-retroforge-dont-restore-target.conf keeps
+# WirePlumber from saving the fallback as a stream's output.
+# The cards keep their profile. Switching it to "off" could leave the PCM open (Pocket 5, RG DDS), and
+# WirePlumber 0.5.16 never removes the old sinks, so every sleep left another copy of each.
+# AUDIO_STREAMS has the sinks from before, as pulse indices: first "default<TAB>sink", then a
+# "stream<TAB>sink" line for each playback stream.
 AUDIO_STREAMS=/run/retroforge/audio-streams
 # setpriv, because runuser opens a logind session for every call, about 0.1 s each.
 pa() {  # pactl as the session user; non-zero when there is no sound server
@@ -210,12 +203,6 @@ pa() {  # pactl as the session user; non-zero when there is no sound server
   done
   return 1
 }
-# SM8250: the streams go to the fallback sink and the real sinks are suspended, which closes the PCM. The
-# card stays on: on the Pocket 5 "off" left the PCM open and the amps came back in the wrong gain mode.
-# A suspended sink opens again at once while a stream still plays on it, so the
-# move comes first. audio_restreams moves them back; 50-retroforge-dont-restore-target.conf keeps
-# WirePlumber from saving the fallback as a stream's output.
-# HW 2026-12-26, Pocket 5: ADSP asleep in every suspend (never with the card on "off").
 audio_close() {
   _fb=$(pa list short sinks 2>/dev/null | awk -F'\t' '$2 == "retroforge-fallback" { print $1; exit }')
   [ -n "$_fb" ] || { log "audio: no fallback sink, streams left open"; return 0; }
@@ -227,64 +214,47 @@ audio_close() {
   done
 }
 # A sound that starts while the panel goes down opens a sink again, so look once more right before the
-# freeze. audio_restreams sends a stream it has no record of to the default sink.
+# freeze. audio_unpark sends a stream it has no record of to the default sink.
 audio_recheck() {
-  [ "$RETROFORGE_SOC_CLASS" = SM8250 ] || return 0
   _open=$(pa list short sinks 2>/dev/null | awk -F'\t' '$2 != "retroforge-fallback" && $NF != "SUSPENDED" { print $2 }')
   [ -n "$_open" ] || return 0
   log "audio: opened again before the freeze, closing: $(echo $_open)"
   audio_close
 }
 audio_park() {
-  mkdir -p "$(dirname "$AUDIO_STATE")"
-  : > "$AUDIO_STATE"
+  mkdir -p "$(dirname "$AUDIO_STREAMS")"
   # The default by name to index; with two sinks of one name the first listed is the older, live one.
   _def=$(pa get-default-sink 2>/dev/null)
   _def=$(pa list short sinks 2>/dev/null | awk -F'\t' -v n="$_def" '$2 == n { print $1; exit }')
   { [ -n "$_def" ] && printf 'default\t%s\n' "$_def"
     pa list short sink-inputs 2>/dev/null | cut -f1,2; } > "$AUDIO_STREAMS"
-  if [ "$RETROFORGE_SOC_CLASS" = SM8250 ]; then audio_close; return 0; fi
-  pa list cards 2>/dev/null \
-    | sed -n -e 's/^\tName: //p' -e 's/^\tActive Profile: //p' \
-    | while read -r card && read -r prof; do
-        [ "$prof" = off ] && continue
-        printf '%s\t%s\n' "$card" "$prof" >> "$AUDIO_STATE"
-        pa set-card-profile "$card" off || log "audio: could not park $card"
-      done
-}
-# The restore is retried: just after the thaw pipewire-pulse can miss pactl's 3 s timeout, and a card
-# left "off" here stays off (pactl's profile is a saved one, so WirePlumber also stores "off" for it;
-# 50-retroforge-dont-restore-off.conf keeps that from surviving a reboot, this keeps it from lasting
-# until one).
-audio_unpark() {
-  if [ "$RETROFORGE_SOC_CLASS" = SM8250 ]; then rm -f "$AUDIO_STATE"; audio_restreams; return 0; fi
-  [ -s "$AUDIO_STATE" ] || { rm -f "$AUDIO_STATE" "$AUDIO_STREAMS"; return 0; }
-  while IFS="$(printf '\t')" read -r card prof; do
-    _t=1
-    until pa set-card-profile "$card" "$prof"; do
-      if [ "$_t" -ge 5 ]; then log "audio: could not restore $card to $prof"; break; fi
-      sleep 0.5; _t=$((_t + 1))
-    done
-  done < "$AUDIO_STATE"
-  rm -f "$AUDIO_STATE"
-  audio_restreams
+  audio_close
 }
 # Put the default sink back first, so a stream opened from here on lands on it, then move each stream
-# that is still open back to its old sink, and each stream opened since the park to the default. A
-# sink that went away during the sleep is skipped; WirePlumber has already placed its streams.
-audio_restreams() {
+# that is still open back to its old sink, and each stream opened since the park to the default. When
+# the old sink went away during the sleep (a Bluetooth headset), the present default takes its place, or
+# the stream would stay on the silent fallback. The first call is retried: just after the thaw
+# pipewire-pulse can miss pactl's 3 s timeout.
+audio_unpark() {
   [ -s "$AUDIO_STREAMS" ] || { rm -f "$AUDIO_STREAMS"; return 0; }
-  _sinks=$(pa list short sinks 2>/dev/null | cut -f1)
+  _t=1
+  until _list=$(pa list short sinks 2>/dev/null); do
+    if [ "$_t" -ge 5 ]; then log "audio: no answer from the sound server; streams left on the fallback"; break; fi
+    sleep 0.5; _t=$((_t + 1))
+  done
+  _sinks=$(printf '%s\n' "$_list" | cut -f1)
   _def=$(sed -n 's/^default\t//p' "$AUDIO_STREAMS")
   printf '%s\n' "$_sinks" | grep -qx "${_def:-x}" || _def=
   if [ -n "$_def" ]; then
     pa set-default-sink "$_def" || log "audio: could not set the default sink to $_def"
+  else
+    _name=$(pa get-default-sink 2>/dev/null)
+    _def=$(printf '%s\n' "$_list" | awk -F'\t' -v n="$_name" '$2 == n && n != "retroforge-fallback" { print $1; exit }')
   fi
   pa list short sink-inputs 2>/dev/null | cut -f1,2 | while IFS="$(printf '\t')" read -r stream now; do
     sink=$(awk -F'\t' -v s="$stream" '$1 == s { print $2; exit }' "$AUDIO_STREAMS")
-    [ -n "$sink" ] || sink=$_def
+    printf '%s\n' "$_sinks" | grep -qx "${sink:-x}" || sink=$_def
     [ -n "$sink" ] && [ "$sink" != "$now" ] || continue
-    printf '%s\n' "$_sinks" | grep -qx "$sink" || continue
     pa move-sink-input "$stream" "$sink" || log "audio: could not move stream $stream to sink $sink"
   done
   rm -f "$AUDIO_STREAMS"
@@ -544,7 +514,7 @@ do_resume() {
   panel 0; _unblank=$?
   # gamescope needs a few hundred ms to light the panel; the rest comes back meanwhile.
   [ -n "$_power_first" ] || restore_power
-  # The sound takes over a second; in the background, so the log has the panel's own time.
+  # The sound takes longer than the panel, so it comes back in the background.
   wifi_in & _wifi=$!
   audio_unpark & _audio=$!
   if [ "$_unblank" = 0 ] && wait_panel enabled; then
