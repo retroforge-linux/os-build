@@ -57,6 +57,10 @@
 #     360 pad (the DualSense Edge gave XInput-only and Rewired games no input); other apps none. When
 #     a game stops with the menus in front every device goes back to its own type, and OGUI's Gamepad
 #     Settings saves a game's type only when one is picked (patch lines only: they need OGUI's types).
+#   - 0119 StorageHealth: the Disks menu's UFS Disk Health rows, from the UFS health and device
+#     descriptors under /sys/bus/platform/devices/*ufs*/. Lifetime A and B in steps of 10% wear,
+#     the end of life warning, the 0xMMYY manufacturing date; hidden with no UFS health descriptor
+#     (an eMMC), a value it cannot read shown as such.
 #   - 0088 GyroSettings.block: a game's gyro_* settings as the InputPlumber profile's `gyro` block
 #     (InputPlumber patch 0007), which LaunchManager adds to the profile it loads (*_gyro.json).
 set -uo pipefail
@@ -1790,6 +1794,104 @@ if [ -f "$P0091" ] && grep -q "^patches: .* 0077-library-apps-stay-off-all-games
   && grep -q '^+var _library := {0: {}, 1: {}}' "$P0091"; then
   ok "Installed and All Games have a card list before their first card"
 else bad "the refresh reads a card list All Games does not have, and OGUI restarts forever"; fi
+
+CASE="storage health (0119)"
+P0134="$PATCHES/0119-disks-menu-storage-health-of-the-internal-ufs.patch"
+if [ -z "$GODOT" ]; then
+  printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
+elif [ ! -f "$P0134" ] || ! grep -q "^patches: .* 0119-disks-menu-storage-health-of-the-internal-ufs.patch" "$ROOT/packages/opengamepadui/source.pin"; then
+  bad "0119 is not in source.pin's patches"
+else
+  P134="$T/p134"; mkdir -p "$P134"
+  added_file "$P0134" core/systems/disks/storage_health.gd > "$P134/storage_health.gd"
+  grep -q '^static func parse(' "$P134/storage_health.gd" \
+    && ok "the patch adds core/systems/disks/storage_health.gd" || bad "storage_health.gd not found in the patch"
+  # The menu reads it in the background at each show, and keeps its rows below rebuilt cards.
+  grep -q '^+	var cmd := Command.create("sh", StorageHealth.sh_args())$' "$P0134" \
+    && grep -q '^+		_update_health()$' "$P0134" && ! grep -q '^+.*OS.execute' "$P0134" \
+    && grep -q '^+	keep_nodes.append_array(health_rows.values())$' "$P0134" \
+    && ok "the menu reads the health in the background and keeps its rows through a rebuild" \
+    || bad "the menu reads the health on its own frame, or a rebuild drops its rows"
+  # /sys/bus/platform/devices: a non-UFS device, a UFS controller without descriptors, the one with
+  # them (its eol_info unreadable in the second tree).
+  DEVS="$P134/devices"; mkdir -p "$DEVS/a600000.usb" "$DEVS/1d80000.ufsphy" \
+    "$DEVS/1d84000.ufshc/health_descriptor" "$DEVS/1d84000.ufshc/device_descriptor"
+  printf '0x01\n' > "$DEVS/1d84000.ufshc/health_descriptor/life_time_estimation_a"
+  printf '0x0B\n' > "$DEVS/1d84000.ufshc/health_descriptor/life_time_estimation_b"
+  printf '0x02\n' > "$DEVS/1d84000.ufshc/health_descriptor/eol_info"
+  printf '0x0824\n' > "$DEVS/1d84000.ufshc/device_descriptor/manufacturing_date"
+  cp -r "$DEVS" "$P134/devices-noeol"; rm "$P134/devices-noeol/1d84000.ufshc/health_descriptor/eol_info"
+  mkdir -p "$P134/devices-emmc/4744000.mmc"
+  printf 'config_version=5\n[application]\nconfig/name="ogui-patches-test"\n' > "$P134/project.godot"
+  cat > "$P134/storage_health_test.gd" <<GD
+extends SceneTree
+
+const StorageHealth := preload("res://storage_health.gd")
+var failed := 0
+
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   $CASE -- ", what)
+	else:
+		failed += 1
+		print("  FAIL $CASE -- ", what, ": got ", got, ", want ", want)
+
+
+# Run as Command runs it, the arguments as they are: OS.execute goes through a shell, which would
+# expand the script's variables first.
+func read(devices: String) -> Dictionary:
+	var sh := OS.execute_with_pipe("sh", StorageHealth.sh_args(devices), false)
+	while OS.is_process_running(sh["pid"]):
+		OS.delay_msec(10)
+	var pipe: FileAccess = sh["stdio"]
+	var out := PackedByteArray()
+	while true:
+		var chunk := pipe.get_buffer(4096)
+		if chunk.is_empty():
+			break
+		out.append_array(chunk)
+	return StorageHealth.parse(out.get_string_from_utf8())
+
+
+func _initialize() -> void:
+	check("the UFS controller's descriptors, not the PHY's or another device's",
+		read("$DEVS"), {"lifetime_a": "0x01", "lifetime_b": "0x0B", "eol": "0x02", "manufacturing_date": "0x0824"})
+	check("a file it cannot read is empty, the others in place",
+		read("$P134/devices-noeol"), {"lifetime_a": "0x01", "lifetime_b": "0x0B", "eol": "", "manufacturing_date": "0x0824"})
+	check("no UFS health descriptor (an eMMC): nothing, and the rows stay hidden", read("$P134/devices-emmc"), {})
+	check("no devices directory: nothing", read("$P134/none"), {})
+	check("the default is the kernel's platform devices", StorageHealth.sh_args().size(), 3)
+	check("lifetime 0x00: unknown", StorageHealth.lifetime_text("0x00"), "Unknown")
+	check("lifetime 0x01: 0-10%", StorageHealth.lifetime_text("0x01"), "0-10% wear")
+	check("lifetime 0x02: 10-20%", StorageHealth.lifetime_text("0x02"), "10-20% wear")
+	check("lifetime 0x09: 80-90%", StorageHealth.lifetime_text("0x09"), "80-90% wear")
+	check("lifetime 0x0A: 90-100%", StorageHealth.lifetime_text("0x0A"), "90-100% wear")
+	check("lifetime 0x0a, lower case, the same", StorageHealth.lifetime_text("0x0a"), "90-100% wear")
+	check("lifetime 0x0B: past its endurance", StorageHealth.lifetime_text("0x0B"), "Exceeded its endurance")
+	check("lifetime out of range: as written", StorageHealth.lifetime_text("0x0C"), "0x0C")
+	check("lifetime unreadable", StorageHealth.lifetime_text(""), "Not available")
+	check("eol 0x01: normal", StorageHealth.eol_text("0x01"), "Normal")
+	check("eol 0x02: warning", StorageHealth.eol_text("0x02"), "Warning (80% wear)")
+	check("eol 0x03: critical", StorageHealth.eol_text("0x03"), "Critical (90% wear)")
+	check("eol 0x00: unknown", StorageHealth.eol_text("0x00"), "Unknown")
+	check("eol out of range: as written", StorageHealth.eol_text("0x04"), "0x04")
+	check("date 0xMMYY: month and year", StorageHealth.date_text("0x0824"), "August 2024")
+	check("date: January", StorageHealth.date_text("0x0119"), "January 2019")
+	check("date: December", StorageHealth.date_text("0x1225"), "December 2025")
+	check("date with no month: as written", StorageHealth.date_text("0x2408"), "0x2408")
+	check("date not in BCD: as written", StorageHealth.date_text("0x0A24"), "0x0A24")
+	check("date unreadable", StorageHealth.date_text(""), "Not available")
+	quit(1 if failed else 0)
+GD
+  out="$(HOME="$T/home" XDG_CONFIG_HOME="$T/config" timeout 60 "$GODOT" --headless --path "$P134" --script res://storage_health_test.gd 2>&1)"; rc=$?
+  printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+  n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+  PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+  if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+    bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR|error' | head -3)"
+  fi
+fi
 
 echo
 echo "$PASS passed, $FAIL failed"
