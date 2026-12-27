@@ -18,7 +18,7 @@
 #  - the player user (uid 1000) is baked into the base /etc (customize-base.sh); /home/player is
 #    laid down at image-build time (image/lib-homestage.sh). ROMs, saves and states live on /home.
 #  The shared ESP is also fstab-mounted here, at /esp (Phase 5). It is the partition's only mount
-#  definition: it is typed basic data (partition-table.txt), which gpt-auto never auto-mounts.
+#  definition: it is typed EF00 with GPT bit 63 "no-auto" (partition-table.txt), so gpt-auto skips it.
 echo "  injecting first-boot storage: /home mount + grow (player user baked in base)"
 mkdir -p "$stage/etc"
 #
