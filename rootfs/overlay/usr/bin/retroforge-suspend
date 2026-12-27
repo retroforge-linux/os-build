@@ -48,6 +48,8 @@ CONF=/etc/retroforge/rest.conf
 # refuses to suspend: it stops the CPUs and the GPU itself, and doing it first left the code around the
 # suspend on one core at its lowest frequency, which took seconds. rest.conf can set it empty.
 : "${RETROFORGE_SUSPEND_MEM_SKIP=cpu governor gpugov}"
+# 1 = take the ath11k Wi-Fi driver out for a kernel suspend (wifi_out).
+: "${RETROFORGE_SUSPEND_UNLOAD_WIFI:=$("${RETROFORGE_DEVICE_ENV:-/usr/lib/retroforge/device-env}" 2>/dev/null | sed -n 's/^RETROFORGE_SUSPEND_UNLOAD_WIFI=//p')}"
 # From the board profile: SM8250 stops the sound its own way (audio_park).
 : "${RETROFORGE_SOC_CLASS:=$("${RETROFORGE_DEVICE_ENV:-/usr/lib/retroforge/device-env}" 2>/dev/null | sed -n 's/^RETROFORGE_SOC_CLASS=//p')}"
 # No XDG_RUNTIME_DIR default here: this runs as root, the session as `player`, and gs_resolve_display
@@ -288,6 +290,42 @@ audio_restreams() {
   rm -f "$AUDIO_STREAMS"
 }
 
+# RETROFORGE_SUSPEND_UNLOAD_WIFI=1 (WCN6750): once ath11k has started the Wi-Fi processor (WPSS), it
+# never sleeps again and keeps the DDR awake through a kernel suspend. Started without the driver it
+# does sleep, so the driver comes out for the sleep. The wake skips the driver's cold boot
+# calibration, which takes 9 s at every load.
+# The driver stays in while a charger is connected: without it the RG DDS then wakes every 30 s, with
+# no interrupt to show why.
+WIFI_OUT=/run/retroforge/wifi-out
+: "${RETROFORGE_RPROC_GLOB:=/sys/class/remoteproc/remoteproc*}"
+: "${RETROFORGE_CHARGER_GLOB:=/sys/class/power_supply/*/online}"
+wpss() {  # $1 = start | stop
+  for _r in $RETROFORGE_RPROC_GLOB; do
+    [ "$(cat "$_r/name" 2>/dev/null)" = wpss ] && echo "$1" > "$_r/state"
+  done 2>/dev/null
+}
+wifi_out() {
+  [ "$RETROFORGE_SUSPEND_UNLOAD_WIFI" = 1 ] || return 0
+  case " $RETROFORGE_SUSPEND_SKIP $RETROFORGE_SUSPEND_MEM_SKIP " in *" rfkill "*) return 0 ;; esac
+  [ -d "${RETROFORGE_MODULE_DIR:-/sys/module}/ath11k_ahb" ] || return 0
+  if cat $RETROFORGE_CHARGER_GLOB 2>/dev/null | grep -q '^1'; then log "wifi: charging, the driver stays"; return 0; fi
+  timeout 5 modprobe -r ath11k_ahb ath11k 2>/dev/null   # stops the WPSS too
+  if [ -d "${RETROFORGE_MODULE_DIR:-/sys/module}/ath11k_ahb" ]; then
+    log "wifi: the driver did not unload; this sleep will be less deep"
+    return 0
+  fi
+  : > "$WIFI_OUT"
+  wpss start
+  log "wifi: driver out"
+}
+wifi_in() {
+  [ -e "$WIFI_OUT" ] || return 0
+  rm -f "$WIFI_OUT"
+  wpss stop   # the driver starts it itself, and waits 5 s at its next unload if it was running
+  modprobe ath11k cold_boot_cal=0 && modprobe ath11k_ahb && log "wifi: driver back" \
+    || log "wifi: the driver did not load"
+}
+
 do_suspend() {
   [ -e "$STATE" ] && { log "already suspended"; return 0; }
   mkdir -p "$(dirname "$STATE")"
@@ -304,6 +342,7 @@ do_suspend() {
     audio_park
     log "lowering power for a kernel suspend (skip='${RETROFORGE_SUSPEND_SKIP}')"
     POWER_SKIP="$RETROFORGE_SUSPEND_SKIP $RETROFORGE_SUSPEND_MEM_SKIP"; power_enter; POWER_SKIP=$RETROFORGE_SUSPEND_SKIP
+    wifi_out & _wifi=$!
     powerd_call Park
     grab_key
   fi
@@ -317,7 +356,7 @@ do_suspend() {
     log "no KMS blank and no writable bl_power — SLEEPING WITH THE PANEL LIT"
   fi
   log "freezing: $RETROFORGE_SUSPEND_FREEZE_CGROUPS"
-  if [ "$RETROFORGE_SUSPEND_MODE" = mem ]; then audio_recheck; fi
+  if [ "$RETROFORGE_SUSPEND_MODE" = mem ]; then wait "$_wifi"; audio_recheck; fi
   freeze 1
   if [ "$RETROFORGE_SUSPEND_MODE" != mem ]; then
     # After the freeze, when no workload is left to schedule: offline the other CPUs, block the
@@ -465,6 +504,7 @@ sleep_mem() {
       release_key; lower_for_wait; wait_for_wake; return 0
     fi
     log "the lid is still closed; back to sleep"
+    wifi_out   # the wake may have been the charger going
   done
 }
 
@@ -504,12 +544,15 @@ do_resume() {
   panel 0; _unblank=$?
   # gamescope needs a few hundred ms to light the panel; the rest comes back meanwhile.
   [ -n "$_power_first" ] || restore_power
-  audio_unpark
+  # The sound takes over a second; in the background, so the log has the panel's own time.
+  wifi_in & _wifi=$!
+  audio_unpark & _audio=$!
   if [ "$_unblank" = 0 ] && wait_panel enabled; then
     log "panel restore confirmed"
   else
     log "panel restore NOT confirmed in ${RETROFORGE_PANEL_WAIT_DS}ds"
   fi
+  wait "$_audio"
   # post-resume hooks (run un-frozen, after thaw): generic extension point. None ship by default (NM
   # re-associates unaided after the rfkill-unblock). Missing dir = no hooks, no-op.
   for h in /etc/retroforge/resume.d/*; do
@@ -517,6 +560,7 @@ do_resume() {
     log "resume hook: $h"
     "$h" >> "$LOG" 2>&1 || log "resume hook failed: $h"
   done
+  wait "$_wifi"
   log "resumed"
 }
 

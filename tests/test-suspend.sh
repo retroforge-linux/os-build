@@ -260,12 +260,12 @@ recheck() {  # $1 = SoC class, $2 = the sink that is open
 [ -z "$(recheck SM8250 '')$(recheck SM8250 fallback)$(recheck SM8550 Speaker)" ] \
   && ok "the recheck does nothing when only the fallback plays, or on another SoC" \
   || bad "the recheck acted when it had nothing to close"
-if extract do_suspend | grep -B1 -E '^ *freeze 1$' | grep -qF 'then audio_recheck; fi'; then
+if extract do_suspend | grep -B1 -E '^ *freeze 1$' | grep -qF 'audio_recheck; fi'; then
   ok "the recheck runs right before the freeze"
 else
   bad "do_suspend does not run audio_recheck right before the freeze"
 fi
-if grep -qE '^\s*audio_park\s*$' "$SUSPEND" && grep -qE '^\s*audio_unpark\s*$' "$SUSPEND"; then
+if grep -qE '^\s*audio_park\s*$' "$SUSPEND" && extract do_resume | tr '\n' ' ' | grep -qE 'audio_unpark & _audio=\$!.*wait "\$_audio"'; then
   ok "do_suspend parks and do_resume unparks"
 else
   bad "audio_park/audio_unpark are not both called"
@@ -325,7 +325,7 @@ CASE="a-closed-lid-goes-back-to-sleep"
 # $1 = what the lid reads at each look (c/o), $2 = length of each sleep in ms,
 # $3 = what the key grab has printed. Prints the number of sleeps, and "wait" for the userspace wait.
 {
-  echo 'log() { :; }; sleep() { :; }; release_key() { :; }; lower_for_wait() { :; }'
+  echo 'log() { :; }; sleep() { :; }; release_key() { :; }; lower_for_wait() { :; }; wifi_out() { :; }'
   echo 'wait_for_wake() { echo wait; }; now_ms() { echo 1000; }'
   echo 'kernel_sleep() { n=$((n + 1)); woke_ms=$((1000 + LEN)); }'
   echo 'lid_closed() { r=${LID%"${LID#?}"}; LID=${LID#?}; [ "$r" = c ]; }'
@@ -339,6 +339,39 @@ is "a closed lid sleeps again, until it opens" "$(lid cccco 60000 DEVICE_ADDED)"
 is "a lid that opens between the two looks wakes" "$(lid co 60000 DEVICE_ADDED)" 1
 is "the power key wakes with the lid closed" "$(lid cc 60000 'KEY_POWER (116) pressed')" 1
 is "five short sleeps in a row end in the userspace wait" "$(lid cccccccccccccccc 1000 DEVICE_ADDED)" "wait 5"
+
+CASE="wifi-driver-out-for-the-sleep"
+# RG DDS: the WPSS only sleeps when it runs without ath11k. modprobe is a stub over a fake
+# /sys/module; the fake remoteproc is a plain file, so it reads back what was written last.
+{
+  echo 'log() { :; }; timeout() { shift; "$@"; }'
+  echo 'modprobe() { echo "modprobe $*" >> $W/wifi.log; case "$*" in "-r "*) rm -rf "$W/mod/ath11k_ahb" ;; ath11k_ahb) mkdir "$W/mod/ath11k_ahb" ;; esac; }'
+  echo "RETROFORGE_MODULE_DIR=$W/mod; RETROFORGE_RPROC_GLOB=\"$W/rp/*\"; RETROFORGE_CHARGER_GLOB=\"$W/chg*\"; WIFI_OUT=$W/wifi-out; W=$W"
+  extract wpss; extract wifi_out; extract wifi_in
+} > "$W/wifi.sh"
+wf() {  # $1 = RETROFORGE_SUSPEND_UNLOAD_WIFI, $2 = RETROFORGE_SUSPEND_SKIP, $3 = calls, $4 = charger in
+  rm -rf "$W/mod" "$W/rp" "$W/wifi-out"; mkdir -p "$W/mod/ath11k_ahb" "$W/rp/r0" "$W/rp/r1"
+  echo adsp > "$W/rp/r0/name"; echo running > "$W/rp/r0/state"; echo wpss > "$W/rp/r1/name"; echo offline > "$W/rp/r1/state"
+  : > "$W/wifi.log"; echo 0 > "$W/chg0"; echo "${4:-0}" > "$W/chg1"
+  sh -c ". $W/wifi.sh; RETROFORGE_SUSPEND_UNLOAD_WIFI=$1; RETROFORGE_SUSPEND_SKIP='$2'; $3"
+  echo "$(tr '\n' ';' < "$W/wifi.log")$(cat "$W/rp/r0/state" "$W/rp/r1/state" | xargs)"
+}
+got="$(wf 1 '' wifi_out)"
+[ "$got" = "modprobe -r ath11k_ahb ath11k;running start" ] && ok "the driver goes and the WPSS starts alone" || bad "got '$got'"
+got="$(wf 1 '' 'wifi_out; wifi_in')"
+[ "$got" = "modprobe -r ath11k_ahb ath11k;modprobe ath11k cold_boot_cal=0;modprobe ath11k_ahb;running stop" ] \
+  && [ ! -e "$W/wifi-out" ] && ok "the wake stops the WPSS, and loads without the calibration" || bad "got '$got'"
+[ "$(wf 1 '' 'wifi_out; wifi_in' 1)" = "running offline" ] && ok "the driver stays while a charger is in" || bad "it went with a charger in"
+got="$(wf 1 '' "wifi_out; echo 0 > $W/chg1; wifi_out; wifi_out" 1)"
+[ "$got" = "modprobe -r ath11k_ahb ath11k;running start" ] && ok "it goes once the charger is out, and only once" || bad "got '$got'"
+[ "$(wf '' '' 'wifi_out; wifi_in')$(wf 1 'led rfkill' 'wifi_out; wifi_in')" = "running offlinerunning offline" ] \
+  && ok "nothing happens on other boards, or when the radios are skipped" || bad "the driver was touched"
+if extract do_suspend | tr '\n' ' ' | grep -qE 'power_enter;.*wifi_out & _wifi=\$!.*wait "\$_wifi"; audio_recheck; fi +freeze 1' \
+   && extract do_resume | tr '\n' ' ' | grep -qE 'freeze 0.*panel 0;.*wifi_in & _wifi=\$!.*wait "\$_wifi"'; then
+  ok "it overlaps the blank, ends before the freeze, and comes back after the screen"
+else
+  bad "wifi_out/wifi_in are not where they belong"
+fi
 
 CASE="kernel-suspend-keeps-the-cpus"
 # The kernel stops the CPUs itself in a suspend. Offlining them and pinning the last one first cost the
@@ -375,8 +408,8 @@ else
   ok "kernel_sleep returns as soon as the kernel resumes"
 fi
 # After a kernel suspend the screen comes first; with CPUs offline (a wait in userspace) power does.
-order="$(extract do_resume | grep -nE '^\s*(\[ -n "\$_power_first" \] && restore_power|freeze 0|bl_power 0|panel 0; _unblank=\$\?|\[ -n "\$_power_first" \] \|\| restore_power|audio_unpark)\s*$' | sed -E 's/^[0-9]+:\s*//' | tr '\n' '|')"
-if [ "$order" = '[ -n "$_power_first" ] && restore_power|freeze 0|bl_power 0|panel 0; _unblank=$?|[ -n "$_power_first" ] || restore_power|audio_unpark|' ] \
+order="$(extract do_resume | grep -nE '^\s*(\[ -n "\$_power_first" \] && restore_power|freeze 0|bl_power 0|panel 0; _unblank=\$\?|\[ -n "\$_power_first" \] \|\| restore_power|audio_unpark & _audio=\$!)\s*$' | sed -E 's/^[0-9]+:\s*//' | tr '\n' '|')"
+if [ "$order" = '[ -n "$_power_first" ] && restore_power|freeze 0|bl_power 0|panel 0; _unblank=$?|[ -n "$_power_first" ] || restore_power|audio_unpark & _audio=$!|' ] \
    && extract do_resume | grep -qF '[ -s "$POWER_STATE_DIR/cpus" ] && _power_first=1'; then
   ok "the wake thaws and unblanks before powerd and the radios unless CPUs are offline"
 else
