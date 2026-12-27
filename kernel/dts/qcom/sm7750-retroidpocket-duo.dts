@@ -687,6 +687,14 @@
 	};
 };
 
+/*
+ * 7.3 marks this driver BROKEN. Left enabled, the node is a consumer that never binds, so the
+ * memory interconnect never reaches sync_state and DDR stays voted at its maximum, asleep too.
+ */
+&crypto {
+	status = "disabled";
+};
+
 &gpu {
 	status = "okay";
 };
