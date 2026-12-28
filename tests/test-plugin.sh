@@ -1752,6 +1752,7 @@ func _init() -> void:
 		[LaunchArgs.game_value("psx", rom, "SCREEN"), FileAccess.file_exists(LaunchArgs.game_conf_path("psx", rom))], ["", false])
 	test_rom_watch()
 	test_game_dirs()
+	test_disc_folders()
 	test_sd_cards()
 	test_credits()
 	test_emu_options()
@@ -2105,6 +2106,57 @@ func test_game_dirs() -> void:
 	watch.mark_loaded()
 	write(ps3 + "/Other/PS3_GAME/PARAM.SFO", "sfo")
 	check("rescan: a folder without its marker is no change", [watch.poll(false), watch.poll(false)], [false, false])
+
+## A disc in a folder of its own (~/roms/dreamcast/<game>/<game>.cue with its tracks): it was never listed.
+func test_disc_folders() -> void:
+	var roms := "$T/discs/roms"
+	var dc := roms + "/dreamcast"
+	var dc_exts := ["cdi", "chd", "cue", "gdi"]
+	for f in ["/Flat.cue", "/Crazy Taxi (USA)/Crazy Taxi (USA).cue", "/Crazy Taxi (USA)/Crazy Taxi (USA) (Track 1).bin",
+			"/Sonic/disc.gdi", "/Sonic/track01.bin", "/Shenmue/disc.gdi", "/Hacks/Mod.CDI", "/.hidden/No.cue",
+			"/Crazy Taxi (USA)/._Crazy Taxi (USA).cue", "/Deep/er/No.cue", "/Empty/readme.txt"]:
+		write(dc + f, "x")
+	var found := GameDirs.scan_discs(dc, dc_exts)
+	check("disc folders: each folder's discs, one level down; tracks, hidden files and the system folder's own are not",
+		found.map(func(d): return str(d["path"]).trim_prefix(dc)),
+		["/Crazy Taxi (USA)/Crazy Taxi (USA).cue", "/Hacks/Mod.CDI", "/Shenmue/disc.gdi", "/Sonic/disc.gdi"])
+	check("disc folders: a card is named after the file, or the folder when the file says nothing",
+		found.map(func(d): return d["name"]), ["Crazy Taxi (USA)", "Mod", "Shenmue", "Sonic"])
+	check("disc folders: two generic discs keep both names, a Wii id is its folder's title",
+		[GameDirs.disc_name("Baten Kaitos [GKBEAF]", "disc2.iso", false), GameDirs.disc_name("Mario Kart [RMCE01]", "RMCE01.wbfs", true),
+			GameDirs.disc_name("RPGs", "Xenogears.chd", true)], ["Baten Kaitos [GKBEAF] (disc2)", "Mario Kart [RMCE01]", "Xenogears"])
+	var psx := roms + "/psx"
+	var psx_exts := ["ccd", "chd", "cue", "img", "iso", "m3u"]
+	for f in ["/FF7/Disc 1.cue", "/FF7/Disc 2.cue", "/FF8/FF8 (Disc 1).chd", "/FF8/FF8 (Disc 2).chd", "/Clone/Clone.ccd", "/Clone/Clone.img", "/Raw/Raw.img"]:
+		write(psx + f, "x")
+	write(psx + "/FF7.m3u", "# set\nFF7/Disc 1.cue\nFF7\\\\Disc 2.cue\n")
+	write(psx + "/FF8/FF8.m3u", "FF8 (Disc 1).chd\nFF8 (Disc 2).chd\n")
+	check("disc folders: a playlist beside the folder or in it hides its discs; a .ccd its .img, a lone .img stays",
+		GameDirs.scan_discs(psx, psx_exts).map(func(d): return str(d["path"]).trim_prefix(psx)),
+		["/Clone/Clone.ccd", "/FF8/FF8.m3u", "/Raw/Raw.img"])
+	check("disc folders: no such system folder lists none", GameDirs.scan_discs(roms + "/none", psx_exts).size(), 0)
+	check("disc folders: two disc.gdi share no app id, conf or art",
+		[LaunchArgs.rom_id("dreamcast", dc + "/Sonic/disc.gdi"), LaunchArgs.game_conf_path("dreamcast", dc + "/Shenmue/disc.gdi").get_slice("/games/", 1),
+			ArtPaths.card_cache_path("/c", "dreamcast", dc + "/Sonic/disc.gdi")],
+		["dreamcast/Sonic/disc.gdi", "dreamcast/Shenmue/disc.gdi.conf", "/c/dreamcast/Sonic/disc.gdi.jpg"])
+	check("disc folders: a game directly in the system folder keeps its key", LaunchArgs.rom_id("dreamcast", dc + "/Flat.cue"), "dreamcast/Flat.cue")
+	check("disc folders: a game's settings are saved and read back",
+		[LaunchArgs.set_game_cpus("dreamcast", dc + "/Sonic/disc.gdi", "big"), LaunchArgs.game_cpus("dreamcast", dc + "/Sonic/disc.gdi"),
+			LaunchArgs.game_cpus("dreamcast", dc + "/Shenmue/disc.gdi")], [true, "big", ""])
+	write("$T/discs/media/dreamcast/Sonic/disc.gdi-box.png", "png")
+	check("disc folders: art is found under the folder",
+		[ArtPaths.path_for("$T/discs/media", "dreamcast", dc + "/Sonic/disc.gdi", 0), ArtPaths.path_for("$T/discs/media", "dreamcast", dc + "/Shenmue/disc.gdi", 0)],
+		["$T/discs/media/dreamcast/Sonic/disc.gdi-box.png", ""])
+	var watch = RomWatch.new().setup(roms, ["dreamcast", "snes"], {}, "", ["dreamcast"])
+	watch.mark_loaded()
+	write(dc + "/New/New.cue", "x")
+	write(dc + "/New/New.bin", "x")
+	watch.poll(false)
+	append(dc + "/New/New.bin", "y")
+	check("disc folders: a track still copying keeps the rescan waiting, then it is due", [watch.poll(false), watch.poll(false)], [false, true])
+	watch.mark_loaded()
+	write(roms + "/snes/Sub/G.sfc", "x")
+	check("disc folders: another system's subfolder is no change", [watch.poll(false), watch.poll(false)], [false, false])
 
 ## The SD card on an internal install: <card>/roms/<system>/ holds games beside ~/roms, and a card
 ## going in or out is a change the rescan sees (hot swap). The card is mounted at one path
@@ -4267,6 +4319,73 @@ GD
     fi
     if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
       bad "a script did not compile: $(printf '%s\n' "$out" | grep 'SCRIPT ERROR' | head -3)"
+    fi
+
+    # ===============================================================================================
+    # Settings > Audio > Menu sounds (menu_sounds.gd) in OGUI's own audio page: OGUI patch 0120's bus is
+    # there and muted while it is off, whatever sounds in the menus plays on it, and nothing else does.
+    CASE="menu-sounds"
+    cat >"$OGUI_PROJECT/retroforge_menu_sounds_test.gd" <<'GD'
+extends SceneTree
+
+const P := "res://plugins/retroforge/"
+var failed := 0
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   menu-sounds -- ", what)
+	else:
+		failed += 1
+		print("  FAIL menu-sounds -- ", what, ": got ", got, ", want ", want)
+
+func _init() -> void:
+	run.call_deferred()
+
+func muted() -> bool:
+	return AudioServer.is_bus_mute(AudioServer.get_bus_index(&"Interface"))
+
+func run() -> void:
+	var settings := load("res://core/global/settings_manager.tres") as SettingsManager
+	var menu: Node = load("res://core/ui/common/settings/audio_settings_menu.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	var music = load(P + "background_music.gd").new().setup(self)
+	music.attach()
+	var sounds = load(P + "menu_sounds.gd").new().setup(self)
+	check("the row is added", sounds.attach(), true)
+	var box := menu.get_node("VBoxContainer")
+	var row: Node = box.get_node("RetroForgeMenuSounds")
+	check("right under the output device, above Background music",
+		[row.get_index() - box.get_node("OutputDevice").get_index(), row.get_index() < box.get_node("RetroForgeBackgroundMusic").get_index()], [1, true])
+	check("on by default: the bus is there and not muted", [row.button_pressed, AudioServer.get_bus_index(&"Interface") > 0, muted()], [true, true, false])
+	var elsewhere := []
+	for scene in ["ui/components/button", "ui/components/card_button", "ui/components/card_icon_button",
+			"ui/components/card_input_icon_button", "ui/components/poster", "systems/effects/play_audio_effect"]:
+		var node: Node = load("res://core/%s.tscn" % scene).instantiate()
+		if node.get_node("AudioStreamPlayer").bus != &"Interface":
+			elsewhere.append(scene)
+		node.free()
+	check("every menu sound plays on it", elsewhere, [])
+	check("the music does not", music._player.bus, &"Master")
+	row.toggled.emit(false)
+	check("off: muted and stored; Master is not", [muted(), settings.get_value("retroforge", "menu_sounds"), AudioServer.is_bus_mute(0)], [true, false, false])
+	var again = load(P + "menu_sounds.gd").new().setup(self)
+	check("a restart keeps it off, on the same bus", [again.enabled(), muted(), AudioServer.bus_count], [false, true, 2])
+	row.toggled.emit(true)
+	check("on again: heard again", muted(), false)
+	row.toggled.emit(false)
+	sounds.detach()
+	check("the plugin unloaded: the sounds are back", muted(), false)
+	music.detach()
+	quit(1 if failed else 0)
+GD
+    out="$(cd "$OGUI_PROJECT" && HOME="$T/menu-sounds-home" timeout 120 "$GODOT" --headless --path . --script res://retroforge_menu_sounds_test.gd 2>&1)"; rc=$?
+    rm -f "$OGUI_PROJECT/retroforge_menu_sounds_test.gd"
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+    PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+    if { [ "$rc" -ne 0 ] || [ "$n_ok" -eq 0 ]; } && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR' | head -3)"
     fi
 
     # ===============================================================================================

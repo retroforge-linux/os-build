@@ -89,6 +89,7 @@ var _touch_keyboard: RefCounted  # touch_keyboard.gd
 var _osk_haptics: RefCounted  # osk_haptics.gd: Settings > Controllers > Keyboard vibration
 var _osk_sounds: RefCounted  # osk_sounds.gd: Settings > Controllers > Keyboard sounds
 var _music: RefCounted  # background_music.gd: Settings > Audio > Background music
+var _menu_sounds: RefCounted  # menu_sounds.gd: Settings > Audio > Menu sounds
 var _buttons: RefCounted  # button_layout.gd
 var _pause: RefCounted  # pause_on_menu.gd: Settings > Games > Pause game in menus
 var _cloud: RefCounted  # cloud_conflict.gd: which saves to keep when Steam Cloud's and this device's differ
@@ -172,7 +173,7 @@ func _ready() -> void:
 	add_boxart(art)
 	library_manager.library_loaded.connect(_on_library_loaded)
 	logger.info("ROM library registered: %s" % library_manager.has_library(LIBRARY_ID))
-	_watch = load(plugin_base.path_join("rom_watch.gd")).new().setup(roms.roms_dir(), roms.SYSTEMS.keys(), roms.dir_markers(), roms.sd_card_dir())
+	_watch = load(plugin_base.path_join("rom_watch.gd")).new().setup(roms.roms_dir(), roms.SYSTEMS.keys(), roms.dir_markers(), roms.sd_card_dir(), roms.subfolder_systems())
 	_steam_watch = load(plugin_base.path_join("steam_watch.gd")).new().watch_steam(steam.steam_root())
 	var chiaki_watch = load(plugin_base.path_join("chiaki_watch.gd"))
 	_chiaki_watch = chiaki_watch.new().watch_chiaki(chiaki_watch.default_dir())
@@ -217,6 +218,11 @@ func _ready() -> void:
 	_music = load(plugin_base.path_join("background_music.gd")).new().setup(get_tree())
 	if not _music.attach():
 		logger.warn("OGUI audio settings layout not found; no Background music row (it plays as stored)")
+	await get_tree().process_frame
+	# After the music's rows: both go right under the output device, the last one on top.
+	_menu_sounds = load(plugin_base.path_join("menu_sounds.gd")).new().setup(get_tree())
+	if not _menu_sounds.attach():
+		logger.warn("OGUI audio settings layout not found; no Menu sounds row (they play as stored)")
 	await get_tree().process_frame
 	# Settings > Games and Developer (settings_layout.gd); without them the rows stay in General.
 	_layout = load(plugin_base.path_join("settings_layout.gd")).new().setup(get_tree())
@@ -379,6 +385,8 @@ func unload() -> void:
 		_osk_sounds.detach()
 	if _music:
 		_music.detach()
+	if _menu_sounds:
+		_menu_sounds.detach()
 	if _pause:
 		_pause.detach()
 	if _power_hold:

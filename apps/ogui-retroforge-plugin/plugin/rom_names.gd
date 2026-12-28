@@ -10,6 +10,7 @@ extends RefCounted
 
 ## A name per ROM, in the same order. roms: [{"system": id, "path": file, "dir": bool, "sd": bool}]
 ## ("dir": a game folder, game_dirs.gd; its whole name is kept and it counts as the "FOLDER" type;
+## "name": what to call it instead of its file's name, game_dirs.gd disc_name;
 ## "sd": on an SD card, rom_roots.gd), system_names: id -> label. A ROM keeps its file name (without
 ## extension) unless another ROM has the same one: then the system is added when the other ROM is
 ## from another system ("Tetris (PlayStation)"), " (SD card)" to the card's copy when the other one
@@ -22,7 +23,9 @@ static func names_for(roms: Array, system_names: Dictionary) -> PackedStringArra
 	var systems_of := {}  # lower-cased base -> {system: true}
 	for rom in roms:
 		var base: String = str(rom["path"]).get_file()
-		if not rom.get("dir", false):
+		if rom.has("name"):
+			base = rom["name"]
+		elif not rom.get("dir", false):
 			base = base.get_basename()
 		bases.append(base)
 		systems_of.get_or_add(base.to_lower(), {})[rom["system"]] = true

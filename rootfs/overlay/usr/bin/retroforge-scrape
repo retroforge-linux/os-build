@@ -41,7 +41,7 @@
 # WHAT IS KEPT: per ROM, one image per KIND, chosen by kind first (KINDS' chains, ES-next's
 # getRipList), then by region: the player's region, the file name's (USA) / (Europe)... tags,
 # then wor, us, eu, jp, ss, then any. Resized by ScreenScraper (KINDS' size). Written to
-# MEDIA_DIR/<system>/<rom file or folder name>-<kind>.<png|jpg> through a .part file and a rename;
+# MEDIA_DIR/<system>/<rom_key: file or folder name>-<kind>.<png|jpg> through a .part file and a rename;
 # an answer that is not an image (ScreenScraper's NOMEDIA text) is dropped, and so is a media URL
 # that is not https://*.screenscraper.fr, or whose redirects end anywhere else. ROM folders are the plugin's (library_roms.gd SYSTEMS,
 # mirrored in systems.json; tests/test-scrape.sh compares).
@@ -84,6 +84,9 @@ ROMS_DIR = os.environ.get("RETROFORGE_ROMS_DIR", os.path.join(HOME, "roms"))
 # hold games too: the plugin's rom_roots.gd, the same rule, kept in step.
 SD_CARD = os.environ.get("RETROFORGE_SD_CARD") or "/run/retroforge/sdcard"
 CARD_ROMS = "roms"
+SHEETS = ("ccd", "cue", "gdi", "mds")  # game_dirs.gd SHEETS and SHEET_DATA, kept in step
+SHEET_DATA = ("bin", "img", "iso", "mdf")
+GENERIC = re.compile(r"(?i)^(game|disc|disk|cd|image|track)[ _-]?[0-9]*$")  # game_dirs.gd GENERIC
 CARD_SKIP = ("ports",)  # rom_roots.gd CARD_SKIP: a port only runs from ~/roms/ports
 MEDIA_DIR = os.environ.get("RETROFORGE_MEDIA_DIR", os.path.join(HOME, ".local/share/retroforge/media"))
 SYSTEMS_FILE = os.environ.get("RETROFORGE_SCRAPER_SYSTEMS", "/usr/share/retroforge/scraper/systems.json")
@@ -322,13 +325,17 @@ def quota_left(cache, since=0.0):
 
 # --- which ROMs -----------------------------------------------------------------------------------
 
-def m3u_members(path):
+def m3u_lines(path):
     try:
         with open(path, errors="replace") as f:
             lines = [l.strip() for l in f]
     except OSError:
         return []
-    return [os.path.basename(l) for l in lines if l and not l.startswith("#")]
+    return [l for l in lines if l and not l.startswith("#")]
+
+
+def m3u_members(path):
+    return [os.path.basename(l) for l in m3u_lines(path)]
 
 
 def utf8(name, system):
@@ -360,7 +367,8 @@ def scan(system, spec):
 
 def scan_folder(folder, system, spec):
     """The ROMs of one system folder: files one level deep whose extension is the system's, minus
-    .m3u members, plus folders holding one of the system's marker files."""
+    .m3u members, plus folders holding one of the system's marker files and, for a system with
+    "subfolders", the discs in them."""
     try:
         names = sorted(n for n in os.listdir(folder) if not n.startswith(".") and utf8(n, system))
     except OSError:
@@ -370,11 +378,55 @@ def scan_folder(folder, system, spec):
     members = {m for n in files if n.lower().endswith(".m3u")
                for m in m3u_members(os.path.join(folder, n))}
     roms = [os.path.join(folder, n) for n in files if n not in members]
+    # "FF7.m3u" listing "FF7/Disc 1.cue": that disc is the playlist's, not a ROM (scan_discs there).
+    listed = {os.path.normpath(os.path.join(folder, l.replace("\\", "/"))).lower()
+              for n in files if n.lower().endswith(".m3u") for l in m3u_lines(os.path.join(folder, n))}
     for n in names:
         path = os.path.join(folder, n)
         if os.path.isdir(path) and any(os.path.isfile(os.path.join(path, m)) for m in spec.get("dirs", [])):
             roms.append(path)
+        elif spec.get("subfolders") and os.path.isdir(path):
+            discs = (os.path.join(path, d) for d in disc_files(path, system, spec))
+            roms += [d for d in discs if os.path.normpath(d).lower() not in listed]
     return roms
+
+
+def disc_files(folder, system, spec):
+    """The games among the files of a system's subfolder: the plugin's rule (game_dirs.gd discs)."""
+    try:
+        names = sorted(n for n in os.listdir(folder) if not n.startswith(".") and utf8(n, system)
+                       and os.path.isfile(os.path.join(folder, n)))
+    except OSError:
+        return []
+    games, skip = [], set()
+    for n in names:
+        stem, ext = os.path.splitext(n)
+        ext = ext[1:].lower()
+        if ext in SHEETS:
+            skip.update(f"{stem}.{data}".lower() for data in SHEET_DATA)
+        if ext in spec["exts"]:
+            games.append(n)
+            if ext == "m3u":
+                skip.update(os.path.basename(l.replace("\\", "/")).lower() for l in m3u_lines(os.path.join(folder, n)))
+    return [n for n in games if n.lower() not in skip]
+
+
+def rom_key(system, path):
+    """What a ROM's art and cache entry are named after: its file name, or "<folder>/<file>" for a
+    disc in a subfolder of its system's folder (the plugin's launch_args.gd rom_key)."""
+    folder, name = os.path.split(path)
+    parent, sub = os.path.split(folder)
+    return os.path.join(sub, name) if sub != system and os.path.basename(parent) == system else name
+
+
+def rom_name(system, path):
+    """The file name to ask for: the ROM's own, or for a disc in a subfolder whose own says nothing
+    ("disc.gdi"), the folder's (the plugin's game_dirs.gd disc_name)."""
+    folder, name = os.path.split(rom_key(system, path))
+    stem, ext = os.path.splitext(name)
+    if folder and (GENERIC.search(stem) or f"[{stem}]".lower() in folder.lower()):
+        return folder + ext
+    return name
 
 
 def rom_system(path, systems):
@@ -383,7 +435,7 @@ def rom_system(path, systems):
     path = os.path.abspath(path)
     for root, card in rom_roots():
         parts = os.path.relpath(path, os.path.abspath(root)).split(os.sep)
-        if (len(parts) == 2 and parts[0] in systems and not (card and parts[0] in CARD_SKIP)
+        if (len(parts) in (2, 3) and parts[0] in systems and not (card and parts[0] in CARD_SKIP)
                 and path in scan_folder(os.path.join(root, parts[0]), parts[0], systems[parts[0]])):
             return parts[0], path
     raise Fail(EXIT_USAGE, f"not a ROM of a scrapeable system under {ROMS_DIR} or an SD card's roms folder: {path}")
@@ -399,14 +451,14 @@ def hashes(f):
     return {"crc": f"{crc & 0xffffffff:08X}", "md5": md5.hexdigest().upper()}
 
 
-def identify(path, nested=False):
-    """jeuInfos parameters naming this ROM."""
-    name = os.path.basename(path)
+def identify(path, name=None, nested=False):
+    """jeuInfos parameters naming this ROM; name: the file name to ask for (rom_name)."""
+    name = name or os.path.basename(path)
     if os.path.isdir(path):
         return {"romnom": name, "romtype": "rom"}
     ext = os.path.splitext(name)[1].lower()
     if ext == ".m3u" and not nested:
-        first = next(iter(m3u_members(path)), "")
+        first = next(iter(m3u_lines(path)), "").replace("\\", "/")
         disc = os.path.join(os.path.dirname(path), first)
         if first and os.path.isfile(disc):
             return identify(disc, nested=True)
@@ -519,7 +571,7 @@ def save_art(system, key, game, regions):
     safe = [m for m in medias if media_url_ok(str(m["url"]))]
     if len(safe) < len(medias):
         log(f"warning: {key}: skipped {len(medias) - len(safe)} media outside https://*.screenscraper.fr")
-    os.makedirs(os.path.join(MEDIA_DIR, system), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.join(MEDIA_DIR, system, key)), exist_ok=True)
     got = failed = 0
     for kind, (types, size) in KINDS.items():
         m = pick(safe, types, regions)
@@ -560,8 +612,8 @@ def up_to_date(entry, path, system, key):
 
 def scrape_one(system, spec, path, dev, user, region, cache):
     """Ask for one ROM, save its art; True when ScreenScraper knew it."""
-    key = os.path.basename(path)
-    params = identify(path)
+    key, name = rom_key(system, path), rom_name(system, path)
+    params = identify(path, name)
     game = None
     for sid in spec["ss"]:
         answer = api("jeuInfos.php", {**user, **params, "systemeid": str(sid)}, dev)
@@ -575,7 +627,7 @@ def scrape_one(system, spec, path, dev, user, region, cache):
              "status": "found" if found else "not_found"}
     if found:
         entry["game"] = str(game.get("id", ""))
-        entry["art"], failed = save_art(system, key, game, region_order(key, region))
+        entry["art"], failed = save_art(system, key, game, region_order(name, region))
         if failed:
             entry["incomplete"] = True
     cache["roms"][f"{system}/{key}"] = entry
@@ -631,7 +683,7 @@ def cmd_run(args):
     net_fails = 0  # ROMs in a row whose lookup the network lost
     try:
         for done, (system, path) in enumerate(work, 1):
-            key = os.path.basename(path)
+            key = rom_key(system, path)
             try:
                 if not every and up_to_date(cache["roms"].get(f"{system}/{key}"), path, system, key):
                     counts["skipped"] += 1

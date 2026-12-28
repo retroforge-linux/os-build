@@ -68,6 +68,8 @@ check("a game conf is named after the ROM file", eo.game_conf_path("/g", "psx", 
       "/g/psx/Crash (USA).chd.conf")
 check("a folder ROM (PS3 dump) with a trailing slash too", eo.game_conf_path("/g", "ps3", "/roms/ps3/GAME/"),
       "/g/ps3/GAME.conf")
+check("a disc in a subfolder is named with its folder", eo.game_conf_path("/g", "dreamcast", "/roms/dreamcast/Sonic/disc.gdi"),
+      "/g/dreamcast/Sonic/disc.gdi.conf")
 check("CPUS: the game's wins", eo.cpus_choice({"CPUS": "big"}, {"CPUS": "all"}), "all")
 check("CPUS: the emulator's when the game has none", eo.cpus_choice({"CPUS": "big"}, {}), "big")
 check("CPUS: a bad game value falls back to the emulator's", eo.cpus_choice({"CPUS": "big"}, {"CPUS": "fast"}), "big")

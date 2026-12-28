@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Mon, 28 Dec 2026 12:00:00 -0800
+Subject: [PATCH] feat(ui): menu sounds play on their own audio bus
+
+The sounds of buttons, cards and posters, on focus and on press, played on
+the Master bus, so nothing could turn them down without the rest. Their
+players now name the bus "Interface". Godot plays a sound whose bus does not
+exist on Master, so nothing changes until something adds the bus: the
+RetroForge plugin does, and mutes it when Menu sounds is off.
+---
+ core/systems/effects/play_audio_effect.tscn    | 1 +
+ core/ui/components/button.tscn                 | 1 +
+ core/ui/components/card_button.tscn            | 1 +
+ core/ui/components/card_icon_button.tscn       | 1 +
+ core/ui/components/card_input_icon_button.tscn | 1 +
+ core/ui/components/poster.tscn                 | 1 +
+ 6 files changed, 6 insertions(+)
+
+diff --git a/core/systems/effects/play_audio_effect.tscn b/core/systems/effects/play_audio_effect.tscn
+index 8843e5f..46796a9 100644
+--- a/core/systems/effects/play_audio_effect.tscn
++++ b/core/systems/effects/play_audio_effect.tscn
+@@ -8,3 +8,4 @@ script = ExtResource("1_evyh6")
+ on_signal = ""
+ 
+ [node name="AudioStreamPlayer" type="AudioStreamPlayer" parent="."]
++bus = &"Interface"
+diff --git a/core/ui/components/button.tscn b/core/ui/components/button.tscn
+index 383a37c..3eb6d38 100644
+--- a/core/ui/components/button.tscn
++++ b/core/ui/components/button.tscn
+@@ -14,3 +14,4 @@ theme = ExtResource("1_kl3ff")
+ script = ExtResource("1_0s08m")
+ 
+ [node name="AudioStreamPlayer" type="AudioStreamPlayer" parent="."]
++bus = &"Interface"
+diff --git a/core/ui/components/card_button.tscn b/core/ui/components/card_button.tscn
+index ccb111f..1206ab8 100644
+--- a/core/ui/components/card_button.tscn
++++ b/core/ui/components/card_button.tscn
+@@ -34,3 +34,4 @@ uppercase = true
+ 
+ [node name="AudioStreamPlayer" type="AudioStreamPlayer" parent="."]
+ unique_name_in_owner = true
++bus = &"Interface"
+diff --git a/core/ui/components/card_icon_button.tscn b/core/ui/components/card_icon_button.tscn
+index e7b08f5..a1dc736 100644
+--- a/core/ui/components/card_icon_button.tscn
++++ b/core/ui/components/card_icon_button.tscn
+@@ -35,3 +35,4 @@ stretch_mode = 6
+ 
+ [node name="AudioStreamPlayer" type="AudioStreamPlayer" parent="."]
+ unique_name_in_owner = true
++bus = &"Interface"
+diff --git a/core/ui/components/card_input_icon_button.tscn b/core/ui/components/card_input_icon_button.tscn
+index ce8f76d..5fe3501 100644
+--- a/core/ui/components/card_input_icon_button.tscn
++++ b/core/ui/components/card_input_icon_button.tscn
+@@ -67,3 +67,4 @@ max_width = 64
+ 
+ [node name="AudioStreamPlayer" type="AudioStreamPlayer" parent="."]
+ unique_name_in_owner = true
++bus = &"Interface"
+diff --git a/core/ui/components/poster.tscn b/core/ui/components/poster.tscn
+index 645ae55..ec82b91 100644
+--- a/core/ui/components/poster.tscn
++++ b/core/ui/components/poster.tscn
+@@ -74,6 +74,7 @@ mouse_filter = 2
+ theme = ExtResource("1_ekp4a")
+ 
+ [node name="AudioStreamPlayer" type="AudioStreamPlayer" parent="."]
++bus = &"Interface"
+ 
+ [node name="CenterContainer" type="CenterContainer" parent="."]
+ visible = false

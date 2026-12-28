@@ -91,9 +91,19 @@ def read_conf(path):
     return values
 
 
+def rom_key(system, rom):
+    """The ROM's file or folder name, or "<folder>/<file>" for a disc in a subfolder of its system's
+    folder. The plugin's rule (launch_args.gd rom_key), which writes the confs."""
+    folder, name = os.path.split(os.path.normpath(rom))
+    parent, sub = os.path.split(folder)
+    if sub != system and os.path.basename(parent) == system:
+        return os.path.join(sub, name)
+    return name
+
+
 def game_conf_path(game_dir, system, rom):
-    """Where a game's choices live: <game_dir>/<system>/<the ROM's file or folder name>.conf."""
-    return os.path.join(game_dir, system, os.path.basename(os.path.normpath(rom)) + ".conf")
+    """Where a game's choices live: <game_dir>/<system>/<rom_key>.conf."""
+    return os.path.join(game_dir, system, rom_key(system, rom) + ".conf")
 
 
 def cpus_choice(emulator_conf, game_conf):

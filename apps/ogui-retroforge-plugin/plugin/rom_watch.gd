@@ -32,21 +32,25 @@ var card_dir: String  # where the SD card is mounted ("" = none)
 var systems: Array
 var dir_markers: Dictionary  # system -> marker files of its game folders (game_dirs.gd)
 
+var subfolder_systems: Array  # the systems whose discs may be in subfolders (game_dirs.gd discs)
+
 var _loaded = null  # snapshot the library last loaded from (null: not loaded yet)
 var _previous = null  # snapshot of the last poll
 var _due = null  # snapshot a due poll reported: what our own reload is about to read
 
 
 ## No _init: tests/test-plugin.sh forbids it in plugin scripts. Returns self: RomWatch.new().setup(..).
-func setup(roms_path: String, system_ids: Array, game_dir_markers: Dictionary = {}, sd_card: String = "") -> RefCounted:
+func setup(roms_path: String, system_ids: Array, game_dir_markers: Dictionary = {}, sd_card: String = "", disc_folder_systems: Array = []) -> RefCounted:
 	roms_dir = roms_path
 	card_dir = sd_card
 	systems = system_ids
 	dir_markers = game_dir_markers
+	subfolder_systems = disc_folder_systems
 	return self
 
 
-## Every file of each system folder of every root, one level deep, as "root/system/name size
+## Every file of each system folder of every root, one level deep (two for the systems with discs in
+## subfolders, so a .cue waits for the tracks still copying beside it), as "root/system/name size
 ## mtime", plus each game folder as "root/system/name/ size mtime" of its marker file, sorted.
 func snapshot() -> PackedStringArray:
 	var lines := PackedStringArray()
@@ -58,9 +62,11 @@ func snapshot() -> PackedStringArray:
 			var dir := DirAccess.open(dir_path)
 			if not dir:
 				continue
-			for file in dir.get_files():
-				var path := dir_path.path_join(file)
-				lines.append("%s %d %d" % [path, FileAccess.get_size(path), FileAccess.get_modified_time(path)])
+			_add_files(lines, dir_path, dir.get_files())
+			if system in subfolder_systems:
+				for sub in dir.get_directories():
+					var folder := dir_path.path_join(sub)
+					_add_files(lines, folder, DirAccess.get_files_at(folder))
 			var markers: Array = dir_markers.get(system, [])
 			if markers.is_empty():
 				continue
@@ -70,6 +76,12 @@ func snapshot() -> PackedStringArray:
 					lines.append("%s/ %d %d" % [dir_path.path_join(sub), FileAccess.get_size(found), FileAccess.get_modified_time(found)])
 	lines.sort()
 	return lines
+
+
+static func _add_files(lines: PackedStringArray, folder: String, files: PackedStringArray) -> void:
+	for file in files:
+		var path := folder.path_join(file)
+		lines.append("%s %d %d" % [path, FileAccess.get_size(path), FileAccess.get_modified_time(path)])
 
 
 ## The library has just been (re)loaded. After our own reload, the baseline is the snapshot the

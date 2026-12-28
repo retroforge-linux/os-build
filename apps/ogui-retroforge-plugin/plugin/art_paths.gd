@@ -3,7 +3,10 @@ extends RefCounted
 ##
 ## retroforge-scrape writes <media>/<system>/<ROM file or folder name>-<kind>.<png|jpg>, kind one of
 ## box / screen / fanart / wheel. No OGUI types here (the layouts are BoxArtProvider.LAYOUT's
-## values), so tests/test-plugin.sh runs it on a stock Godot.
+## values), so tests/test-plugin.sh runs it on a stock Godot. A disc in a subfolder is named
+## "<folder>/<file>" (launch_args.gd rom_key).
+
+const LaunchArgs := preload("launch_args.gd")
 
 ## BoxArtProvider.LAYOUT -> our kinds, best first. GRID_PORTRAIT is every library card; the wide
 ## layouts (the home banner, the launch menu's backdrop) want 16:9 fan art, else a screenshot;
@@ -159,7 +162,7 @@ static func card_image(box: Image) -> Image:
 
 ## A ROM's cached card image path.
 static func card_cache_path(cards: String, system: String, rom: String) -> String:
-	return cards.path_join(system).path_join(rom.trim_suffix("/").get_file() + ".jpg")
+	return cards.path_join(system).path_join(LaunchArgs.rom_key(system, rom) + ".jpg")
 
 
 ## A Steam game's cached card image path: in "steam", a folder no ROM system has. Steam's own card
@@ -217,7 +220,7 @@ static func make_card(box_path: String, cache: String) -> Image:
 ## The art file for a ROM (a file, or a game folder) in a layout; "" when none was scraped. A port's
 ## comes from PortMaster's gameinfo.xml in `ports` (default: the port script's own folder).
 static func path_for(media: String, system: String, rom: String, layout: int, ports := "") -> String:
-	var key := rom.trim_suffix("/").get_file()
+	var key := LaunchArgs.rom_key(system, rom)
 	if system == "" or key == "":
 		return ""
 	if system == "ports":

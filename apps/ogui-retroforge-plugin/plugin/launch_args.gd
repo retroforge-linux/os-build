@@ -20,12 +20,19 @@ const SCREEN_KEY := "SCREEN"  # a game's games display size, WxH (retroforge-lau
 ## A ROM's identity for per-game options: "<system>/<file name>". Not the card name, which
 ## changes when a same-named ROM appears (rom_names.gd).
 static func rom_id(system: String, path: String) -> String:
-	return system + "/" + _rom_file(path)
+	return system + "/" + rom_key(system, path)
 
 
-## The ROM's file name (a folder's name for a PS3 dump), as retroforge-launch names its game conf.
-static func _rom_file(path: String) -> String:
-	return path.trim_suffix("/").get_file()
+## What a ROM's conf, app id and art are named after: its file name (a folder's name for a PS3 dump),
+## or "<folder>/<file>" for a disc in a subfolder of its system's folder (game_dirs.gd discs), where
+## two games may both be a "disc.gdi". retroforge-launch (emuopts.py rom_key) and retroforge-scrape
+## have the same rule.
+static func rom_key(system: String, path: String) -> String:
+	var rom := path.trim_suffix("/")
+	var folder := rom.get_base_dir()
+	if folder.get_file() != system and folder.get_base_dir().get_file() == system:
+		return folder.get_file().path_join(rom.get_file())
+	return rom.get_file()
 
 
 ## Arguments for retroforge-launch. An array, not a command line: a ROM path with spaces stays one
@@ -98,7 +105,7 @@ static func player_conf_path(emulator: String) -> String:
 
 ## Where retroforge-launch looks for a game's own settings.
 static func game_conf_path(system: String, path: String) -> String:
-	return _config_dir().path_join("games/%s/%s.conf" % [system, _rom_file(path)])
+	return _config_dir().path_join("games/%s/%s.conf" % [system, rom_key(system, path)])
 
 
 static func read_text(path: String) -> String:

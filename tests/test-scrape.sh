@@ -248,15 +248,15 @@ for line in open(sys.argv[2]):
     m = re.match(r'\t"([a-z0-9]+)": (\{.*\}),$', line)
     if m:
         d = json.loads(m.group(2))
-        lib[m.group(1)] = {k: d[k] for k in ("exts", "dirs") if k in d}
+        lib[m.group(1)] = {k: d[k] for k in ("exts", "dirs", "subfolders") if k in d}
 lib.pop("ports", None)
-mine = {k: {kk: v[kk] for kk in ("exts", "dirs") if kk in v} for k, v in table.items()}
+mine = {k: {kk: v[kk] for kk in ("exts", "dirs", "subfolders") if kk in v} for k, v in table.items()}
 if mine != lib:
     print(sorted(set(mine) ^ set(lib)), [k for k in mine if k in lib and mine[k] != lib[k]], file=sys.stderr)
     sys.exit(1)
 sys.exit(0 if all(v["ss"] and all(isinstance(i, int) for i in v["ss"]) for v in table.values()) else 1)
 PY
-then ok "systems.json exts/dirs equal library_roms.gd SYSTEMS (ports excepted), ids set"
+then ok "systems.json exts/dirs/subfolders equal library_roms.gd SYSTEMS (ports excepted), ids set"
 else bad "systems.json and library_roms.gd SYSTEMS differ"; fi
 
 # =================================================================================================
@@ -311,6 +311,25 @@ check "stdout contract" 'contract'
 check "summary: 6 scraped" '[ "$(summary scraped)" = 6 ]'
 check "no password anywhere" 'secret_free'
 check "softname RetroForge, output json" '[ "$(query 1 softname)" = RetroForge ] && [ "$(query 1 output)" = json ]'
+
+# =================================================================================================
+CASE="disc folders"
+reset
+rom "dreamcast/Sonic (USA)/disc.gdi" "sonic";  mkgame "crc-$(crc "$ROMS/dreamcast/Sonic (USA)/disc.gdi")" 30 box-2D:us
+rom "dreamcast/Shenmue/disc.gdi" "shenmue";    mkgame "crc-$(crc "$ROMS/dreamcast/Shenmue/disc.gdi")" 31 box-2D:us
+rom "dreamcast/Hacks/Mod.cue" "mod";           mkgame "crc-$(crc "$ROMS/dreamcast/Hacks/Mod.cue")" 32 box-2D:us
+rom "dreamcast/Hacks/Mod.bin" "track"; rom "dreamcast/Hacks/._Mod.cue" "mac"; rom "dreamcast/a/b/Deep.cue" "deep"
+rom "psx/FF7/Disc 1.cue" "ff7"; printf 'FF7/Disc 1.cue\n' > "$ROMS/psx/FF7.m3u"
+mkgame "crc-$(crc "$ROMS/psx/FF7/Disc 1.cue")" 33 box-2D:us
+rom "snes/Sub/G.sfc" "not a disc system"
+run run
+check "exit 0, the discs and the playlist only (rc $RC: $ERR)" '[ "$RC" = 0 ] && [ "$(summary scraped)" = 4 ] && [ "$(nqueries)" = 4 ]'
+check "a file name that says nothing is asked as its folder" '[ "$(q "Sonic (USA).gdi" systemeid)" = 23 ] && [ "$(q Shenmue.gdi systemeid)" = 23 ]'
+check "any other as itself" '[ "$(q Mod.cue systemeid)" = 23 ]'
+check "two disc.gdi have art of their own" '[ -f "$MEDIA/dreamcast/Sonic (USA)/disc.gdi-box.png" ] && [ -f "$MEDIA/dreamcast/Shenmue/disc.gdi-box.png" ]'
+run run;  check "a second run asks nothing again" '[ "$(summary skipped)" = 4 ] && [ "$(nqueries)" = 4 ]'
+run run --rom "$ROMS/dreamcast/Shenmue/disc.gdi" --all; check "--rom takes one in a subfolder" '[ "$RC" = 0 ] && [ "$(summary scraped)" = 1 ]'
+run run --rom "$ROMS/snes/Sub/G.sfc"; check "--rom refuses another system's subfolder" '[ "$RC" = 2 ]'
 
 # =================================================================================================
 CASE="art selection"

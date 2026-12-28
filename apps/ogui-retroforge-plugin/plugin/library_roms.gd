@@ -16,37 +16,38 @@ const Xdg := preload("xdg.gd")
 ## Systems the image can launch, in tab order (alphabetical by folder name). Tab label, and the file
 ## extensions that are a game. An .m3u playlist wins over the disc images it lists, so a multi-disc
 ## game is one card. "dirs": the files that make a subfolder a game (game_dirs.gd): a PS3 disc dump
-## is a folder, and the folder is what RPCS3 boots. Ports are PortMaster's: each port it installs is
+## is a folder, and the folder is what RPCS3 boots. "subfolders": a disc may also be in a folder of
+## its own, with its tracks (game_dirs.gd discs). Ports are PortMaster's: each port it installs is
 ## a launch script, <Name>.sh, in ~/roms/ports (PortMaster's own folder sits beside them; its
 ## PortMaster.sh is one level down, so it is never a card).
 const SYSTEMS := {
 	"3ds": {"name": "Nintendo 3DS", "exts": ["3ds", "3dsx", "app", "axf", "cci", "cxi", "elf", "z3dsx", "zcci", "zcxi"]},
-	"dreamcast": {"name": "Dreamcast", "exts": ["cdi", "chd", "cue", "gdi"]},
-	"gamecube": {"name": "GameCube", "exts": ["ciso", "dol", "elf", "gcm", "gcz", "iso", "m3u", "rvz", "tgc", "wia"]},
+	"dreamcast": {"name": "Dreamcast", "exts": ["cdi", "chd", "cue", "gdi"], "subfolders": true},
+	"gamecube": {"name": "GameCube", "exts": ["ciso", "dol", "elf", "gcm", "gcz", "iso", "m3u", "rvz", "tgc", "wia"], "subfolders": true},
 	"gamegear": {"name": "Game Gear", "exts": ["7z", "bin", "gg", "zip"]},
 	"gb": {"name": "Game Boy", "exts": ["7z", "gb", "zip"]},
 	"gba": {"name": "Game Boy Advance", "exts": ["7z", "gba", "zip"]},
 	"gbc": {"name": "Game Boy Color", "exts": ["7z", "gb", "gbc", "zip"]},
 	"genesis": {"name": "Genesis", "exts": ["7z", "bin", "gen", "md", "sg", "smd", "zip"]},
 	"mastersystem": {"name": "Master System", "exts": ["7z", "bin", "sms", "zip"]},
-	"megacd": {"name": "Mega CD", "exts": ["chd", "cue", "iso", "m3u"]},
+	"megacd": {"name": "Mega CD", "exts": ["chd", "cue", "iso", "m3u"], "subfolders": true},
 	"megadrive": {"name": "Mega Drive", "exts": ["7z", "bin", "gen", "md", "smd", "zip"]},
 	"n64": {"name": "Nintendo 64", "exts": ["7z", "n64", "ndd", "v64", "z64", "zip"]},
 	"nds": {"name": "Nintendo DS", "exts": ["7z", "cia", "nds", "zip"]},
 	"nes": {"name": "NES", "exts": ["7z", "fds", "nes", "unf", "unif", "zip"]},
 	"ports": {"name": "Ports", "exts": ["sh"]},
-	"ps2": {"name": "PlayStation 2", "exts": ["chd", "cso", "cue", "elf", "gz", "img", "iso", "mdf", "zso"]},
+	"ps2": {"name": "PlayStation 2", "exts": ["chd", "cso", "cue", "elf", "gz", "img", "iso", "mdf", "zso"], "subfolders": true},
 	"ps3": {"name": "PlayStation 3", "exts": ["iso", "psn"], "dirs": ["PS3_GAME/USRDIR/EBOOT.BIN", "USRDIR/EBOOT.BIN"]},
 	"psp": {"name": "PSP", "exts": ["chd", "cso", "elf", "iso", "pbp"]},
-	"psx": {"name": "PlayStation", "exts": ["ccd", "chd", "cue", "ecm", "img", "iso", "m3u", "mds", "pbp", "psexe"]},
-	"saturn": {"name": "Saturn", "exts": ["ccd", "chd", "cue", "iso", "mds"]},
+	"psx": {"name": "PlayStation", "exts": ["ccd", "chd", "cue", "ecm", "img", "iso", "m3u", "mds", "pbp", "psexe"], "subfolders": true},
+	"saturn": {"name": "Saturn", "exts": ["ccd", "chd", "cue", "iso", "mds"], "subfolders": true},
 	"sega32x": {"name": "32X", "exts": ["32x", "7z", "bin", "md", "smd", "zip"]},
-	"segacd": {"name": "Sega CD", "exts": ["chd", "cue", "iso", "m3u"]},
+	"segacd": {"name": "Sega CD", "exts": ["chd", "cue", "iso", "m3u"], "subfolders": true},
 	"snes": {"name": "Super Nintendo", "exts": ["7z", "bs", "sfc", "smc", "st", "zip"]},
 	"switch": {"name": "Switch", "exts": ["nca", "nro", "nso", "nsp", "nsz", "nup", "xci", "xcz"]},
-	"wii": {"name": "Wii", "exts": ["ciso", "dol", "elf", "gcz", "iso", "nfs", "rvz", "wad", "wbfs", "wia"]},
+	"wii": {"name": "Wii", "exts": ["ciso", "dol", "elf", "gcz", "iso", "nfs", "rvz", "wad", "wbfs", "wia"], "subfolders": true},
 	"wiiu": {"name": "Wii U", "exts": ["elf", "iso", "rpx", "wua", "wud", "wuhb", "wux"]},
-	"xbox": {"name": "Xbox", "exts": ["chd", "iso", "xiso"]},
+	"xbox": {"name": "Xbox", "exts": ["chd", "iso", "xiso"], "subfolders": true},
 }
 
 
@@ -77,6 +78,11 @@ func dir_markers() -> Dictionary:
 	return markers
 
 
+## The systems whose discs may be in subfolders (SYSTEMS "subfolders").
+func subfolder_systems() -> Array:
+	return SYSTEMS.keys().filter(func(system: String) -> bool: return SYSTEMS[system].get("subfolders", false))
+
+
 func roms_dir() -> String:
 	return RomRoots.home_roms()
 
@@ -101,6 +107,9 @@ func get_library_launch_items() -> Array[LibraryLaunchItem]:
 			var dir_path := str(root["path"]).path_join(system)
 			for path in _scan_system(dir_path, system):
 				roms.append({"system": system, "path": path, "sd": sd})
+			if SYSTEMS[system].get("subfolders", false):
+				for disc in GameDirs.scan_discs(dir_path, SYSTEMS[system]["exts"]):
+					roms.append({"system": system, "path": disc["path"], "name": disc["name"], "sd": sd})
 			for path in GameDirs.scan(dir_path, SYSTEMS[system].get("dirs", [])):
 				roms.append({"system": system, "path": path, "dir": true, "sd": sd})
 	var names := RomNames.names_for(roms, system_names)
@@ -143,26 +152,13 @@ func _scan_system(dir_path: String, system: String) -> PackedStringArray:
 			continue
 		roms.append(dir_path.path_join(file))
 		if ext == "m3u":
-			for member in _m3u_members(dir_path.path_join(file)):
-				in_playlist[member] = true
+			for member in GameDirs.m3u_lines(dir_path.path_join(file)):
+				in_playlist[member.get_file()] = true
 	var result := PackedStringArray()
 	for rom in roms:
 		if not rom.get_file() in in_playlist:
 			result.append(rom)
 	return result
-
-
-## File names an .m3u lists (comments and blank lines skipped).
-func _m3u_members(path: String) -> PackedStringArray:
-	var members := PackedStringArray()
-	var f := FileAccess.open(path, FileAccess.READ)
-	if not f:
-		return members
-	while not f.eof_reached():
-		var line := f.get_line().strip_edges()
-		if line != "" and not line.begins_with("#"):
-			members.append(line.get_file())
-	return members
 
 
 func _launch_item(name: String, system: String, path: String, sd: bool) -> LibraryLaunchItem:
