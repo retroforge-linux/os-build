@@ -1,0 +1,92 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
+#
+# Guide-modifier hotkeys for RetroArch (Main menu > Apps > RetroArch > Open). Same layer as the
+# Arqulation standalones' (arqsnes/guide-hotkeys.yaml); only the keys it emits differ: F1-F5, which the
+# seeded retroforge.cfg binds as RetroArch's keyboard hotkeys (F1 is RetroArch's default menu key, so
+# the seed moves the menu to F5). No pad combination of RetroArch's own, so a game's Select + Start
+# stays the game's. Open adds no mouse here (emulator.json's gui_mouse).
+version: 1
+kind: DeviceProfile
+name: RetroForge Guide hotkeys (RetroArch)
+description: Hold Guide for emulator hotkeys; plain pad otherwise
+target_devices:
+  - ds5-edge
+  - keyboard
+  - mouse
+
+mapping:
+  - name: Guide holds the hotkey layer (and goes to the shell's menu over DBus)
+    source_event:
+      gamepad:
+        button: Guide
+    target_events:
+      - layer:
+          name: guide
+          on_deactivation:
+            only_when_unused: true
+            emit_events:
+              - dbus: ui_guide
+
+layers:
+  - name: guide
+    mapping:
+      - name: Guide+L1 -> F1 (load state, current slot)
+        source_event:
+          gamepad:
+            button: LeftBumper
+        target_events:
+          - keyboard: KeyF1
+
+      - name: Guide+R1 -> F2 (save state, current slot)
+        source_event:
+          gamepad:
+            button: RightBumper
+        target_events:
+          - keyboard: KeyF2
+
+      - name: Guide+R2 (analog) -> F3 (fast-forward while held)
+        source_event:
+          gamepad:
+            trigger:
+              name: RightTrigger
+              deadzone: 0.2
+        target_events:
+          - keyboard: KeyF3
+
+      - name: Guide+R2 (button) -> F3 (fast-forward while held)
+        source_event:
+          gamepad:
+            button: RightTrigger
+        target_events:
+          - keyboard: KeyF3
+
+      - name: Guide+Start -> F4 (quit, pressed twice)
+        source_event:
+          gamepad:
+            button: Start
+        target_events:
+          - keyboard: KeyF4
+
+      - name: Guide+Select -> F5 (RetroArch's menu)
+        source_event:
+          gamepad:
+            button: Select
+        target_events:
+          - keyboard: KeyF5
+
+      # OpenGamepadUI's own Guide combos, which its intercept used to catch: every gamepad_profile
+      # carries them in the layer Guide holds (tests/test-launch.sh checks), so emulators keep A
+      # and X free for them. Using them counts as using the layer: no ui_guide tap on release.
+      - name: Guide+A -> ui_quick (OpenGamepadUI quick bar)
+        source_event:
+          gamepad:
+            button: South
+        target_events:
+          - dbus: ui_quick
+
+      - name: Guide+X -> ui_osk (OpenGamepadUI on-screen keyboard)
+        source_event:
+          gamepad:
+            button: North
+        target_events:
+          - dbus: ui_osk

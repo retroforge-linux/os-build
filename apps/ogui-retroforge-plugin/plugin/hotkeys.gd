@@ -39,6 +39,7 @@ const EMULATORS := {
 	"hakux": {"name": "hakuX", "guide": {"L1": LOAD, "R1": SAVE, "Start": QUIT}},
 	"portmaster": {"name": "PortMaster", "guide": {}},
 	"ppsspp": {"name": "PPSSPP", "both": MENU, "guide": {"L1": LOAD, "R1": SAVE, "R2": HOLD_FAST, "Start": QUIT}},
+	"retroarch": {"name": "RetroArch", "guide": ARQ},
 	"rpcs3": {"name": "RPCS3", "both": MENU, "guide": {"L1": "Load the newest savestate", "R1": "Create a savestate",
 		"R2": "Frame limit on or off", "Start": QUIT}},
 	"steamlink": {"name": "Steam Link", "guide": {}},

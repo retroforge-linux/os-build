@@ -33,6 +33,8 @@
 #                                                  file, declared to OpenGamepadUI for the run:
 #                                                  it loads it while the game has focus (below);
 #                                                  Open (--gui) adds the mouse (gui_mouse)
+#    "gui_mouse": false,                           no mouse in Open (default true): an app whose games are
+#                                                  played there needs L1, R1 and the right stick (RetroArch)
 #    "core_dumps": true,                           a core file when it crashes (default false; below)
 #    "secondary_window_title": "^X \\(Bottom\\)$",   the title of its second screen's window: the
 #                                                  second panel of a dual-screen board (below)
@@ -144,7 +146,7 @@ SYSTEM_ID = re.compile(r"[a-z0-9_]+")
 DEFINITION_KEYS = {"format", "root", "binary", "args", "gui_args", "gui_requires", "system_args", "system_requires",
                    "system_settings", "env",
                    "seed", "sync", "install", "stub", "core_dumps", "exit_resend",
-                   "gamepad_profile", "achievements", "secondary_window_title", "dual_screen_args",
+                   "gamepad_profile", "gui_mouse", "achievements", "secondary_window_title", "dual_screen_args",
                    "window_size", "reset", "footprint", "notes"}
 EXIT_RESEND_MAX = 30  # s: an exit_resend longer than this is a typo, not a plan
 TITLE_MAX = 256  # characters of a secondary_window_title regex
@@ -305,6 +307,9 @@ def load_definition(emulator):
     gamepad_profile = d.get("gamepad_profile")
     if gamepad_profile is not None and not safe_relative(gamepad_profile):
         raise bad("gamepad_profile must be a relative path next to this file, without '..'")
+    mouse = d.get("gui_mouse", True)
+    if not isinstance(mouse, bool):
+        raise bad("gui_mouse must be true or false")
     cheevos = d.get("achievements", [])
     if not (isinstance(cheevos, list) and all(achievements.entry_ok(e, safe_relative) for e in cheevos)):
         raise bad('achievements entries must be {"file": <path under $HOME>, "format": <one of '
@@ -340,7 +345,7 @@ def load_definition(emulator):
     return {"format": d["format"], "root": d.get("root"), "binary": d["binary"], "args": args, "gui_args": gui_args,
             "system_args": system_args, "system_requires": system_requires, "gui_requires": gui_requires, "system_settings": system_settings, "env": env, "seed": seed,
             "sync": sync, "install": install, "stub": stub, "core_dumps": core_dumps,
-            "exit_resend": exit_resend, "gamepad_profile": gamepad_profile, "achievements": cheevos,
+            "exit_resend": exit_resend, "gamepad_profile": gamepad_profile, "gui_mouse": mouse, "achievements": cheevos,
             "secondary_window_title": title, "dual_screen_args": dual_screen_args, "window_size": size,
             "reset": reset, "footprint": footprint}
 

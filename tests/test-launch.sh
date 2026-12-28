@@ -497,7 +497,7 @@ for def_path in sorted(glob.glob(os.path.join(seed_dir, "*", "emulator.json"))):
     for p in entries:
         owners.setdefault(emu, []).append(p)
 # Retired emulators (plan D3): their footprints are in the same overlap check, both ways: a retired
-# emulator's Clean up must never reach a live one's files (melonDS / DSperate, RetroArch / arq*).
+# emulator's Clean up must never reach a live one's files (melonDS / DSperate).
 sys.path.insert(0, sys.argv[3])
 import emu_footprint
 retired = emu_footprint.load_retired(sys.argv[4])
@@ -2502,6 +2502,19 @@ wait_for emu_up || bad "the game never started: $(cat "$T/launch.err")"
   || bad "a ROM launch declared $(sed -n 1p "$DECL" 2>&1)"
 touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null
 
+cat > "$BD/fakepad/emulator.json" <<'EOF'
+{"format": "binary", "binary": "current", "args": ["{rom}"], "gui_args": [], "gamepad_profile": "guide.yaml", "gui_mouse": false}
+EOF
+reset_logs
+pl --gui fakepad 2>"$T/launch.err" & lpid=$!; echo "$lpid" >> "$T/pids"
+wait_for emu_up || bad "Open never started the emulator: $(cat "$T/launch.err")"
+[ "$(sed -n 1p "$DECL" 2>/dev/null)" = "$BD/fakepad/guide.yaml" ] && ok "gui_mouse false: Open declares the plain profile (no mouse)" \
+  || bad "gui_mouse false: Open declared $(sed -n 1p "$DECL" 2>&1)"
+touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null
+sed -i.bak 's/"gui_mouse": false/"gui_mouse": "no"/' "$BD/fakepad/emulator.json"
+pl --gui fakepad >/dev/null 2>&1; [ $? = 2 ] && ok "gui_mouse that is not true or false: refused (exit 2)" || bad "gui_mouse \"no\" was accepted"
+sed -i.bak 's/, "gui_mouse": "no"//' "$BD/fakepad/emulator.json"
+
 printf 'version: 1\n' > "$BD/fakepad/guide.yaml"  # no mapping:, no mouse target
 reset_logs
 pl --gui fakepad 2>"$T/launch.err" & lpid=$!; echo "$lpid" >> "$T/pids"
@@ -3008,6 +3021,7 @@ want = {"arqgba": [".config/arq_gba/arq_gba.cfg", ".config/arq_gba/games"], "arq
         "azahar": [".config/azahar-emu/custom"], "cemu": [".config/Cemu/gameProfiles"], "eden": [".config/eden/custom"],
         "dolphin": [".local/share/dolphin-emu/GameSettings"], "dsperate": [".config/dsperate/games"],
         "duckstation": [".local/share/duckstation/gamesettings"], "ppsspp": [".config/ppsspp/PSP/SYSTEM/*_ppsspp.ini"],
+        "retroarch": [".config/retroarch/config"],
         "rpcs3": [".config/rpcs3/custom_configs", ".config/rpcs3/input_configs"]}
 got = {}
 for e in sorted(os.listdir(sys.argv[1])):
@@ -3062,6 +3076,26 @@ CN="$SEED_DIR/chiaki-ng/emulator.json"
   && grep -qx 'add_steam_shortcut_ask=false' "$SEED_DIR/chiaki-ng/Chiaki.conf" && grep -qx 'version=2' "$SEED_DIR/chiaki-ng/Chiaki.conf" \
   && jget "$CN" env | grep -q '"LD_PRELOAD": "/usr/lib/libglib-2.0.so.0:/usr/lib/libgobject-2.0.so.0:/usr/lib/libgio-2.0.so.0:/usr/lib/libgmodule-2.0.so.0"' \
   && ok "chiaki-ng: usr/bin/chiaki, its UI only, the system glib preloaded, no Steam-shortcut question (seed)" || bad "chiaki-ng definition: $(cat "$CN")"
+
+CASE="apps (RetroArch)"
+# RetroArch (user, 2026-12-28): an app, on the Apps page only. No system runs on it, RetroForge ships none of
+# its cores, and its own Core Downloader works: RetroArch has no server address for aarch64 Linux.
+RA="$SEED_DIR/retroarch/emulator.json"; RC="$SEED_DIR/retroarch/retroforge.cfg"
+[ "$(jget "$RA" args)" = null ] && [ "$(jget "$RA" gui_mouse)" = false ] \
+  && [ "$(jget "$RA" gui_args)" = '["--config", "/home/player/.config/retroarch/retroforge.cfg", "--menu"]' ] \
+  && ! grep -q '=retroarch' "$LAUNCH_CONF" \
+  && python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["emulators"]["retroarch"]; sys.exit(e["systems"] != [] or "cores" in e)' "$ROOT/rootfs/overlay/usr/share/retroforge/catalog.json" \
+  && ok "retroarch: an app without a system or cores, its menu only, no mouse over L1/R1 and the right stick" || bad "retroarch definition: $(cat "$RA")"
+grep -qx 'core_updater_buildbot_cores_url = "https://buildbot.libretro.com/nightly/linux/aarch64/latest/"' "$RC" \
+  && [ "$(grep -cE '^menu_show_(online_updater|core_updater|load_core) = "true"$' "$RC")" = 3 ] \
+  && ok "retroarch: its core downloader is shown and has the aarch64 address" || bad "retroarch: the seed hides the core downloader or lacks its address"
+! grep -qE '/home/player/(saves|states)' "$RC" && ok "retroarch: never writes into the shared saves" || bad "retroarch: the seed points into ~/saves or ~/states"
+[ "$(sed -nE 's/^input_(vendor|product)_id = "([0-9]+)"$/\2/p' "$SEED_DIR/retroarch/retroforge-ds5-edge.cfg" | tr '\n' ' ')" = "$((0x054c)) $((0x0df2)) " ] \
+  && ok "retroarch: the pad's autoconfig matches the DualSense Edge" || bad "retroarch: the autoconfig's ids are not 054c:0df2"
+for b in "F1 (load:input_load_state" "F2 (save:input_save_state" "F3 (fast:input_hold_fast_forward" "F4 (quit:input_exit_emulator" "F5 (RetroArch's menu:input_menu_toggle"; do
+  k="${b%% *}"; grep -qF -- "-> ${b%:*}" "$SEED_DIR/retroarch/guide-hotkeys.yaml" && grep -qx "${b##*:} = \"$(echo "$k" | tr F f)\"" "$RC" \
+    && ok "retroarch: $k is ${b##*:} in the layer and the seed" || bad "retroarch: $k is not ${b##*:} in both the layer and the seed"
+done
 
 echo
 echo "$PASS passed, $FAIL failed"

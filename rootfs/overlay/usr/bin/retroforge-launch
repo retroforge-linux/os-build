@@ -341,12 +341,13 @@ def run_installs(emulator, binary, env, todo, interrupted):
 # launcher that dies leaves one OpenGamepadUI ignores. ALL OF IT IS BEST-EFFORT: a declaration
 # that cannot be written means a game without hotkeys and one log line, never no game.
 # Open (--gui) declares that profile with a mouse added (right stick, R1/L1 clicks), for the
-# emulator's own windows: gui_mouse, whose composed copy sits beside the declaration.
+# emulator's own windows: gui_mouse, whose composed copy sits beside the declaration. Not for a
+# definition with "gui_mouse": false.
 
-def run_gamepad_profile(emulator, name, gui):
-    """The profile path to declare for this run, or None: the definition's, with the mouse on --gui."""
+def run_gamepad_profile(emulator, name, mouse):
+    """The profile path to declare for this run, or None: the definition's, with the mouse added when asked."""
     own = os.path.join(EMU_DATA_DIR, emulator, name) if name is not None else None
-    if not gui:
+    if not mouse:
         return own
     return gui_mouse.gui_profile(emulator, own, GUI_MOUSE_PROFILE, os.path.dirname(GAME_PROFILE_DECL), log)
 
@@ -553,7 +554,7 @@ def run(argv):
         # Last before the start: nothing below but the start itself can fail, so no declaration
         # outlives a launch that said no.
         profile_declared = declare_gamepad_profile(
-            run_gamepad_profile(emulator, definition["gamepad_profile"], rom is None))
+            run_gamepad_profile(emulator, definition["gamepad_profile"], rom is None and definition["gui_mouse"]))
         title_set = set_secondary_window_title(emulator, definition["secondary_window_title"])
         args = one_window_per_panel(emulator, definition["dual_screen_args"]) + args
         program = SCRIPT_SHELL if package.runs_rom and rom is not None else binary

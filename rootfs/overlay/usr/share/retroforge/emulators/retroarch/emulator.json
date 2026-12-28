@@ -1,0 +1,44 @@
+{
+  "notes": [
+    "RetroArch, as an app: Main menu > Apps lists it, no system runs on it (user 2026-12-28: no launch.conf row, no card, no core from RetroForge). The player downloads cores in RetroArch itself (Online Updater > Core Downloader) and loads games there. pkgforge-dev's sharun AppImage, as when RetroArch ran seven systems (dropped 2026-12-11, 85b16b7d); this build has not run on a device yet.",
+    "seed retroforge.cfg, given with --config: its own name, because homes from releases that shipped RetroArch before hold a retroarch.cfg that hides the core downloader, and a seed never overwrites. RetroArch rewrites the whole file on exit, so no comments in it.",
+    "core_updater_buildbot_cores_url: RetroArch has no default address on aarch64 Linux (config.def.h, DEFAULT_BUILDBOT_SERVER_URL is empty), so without it the Core Downloader lists nothing.",
+    "Folders: cores, core info, assets and shaders under ~/.config/retroarch, writable (the AppImage's own data folders are in its read-only mount). Saves and states stay in RetroArch's own ~/.config/retroarch/saves and states, never ~/saves/<system>: a core could overwrite a standalone emulator's save of the same game there. system_directory is the shared ~/bios; the file browser starts in ~/roms.",
+    "seed retroforge-ds5-edge.cfg: the pad's autoconfig, matched by ids (054c:0df2 = 1356/3570, InputPlumber's DualSense Edge). The sdl2 driver reads it through SDL's game controller API, whose button numbers are the same for every pad. RGUI needs no assets.",
+    "gamepad_profile guide-hotkeys.yaml: hold Guide for L1 load state, R1 save state, R2 fast-forward (held), Select RetroArch's menu, Start quit (pressed twice): F1, F2, F3, F5, F4 in the seed.",
+    "gui_mouse false: games are played inside Open here, and the mouse would take L1, R1 and the right stick from them. RetroArch's menu is pad-driven.",
+    "reset: the seeds and the per-core options, overrides and remaps (config/). Cores, saves and states stay."
+  ],
+  "format": "appimage-sharun",
+  "binary": "bin/retroarch",
+  "gui_args": [
+    "--config",
+    "/home/player/.config/retroarch/retroforge.cfg",
+    "--menu"
+  ],
+  "gui_mouse": false,
+  "env": {},
+  "gamepad_profile": "guide-hotkeys.yaml",
+  "seed": [
+    {
+      "file": "retroforge.cfg",
+      "to": ".config/retroarch/retroforge.cfg"
+    },
+    {
+      "file": "retroforge-ds5-edge.cfg",
+      "to": ".config/retroarch/autoconfig/sdl2/retroforge-ds5-edge.cfg"
+    }
+  ],
+  "reset": [
+    ".config/retroarch/config"
+  ],
+  "footprint": {
+    "settings": [
+      ".config/retroarch"
+    ],
+    "data": [
+      ".config/retroarch/saves",
+      ".config/retroarch/states"
+    ]
+  }
+}

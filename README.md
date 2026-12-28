@@ -36,6 +36,7 @@ gamescope, with RetroForge's own plugin and patches on top. From there:
   | Eden | Nintendo Switch |
   | hakuX | Xbox |
   | PortMaster | Ports |
+  | RetroArch | None by itself: you download cores in it and load games there |
 
   The catalogue is [`rootfs/overlay/usr/share/retroforge/catalog.json`](rootfs/overlay/usr/share/retroforge/catalog.json).
 - **A ROM library** with box art, screenshots and logos scraped from ScreenScraper, and

@@ -320,6 +320,22 @@
         "url": "https://git.eden-emu.dev/eden-emu/eden/src/branch/master/LICENSE.txt"
       }
     },
+    "retroarch": {
+      "name": "RetroArch",
+      "author": "libretro; AppImage by pkgforge-dev",
+      "systems": [],
+      "github": "pkgforge-dev/RetroArch-AppImage-Enhanced",
+      "tag": "1.22.2@2026-12-22_1797965818",
+      "tag_pattern": "^[0-9][0-9.]*(-[0-9]+)?@[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]+$",
+      "asset": "^RetroArch-[0-9][0-9.]*(-[0-9]+)?-anylinux-aarch64\\.AppImage$",
+      "sha256": "2fef790f107e539cbbdfb25f7b03702e8f90b9a13308942c932babcf47b17572",
+      "size": 34239387,
+      "homepage": "https://www.retroarch.com/",
+      "licence": {
+        "name": "GPL-3.0",
+        "url": "https://github.com/libretro/RetroArch/blob/master/COPYING"
+      }
+    },
     "portmaster": {
       "name": "PortMaster",
       "author": "The PortMaster team (PortsMaster)",
