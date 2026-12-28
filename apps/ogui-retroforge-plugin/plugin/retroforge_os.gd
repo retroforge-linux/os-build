@@ -413,8 +413,8 @@ func _on_pairing_toggled(on: bool) -> void:
 ## What the switch says: how to pair while it is on.
 static func pairing_text(on: bool, address: String) -> String:
 	if not on:
-		return "Turn on to send your computer's SSH key to this device. Turns off when the device restarts."
-	return "From a computer on this network: curl -X POST --data-binary @~/.ssh/id_ed25519.pub http://%s:%d/register" % [address, PAIRING_PORT]
+		return "SSH has no password. Turn on to send your computer's SSH key to this device, then log in as player. Turns off when the device restarts."
+	return "From a computer on this network: curl -X POST --data-binary @~/.ssh/id_ed25519.pub http://%s:%d/register\nThen log in, no password needed: ssh player@%s" % [address, PAIRING_PORT, address]
 
 
 ## The device's first global IPv4 address, or its mDNS name when it has none.
