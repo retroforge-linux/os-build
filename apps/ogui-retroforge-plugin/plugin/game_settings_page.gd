@@ -1,6 +1,7 @@
 extends ScrollContainer
 
-## Game settings > RetroForge: per-ROM options, in the screen the gear on OGUI's launch menu opens.
+## Game settings > Emulator (a ROM) or Compatibility (a Steam or store game): per-game options, in the
+## screen the gear on OGUI's launch menu opens.
 ## For Steam games: their compatibility tool (retroforge-steam-direct `set tool`, python/steam_tool.py),
 ## FEX TSO, launch option and resolution, which retroforge-steam-direct
 ## keeps and uses when it starts the game; and an x86 game's graphics driver, which retroforge-steam-direct sets
@@ -37,10 +38,14 @@ extends ScrollContainer
 const LIBRARY_ID := "retroforge-roms"
 const EmuOptions := preload("emu_options.gd")
 const LaunchArgs := preload("launch_args.gd")
+const Hotkeys := preload("hotkeys.gd")
 const ScrapeRunner := preload("scrape_runner.gd")
 const SCRAPER_DEVID := "/usr/share/retroforge/scraper/devid"
 const ART_DESCRIPTION := "Fetch this game's box art from ScreenScraper again."
-const TITLE := "RetroForge"
+## The section's name: what its rows are about, for a ROM and for a Steam or store game.
+const TITLE_ROM := "Emulator"
+const TITLE_PC := "Compatibility"
+const SECTION := "emulator"  # the game-settings state's "section" meta (OGUI patch 0089) that opens it
 
 var game_settings_state := load("res://assets/state/states/game_settings.tres") as State
 var settings_state_machine := load("res://assets/state/state_machines/game_settings_state_machine.tres") as StateMachine
@@ -66,6 +71,9 @@ var _fast_cores: Control  # OGUI Dropdown
 var _screen: Control  # OGUI Dropdown: "Screen size"
 var _screen_keys: Array = []  # "", then WxH: what each item saves
 const SCREEN_ABOUT := "The size this game runs at; the display scales it to the panel. Lower is faster on this GPU. Default: the game's picture size where its emulator draws one (Picture-sized window), else Settings > Display."
+var _apps: Control  # OGUI CardButtonSetting: the emulator's own page in Main menu > Apps
+var _apps_screen: Control  # apps_screen.gd, null without it
+var _return_item: LibraryItem  # the game to come back to from that page
 var _art: Control  # OGUI CardButtonSetting: "Box art"
 var _scrape := ScrapeRunner.new()  # a field: a runner must outlive its worker thread
 var _rows: VBoxContainer
@@ -145,13 +153,17 @@ var _display := DisplaySettings.new()
 
 ## Add the page and its button to OGUI's game settings screen. False when its layout is not
 ## the one this was written against (then nothing is added).
-func attach(menu: Node, rom_library) -> bool:
+func attach(menu: Node, rom_library, apps_screen: Control = null) -> bool:
 	var buttons: Node = menu.find_child("ButtonsContainer", true, false)
 	var library_page: Node = menu.find_child("LibrarySettings", true, false)
 	_section_label = menu.find_child("SectionLabel", true, false) as Label
 	if not (buttons and library_page and _section_label):
 		return false
 	roms = rom_library
+	_apps_screen = apps_screen
+	if _apps_screen:
+		_apps_screen.state.state_exited.connect(_on_apps_exited)
+		_apps_screen.state.state_removed.connect(_on_apps_removed)
 	_state.name = "retroforge_game_settings"
 	_build_page()
 	library_page.get_parent().add_child(self)
@@ -168,6 +180,9 @@ func detach() -> void:
 		game_settings_state.state_entered.disconnect(_on_game_settings_entered)
 	if settings_state_machine.state_changed.is_connected(_on_section_changed):
 		settings_state_machine.state_changed.disconnect(_on_section_changed)
+	if is_instance_valid(_apps_screen) and _apps_screen.state.state_exited.is_connected(_on_apps_exited):
+		_apps_screen.state.state_exited.disconnect(_on_apps_exited)
+		_apps_screen.state.state_removed.disconnect(_on_apps_removed)
 	if is_instance_valid(button):
 		button.queue_free()
 	queue_free()
@@ -210,6 +225,11 @@ func _build_page() -> void:
 	rows.add_child(_fast_cores)
 	_focus_group.current_focus = _fast_cores
 	_screen = _rom_dropdown(rows, "Screen size", SCREEN_ABOUT, _on_screen_selected)
+
+	_apps = setting_button_scene.instantiate()
+	_apps.button_text = "Open"
+	_apps.pressed.connect(_on_open_apps)
+	rows.add_child(_apps)
 
 	_art = setting_button_scene.instantiate()
 	_art.text = "Box art"
@@ -268,7 +288,7 @@ func _game_dropdown(title: String, description: String, key: String) -> Control:
 func _build_button(buttons: Node) -> void:
 	button = button_scene.instantiate()
 	button.name = "RetroForgeButton"
-	button.text = TITLE
+	button.text = TITLE_ROM
 	var show_page = state_updater_scene.instantiate()
 	show_page.state_machine = settings_state_machine
 	show_page.state = _state
@@ -322,6 +342,8 @@ func _on_game_settings_entered(_from: State) -> void:
 	var show := _item != null or _steam_app > 0 or _store != "" or _store_row.visible
 	for row in [_fast_cores, _screen, _art]:
 		row.visible = _item != null
+	button.text = TITLE_ROM if _item != null else TITLE_PC
+	_fill_apps()
 	_fill_game_rows()
 	if button.visible != show:
 		button.visible = show
@@ -341,6 +363,51 @@ func _on_game_settings_entered(_from: State) -> void:
 		if not _scrape.running:
 			_art.description = ART_DESCRIPTION if FileAccess.file_exists(SCRAPER_DEVID) else ScrapeRunner.failure_text(9, "")
 		_build_options(roms.emulator_of(_item))
+	# Back from the emulator's page: this section again, not the list's first. Queued after
+	# game_settings.gd's own focus, as controller_page.gd's.
+	if game_settings_state.has_meta("section") and str(game_settings_state.get_meta("section")) == SECTION:
+		game_settings_state.remove_meta("section")
+		_open.call_deferred()
+
+
+func _open() -> void:
+	button.grab_focus()
+	button.pressed.emit()
+
+
+## The way to the emulator's own page: what all of its games use, and its buttons.
+func _fill_apps() -> void:
+	var emulator: String = roms.emulator_of(_item) if _item != null else ""
+	_apps.visible = _apps_screen != null and emulator != ""
+	if not _apps.visible:
+		return
+	var emulator_name := Hotkeys.display_name(emulator)
+	_apps.text = "Settings for all %s games" % emulator_name
+	if _apps.label:  # card_button_setting.gd shows "text" as it was when the row was built
+		_apps.label.text = _apps.text
+	var menu := Hotkeys.menu_buttons(emulator)
+	_apps.description = "This page is for this game only. %s's own page in Main menu > Apps has the settings all its games start with, and its buttons." % emulator_name \
+		+ ("" if menu.is_empty() else " During a game, %s opens its menu." % " + ".join(menu))
+
+
+func _on_open_apps() -> void:
+	if _item == null or not is_instance_valid(_apps_screen):
+		return
+	_return_item = _card
+	_apps_screen.open_at(roms.emulator_of(_item))
+
+
+## Game settings forgets its game when it closes (game_settings.gd): hand it back as Back returns to it.
+func _on_apps_exited(to: State) -> void:
+	if to != game_settings_state or _return_item == null:
+		return
+	game_settings_state.data["item"] = _return_item
+	game_settings_state.set_meta("item", _return_item)
+	game_settings_state.set_meta("section", SECTION)
+
+
+func _on_apps_removed() -> void:
+	_return_item = null
 
 
 ## The Steam or store game's own choices, from retroforge-steam-direct or `store <s> game` (about
@@ -841,7 +908,7 @@ func _on_fast_cores_selected(index: int) -> void:
 
 func _on_section_changed(_from: State, to: State) -> void:
 	if to == _state:
-		_section_label.text = TITLE
+		_section_label.text = button.text
 
 
 func _recalculate(buttons: Node) -> void:

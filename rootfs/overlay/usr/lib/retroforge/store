@@ -82,7 +82,7 @@
 # come only through the Steam client for games installed in Steam; a store game's shaders come from its
 # own recordings (shader-replay). umu-default, an umu id without a number, and protonfixes turned off: 0.
 #
-# GAME CHOICES. The player's per-game choices, which Game settings > RetroForge sets through `game`
+# GAME CHOICES. The player's per-game choices, which Game settings > Compatibility sets through `game`
 # (game_settings_page.gd), in store-games.json keyed "<store>-<id>"; a key not there is the default:
 #   tso          "off": FEX's x86 memory ordering off (fex_tso; on by default)
 #   proton       a Proton's folder name in Steam's compatibilitytools.d or steamapps/common (protons():

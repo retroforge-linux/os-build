@@ -89,7 +89,7 @@ if not os.access(REPLAY, os.X_OK) and os.access(OWN_REPLAY, os.X_OK):
 PROC = os.environ.get("RETROFORGE_PROC", "/proc")
 CAP = float(os.environ.get("RETROFORGE_SHADER_REPLAY_CAP", "60"))
 THREADS = os.cpu_count() or 1
-# retroforge-steam-direct's per-game settings (Game settings > RetroForge): "dxvk": "sarek" | "dxvk"
+# retroforge-steam-direct's per-game settings (Game settings > Compatibility): "dxvk": "sarek" | "dxvk"
 GAMES = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "retroforge", "steam-games.json")
 DXVKS = ("sarek", "dxvk")
 LABEL = {"sarek": "DXVK-Sarek", "dxvk": "upstream DXVK"}

@@ -1738,7 +1738,7 @@ PY
 
 # =================================================================================================
 CASE="a game's own screen size (SCREEN)"
-# Game settings > RetroForge: SCREEN=WxH gives the games display that size for the run, over the picture's;
+# Game settings > Emulator: SCREEN=WxH gives the games display that size for the run, over the picture's;
 # it comes back at exit, and from its journal when a killed run could not.
 OWN_GCONF="$HOME/.config/retroforge/games/psx/$(basename "$ROM").conf"; mkdir -p "${OWN_GCONF%/*}"
 OWN_SAVED="$T/own-gconf-saved"; rm -f "$OWN_SAVED"; [ -f "$OWN_GCONF" ] && cp "$OWN_GCONF" "$OWN_SAVED"
@@ -1993,7 +1993,7 @@ touch "$T/stop-emu"; reap_launcher "$lpid"
 
 # =================================================================================================
 CASE="fast cores (CPUS=big)"
-# The game's own conf (Game settings > RetroForge) holds the per-game choice; how, prefer (uclamp) or pin
+# The game's own conf (Game settings > Emulator) holds the per-game choice; how, prefer (uclamp) or pin
 # (taskset), is Settings > Games > Fast cores only (fast-cores.conf, python/fastcores.py).
 GCONF="$HOME/.config/retroforge/games/psx/$(basename "$ROM").conf"
 FCONF="$HOME/.config/retroforge/fast-cores.conf"
@@ -2069,7 +2069,7 @@ grep -qs 'CPUS\|taskset\|uclamp' "$SEED_DIR"/*/emulator.json && bad "an emulator
 # =================================================================================================
 CASE="player's emulator default (CPUS=)"
 # Main menu > Apps writes ~/.config/retroforge/emulators/<emu>.conf; the game's conf overrides it
-# (Game settings > RetroForge: emulator default = no line / on = CPUS=big / off = CPUS=all).
+# (Game settings > Emulator: emulator default = no line / on = CPUS=big / off = CPUS=all).
 PCONF="$HOME/.config/retroforge/emulators/duckstation.conf"
 cpus_run() {  # one launch with the given arguments and the fake topology; prints the taskset list or "none"
   rm -f "$T/taskset.log"; reset_logs
@@ -2108,7 +2108,7 @@ rm -f "$PCONF" "$FCONF"
 
 # =================================================================================================
 CASE="per-emulator options (options.json)"
-# Main menu > Apps and Game settings > RetroForge write option lines into the same confs as CPUS;
+# Main menu > Apps and Game settings > Emulator write option lines into the same confs as CPUS;
 # options.json says what each value does. The emulator's choice is written into its settings and stays;
 # the game's is put back when the emulator exits, and by the next launch after a double Exit.
 OPTD="$T/data-options"; mkdir -p "$OPTD/duckstation"; cp "$DS_DEF" "$DS_SEED" "$OPTD/duckstation/"

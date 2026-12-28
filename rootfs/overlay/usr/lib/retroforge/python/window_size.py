@@ -41,7 +41,7 @@
 # emuopts.window_size): shaders are drawn at the window's size, too few pixels for a CRT or LCD mask, and
 # then scaled up. Off, the launcher never comes here and the emulator fills the games display.
 #
-# A GAME'S OWN SCREEN SIZE (Game settings > RetroForge > Screen size: SCREEN=WxH in its conf, the sizes of
+# A GAME'S OWN SCREEN SIZE (Game settings > Emulator > Screen size: SCREEN=WxH in its conf, the sizes of
 # Settings > Display > Game resolution): the games display gets that size for the run, the same way and
 # with the same journal and watcher, in place of the picture's size. A fullscreen emulator then fills it as
 # with picture_window off. Without the line the

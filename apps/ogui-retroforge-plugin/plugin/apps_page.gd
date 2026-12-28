@@ -35,6 +35,10 @@ const EmuOptions := preload("emu_options.gd")
 const EmuState := preload("emu_state.gd")
 const EmuReset := preload("emu_reset.gd")
 const EmuCleanup := preload("emu_cleanup.gd")
+const Hotkeys := preload("hotkeys.gd")
+const HotkeyRows := preload("hotkey_rows.gd")
+## Under the "Settings" title (%s: the emulator).
+const SETTINGS_NOTE := "For every %s game. To change one game only: the settings button on its page, then Emulator."
 const LEFTOVER := "leftover:"  # before a retired emulator's id, in the screen's list and emulator_id
 const PROGRESS_POLL := 0.5  # s between download progress samples
 const CHECK_TIMEOUT := 60.0  # s a background `check` may take (two GitHub calls)
@@ -322,8 +326,11 @@ func _add_label(text: String) -> void:
 
 func _add_credit(emu: Dictionary) -> void:
 	var text := Credits.credit_text(emu)
-	if text == "":
-		return
+	if text != "":
+		_add_note(text)
+
+
+func _add_note(text: String) -> void:
 	var label := Label.new()
 	label.text = text
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -333,8 +340,8 @@ func _add_credit(emu: Dictionary) -> void:
 
 
 ## The emulator's block (its name is the screen's title): who made it, then the build's rows -- the
-## version with Download / Update / Open, Install tested, Check, Revert, Delete -- then under a
-## "Settings" title the fast-cores default and one dropdown per option. Options show before the
+## version with Download / Update / Open, Install tested, Check, Revert, Delete -- then its button
+## combos in a game (hotkeys.gd), then under a "Settings" title the fast-cores default and one dropdown per option. Options show before the
 ## download too: a choice made then applies from the first launch. Lines: under the build's last row
 ## and under the title, nowhere else.
 func _add_emulator(id: String, emu: Dictionary) -> void:
@@ -363,7 +370,14 @@ func _add_emulator(id: String, emu: Dictionary) -> void:
 	# come last: a dropdown's value box sits under its description, so a row placed after one reads
 	# as if the box were its header.
 	last.separator_visible = true
+	var combos := Hotkeys.rows(id)
+	if not combos.is_empty():
+		_add_label("Buttons in a game")
+		for combo in combos:
+			_rows.add_child(HotkeyRows.row(combo))
+		_rows.add_child(HSeparator.new())
 	_add_label("Settings")
+	_add_note(SETTINGS_NOTE % name_text)
 	_rows.add_child(HSeparator.new())
 
 	var fast = toggle_scene.instantiate()

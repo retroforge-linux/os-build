@@ -3,7 +3,7 @@
 # The player picks display options (renderer, resolution, aspect...) at two levels:
 #
 #   emulator  ~/.config/retroforge/emulators/<emulator>.conf      Main menu > Apps
-#   game      ~/.config/retroforge/games/<system>/<rom file>.conf  Game settings > RetroForge
+#   game      ~/.config/retroforge/games/<system>/<rom file>.conf  Game settings > Emulator
 #
 # Both are `key=value` lines (the last one of a key wins), read and never sourced: CPUS=big|all (fast
 # cores) and one line per option id. A missing line means "not chosen at this level": at the game level

@@ -1,4 +1,4 @@
-# steam_tool — a Steam game's compatibility tool (Game settings > RetroForge > Compatibility tool): the
+# steam_tool — a Steam game's compatibility tool (Game settings > Compatibility > Compatibility tool): the
 # choice Steam's own Properties > Compatibility page made. retroforge-steam-direct lists the tools and
 # makes the choice (`game APPID [set tool NAME]`), and its launches read it (proton_dir there: the
 # game's own tool when it is a Proton with umu-protonfixes); our_proton and proton_game say which board

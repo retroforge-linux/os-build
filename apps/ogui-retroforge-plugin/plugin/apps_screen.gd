@@ -220,6 +220,12 @@ static func _takes_dpad(control: Control, sideways: bool) -> bool:
 	return control is VSlider
 
 
+## Open the screen on one emulator's entry (Game settings > Emulator's link).
+func open_at(id: String) -> void:
+	page.emulator_id = id  # what _fill keeps the focus on
+	menu_state_machine.push_state(state)
+
+
 func _on_back() -> void:
 	if _page_machine.current_state():
 		_page_machine.pop_state()

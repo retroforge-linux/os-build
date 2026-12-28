@@ -26,7 +26,7 @@
 # none of them online (PowerStation's core-count slider offlines them first) or on a homogeneous SoC,
 # nothing is done. It is the PLAYER's choice, never the image's: a default per emulator (Settings >
 # Emulators -> ~/.config/retroforge/emulators/<emulator>.conf, CPUS=big|all, also used by --gui) and an
-# override per game (Game settings > RetroForge -> ~/.config/retroforge/games/<system>/<rom key>.conf,
+# override per game (Game settings > Emulator -> ~/.config/retroforge/games/<system>/<rom key>.conf,
 # the same CPUS line). Nothing ships on: with neither, all cores.
 #
 # Per-emulator options (renderer, resolution, aspect...): /usr/share/retroforge/emulators/<emulator>/
@@ -36,7 +36,7 @@
 # in the emulator's settings, a game-level one is put back when the emulator exits (and at the next
 # launch, after a double Exit). Its header has the details.
 #
-# A game's own screen size (Game settings > RetroForge: SCREEN=WxH in its conf): gamescope's games
+# A game's own screen size (Game settings > Emulator: SCREEN=WxH in its conf): gamescope's games
 # display for that run, put back when it ends (window_size; its journal and the watcher cover a killed run).
 #
 # One-time installs (install): a file the PLAYER provides that the emulator must import before any

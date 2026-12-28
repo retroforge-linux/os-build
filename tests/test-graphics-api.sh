@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline test for python/graphics_api.py: which graphics APIs Game settings > RetroForge > Graphics API
+# Offline test for python/graphics_api.py: which graphics APIs Game settings > Compatibility > Graphics API
 # offers a Unity game.
 #
 #   tests/test-graphics-api.sh

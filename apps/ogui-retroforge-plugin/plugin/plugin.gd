@@ -41,6 +41,7 @@ const STEAMLINK_PROGRAM := ".local/share/retroforge/steamlink/bin/shell"
 const EMU_LAUNCHER := "/usr/bin/retroforge-launch"
 const StoreChoice := preload("store_choice.gd")
 const PadTypes := preload("pad_types.gd")
+const HotkeyRows := preload("hotkey_rows.gd")
 ## Seconds between two looks at ~/roms and an SD card's roms folder (rom_watch.gd): a copied ROM
 ## shows up 5-10 s after the copy ends, and a card's games 5-10 s after it is mounted or pulled out.
 const RESCAN_INTERVAL := 5.0
@@ -72,6 +73,7 @@ var _downloads_button: Control  # Main menu > Downloads
 var _downloads_screen: Control  # apps_screen.gd with downloads_page.gd
 var _game_settings_page: Control
 var _controller_page: Control
+var _hotkey_hint: RefCounted  # hotkey_hint.gd: how to open the emulator's menu, as a game starts
 var _hardware_card: Control
 ## Input boost (see _input): how long the UI renders every frame after the last input.
 const INPUT_BOOST_SECS := 1.5
@@ -194,6 +196,10 @@ func _ready() -> void:
 	_add_game_settings_page()
 	await get_tree().process_frame
 	_add_controller_page()
+	await get_tree().process_frame
+	if not HotkeyRows.add_to_help(get_tree()):
+		logger.warn("OGUI help layout not found; no emulator shortcuts in Help")
+	_hotkey_hint = load(plugin_base.path_join("hotkey_hint.gd")).new().setup(get_tree(), roms)
 	await get_tree().process_frame
 	_add_hardware_card()
 	_apply_render_mode()
@@ -367,6 +373,9 @@ func unload() -> void:
 		_game_settings_page.detach()
 	if is_instance_valid(_controller_page):
 		_controller_page.detach()
+	HotkeyRows.remove_from_help(get_tree())
+	if _hotkey_hint:
+		_hotkey_hint.detach()
 	if _display:
 		_display.detach()
 	if _panel:
@@ -458,20 +467,20 @@ func _install_os_platform() -> void:
 	logger.info("RetroForge OS platform installed")
 
 
-## Game settings > RetroForge (the gear on a ROM's launch menu): per-game options.
+## Game settings > Emulator, or Compatibility for a PC game (the gear on a game's launch menu): per-game options.
 func _add_game_settings_page() -> void:
 	var menu: Node = get_tree().root.find_child("GameSettingsMenu", true, false)
 	var page = load(plugin_base.path_join("game_settings_page.gd")).new()
-	if not menu or not page.attach(menu, roms):
+	if not menu or not page.attach(menu, roms, _emulators_screen):
 		page.free()
-		logger.warn("OGUI game settings layout not found; no per-game RetroForge options")
+		logger.warn("OGUI game settings layout not found; no per-game emulator options")
 		return
 	_game_settings_page = page
-	logger.info("Game settings > RetroForge added")
+	logger.info("Game settings > Emulator added")
 
 
 ## Game settings > Controller (controller_page.gd): a game's pad, gyro and button remapping, which
-## the Gamepad buttons open (OGUI patch 0089). Its button follows the RetroForge section's.
+## the Gamepad buttons open (OGUI patch 0089). Its button follows the Emulator section's.
 func _add_controller_page() -> void:
 	var menu: Node = get_tree().root.find_child("GameSettingsMenu", true, false)
 	var page = load(plugin_base.path_join("controller_page.gd")).new()

@@ -16,7 +16,7 @@
 #   retroforge-steam-direct run APPID    start APPID: this process stays the launch; exit 1, nothing
 #                                        started, when it cannot
 #   retroforge-steam-direct game APPID [set KEY VALUE]
-#                                        print (JSON) APPID's Game settings > RetroForge choices (FEX TSO,
+#                                        print (JSON) APPID's Game settings > Compatibility choices (FEX TSO,
 #                                        launch option, resolution, graphics driver, graphics API, Run on
 #                                        fast cores, DXVK, build, branch, FEX version), after saving one;
 #                                        and its compatibility tool (`set tool NAME|default`, written to
@@ -200,7 +200,7 @@ def save_game_setting(appid, key, value):
     os.replace(GAMES + ".part", GAMES)
 
 # ------------------------------------------------------------------------------------------------
-# x86 games: their graphics driver (Game settings > RetroForge > Graphics driver)
+# x86 games: their graphics driver (Game settings > Compatibility > Graphics driver)
 #
 # Steam runs an x86 Linux game through its FEX tool, in pressure-vessel's x86 container, where the game
 # loads the x86 Mesa of our FEX guest (the graphics provider, /run/gfx/main): the driver then runs
@@ -358,7 +358,7 @@ def write_json(path, value):
 
 
 # ------------------------------------------------------------------------------------------------
-# Windows games: their graphics API (Game settings > RetroForge > Graphics API; python/graphics_api.py
+# Windows games: their graphics API (Game settings > Compatibility > Graphics API; python/graphics_api.py
 # says which engines take one and what each offers). built_plan adds the flag to the game's arguments.
 # The choice also goes in ~/.config/protonfixes/localfixes/<appid>.py, which umu-protonfixes runs before
 # the game (instead of its own fix for it, so ours runs that one first) and which adds the flag once:
@@ -367,7 +367,7 @@ def write_json(path, value):
 # our first line is the player's and is left alone.
 LOCAL_FIXES = os.environ.get("RETROFORGE_PROTONFIXES_LOCAL", os.path.join(HOME, ".config", "protonfixes", "localfixes"))
 LOCAL_FIX_MARK = "# Written by retroforge-steam-direct: this game's graphics API"
-LOCAL_FIX = LOCAL_FIX_MARK + """ (Game settings > RetroForge > Graphics
+LOCAL_FIX = LOCAL_FIX_MARK + """ (Game settings > Compatibility > Graphics
 # API), for a Proton that runs umu-protonfixes. umu-protonfixes runs a local fix
 # instead of its own one for the game, so this runs that one first. Edit it and it is yours.
 import sys

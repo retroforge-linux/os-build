@@ -213,7 +213,7 @@ func _open() -> void:
 
 
 ## The launch item a Steam, GOG or Epic game starts from (the copy its Store row picks, as the
-## RetroForge section's rows), or null for anything else.
+## Compatibility section's rows), or null for anything else.
 func _pc_launch_item(card: LibraryItem) -> LibraryLaunchItem:
 	if card == null:
 		return null

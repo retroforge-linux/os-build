@@ -13,7 +13,7 @@ extends RefCounted
 ##   - Main menu > Apps: the emulator's conf. No line = "Emulator's setting": RetroForge leaves
 ##     the emulator's own setting alone (what the player set in the emulator's UI applies). An option
 ##     with a "default" has no such item: no line = that choice.
-##   - Game settings > RetroForge: the game's conf. No line = "Emulator default": the choice above.
+##   - Game settings > Emulator: the game's conf. No line = "Emulator default": the choice above.
 
 const LaunchArgs := preload("launch_args.gd")
 const DATA_DIR := "/usr/share/retroforge/emulators"

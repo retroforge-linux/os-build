@@ -1728,7 +1728,7 @@ func _init() -> void:
 		FileAccess.get_file_as_string(LaunchArgs.player_conf_path("duckstation")), "CPUS=big\n")
 	LaunchArgs.set_emulator_fast_cores("duckstation", false)
 	check("emulator default: Off reads back off", LaunchArgs.emulator_fast_cores("duckstation"), false)
-	# Game settings > RetroForge: the game's own conf, named after the ROM file like retroforge-launch's.
+	# Game settings > Emulator: the game's own conf, named after the ROM file like retroforge-launch's.
 	check("game conf: under XDG_CONFIG_HOME/retroforge/games/<system>/<rom file>.conf",
 		LaunchArgs.game_conf_path("psx", rom), OS.get_environment("XDG_CONFIG_HOME") + "/retroforge/games/psx/Crash Team Racing (USA).chd.conf")
 	check("game conf: a folder ROM (PS3 dump) is named after the folder",
@@ -4388,6 +4388,159 @@ GD
       bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR' | head -3)"
     fi
 
+    CASE="hotkeys-ui"
+    # Help's part, an emulator's page, the hint as a game starts, and Game settings > Emulator's way to that
+    # page and back to the same game (OGUI's Game settings forgets its game when it closes).
+    cat >"$OGUI_PROJECT/retroforge_hotkeys_test.gd" <<'GD'
+extends SceneTree
+
+const P := "res://plugins/retroforge/"
+var failed := 0
+
+class Roms extends RefCounted:
+	func emulator_of(item) -> String:
+		return {"n64": "arqn64", "ports": "portmaster"}.get(item.metadata["system"], "")
+	func emulator_fast_cores(_item) -> bool:
+		return false
+	func get_cpus(_item) -> String:
+		return ""
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   hotkeys-ui -- ", what)
+	else:
+		failed += 1
+		print("  FAIL hotkeys-ui -- ", what, ": got ", got, ", want ", want)
+
+func _init() -> void:
+	run.call_deferred()
+
+func frames(n := 5) -> void:
+	for i in n:
+		await process_frame
+
+func rom(title: String, system: String) -> LibraryItem:
+	var launch := LibraryLaunchItem.new()
+	launch.name = title
+	launch._provider_id = "retroforge-roms"
+	launch.metadata = {"system": system, "rom": "/r/%s/%s.z64" % [system, title]}
+	var item := LibraryItem.new_from_launch_item(launch)
+	item.name = title
+	item.launch_items = [launch] as Array[LibraryLaunchItem]
+	return item
+
+func run() -> void:
+	var Rows = load(P + "hotkey_rows.gd")
+	var help: Node = load("res://core/ui/card_ui/help/help_menu.tscn").instantiate()
+	root.add_child(help)
+	await frames()
+	check("Help takes the part", Rows.add_to_help(self), true)
+	await frames()
+	var part: Node = help.find_child("RetroForgeEmulatorShortcuts", true, false)
+	check("a title, six combos, a note", part.get_child_count(), 8)
+	var blank := []
+	for icon in part.find_children("*", "InputIcon", true, false):
+		var label: Label = icon.get_parent().get_child(icon.get_index() + 1)
+		if icon.textures.is_empty() != label.visible:
+			blank.append(icon.path)
+	check("every button shows as an icon or its name", blank, [])
+
+	var menu_sm := load("res://assets/state/state_machines/menu_state_machine.tres") as StateMachine
+	var gs_state := load("res://assets/state/states/game_settings.tres") as State
+	var apps_state := State.new()
+	apps_state.name = "retroforge_emulators"
+	var screen = load(P + "apps_screen.gd").new()
+	var with_catalog := GDScript.new()  # there is no retroforge-emu here to list them
+	with_catalog.source_code = """extends "%sapps_page.gd"
+func load_catalog() -> void:
+	catalog = {"arqgba": {"name": "arqGBA", "installed": null}, "arqn64": {"name": "arqN64", "installed": null}}
+""" % P
+	with_catalog.reload()
+	screen.setup(apps_state, with_catalog)
+	root.add_child(screen)
+	var menu: Node = load("res://core/ui/card_ui/launch/game_settings.tscn").instantiate()
+	root.add_child(menu)
+	await frames()
+	var page = load(P + "game_settings_page.gd").new()
+	check("Game settings takes the section", page.attach(menu, Roms.new(), screen), true)
+	await frames()
+	var game := rom("Wave Race 64", "n64")
+	gs_state.data = {"item": game}
+	menu_sm.push_state(gs_state)
+	await frames()
+	check("a ROM's section is Emulator", [page.button.visible, page.button.text], [true, "Emulator"])
+	check("it leads to the emulator's page and names the menu's buttons",
+		[page._apps.visible, page._apps.label.text, "Guide + Select" in page._apps.description], [true, "Settings for all arqN64 games", true])
+	page._apps.pressed.emit()
+	await frames()
+	check("the link opens Apps on that emulator", [menu_sm.current_state() == apps_state, screen.page.emulator_id, screen._list_focus.current_focus.get_meta("emulator")], [true, "arqn64", "arqn64"])
+	check("Game settings let go of its game", gs_state.data.has("item"), false)
+	menu_sm.pop_state()
+	await frames(8)
+	check("Back: the same game, in the Emulator section", [menu_sm.current_state() == gs_state, page._item == game.launch_items[0],
+		menu.game_name_label.text, menu.section_label.text], [true, true, "Wave Race 64", "Emulator"])
+	menu_sm.pop_state()
+	await frames()
+	check("closed: nothing kept for the next game", [gs_state.has_meta("item"), gs_state.has_meta("section"), page._return_item], [false, false, null])
+	gs_state.data = {"item": rom("Celeste", "ports")}
+	menu_sm.push_state(gs_state)
+	await frames()
+	check("a port: no menu buttons to name", "During a game" in page._apps.description, false)
+	menu_sm.pop_state()
+	await frames()
+
+	screen.page.load_catalog()
+	screen.page.show_emulator("arqn64")
+	await frames()
+	var texts := []
+	for label in screen.page._rows.find_children("*", "Label", true, false):
+		texts.append(label.text)
+	check("the emulator's page lists its buttons above its settings",
+		[texts.has("Buttons in a game"), texts.has("Emulator menu"), texts.find("Buttons in a game") < texts.find("Settings"),
+		texts.any(func(s): return s.begins_with("For every arqN64 game."))], [true, true, true, true])
+
+	var hint = load(P + "hotkey_hint.gd").new().setup(self, Roms.new())
+	var settings := load("res://core/global/settings_manager.tres") as SettingsManager
+	var launch: LibraryLaunchItem = game.launch_items[0]
+	check("a game's hint", hint.text_for(launch), "arqN64: Guide + Select opens the emulator's menu")
+	check("none for a port", hint.text_for(rom("Celeste", "ports").launch_items[0]), "")
+	check("none for an emulator's Open", hint.text_for(LibraryLaunchItem.new()), "")
+	var sent := []
+	var note_sent := func(n): sent.append(n.text)
+	hint.notification_manager.notification_queued.connect(note_sent)
+	var app := RunningApp.create(launch, {"DISPLAY": ":0"}, "true", [])
+	hint.launch_manager._running.append(app)
+	hint.launch_manager.app_launched.emit(app)
+	await create_timer(1.5).timeout
+	check("shown once the game is up, and counted", [sent, settings.get_value("retroforge", "hotkey_hint_arqn64", 0)],
+		[["arqN64: Guide + Select opens the emulator's menu"], 1])
+	hint.launch_manager._running.erase(app)
+	hint.launch_manager.app_launched.emit(app)
+	await create_timer(1.5).timeout
+	check("not for a game that did not start", sent.size(), 1)
+	settings.set_value("retroforge", "hotkey_hint_arqn64", 3)
+	check("three times, then no more", hint.text_for(launch), "")
+	# Left connected, the lambda aborts Godot as it exits (heap corruption)
+	hint.notification_manager.notification_queued.disconnect(note_sent)
+	hint.detach()
+	Rows.remove_from_help(self)
+	page.detach()
+	await frames()
+	check("the plugin unloaded: Help is OGUI's again", help.find_child("RetroForgeEmulatorShortcuts", true, false), null)
+	quit(1 if failed else 0)
+GD
+    out="$(cd "$OGUI_PROJECT" && HOME="$T/hotkeys-home" timeout 120 "$GODOT" --headless --path . --script res://retroforge_hotkeys_test.gd 2>&1)"; rc=$?
+    rm -f "$OGUI_PROJECT/retroforge_hotkeys_test.gd"
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+    PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+    if { [ "$rc" -ne 0 ] || [ "$n_ok" -eq 0 ]; } && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR' | head -3)"
+    fi
+    if printf '%s\n' "$out" | grep -A3 'SCRIPT ERROR' | grep -q 'plugins/retroforge/'; then
+      bad "a plugin script failed: $(printf '%s\n' "$out" | grep -A3 'SCRIPT ERROR' | head -6)"
+    fi
+
     # ===============================================================================================
     # The Settings menu's layout (settings_layout.gd, 2026-12-01) in OGUI's own settings_menu.tscn, set
     # up as plugin.gd does: the tabs in three groups with Games and Developer pages of ours; Pause game
@@ -5762,6 +5915,67 @@ assert '_run(item, "update")' in upd and "update_completed.emit(item, done)" in 
 assert 'if store == "xbox" or not item.installed:' in s and '"retroforge/%s-updates.json" % store' in s
 assert '[store, "check", "--max-age", "600"]' in s and "func updates_waiting()" in s
 PY9
+
+# =================================================================================================
+# The emulators' button combos (hotkeys.gd: Apps, Help, the hint as a game starts) are written by hand:
+# held here to every guide-hotkeys.yaml, to the seeded Select + Start, and to the catalog's names.
+CASE="hotkeys"
+if [ -z "$GODOT" ]; then
+  printf '  skip %s -- no Godot (set RETROFORGE_GODOT to a Godot 4 binary)\n' "$CASE"
+else
+  cat >"$T/hotkeys_test.gd" <<GD
+extends SceneTree
+const Hotkeys := preload("$SRC/hotkeys.gd")
+func _init() -> void:
+	var rows := {}
+	var hints := {}
+	for id in Hotkeys.EMULATORS:
+		rows[id] = Hotkeys.rows(id)
+		hints[id] = Hotkeys.hint(id)
+	print("HOTKEYS " + JSON.stringify({"rows": rows, "hints": hints, "emulators": Hotkeys.EMULATORS, "icons": Hotkeys.ICONS,
+		"help": Hotkeys.help_rows(), "unknown": [Hotkeys.rows("nope"), Hotkeys.hint("nope"), Hotkeys.display_name("nope")]}))
+	quit()
+GD
+  "$GODOT" --headless --path "$T" --script "$T/hotkeys_test.gd" 2>&1 | sed -n 's/^HOTKEYS //p' > "$T/hotkeys.json"
+  if python3 - "$T/hotkeys.json" "$ROOT/rootfs/overlay/usr/share/retroforge" <<'PYHK'
+import glob, json, os, re, sys
+d = json.load(open(sys.argv[1])); share = sys.argv[2]; emus = d["emulators"]
+catalog = json.load(open(share + "/catalog.json"))["emulators"]
+assert {k: v["name"] for k, v in emus.items()} == {k: v["name"] for k, v in catalog.items()}, "names"
+for id in emus:
+    path = f"{share}/emulators/{id}/guide-hotkeys.yaml"
+    sent = {}
+    if os.path.exists(path):
+        for button, what in re.findall(r"name: \"?Guide\+(\w+)(?: \((?:analog|button)\))? -> (.*)", open(path).read()):
+            if button not in ("A", "X"):
+                sent[button] = what.lower()
+    guide = emus[id]["guide"]
+    assert set(guide) == set(sent), (id, sorted(guide), sorted(sent))
+    for button, what in guide.items():
+        does = sent[button]
+        assert ("(hold)" in what) == ("held" in does), (id, button, what, does)
+        assert ("menu" in what) == ("menu" in does), (id, button, what, does)
+        assert not what.startswith("Load") or re.search("load|newest savestate", does), (id, button, does)
+        assert not what.startswith(("Save", "Create")) or "save" in does, (id, button, does)
+seed = lambda p: open(f"{share}/emulators/{p}").read()
+both = {"Emulator menu": set(), "Quit the game": set()}
+for id, e in emus.items():
+    if "both" in e: both[e["both"]].add(id)
+assert both == {"Emulator menu": {"armsx2", "duckstation", "flycast", "ppsspp", "rpcs3"}, "Quit the game": {"azahar", "dolphin"}}, both
+assert "OpenPauseMenu = SDL-0/Back & SDL-0/Start" in seed("armsx2/PCSX2.ini") and "OpenPauseMenu = SDL-0/Back & SDL-0/Start" in seed("duckstation/settings.ini")
+assert "4,6:btn_menu" in seed("flycast/pad.cfg") and "Pause = 10-196:10-197" in seed("ppsspp/controls.ini")
+assert "PS Button: Back&Start" in seed("rpcs3/Default.yml") and "General/Stop = @(Back+Start)" in seed("dolphin/Hotkeys.ini")
+used = {b for rows in d["rows"].values() for r in rows for b in r["buttons"]}
+assert used <= set(d["icons"]), used - set(d["icons"])
+assert d["rows"]["arqn64"][0] == {"what": "Emulator menu", "buttons": ["Guide", "Select"]}
+assert d["hints"]["arqn64"] == "arqN64: Guide + Select opens the emulator's menu"
+assert d["hints"]["dolphin"] == "Dolphin: Guide + Start quits the game" and d["hints"]["portmaster"] == d["hints"]["chiaki-ng"] == ""
+assert d["unknown"] == [[], "", "nope"]
+assert [r["buttons"] for r in d["help"][:2]] == [["Select", "Start"], ["Guide", "Select"]] and len(d["help"]) == 6, d["help"]
+PYHK
+  then ok "every emulator's combos, names and menu match what the image ships"
+  else bad "hotkeys.gd does not match the guide-hotkeys.yaml files, the seeds or the catalog"; fi
+fi
 
 echo
 echo "$PASS passed, $FAIL failed"

@@ -336,7 +336,7 @@ it.
 **No setting.** Always tried first (since 2026-12-08; `DIRECT_LAUNCH=` and Apps > Steam Client's
 "Steam: start games without Steam" are gone). A launch item stays `steam ... steam://rungameid/<appid>`.
 
-**Per game** (Game settings > RetroForge, `game_settings_page.gd`): a Steam game's compatibility tool,
+**Per game** (Game settings > Compatibility, `game_settings_page.gd`): a Steam game's compatibility tool,
 FEX TSO (on or off), launch option and resolution, and an x86 game's graphics driver ("The device's
 own driver", below: set before every launch, through the client too).
 `retroforge-steam-direct game APPID [set KEY VALUE]` keeps them in
@@ -817,7 +817,7 @@ writes two kinds of file into the game's FEX folder (`<library>/steamapps/compat
 
 Each file carries a `RetroForge` key; one without it is the player's own and stays as it is. That
 covers a game's first launch too: an installed game with an x86 program and no Proton prefix in its
-compat data is an x86 game. Game settings > RetroForge > "Graphics driver" (shown for x86 games
+compat data is an x86 game. Game settings > Compatibility > "Graphics driver" (shown for x86 games
 only) offers Default (x86 Mesa), Native and x86 Mesa; only Native writes these files, and the others
 remove ours, from the next launch. It is the `driver` key in `steam-games.json`
 (`retroforge-steam-direct game APPID set driver native|x86|default`).
@@ -912,7 +912,7 @@ Air X). `retroforge-steam-direct` sets `PROTON_USE_XALIA=0` unless the game's Va
 the store always does; a game's own `PROTON_USE_XALIA=1 %command%` still wins. A game the client starts
 itself keeps Proton's own choice.
 
-**DXVK-Sarek or DXVK, per game (2026-12-01).** Game settings > RetroForge has a **DXVK** row for a game's
+**DXVK-Sarek or DXVK, per game (2026-12-01).** Game settings > Compatibility has a **DXVK** row for a game's
 Windows build (user's choice, 2026-12-01): Default, DXVK-Sarek, DXVK. Default is the GPU's
 (`steam_tool.sarek_default`): upstream DXVK on every GPU since 2026-12-04. Until then the Adreno 610
 (SM6115) and 613 (SM4450) had no row: DXVK-Sarek was the only DXVK that ran there, and every Proton of

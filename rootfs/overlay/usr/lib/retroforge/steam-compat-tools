@@ -33,7 +33,7 @@
 # overrides it, for testing (python/steam_tool.py's needs_sarek, which Game settings asks too).
 #
 # DXVK PER GAME (user, 2026-12-01). Elsewhere every tool of ours gets DXVK_SETTINGS: PROTON_DXVK_SAREK for
-# the game being started (SteamAppId) as the player chose it in Game settings > RetroForge > DXVK
+# the game being started (SteamAppId) as the player chose it in Game settings > Compatibility > DXVK
 # (retroforge-steam-direct keeps it in ~/.config/retroforge/steam-games.json, "dxvk": "sarek" | "dxvk"),
 # else the GPU's default: upstream DXVK (steam_tool.sarek_default; the SM8250's Adreno 650 had DXVK-Sarek
 # from 2026-12-01 to 12-04; its file of then is ours, rewritten at the next install like the others). With the client or without it; the store sets PROTON_DXVK_SAREK itself, and a
@@ -215,7 +215,7 @@ if any(_arg.endswith("d3ddriverquery64.exe") for _arg in _sys.argv[1:]):
 # first written (2026-12-01), without the driver query's end; DXVK_SETTINGS adds it.
 DXVK_SETTINGS_V1 = """\
 # Written by /usr/lib/retroforge/steam-compat-tools: DXVK-Sarek or DXVK for each game run with this tool,
-# as the player chose for it in Game settings > RetroForge > DXVK, else this GPU's default (@LABEL@).
+# as the player chose for it in Game settings > Compatibility > DXVK, else this GPU's default (@LABEL@).
 # A game's own PROTON_DXVK_SAREK=0|1 in its launch options wins.
 # Edit it and it is yours: RetroForge never writes over it or deletes it again.
 import json as _json

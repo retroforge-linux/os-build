@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline test for a Steam game's compatibility tool (Game settings > RetroForge > Compatibility tool):
+# Offline test for a Steam game's compatibility tool (Game settings > Compatibility > Compatibility tool):
 # python/steam_tool.py through `retroforge-steam-direct game APPID [set tool NAME]`.
 #
 #   tests/test-steam-tool.sh
