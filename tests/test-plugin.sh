@@ -6473,6 +6473,26 @@ func press(code: Key, character := "") -> void:
 		key.input.unicode = character.unicode_at(0)
 	keyboard._on_key_pressed(key)
 
+## game_keyboard.gd, with InputPlumber's virtual keyboard there (a test has none).
+func floats() -> GDScript:
+	var script := GDScript.new()
+	script.source_code = FileAccess.get_file_as_string("res://plugins/retroforge/game_keyboard.gd").replace(
+		"if floating and not _has_virtual_keyboard():", "if false:").replace('preload("xdg.gd")', 'preload("res://plugins/retroforge/xdg.gd")')
+	script.reload()
+	return script
+
+func key_goes_down(code: Key) -> void:
+	var key := KeyboardKeyConfig.new()
+	key.input = InputEventKey.new()
+	key.input.keycode = code
+	keyboard.key_down.emit(key)
+
+func press_accept(down: bool) -> void:
+	var event := InputEventAction.new()
+	event.action = "ui_accept"
+	event.pressed = down
+	Input.parse_input_event(event)
+
 func run() -> void:
 	# card_ui.gd: a popup on the popup machine puts the global machine in its popup state
 	popup_sm.state_changed.connect(func(_from: State, to: State) -> void:
@@ -6518,6 +6538,39 @@ func run() -> void:
 
 	game = await ask({"floating": true})
 	check("one that types into the game, with no virtual keyboard: told no", [heard(game), popup_sm.current_state()], [["", false], null])
+	# With one: Steam's floating keyboard closes on Enter, unless the game asked for several lines
+	ours = null
+	await wait(0.1)
+	ours = floats().new().setup(self)
+	await wait(0.1)
+	game = await ask({"floating": true})
+	check("one that types into the game: up, with no box of ours", [heard(game), osk.context != null and osk.context.type == KeyboardContext.TYPE.X11, field() == null],
+		[['{"shown":true}\n', true], true, true])
+	key_goes_down(KEY_A)
+	await wait(0.1)
+	check("a letter leaves it open", osk.context != null, true)
+	key_goes_down(KEY_ENTER)  # R2: sent at once
+	await wait(0.4)
+	check("Enter closes it", [heard(game), osk.context == null, popup_sm.current_state() == null], [["", false], true, true])
+	game = await ask({"floating": true})
+	heard(game)
+	var enter: Button = keyboard.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Enter")[0]
+	enter.grab_focus()
+	press_accept(true)
+	await wait(0.2)
+	check("Enter by A or a touch: open while the key is down, as it is not sent yet", osk.context != null, true)
+	press_accept(false)
+	await wait(0.4)
+	check("closed once it is let go", [osk.context == null, heard(game)], [true, ["", false]])
+	game = await ask({"floating": true, "multiline": true})
+	heard(game)
+	key_goes_down(KEY_ENTER)
+	await wait(0.4)
+	check("several lines: Enter leaves it open", [osk.context != null, heard(game)], [true, ["", true]])
+	osk.close()
+	await wait(0.4)
+	check("until the player closes it", heard(game), ["", false])
+
 	popup_sm.push_state(main_menu)
 	game = await ask()
 	check("under the Guide menu: told no, the menu stays", [heard(game), popup_sm.current_state() == main_menu], [["", false], true])
@@ -6548,8 +6601,9 @@ GD
     if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
       bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'SCRIPT ERROR|ERROR' | head -3)"
     fi
-    if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
-      bad "a script did not compile or failed: $(printf '%s\n' "$out" | grep -A2 'SCRIPT ERROR' | head -6)"
+    # OGUI's keyboard asks gamescope for its window when it types into a game: there is none here
+    if printf '%s\n' "$out" | grep 'SCRIPT ERROR' | grep -qv "Cannot call method 'get_windows_for_pid' on a null value"; then
+      bad "a script did not compile or failed: $(printf '%s\n' "$out" | grep -A2 'SCRIPT ERROR' | grep -v get_windows_for_pid | head -6)"
     fi
     rm -f "$OGUI_PROJECT/retroforge_game_keyboard_test.gd"
   fi

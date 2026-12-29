@@ -37,6 +37,7 @@ var _context: KeyboardContext  # its keyboard, once shown
 var _box: Control  # what is typed, over the game (none for a floating keyboard)
 var _field: Control
 var _accepted := false
+var _closes_on_enter := false  # a floating keyboard for one line, as Steam's
 
 
 func setup(tree: SceneTree) -> RefCounted:
@@ -106,8 +107,12 @@ func _show(req: Dictionary) -> bool:
 		logger.warn("a game asked for a keyboard to type into it: InputPlumber's virtual keyboard was not found")
 		return false
 	_accepted = false
+	_closes_on_enter = floating and not bool(req.get("multiline", false))
 	if floating:
 		_context = KeyboardContext.new(KeyboardContext.TYPE.X11)
+		for keyboard in _keyboards():
+			if not keyboard.is_connected("key_down", _on_key_down):
+				keyboard.connect("key_down", _on_key_down)
 	else:
 		_open_box(req)
 		_context = KeyboardContext.new(KeyboardContext.TYPE.GODOT, _field)
@@ -130,6 +135,31 @@ func _has_virtual_keyboard() -> bool:
 			if target is KeyboardDevice:
 				return true
 	return false
+
+
+## OGUI's on-screen keyboard (one, in card_ui), with patch 0059's key_down.
+func _keyboards() -> Array[Node]:
+	return _tree.root.find_children("*", "Control", true, false).filter(
+		func(node: Node) -> bool: return node is OnScreenKeyboard and node.has_signal("key_down"))
+
+
+## OGUI's keyboard sends Enter to the game like any key and stays. Steam's closes on it, unless the game
+## asked for several lines. A touch or A sends Enter as the key is let go over itself, R2 at once.
+func _on_key_down(key: KeyboardKeyConfig) -> void:
+	if not _closes_on_enter or _context == null or key.input == null or key.input.keycode != KEY_ENTER:
+		return
+	for keyboard in _keyboards():
+		for button: Button in keyboard.find_children("*", "Button", true, false):
+			if button.get_draw_mode() in [BaseButton.DRAW_PRESSED, BaseButton.DRAW_HOVER_PRESSED]:
+				if not button.pressed.is_connected(_on_enter):
+					button.pressed.connect(_on_enter, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+				return
+	_on_enter.call_deferred()
+
+
+func _on_enter() -> void:
+	if _closes_on_enter and _context != null:
+		_close()
 
 
 ## gamescope gives the game the touches, except while OGUI's window has the input focus: OGUI sets that for
@@ -207,6 +237,7 @@ func _on_closed() -> void:
 	_box = null
 	_field = null
 	_context = null
+	_closes_on_enter = false
 	_hang_up()
 
 
