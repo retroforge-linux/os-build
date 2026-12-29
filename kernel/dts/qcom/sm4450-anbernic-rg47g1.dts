@@ -23,8 +23,9 @@
  * - Back/F10 on swapped GPIOs; L2/R2 are buttons on gpio83/84, not
  *   analog triggers, so the MCU's trigger channels are not reported
  *   (amux-count = <4>; kernel patch 0762 sizes its channel array for six).
- * - Two more blue lamps on gpio66 and gpio71 (stock blue_se / blue_st). The
- *   red/green/amber status lamps are the RG 55G1's GPIOs (48/43/49).
+ * - Two more blue lamps, under Select (gpio66, stock blue_se) and Start
+ *   (gpio71, stock blue_st). The red/green/amber status lamps are the
+ *   RG 55G1's GPIOs (48/43/49).
  * - Firmware from the RG 47G1's own partitions (msm-firmware-loader serves
  *   them in the DT's device folder): qcom/sm4450/RG47G1/. Stock names the
  *   same files as the RG 55G1: adsp.mdt (driver default), adrastea/wpss.mdt
@@ -46,16 +47,18 @@
 
 	leds {
 		/*
-		 * Stock blue_se (gpio66) and blue_st (gpio71); where they sit has not
-		 * been looked at yet. Numbered, so they come up as blue:indicator-1/-2
-		 * and stay out of the status lamp's *:indicator group.
+		 * The Select (gpio66, stock blue_se) and Start (gpio71, stock blue_st)
+		 * button lights. Stock lights both while the screen is on, so they start
+		 * on; leds-gpio turns them off for suspend and back on after.
+		 * Numbered, so they come up as blue:indicator-1/-2 and stay out of the
+		 * status lamp's *:indicator group.
 		 */
 		led-3 {
 			gpios = <&tlmm 66 GPIO_ACTIVE_HIGH>;
 			color = <LED_COLOR_ID_BLUE>;
 			function = LED_FUNCTION_INDICATOR;
 			function-enumerator = <1>;
-			default-state = "off";
+			default-state = "on";
 		};
 
 		led-4 {
@@ -63,7 +66,7 @@
 			color = <LED_COLOR_ID_BLUE>;
 			function = LED_FUNCTION_INDICATOR;
 			function-enumerator = <2>;
-			default-state = "off";
+			default-state = "on";
 		};
 	};
 
