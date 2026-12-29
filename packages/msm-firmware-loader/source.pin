@@ -25,10 +25,14 @@
 #   0005  the WCN7750's (Retroid Pocket Duo) and WCN6750's (Anbernic RG DDS) Wi-Fi files from the
 #         modem's image/wcn7750/ and image/qca6750/ under ath12k's and ath11k's names, and the unit's
 #         calibrated bdwlan.elf from persist as board.bin.
+#   make-dynpart-mappings-slot-metadata.patch (local_sources; PKGBUILD prepare() applies it): the tool
+#         looked for slot 1's metadata where slot 2's is, so a unit updated into _b (the RG 47G1,
+#         2026-12-29) got the factory layout, vendor did not mount and the GPU had no firmware.
 #
 # After adding or bumping this: `make relock` (the package must land in rootfs/manifest.lock; it is
 # listed in PKGS in rootfs/customize-base.sh).
 name: msm-firmware-loader
 pkgbuild_local: PKGBUILD
 patches: 0001-msm-firmware-loader-find-the-active-slot-and-its-par.patch 0002-msm-firmware-loader-link-and-serve-the-device-s-own-.patch 0003-msm-firmware-loader-build-hexagonrpcd-s-tree-after-b.patch 0004-msm-firmware-loader-keep-the-Bluetooth-sensing-hub-o.patch 0005-msm-firmware-loader-serve-the-Wi-Fi-files-under-the-main.patch
+local_sources: make-dynpart-mappings-slot-metadata.patch
 pkgrel_suffix: 1

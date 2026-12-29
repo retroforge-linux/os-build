@@ -26,6 +26,8 @@
 # firmware's Bluetooth sensing hub a UART that does not exist: on its default one it kept the ADSP
 # awake for good once the sensors process had started, and the SoC out of low power in suspend
 # (issue #46).
+# make-dynpart-mappings-slot-metadata.patch (applied in prepare(), the 000x ones only reach the
+# loader's folder) makes the mapping tool read the asked slot's metadata, not slot 2's for _b.
 # 0005 links the WCN7750's and WCN6750's Wi-Fi files under ath12k's and ath11k's names, with the
 # unit's board data from persist.
 #
@@ -51,7 +53,8 @@ depends=('device-mapper' 'libmd' 'util-linux' 'util-linux-libs')
 makedepends=('pkgconf')
 provides=("make-dynpart-mappings=${_dynpart}")
 source=("msm-firmware-loader-${pkgver}.tar.gz::https://gitlab.postmarketos.org/postmarketOS/msm-firmware-loader/-/archive/${pkgver}/msm-firmware-loader-${pkgver}.tar.gz"
-        "make-dynpart-mappings-${_dynpart}.tar.gz::https://gitlab.com/flamingradian/make-dynpart-mappings/-/archive/${_dynpart}/make-dynpart-mappings-${_dynpart}.tar.gz")
+        "make-dynpart-mappings-${_dynpart}.tar.gz::https://gitlab.com/flamingradian/make-dynpart-mappings/-/archive/${_dynpart}/make-dynpart-mappings-${_dynpart}.tar.gz"
+        'make-dynpart-mappings-slot-metadata.patch')
 sha256sums=('af66adb4f1bb6c1d4d7a7a5e96ccd9e8561dc897803aed58166492f0fd857e56'
             'efda3dfc781cc3582e218a7b7d9618be599eb3b484c167e17873255ddf9ae527')
 
@@ -64,6 +67,7 @@ prepare() {
   cd "msm-firmware-loader-${pkgver}"
   # build-overlay.sh injects `patch -p1 < "$srcdir/<patch>"` for each source.pin `patches:` entry
   # right here, after the first `cd`. Keep this `cd` as the first one in prepare().
+  patch -d "../make-dynpart-mappings-${_dynpart}" -p1 < "$srcdir/make-dynpart-mappings-slot-metadata.patch"
 }
 
 build() {
