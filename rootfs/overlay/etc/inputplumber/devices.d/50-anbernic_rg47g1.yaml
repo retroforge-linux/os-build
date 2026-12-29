@@ -4,7 +4,7 @@
 # argument): the singleadc-joypad (kernel/patches/0762-0764) as one "Anbernic RG 47G1 Gamepad"
 # device with standard codes, here with L2/R2 as BTN_TL2/BTN_TR2 buttons and no trigger axes. Its
 # DTS puts the stock GPIOs on the RG 55G1's codes, so F10 and Back are the same keys.
-# capability_maps.d/sm4450-rg47g1_keys.yaml claims them (F10 -> Guide, Back -> QuickAccess) and
+# capability_maps.d/sm4450-rg47g1_keys.yaml claims them (Back, the middle key -> Guide, F10 -> QuickAccess) and
 # L2/R2 as the trigger axes, which the DualSense target reports as its analog triggers.
 version: 1
 kind: CompositeDevice

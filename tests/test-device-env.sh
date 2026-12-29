@@ -219,6 +219,9 @@ done < <(sed -n 's/^ *"\([^"]*\)") *profile=[a-z0-9-][a-z0-9-]* ;;$/\1/p' "$DEVE
 [ -z "$wrong" ] && [ "$boards" -ge 38 ] && ok "$boards boards name icons the plugin has" || bad "$boards boards;$wrong"
 [ "$(value "Anbernic RG DDS" RETROFORGE_BUTTON_ICONS)" = "guide=dev_r quickaccess=home start=dev_st select=dev_se" ] \
   && ok "RG DDS: R is the main menu, the house the quick bar" || bad "RG DDS: '$(value "Anbernic RG DDS" RETROFORGE_BUTTON_ICONS)'"
+RG47_KEYS="$(awk '/event_code:/{c=$2} /button: (Guide|QuickAccess)/{printf "%s=%s ", $2, c}' "$ROOT/rootfs/overlay/etc/inputplumber/capability_maps.d/sm4450-rg47g1_keys.yaml")"
+[ "$RG47_KEYS" = "Guide=KEY_BACK QuickAccess=KEY_F10 " ] \
+  && ok "RG 47G1: the middle Home/Back key is the main menu" || bad "RG 47G1 menu keys: '$RG47_KEYS'"
 [ -z "$(value "some board nobody knows" RETROFORGE_BUTTON_ICONS)" ] && ok "an unknown board keeps the plain icons" || bad "an unknown board has icons"
 
 # =================================================================================================

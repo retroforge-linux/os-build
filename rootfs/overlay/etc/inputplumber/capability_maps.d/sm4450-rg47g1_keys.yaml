@@ -1,7 +1,9 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
 #
-# The Anbernic RG 47G1's keys. The same two keys beside the screen as sm4450-rg55g1_keys.yaml (its
-# DTS puts the stock GPIOs on the RG 55G1's codes: F10 -> Guide, Back -> QuickAccess), plus L2/R2:
+# The Anbernic RG 47G1's keys. The middle key, printed with a house and a back arrow, sends Back
+# (gpio28) and is Guide: the main menu, and the quick bar with B, the bottom face button. The other
+# menu key sends F10 (gpio34), is awkward to reach, and is QuickAccess. Pressed on the device
+# 2026-12-29. sm4450-rg55g1_keys.yaml has the same two codes the other way round. Plus L2/R2:
 # the RG 47G1 has no analog triggers, so its DTS reports them as BTN_TL2/BTN_TR2 buttons. The
 # Xbox 360 target (xb360, until 2026-12-17) took a LeftTrigger/RightTrigger button and wrote
 # BTN_TL2/BTN_TR2, which its uinput pad never registers, so the kernel dropped them and L2/R2 were
@@ -20,16 +22,16 @@ mapping:
     source_events:
       - evdev:
           event_type: KEY
-          event_code: KEY_F10
+          event_code: KEY_BACK
           value_type: button
     target_event:
       gamepad:
         button: Guide
-  - name: Back Key
+  - name: Quick Access Button
     source_events:
       - evdev:
           event_type: KEY
-          event_code: KEY_BACK
+          event_code: KEY_F10
           value_type: button
     target_event:
       gamepad:

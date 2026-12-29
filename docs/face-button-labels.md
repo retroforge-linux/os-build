@@ -38,7 +38,7 @@ of a retail unit would still settle.
 | Retroid Pocket Classic 6, rev Q | sm4450-retroid-pocket-classic-6, -6-revq | other: 6 buttons, A B C / X Y Z rows | high | same page |
 | Retroid Pocket Duo | sm7750-retroidpocket-duo | Nintendo | high | goretroid.com Retroid Pocket Duo |
 | Retroid Pocket Duo Lite / Lite Plus | (no DTS yet) | Nintendo | high | goretroid.com Retroid Pocket Duo Lite |
-| Anbernic RG 47G1 | sm4450-anbernic-rg47g1 | Nintendo | low | assumed from the RG 55G1; not checked on a photo or the unit |
+| Anbernic RG 47G1 | sm4450-anbernic-rg47g1 | Nintendo | high | B is the bottom button: pressed on the unit, 2026-12-29 |
 | Anbernic RG 55G1 | sm4450-anbernic-rg55g1 | Nintendo | high | anbernic.com/products/rg-55g1 |
 | Anbernic RG DDS | sm7675-anbernic-rg-dds | Nintendo | high | shop picture of the white unit, 2026-12-23; buttons pressed on a unit |
 | MANGMI Air X (MQ65/66/66B) | sm6115-mangmi-air-x-* | Nintendo | high (per-MQ low) | droix.net/product/mangmi-air-x/ |
@@ -56,7 +56,8 @@ Elite own photo, Pocket S Mini black unit.
 
 The rule on every board: Home opens the main menu (Guide), Back the quick bar (QuickAccess). On the RG DDS the
 house is the quick bar and R the main menu, chosen on the device 2026-12-27. Pressed and confirmed on the MANGMI
-Pocket Max, 2026-12-29.
+Pocket Max, 2026-12-29. On the RG 47G1 the one Home/Back key is Guide and the other menu key the quick bar,
+pressed on the unit 2026-12-29.
 
 Prompts use one plain icon set (the plugin's button_icons.gd, drawn by make-buttons.py). While the board's own
 pad is in use, its menu buttons look as they do on it: `RETROFORGE_BUTTON_ICONS` in its profile, icons `dev_*`
@@ -84,6 +85,6 @@ does; the rest keep the plain icon. Printed on the boards, from product photos, 
 
 (1) No clear photo of its own: taken from its sibling. So are the Visionox and Rev Q variants.
 
-Open, for a press on a unit: which key sends F10 (Guide) and which Back on the RG 47G1 and 55G1; whether the
+Open, for a press on a unit: which key sends F10 (Guide) and which Back on the RG 55G1; whether the
 MICRO 2's Home key (KEY_PROG1 in its map) is the one printed "=", as no house is on it; whether the Air Y and
 Air Y Pro have a Back key, which their devicetrees declare; the FIT Elite's Right-C2 and mode switch.
