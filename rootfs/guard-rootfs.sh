@@ -564,6 +564,13 @@ done
   || bad "pygame is not in site-packages — the installer UI cannot draw (packages/pygame-ce/prebuilt.pin)"
 [ -n "$missing_tools" ] || echo "    ok  installer artifacts: ${INSTALLER_TOOLS// /, }"
 
+# Multithreaded PhysX (python/physx.py) starts a game without its loader when the image has none, so a
+# missing one shows nowhere else; its licence asks to ship with it.
+for f in UnhobbleX-files/loader/PhysXLoader.dll LICENSE; do
+  [ -s "$STAGE/usr/share/retroforge/unhobblex/$f" ] \
+    || bad "/usr/share/retroforge/unhobblex/$f is missing (packages/unhobblex/prebuilt.pin)"
+done
+
 # The primitives the hook and the installer share. Asserted here as well as on the RAUC list above,
 # because the two readers fail differently: without them an OTA dies on post-install.sh's first line,
 # while an install has no way to write the ESP's boot entry and leaves a disk nothing boots.

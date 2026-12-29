@@ -1241,6 +1241,19 @@ steam = s[s.index("func _fill_steam("):s.index("func _fill_store(")]
 store = s[s.index("func _fill_store("):s.index("## DXVK-Sarek or upstream DXVK")]
 assert '_fill_dxvk(data, str(tool.get("build", "")) != "linux")' in steam and '_fill_dxvk(data, data.get("linux", false) != true)' in store
 PY7
+# Multithreaded PhysX (user, 2026-12-29): a row for every Steam or store game's Windows build, whatever the
+# game, last; Default is Off, On for the games tested (python/physx.py), which the helpers say.
+python3 - "$SRC/game_settings_page.gd" <<'PYPX' \
+  && ok "Game settings: a Multithreaded PhysX row (Default, On, Off) for every Windows build, Default as the helper says" \
+  || bad "game_settings_page.gd has no Multithreaded PhysX row, or not for every Windows build"
+import sys
+s = open(sys.argv[1]).read()
+assert s.index('_game_cpus = _game_dropdown("Run on fast cores"') < s.index('_physx = _game_dropdown("Multithreaded PhysX", PHYSX_ABOUT, "physx")')
+assert "_game_cpus, _physx]:" in s
+fill = s[s.index("func _fill_game_rows("):s.index("func _fill_store_row(")]
+assert 'var physx := str(data.get("physx", ""))' in fill and '"Default (On)" if physx == "on" else "Default (Off)"' in fill
+assert '_physx.visible = physx != ""' in fill
+PYPX
 # The FEX tool's branch (x86 Linux games) is Steam's own setting too, one for every game: its row is
 # Settings > Games' "Steam" section (not Apps > Steam Client's page), shows what retroforge-steam-fex
 # says and changes it through that command, and says why nothing changed while Steam runs a game

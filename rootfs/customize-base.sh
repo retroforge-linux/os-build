@@ -307,26 +307,30 @@ pack_manifest() {
   done | sort
 }
 PACK_MANIFEST="$(pack_manifest)"
-# One row per pin, sorted: `name sha256 strip kind dest mode deps...`. It identifies exactly which
+# One row per pin, sorted: `name sha256 strip kind dest mode only deps...`. It identifies exactly which
 # prebuilts a base carries AND the holo-repo runtime deps they declare, so a deps change also
 # busts the reuse cache. The container re-reads this file as its placement list.
 #
 # `deps` stays LAST because it is the only space-separated (multi-token) field; everything the
 # container splits positionally must precede it. `dest` and `mode` use '-' rather than an empty
 # field so a pin without one cannot shift the columns. `mode` is the kind:file install mode
-# (default 0644; 0755 for a pinned file that a unit executes directly). The container
+# (default 0644; 0755 for a pinned file that a unit executes directly). `only` (kind:zip) names the
+# archive's paths to unpack, as bsdtar patterns joined by commas; `-` unpacks all of it. The container
 # captures trailing deps tokens into a throwaway var (see the placement loop) — they are
 # pacman-installed via INSTALL_PKGS instead.
 prebuilt_manifest() {
-  local pin kind dest strip mode
+  local pin kind dest strip mode only
   for pin in "${PREBUILT_PINS[@]}"; do
     [ -e "$pin" ] || continue
     kind="$(pin_field "$pin" kind)";   kind="${kind:-tar}"
     dest="$(pin_field "$pin" dest)";   dest="${dest:--}"
     strip="$(pin_field "$pin" strip)"; strip="${strip:-0}"
     mode="$(pin_field "$pin" mode)";   mode="${mode:--}"
-    printf '%s %s %s %s %s %s %s\n' "$(pin_field "$pin" name)" "$(pin_field "$pin" sha256)" \
-                                 "$strip" "$kind" "$dest" "$mode" "$(pin_field "$pin" deps)"
+    only="$(pin_field "$pin" only)";   only="${only:--}"
+    [[ "$only" != *[[:space:]]* && ( "$only" = - || "$kind" = zip ) ]] \
+      || { echo "$pin: only is for kind: zip, its patterns joined by commas" >&2; exit 1; }
+    printf '%s %s %s %s %s %s %s %s\n' "$(pin_field "$pin" name)" "$(pin_field "$pin" sha256)" \
+                                 "$strip" "$kind" "$dest" "$mode" "$only" "$(pin_field "$pin" deps)"
   done | sort
 }
 EXPECTED_MANIFEST="$(prebuilt_manifest)"
@@ -716,7 +720,7 @@ ctr run --rm --platform linux/arm64 -v "$PREBUILT_DIR":/prebuilt:ro \
   # `dest` is a path in the TARGET root, so every one is prefixed here -- an unprefixed dest
   # would silently unpack into the throwaway container instead.
   if [ -s /prebuilt/prebuilt.manifest ]; then
-    while read -r p_name p_sha p_strip p_kind p_dest p_mode p_deps; do
+    while read -r p_name p_sha p_strip p_kind p_dest p_mode p_only p_deps; do
       [ -n "$p_name" ] || continue
       : "${p_deps:-}"  # deps are pacman-installed via the host INSTALL_PKGS list, not here
       # NB: `[ ... ] && x=y` would return 1 on a no-op and kill this `set -e` script.
@@ -745,8 +749,14 @@ ctr run --rm --platform linux/arm64 -v "$PREBUILT_DIR":/prebuilt:ro \
           # keeps adb/fastboot executable at rest (verified on r37.0.1: 0755 survives extraction).
           command -v bsdtar >/dev/null || { echo "prebuilt $p_name: kind=zip needs bsdtar" >&2; exit 1; }
           mkdir -p "/target$p_dest"
+          p_include=()
+          if [ "$p_only" != "-" ]; then
+            IFS=, read -ra p_patterns <<<"$p_only"
+            for p_pattern in "${p_patterns[@]}"; do p_include+=(--include "$p_pattern"); done
+          fi
+          # bsdtar fails when a pattern matches nothing, so a release that moved a file fails the build.
           bsdtar -C "/target$p_dest" --no-same-owner --strip-components="${p_strip:-0}" \
-                 -xf "/prebuilt/$p_name.zip"
+                 "${p_include[@]}" -xf "/prebuilt/$p_name.zip"
           ;;
         file)
           # mode comes from the pin (default 0644): a file a unit executes directly needs the

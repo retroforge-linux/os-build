@@ -212,6 +212,11 @@ if refresh and a[0] != "auth":  # legendary 0.21.1 core._login, then the command
         print("[Core] ERROR: HTTP request for login failed: ConnectionError(), please try again later.", file=sys.stderr)
     print("[cli] ERROR: Login failed, cannot continue!", file=sys.stderr)
     sys.exit(1)
+def see_folder(app):  # the game's files as legendary finds them
+    if os.environ.get("FAKE_SEE"):
+        g = installed[app]["install_path"]
+        json.dump(sorted(os.path.relpath(os.path.join(d, f), g) for d, _, fs in os.walk(g) for f in fs), open(os.environ["FAKE_SEE"], "w"))
+
 if a[:2] == ["auth", "--delete"]:
     if os.path.exists(os.path.join(cfg, "user.json")): os.remove(os.path.join(cfg, "user.json"))
 elif a[:2] == ["auth", "--code"]:
@@ -235,6 +240,7 @@ elif a[0] == "list-installed":  # --check-updates --csv: legendary 0.21.1's colu
         print(f"{app},{g.get('title', 'Game Two')},{have},{'v2' if new else have},{new is not None and have != 'v2'},1,{g['install_path']},Windows")
 elif a[0] == "install" and "--update-only" in a:
     app = a[1]
+    see_folder(app)
     print("[DLManager] INFO: = Progress: 40.00% (1/2), Running for 00:00:01, ETA: 00:00:01", file=sys.stderr, flush=True)
     if os.environ.get("FAKE_EPIC_UPDATE_FAIL"):
         print("[DLManager] ERROR: Installation failed after 3 seconds.", file=sys.stderr)
@@ -276,6 +282,7 @@ elif a[0] == "install":
                                              "path": "engine\\Extras\\Redist\\en-us\\UE4PrereqSetup_x64.exe", "args": "/quiet /norestart"}
         json.dump(installed, open(inst, "w"))
 elif a[0] == "uninstall":
+    see_folder(a[1])
     installed.pop(a[1], None)
     json.dump(installed, open(inst, "w"))
 elif a[0] == "launch":
@@ -1221,7 +1228,7 @@ r, g = game("set", "api", "vulkan")
 ok(r.returncode == 0 and g["apis"] == ["d3d11", "d3d12", "vulkan"] and g["settings"]["api"] == "vulkan",
    "a build that lists Vulkan offers it; the choice saved", str(g))
 ok(g and g["settings"] == {"tso": "off", "proton": "cachy-test", "protonfixes": "off", "online": "default",
-                           "resolution": "1280x720", "api": "vulkan", "cpus": "default", "build": "default", "dxvk": "default", "fex": "default"}, "every choice as saved", str(g))
+                           "resolution": "1280x720", "api": "vulkan", "cpus": "default", "build": "default", "dxvk": "default", "fex": "default", "physx": "default"}, "every choice as saved", str(g))
 reset_calls()
 r = store("gog", "launch", "1", unset=["DISPLAY"])
 run = game_run(calls())
@@ -1258,6 +1265,31 @@ reset_calls()
 r = store("gog", "launch", "1", env=fast_env, unset=["DISPLAY"])
 run = game_run(calls())
 ok(run and run[1].endswith("_v2-entry-point"), "Default: started as before, no uclamp", str(run))
+# Multithreaded PhysX (python/physx.py, tests/test-physx.sh): FEX TSO on for a run with the loader in, the
+# game's folder as it was after it.
+ux = os.path.join(T, "unhobblex", "UnhobbleX-files", "loader")
+os.makedirs(ux)
+pe32 = b"MZ" + bytes(58) + (64).to_bytes(4, "little") + b"PE\0\0\x4c\x01" + bytes(64)
+with open(os.path.join(ux, "PhysXLoader.dll"), "wb") as f:
+    f.write(pe32 + b"UnhobbleX the loader")
+with open(os.path.join(bindir, "old.exe"), "wb") as f:
+    f.write(pe32 + b"PhysXLoader.dll")
+physx_env = dict(fast_env, RETROFORGE_UNHOBBLEX=os.path.join(T, "unhobblex"))
+r, g = game()
+ok(g and g["physx"] == "off" and g["settings"]["physx"] == "default", "Multithreaded PhysX: off by default", str(g))
+r, g = game("set", "physx", "8")
+ok(r.returncode == 2, "it is on, off or default, nothing else", r.stderr)
+r, g = game("set", "physx", "on")
+game("set", "tso", "off")
+ok(r.returncode == 0 and g and g["settings"]["physx"] == "on", "On saved", r.stderr)
+was = sorted(os.listdir(bindir))
+r = store("gog", "launch", "1", env=physx_env, unset=["DISPLAY"])
+ok(r.returncode == 0 and "gog 1: multithreaded PhysX: 4 threads, in BIN" in r.stderr, "On: the loader is in for the run", r.stderr)
+ok(sorted(os.listdir(bindir)) == was and not os.path.exists(os.path.join(gamedir, "retroforge-physx.json")),
+   "after it the game's folder is as it was", str(sorted(os.listdir(bindir))))
+os.remove(os.path.join(bindir, "old.exe"))
+for key in ("physx", "tso"):
+    game("set", key, "default")
 shutil.rmtree(cachy)
 shutil.rmtree(os.path.join(bindir, "D3D12"))
 shutil.rmtree(os.path.join(bindir, "game_Data"))
@@ -1901,6 +1933,29 @@ r = store("epic", "update", "Fortnite2", env=dict(GENV, FAKE_EPIC_NEW="1", FAKE_
 linst = os.path.join(CONF, "legendary", "installed.json")
 ok(r.returncode == 0 and json.load(open(linst))["Fortnite2"]["version"] == "v2",
    "a new version that changes no file (legendary: Download size is 0, exit 1) is updated", r.stderr)
+# Multithreaded PhysX: what a cut-off run left is out before a store's tool changes or removes the game.
+def cut_off(folder):
+    files = {"PhysXLoader.dll": b"UnhobbleX", "PhysXLoader.dll.retroforge": b"the game's", "physx_par.txt": b"4\n"}
+    for name, body in files.items():
+        with open(os.path.join(folder, "Bin", name), "wb") as f:
+            f.write(pe32 + body)
+    with open(os.path.join(folder, "retroforge-physx.json"), "w") as f:
+        json.dump({"places": {"Bin": "PhysXLoader.dll"}}, f)
+seen = os.path.join(T, "seen.json")
+store("epic", "install", "Phys1")
+physdir = json.load(open(linst))["Phys1"]["install_path"]
+for verb in ("update", "uninstall"):
+    cut_off(physdir)
+    r = store("epic", verb, "Phys1", env=dict(GENV, FAKE_EPIC_NEW="1", FAKE_SEE=seen))
+    with open(os.path.join(physdir, "Bin", "PhysXLoader.dll"), "rb") as f:
+        ok(r.returncode == 0 and json.load(open(seen)) == ["Bin/PhysXLoader.dll"] and f.read() == pe32 + b"the game's",
+           f"epic {verb}: legendary finds the folder as it installed it, with the game's own PhysX loader", r.stderr + str(json.load(open(seen))))
+os.makedirs(os.path.join(gamedir, "Bin"), exist_ok=True)
+cut_off(gamedir)
+r = store("gog", "update", "1", env=dict(GENV, FAKE_GOG_BUILD="b2"))
+ok(r.returncode == 0 and "PhysXLoader.dll.retroforge" not in os.listdir(os.path.join(gamedir, "Bin"))
+   and not os.path.exists(os.path.join(gamedir, "retroforge-physx.json")), "gog update: the same", r.stderr)
+os.remove(os.path.join(gamedir, "Bin", "PhysXLoader.dll"))
 back = json.load(open(linst))
 back["Fortnite2"]["version"] = "v1"  # waiting again, for the store-wide update below
 json.dump(back, open(linst, "w"))

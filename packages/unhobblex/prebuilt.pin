@@ -1,0 +1,21 @@
+# UnhobbleX — a PhysXLoader.dll that runs a game's own 32-bit PhysX effects on several CPU threads
+# (https://github.com/villevu/UnhobbleX, MIT). For Game settings > Graphics & compatibility > Multithreaded
+# PhysX: rootfs/overlay/usr/lib/retroforge/python/physx.py puts it in a game's folder for a run.
+#
+# Upstream's release zip, because its loader builds only with Microsoft's compiler. Of the 11 MB in it the
+# image takes the loader (2.1 MB) and the two licence files; its Windows control panel, scripts and test
+# scenes stay out. The release has no other file that holds the loader alone.
+#
+# Measured on the Pocket Max with v0.0.2 (Batman: Arkham Asylum GOTY, 2026-12-29): python/physx.py TESTED.
+#
+# To bump: set version, url and sha256 (the release's own digest) together, check that the archive still has
+# the three paths of `only`, play a TESTED game with it, then update the row in rootfs/manifest.lock and
+# run tools/source-mirror/lock.py.
+name: unhobblex
+version: 0.0.2
+url: https://github.com/villevu/UnhobbleX/releases/download/v0.0.2/UnhobbleX-0.0.2-windows.zip
+sha256: 772da9bf75854325c076a888999e70394314de4e16c2b91cd79ea3c56379eb99
+kind: zip
+strip: 1
+only: */LICENSE,*/THIRD_PARTY_NOTICES.txt,*/loader/PhysXLoader.dll
+dest: /usr/share/retroforge/unhobblex

@@ -97,6 +97,8 @@
 #                built with more than one (python/graphics_api.py: what it offers, and the flags)
 #   cpus         "on": Run on fast cores, preferred or pinned as Settings > General says
 #                (python/fastcores.py); off by default
+#   physx        on | off: Multithreaded PhysX for a Windows build (python/physx.py), which keeps FEX TSO on;
+#                off by default, on for the games tested
 #   build        linux | windows: the GOG build an install gets (LINUX BUILDS), when GOG has it and it
 #                runs here; else the installed one, else Linux when it can run
 #   dxvk         sarek | dxvk: DXVK-Sarek or upstream DXVK for a Windows build (PROTON_DXVK_SAREK, set for
@@ -206,6 +208,7 @@ import crash_dumps  # noqa: E402
 import fastcores  # noqa: E402
 import launch_files  # noqa: E402  (Proton and its runtime read ahead from Play)
 import graphics_api  # noqa: E402
+import physx  # noqa: E402
 import steam_tool  # noqa: E402  (needs_sarek, sarek_default, dxvk_choices: DXVK below)
 import shader_cache  # noqa: E402  (Steam's Fossilize recording, for shader-replay)
 import waits  # noqa: E402  (the clock and a game's update lock, shared with retroforge-steam-direct)
@@ -620,7 +623,7 @@ def proton_dir(store=None, gid=None, progress=None, update=False):
 
 # The player's per-game choices (GAME CHOICES in the header), keyed "<store>-<id>".
 GAME_CHOICES = os.path.join(CONFIG_HOME, "retroforge", "store-games.json")
-CHOICE_KEYS = ("tso", "proton", "protonfixes", "online", "resolution", "api", "cpus", "build", "dxvk", "fex")
+CHOICE_KEYS = ("tso", "proton", "protonfixes", "online", "resolution", "api", "cpus", "build", "dxvk", "fex", "physx")
 FEX_BRANCHES = ("public", "beta", "bleeding-edge")  # a Linux build's FEX version (retroforge-steam-fex)
 
 
@@ -918,12 +921,13 @@ def launch_tools(store, gid):
     return _TOOLS[store, gid]
 
 
-def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None):
+def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None, alone=True):
     """The game through Proton in the runtime; its exit status. game_dir is its install folder: Proton
     maps drive S: to the library folder holding it (STEAM_COMPAT_LIBRARY_PATHS), and a game that
     climbs from its program to its content (Unreal: Binaries/Win64 -> ../../) needs room above the
     program. With the working folder there, GRIP saw itself as S:\\Win64\\... and could not find its
-    content ("Failed to load Grip.uproject", Air X, 2026-10-24)."""
+    content ("Failed to load Grip.uproject", Air X, 2026-10-24). alone: this launch has the game's lock;
+    without it another run may have Multithreaded PhysX's loader in the folder, which then stays as it is."""
     runtime, proton = launch_tools(store, gid)
     compat = os.path.dirname(prefix_path(store, gid))
     client = os.path.join(DATA, "steam-client")
@@ -968,9 +972,18 @@ def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None):
     cmd = [os.path.join(runtime, "_v2-entry-point"), "--verb=waitforexitandrun", "--",
            os.path.join(proton, "proton"), "waitforexitandrun", exe] + list(args)
     launch_files.started(proton, runtime)
-    return run_game(store, gid, cmd, env, workdir, f"{exe} with {os.path.basename(proton)} in {os.path.basename(runtime)}, "
-                    "protonfixes " + ("off" if "PROTONFIXES_DISABLE" in env else env.get("UMU_ID", "")) +
-                    f", Steam app id {env['SteamGameId']}")
+    if alone and physx.wanted(f"{store}-{gid}", game_choice(store, gid, "physx")):
+        if physx.put(game_dir, log, f"{store} {gid}"):
+            env["STEAM_FEX_TSOENABLED"] = "1"
+    elif alone:
+        physx.take_out(game_dir, log, f"{store} {gid}")  # what a run cut off left
+    try:
+        return run_game(store, gid, cmd, env, workdir, f"{exe} with {os.path.basename(proton)} in {os.path.basename(runtime)}, "
+                        "protonfixes " + ("off" if "PROTONFIXES_DISABLE" in env else env.get("UMU_ID", "")) +
+                        f", Steam app id {env['SteamGameId']}")
+    finally:
+        if alone:
+            physx.take_out(game_dir, log, f"{store} {gid}")
 
 
 def game_fex(store, gid):
@@ -2834,12 +2847,22 @@ def hold_game(store, gid):
     return waits.hold(os.path.join(DATA, "locks", f"{store}-{gid}.lock"), f"{store} {gid}", log)
 
 
+def as_installed(store, gid):
+    """An installed game's folder without what a cut-off run of Multithreaded PhysX left in it, before the
+    store's tool changes or removes the game (python/physx.py)."""
+    game = store.installed().get(gid) or {}
+    folder = game.get("install_path") or game.get("path")  # Epic's, GOG's
+    if folder:
+        physx.take_out(folder, log, f"{store.name} {gid}")
+
+
 def update_store_game(store, obj, gid, progress):
     """One GOG or Epic game brought up to date under its lock; Failed while it runs."""
     fd = game_lock(store, gid)
     if fd is None:
         raise Failed("it is running")
     try:
+        as_installed(obj, gid)
         install_tries(lambda: obj.update(gid, progress))
     finally:
         os.close(fd)
@@ -3325,7 +3348,7 @@ def size_display(store, gid):
 def launch(store, gid):
     """Saves down, the game, saves up. No upload after a failed download: this device's saves could
     then be older than the cloud's and still win."""
-    held = hold_game(store.name, gid)  # noqa: F841  kept until this process ends: no update while the game runs
+    held = hold_game(store.name, gid)  # kept until this process ends: no update while the game runs
     exe, args, workdir, game_dir = store.launch_info(gid)
     linux = store.platform(gid) == "linux"
     api = "" if linux else game_choice(store.name, gid, "api")
@@ -3357,7 +3380,7 @@ def launch(store, gid):
     display_back = size_display(store.name, gid)
     try:
         code = (run_linux_game(store.name, gid, exe, args, workdir) if linux
-                else run_windows_game(store.name, gid, exe, args, workdir, game_dir))
+                else run_windows_game(store.name, gid, exe, args, workdir, game_dir, alone=held is not None))
     finally:
         if display_back:
             display_back()
@@ -3479,7 +3502,7 @@ def game_settings(store, gid, change=None):
             "online": store.name == "epic" and value == "on",
             "proton": value in [n for n, _ in found],
             "resolution": bool(window_size.SCREEN_VALUE.fullmatch(value)),
-            "api": value in apis, "cpus": value == "on",
+            "api": value in apis, "cpus": value == "on", "physx": not linux and value in physx.CHOICES,
             "fex": linux and value in FEX_BRANCHES}.get(key, False)
         if key not in CHOICE_KEYS or not ok:
             raise Usage(f"not a choice for {store.name} {gid}: {key} {value}")
@@ -3491,6 +3514,7 @@ def game_settings(store, gid, change=None):
             "default_proton": default_name, "default_proton_key": default_key, "apis": apis,
             "engine": engine or "", "online": store.name == "epic", "linux": linux,
             "build": store.platform(gid), "builds": builds,
+            "physx": "" if linux else physx.default(f"{store.name}-{gid}"),
             "dxvk": {"choices": [] if linux else steam_tool.dxvk_choices(),
                      "default": "sarek" if steam_tool.sarek_default() else "dxvk"}}
 
@@ -3590,6 +3614,7 @@ def main(argv):
             # so that its first launch does not wait for them, and has its fixes offline. A launch
             # never downloads the runtime: without it the install fails, and installing again
             # finds the game there and fetches only the rest.
+            as_installed(store, rest[0])
             install_tries(lambda: store.install(rest[0], percent_printer(0, 80)))
             if store.platform(rest[0]) != "linux":  # a Linux build runs in none of them (LINUX BUILDS)
                 runtime_dir(percent_printer(80, 85))
@@ -3597,6 +3622,7 @@ def main(argv):
                 umu_database()
             print("100%", flush=True)
         elif verb == "uninstall":
+            as_installed(store, rest[0])
             store.uninstall(rest[0])
         elif verb == "discard":
             store.discard(rest[0])

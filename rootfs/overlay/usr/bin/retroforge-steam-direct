@@ -18,7 +18,8 @@
 #   retroforge-steam-direct game APPID [set KEY VALUE]
 #                                        print (JSON) APPID's Game settings > Graphics & compatibility choices (FEX TSO,
 #                                        launch option, resolution, graphics driver, graphics API, Run on
-#                                        fast cores, DXVK, build, branch, FEX version), after saving one;
+#                                        fast cores, Multithreaded PhysX, DXVK, build, branch, FEX
+#                                        version), after saving one;
 #                                        and its compatibility tool (`set tool NAME|default`, written to
 #                                        Steam's config.vdf: python/steam_tool.py)
 #   retroforge-steam-direct build APPID  the build (linux|windows) the store's `steam install` gets
@@ -69,6 +70,7 @@ import fastcores  # noqa: E402
 import launch_files  # noqa: E402  (Proton and its runtime read ahead from Play: shared with the store helper)
 import game_fixes  # noqa: E402  (what a game is known to need: /usr/share/retroforge/steam/game-fixes)
 import graphics_api  # noqa: E402
+import physx  # noqa: E402  (Multithreaded PhysX: shared with the store helper)
 import steam_tool  # noqa: E402
 import waits  # noqa: E402  (the clock, a game's update lock, a process's end: shared with the store helper)
 import shader_cache  # noqa: E402  (Steam's Fossilize recording, for shader-replay)
@@ -156,8 +158,8 @@ GAMES = os.path.join(os.path.dirname(CONF), "steam-games.json")
 # fex: the FEX build a Linux build runs (Game settings > FEX version; retroforge-steam-fex BUILDS PER GAME).
 FEX_BRANCHES = ("public", "beta", "bleeding-edge")
 CHOICES = {"tso": ("default", "on", "off"), "driver": ("default", "native", "x86"), "cpus": ("default", "on"),
-           "fex": ("default",) + FEX_BRANCHES}
-SETTING_KEYS = ("tso", "launch", "resolution", "driver", "api", "cpus", "dxvk", "build", "branch", "fex")
+           "fex": ("default",) + FEX_BRANCHES, "physx": ("default",) + physx.CHOICES}
+SETTING_KEYS = ("tso", "launch", "resolution", "driver", "api", "cpus", "dxvk", "build", "branch", "fex", "physx")
 
 
 def read_games():
@@ -170,7 +172,7 @@ def read_games():
 
 
 def game_settings(appid):
-    """tso, launch, resolution, driver, api, cpus, dxvk and build for appid: "default" for each one not chosen."""
+    """appid's SETTING_KEYS: "default" for each one not chosen."""
     mine = read_games().get(str(appid))
     mine = mine if isinstance(mine, dict) else {}
     return {k: str(mine.get(k, "default")) for k in SETTING_KEYS}
@@ -2004,11 +2006,19 @@ def run_built(appid, launch):
     if launch["prefix"]:
         wine_end.adopt()
         launch_files.started(*launch["tools"])
+    # Not without the game's lock: another run of it may have the loader in.
+    if launch["prefix"] and held is not None and physx.wanted(f"steam-{appid}", game_settings(appid)["physx"]):
+        if physx.put(launch["game"], log, f"app {appid}"):
+            env["STEAM_FEX_TSOENABLED"] = "1"
+    elif held is not None:
+        physx.take_out(launch["game"], log, f"app {appid}")  # what a run cut off left
     try:
         proc = subprocess.Popen(fast + host + launch["command"], cwd=launch["workdir"], env=steamcli_env() | env if host else env,
                                 preexec_fn=game_child)
     except OSError as err:
         log(f"could not start app {appid}: {err}")
+        if held is not None:
+            physx.take_out(launch["game"], log, f"app {appid}")
         if host:
             return_steam_api()
         return 1
@@ -2022,6 +2032,8 @@ def run_built(appid, launch):
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, forward)
     code = proc.wait()
+    if held is not None:
+        physx.take_out(launch["game"], log, f"app {appid}")
     if tree:
         wait_orphans(appid)
     if host:
@@ -2175,6 +2187,7 @@ def main(argv):
                           # "" (the plugin then labels Default with Settings > Display's size).
                           "steam_resolution": "", "tso_hint": tso_hint(app),
                           "x86": x86, "apis": apis, "tool": tool,
+                          "physx": "" if build == "linux" else physx.default(f"steam-{appid}"),
                           "dxvk": {"choices": steam_tool.dxvk_choices(),
                                    "default": "sarek" if steam_tool.sarek_default() else "dxvk"}}))
         return 0

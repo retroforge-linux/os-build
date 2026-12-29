@@ -943,6 +943,25 @@ texts, never over one the player edited. Valve's Protons ignore `PROTON_DXVK_SAR
 selected. A leftover `DXVK_SAREK=` line in `steam.conf` is ignored, and a `user_settings.py` that toggle
 wrote is still recognised as ours.
 
+**Multithreaded PhysX, per game (2026-12-29).** The last row of Game settings > Graphics & compatibility
+for a Windows build, Steam's, GOG's or Epic's. Games of about 2007 to 2013 with 32-bit PhysX 2.x run nearly
+all their debris, fluids and cloth on one CPU thread. On puts UnhobbleX's `PhysXLoader.dll`
+(`packages/unhobblex/prebuilt.pin`, MIT) in the game's folder, which runs that work on one thread for each
+fast core, 4 to 8. Every game has the row (user, 2026-12-29); Default is Off, but On for the games measured,
+`TESTED` in `python/physx.py`. Batman: Arkham Asylum GOTY, the first 50 s of one walk with debris, 720p,
+PhysX Normal, one run each on the Pocket Max: 12.0 fps, and 23.7 with it. A game with no 32-bit PhysX in
+its folder is not touched, and in one whose PhysX build UnhobbleX does not know it only passes the calls on.
+
+`python/physx.py` places the loader just before the game starts and puts the folder back when it has ended,
+before the saves go up, so an update never meets it. The game's own loader waits beside it as
+`PhysXLoader.dll.retroforge`; `retroforge-physx.json` in the game's folder lists what was placed, and the
+next start puts right what a power cut left. An UnhobbleX the player installed is left alone. FEX TSO
+stays on for such a run, whatever the FEX TSO row or Valve's hint says: with it off Batman crashed, since
+the 32-bit Wine lets its locks go with plain x86 stores. The journal says where the loader went, and after
+the game what it made of its PhysX ("hook installed in core ..."). The more threads, the more FEX's own
+lock waits: a 32-bit game can lose a wake-up to them and freeze, with or without UnhobbleX, until Proton has
+`patches/wine/0018` (proton-cachyos-armv8 revision 11).
+
 **Steam's driver query ends at once (2026-11-23; every board and Valve's Protons 2026-12-01).** The
 client runs `proton run d3ddriverquery64.exe` (and `-d3d12`) with each Proton, inside Steam Linux
 Runtime 4.0, to pick its shader-cache buckets (`CGetCompatToolBucketJob` in `shader_log.txt`). A tool in

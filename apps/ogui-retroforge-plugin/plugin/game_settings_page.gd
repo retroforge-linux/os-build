@@ -19,7 +19,8 @@ extends ScrollContainer
 ## the build it runs.
 ## For both, the graphics API of a Unity, Unreal or Godot game built with more than one
 ## (python/graphics_api.py), Run on fast cores ("cpus": on, python/fastcores.py; how is Settings >
-## Games > Fast cores only). A Steam or store game's pad and gyro aiming are on Game settings >
+## Games > Fast cores only). A Windows build has Multithreaded PhysX ("physx": on or off, python/physx.py;
+## on by default for the games tested). A Steam or store game's pad and gyro aiming are on Game settings >
 ## Controller (controller_page.gd).
 ## "Run with", first, while there is another choice: the system's own emulator or RetroArch with a core
 ## the player downloaded (run_with.gd). The rows under it are the chosen one's.
@@ -117,6 +118,7 @@ const API_ABOUT := "The graphics API the game renders with, of those its engine 
 const API_STEAM := " When Steam itself starts the game, only with Proton-CachyOS."
 const GAME_CPUS_ABOUT := "On: this game runs on the fast CPU cores. Helps a game the CPU holds back; uses more power. Whether it may spill onto the slow cores when the fast ones are busy is one switch for all games: Settings > Games > Fast cores only. Default: Off."
 const GAME_CPUS_STEAM := " When the game starts from this library."
+const PHYSX_ABOUT := "On: a game's 32-bit PhysX effects (debris, smoke, cloth) run on several CPU cores instead of one, with UnhobbleX; other games are not changed. Keeps FEX TSO on. If a game misbehaves with it, turn it off."
 const API_LABELS := {"d3d11": "DirectX 11", "d3d12": "DirectX 12", "vulkan": "Vulkan", "opengl": "OpenGL"}
 const STORE_TOOL := "/usr/lib/retroforge/store"
 const STORE_LIBRARY_IDS := ["retroforge-gog", "retroforge-epic"]
@@ -147,6 +149,7 @@ var _resolution: Control
 var _driver: Control
 var _api: Control
 var _game_cpus: Control  # Run on fast cores, for a Steam or store game
+var _physx: Control  # Multithreaded PhysX, for a Windows build
 var _values := {}  # a row's key -> what each of its items saves
 var _picked := {}  # a row's key -> the index selected, put back when a change is refused or cancelled
 var _builds := {}  # "build" -> the build ("linux", "windows") each item is
@@ -248,8 +251,9 @@ func _build_page() -> void:
 	_scrape.finished.connect(_on_art_scraped)
 
 	# In this order, so a Steam game shows Build, Compatibility tool, DXVK, FEX TSO, Launch option,
-	# Resolution, Graphics driver, Graphics API, Run on fast cores, and a store game Build (GOG), DXVK, FEX
-	# TSO, Proton, Game fixes, Online, Resolution, Graphics API, Run on fast cores.
+	# Resolution, Graphics driver, Graphics API, Run on fast cores, Multithreaded PhysX, and a store game Build
+	# (GOG), DXVK, FEX TSO, Proton, Game fixes, Online, Resolution, Graphics API, Run on fast cores,
+	# Multithreaded PhysX.
 	_store_row = dropdown_scene.instantiate()
 	_store_row.title = "Store"
 	_store_row.description = STORE_ABOUT
@@ -270,6 +274,7 @@ func _build_page() -> void:
 	_driver = _game_dropdown("Graphics driver", DRIVER_ABOUT, "driver")
 	_api = _game_dropdown("Graphics API", API_ABOUT, "api")
 	_game_cpus = _game_dropdown("Run on fast cores", GAME_CPUS_ABOUT, "cpus")
+	_physx = _game_dropdown("Multithreaded PhysX", PHYSX_ABOUT, "physx")
 
 
 func _rom_dropdown(rows: Node, title: String, description: String, selected: Callable) -> Control:
@@ -464,7 +469,7 @@ func _on_apps_removed() -> void:
 ## another one is installed, a graphics API when the game's engine has more than one).
 func _fill_game_rows() -> void:
 	var cmd := _rows_command()
-	for row in [_build, _branch, _tool, _dxvk, _tso, _fex, _proton, _fixes, _online, _launch, _resolution, _driver, _api, _game_cpus]:
+	for row in [_build, _branch, _tool, _dxvk, _tso, _fex, _proton, _fixes, _online, _launch, _resolution, _driver, _api, _game_cpus, _physx]:
 		row.visible = false
 	if _item != null:
 		_focus_group.current_focus = _run_with if _run_with.visible else _fast_cores
@@ -487,6 +492,10 @@ func _fill_game_rows() -> void:
 		str((data.get("settings", {}) as Dictionary).get("cpus", "default")))
 	_game_cpus.description = GAME_CPUS_ABOUT + (GAME_CPUS_STEAM if _steam_app > 0 else "")
 	_game_cpus.visible = true
+	var physx := str(data.get("physx", ""))  # what Default is; "" for a Linux build
+	_fill_row(_physx, "physx", [["default", "Default (On)" if physx == "on" else "Default (Off)"], ["on", "On"], ["off", "Off"]],
+		str((data.get("settings", {}) as Dictionary).get("physx", "default")))
+	_physx.visible = physx != ""
 	_focus_group.current_focus = _store_row if _store_row.visible else _build if _build.visible else _tool if _tool.visible else _tso
 	_focus_group.recalculate_focus()
 

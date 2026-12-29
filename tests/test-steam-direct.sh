@@ -140,7 +140,7 @@ direct -- check Hades; [ "$RC" = 2 ] && grep -q "not an app id" <<<"$ERR" && ok 
 CASE="game: per-game choices"
 GAMES="$H/.config/retroforge/steam-games.json"
 direct -- game 1145360
-[ "$RC" = 0 ] && python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["settings"] == {"tso": "default", "launch": "default", "resolution": "default", "driver": "default", "api": "default", "cpus": "default", "dxvk": "default", "build": "default", "branch": "default", "fex": "default"}, d; assert d["apis"] == [], d; assert d["x86"] is False, d; assert d["tso_hint"] == "0", d; assert [e["key"] for e in d["launch"]] == ["0", "1", "2", "3", "4", "15"], d; assert d["launch"][-1]["description"] == "Hades (Steam Deck)", d; assert d["steam_resolution"] == "", d; assert "direct" not in d, d' "$OUT" \
+[ "$RC" = 0 ] && python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["settings"] == {"tso": "default", "launch": "default", "resolution": "default", "driver": "default", "api": "default", "cpus": "default", "dxvk": "default", "build": "default", "branch": "default", "fex": "default", "physx": "default"}, d; assert d["physx"] == "off", d; assert d["apis"] == [], d; assert d["x86"] is False, d; assert d["tso_hint"] == "0", d; assert [e["key"] for e in d["launch"]] == ["0", "1", "2", "3", "4", "15"], d; assert d["launch"][-1]["description"] == "Hades (Steam Deck)", d; assert d["steam_resolution"] == "", d; assert "direct" not in d, d' "$OUT" \
   && ok "game: every choice at its default, and the launch entries Steam's dialog offers here, in its order" || bad "rc=$RC out=$OUT err=$ERR"
 [ -z "$ERR" ] && ok "game: Steam's app cache shards read without a word" || bad "err=$ERR"
 mkappinfo 29; ENTRIES="$OUT"
@@ -172,6 +172,12 @@ direct -- game 1145360 set cpus on
   && ok "set cpus on: saved" || bad "rc=$RC out=$OUT err=$ERR"
 direct -- game 1145360 set cpus off
 [ "$RC" = 2 ] && ok "cpus is on or default, nothing else" || bad "rc=$RC err=$ERR"
+direct -- game 1145360 set physx on
+[ "$RC" = 0 ] && python3 -c 'import json, sys; assert json.loads(sys.argv[1])["settings"]["physx"] == "on"' "$OUT" \
+  && ok "set physx on: saved" || bad "rc=$RC out=$OUT err=$ERR"
+direct -- game 1145360 set physx 8
+[ "$RC" = 2 ] && ok "physx is on, off or default, nothing else" || bad "rc=$RC err=$ERR"
+direct -- game 1145360 set physx default
 direct -- game 1145360 set resolution 1000x1
 [ "$RC" = 2 ] && ok "set: a size that is not one is refused" || bad "rc=$RC"
 direct -- game 1145360 set tool proton_11-arm64
@@ -549,6 +555,57 @@ direct "${BENV[@]}" "${FAST[@]}" -- run 5550
   && grep -q "app 5550: prefers fast cores 4,5,6,7 (uclamp.min 285)" <<<"$ERR" \
   && ok "fast cores on: the launch starts under uclampset -m 285 (just above the little cores), and says so" || bad "rc=$RC fast=$(cat "$T/fast.log" 2>&1) err=$ERR"
 direct "${BENV[@]}" -- game 5550 set cpus default
+# Multithreaded PhysX (python/physx.py, tests/test-physx.sh): the loader is in the game's folder while it
+# runs (the runtime's stub lists the folder), FEX TSO on whatever the hint or the player says, and out after.
+UX="$T/unhobblex"; mkdir -p "$UX/UnhobbleX-files/loader"
+pe32() { python3 -c 'import struct, sys; sys.stdout.buffer.write(b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0" + struct.pack("<H", 0x14c) + bytes(64) + sys.argv[1].encode())' "$1"; }
+pe32 "UnhobbleX the loader" >"$UX/UnhobbleX-files/loader/PhysXLoader.dll"
+cp "$B/bin/Game.exe" "$T/Game.exe.sh"; pe32 "PhysXLoader.dll" >"$B/bin/Game.exe"
+PHX=(RETROFORGE_UNHOBBLEX="$UX"); sed -i.orig "s|^printf '%s|ls \"$B/bin\" >\"$T/built.ls\"\n&|" "$SLR/_v2-entry-point"
+folder() { (cd "$B" && find . -type f | sort | xargs cksum); }
+WAS="$(folder)"; DEF="$(direct "${BENV[@]}" -- game 5550; echo "$OUT")"
+python3 -c 'import json, sys; assert json.loads(sys.argv[1])["physx"] == "off"' "$DEF" && ok "Multithreaded PhysX: off by default for a game not tested" || bad "$DEF"
+reset_built; direct "${BENV[@]}" "${PHX[@]}" -- run 5550
+[ "$RC" = 0 ] && [ "$(cat "$T/built.ls")" = Game.exe ] && [ "$(built_env STEAM_FEX_TSOENABLED)" = 0 ] && ! grep -qi physx <<<"$ERR" \
+  && ok "off: the game's folder and its FEX TSO as before, nothing said" || bad "rc=$RC ls=$(cat "$T/built.ls") tso=$(built_env STEAM_FEX_TSOENABLED) err=$ERR"
+direct "${BENV[@]}" -- game 5550 set physx on; direct "${BENV[@]}" -- game 5550 set tso off; reset_built
+direct "${BENV[@]}" "${PHX[@]}" "${FAST[@]}" -- run 5550
+[ "$RC" = 0 ] && grep -qx PhysXLoader.dll "$T/built.ls" && grep -qx physx_par.txt "$T/built.ls" && [ "$(built_env STEAM_FEX_TSOENABLED)" = 1 ] \
+  && grep -q "app 5550: multithreaded PhysX: 4 threads, in bin" <<<"$ERR" \
+  && ok "on: the loader is in while the game runs, with FEX TSO on, and the log says so" || bad "rc=$RC ls=$(cat "$T/built.ls") tso=$(built_env STEAM_FEX_TSOENABLED) err=$ERR"
+[ "$(folder)" = "$WAS" ] && ok "after the run the game's folder is as it was" || bad "$(diff <(echo "$WAS") <(folder))"
+reset_built; direct "${BENV[@]}" RETROFORGE_UNHOBBLEX="$T/none" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ "$(built_env STEAM_FEX_TSOENABLED)" = 0 ] && [ "$(folder)" = "$WAS" ] \
+  && ok "on, in an image without the loader: the game starts as without it" || bad "rc=$RC tso=$(built_env STEAM_FEX_TSOENABLED) err=$ERR"
+"${DENV[@]}" "${PHX[@]}" python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import physx; physx.put(sys.argv[2], print, "cut")' \
+  "$ROOT/rootfs/overlay/usr/lib/retroforge/python" "$B" >/dev/null
+direct "${BENV[@]}" -- game 5550 set physx default; reset_built; CUT="$(folder)"
+direct "${BENV[@]}" "${PHX[@]}" -- run 5550
+[ "$CUT" != "$WAS" ] && [ "$RC" = 0 ] && [ "$(cat "$T/built.ls")" = Game.exe ] && [ "$(folder)" = "$WAS" ] \
+  && ok "what a run cut off left is out before the next start, also with the row off" || bad "rc=$RC ls=$(cat "$T/built.ls") err=$ERR"
+# Another run of the game has its lock (waits.hold gives up after UPDATE_WAIT, 1 s here): it may have the
+# loader in, so this one neither places it nor puts the folder back.
+"${DENV[@]}" "${PHX[@]}" python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import physx; physx.put(sys.argv[2], print, "cut")' \
+  "$ROOT/rootfs/overlay/usr/lib/retroforge/python" "$B" >/dev/null
+CUT="$(folder)"; reset_built
+OUT="$("${DENV[@]}" "${BENV[@]}" "${PHX[@]}" python3 -B - "$ROOT/rootfs/overlay/usr" "$S/steamapps/.steamcli-5550.lock" 2>&1 <<'PY'
+import fcntl, os, runpy, sys
+usr, lock = sys.argv[1:]
+sys.path.insert(0, usr + "/lib/retroforge/python")
+import waits
+waits.UPDATE_WAIT = 1
+fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+fcntl.flock(fd, fcntl.LOCK_EX)
+sys.argv = [usr + "/bin/retroforge-steam-direct", "run", "5550"]
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+)"
+[ -f "$T/built.args" ] && grep -q "starting it anyway" <<<"$OUT" && [ "$(folder)" = "$CUT" ] \
+  && ok "without the game's lock: the folder is left to the run that has it" || bad "out=$OUT $(diff <(echo "$CUT") <(folder))"
+direct "${BENV[@]}" "${PHX[@]}" -- run 5550
+[ "$(folder)" = "$WAS" ] && ok "and put right at the next start" || bad "$(diff <(echo "$WAS") <(folder))"
+direct "${BENV[@]}" -- game 5550 set tso default
+mv "$SLR/_v2-entry-point.orig" "$SLR/_v2-entry-point"; mv "$T/Game.exe.sh" "$B/bin/Game.exe"
 
 CASE="built: what a game needs"
 # A Windows game's variables by app id and by a file in its folder (the game fixes shipped); one the
