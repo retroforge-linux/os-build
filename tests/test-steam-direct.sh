@@ -368,7 +368,7 @@ cat >"$SC" <<EOF
 echo "\$*" >>"$T/steamcli.calls"
 case "\$*" in
   *"game run"*)  # what ~/.steam holds while the game runs, then the game
-    { find "$H/.steam" -mindepth 1 | sort; cat "$H/.steam/steam.pid"; cat "$H/.steam/sdk32/steamclient.so"; echo "store=\$STEAMCLI_TOKEN_STORE"; } >"$T/game-run.steam" 2>&1
+    { find "$H/.steam" -mindepth 1 | sort; cat "$H/.steam/steam.pid"; cat "$H/.steam/sdk32/steamclient.so"; echo "store=\$STEAMCLI_TOKEN_STORE"; echo "keyboard=\$STEAMCLI_TEXT_INPUT"; } >"$T/game-run.steam" 2>&1
     while [ "\$1" != -- ]; do shift; done; shift; exec "\$@" ;;
   *"apps info 5550"*)
     if [ -e "$T/sc.nolaunch" ]; then echo '{"type":"result","command":"apps info","data":{"app_id":5550,"launch":[]}}'
@@ -842,6 +842,11 @@ grep -qE '^[0-9]+$' <<<"$during" && ! grep -qx 1234 <<<"$during" && grep -qx "# 
 [ "$(dotsteam)" = "$before" ] && ok "after it ~/.steam is as it was: ours gone, the client's links and steam.pid back" \
   || bad "$(diff <(echo "$before") <(dotsteam) | tr '\n' ' ')"
 grep -q "its Steam calls answered by steamcli" <<<"$ERR" && ok "said in the log" || bad "err=$ERR"
+# The keyboard a game asks Steam for: steamcli is told where the plugin listens, when it does.
+mkdir -p "$T/kbd"; python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$T/kbd/text-input.sock"
+reset_built; direct "${SAPI[@]}" RETROFORGE_STEAM_ASK_DIR="$T/kbd" -- run 5550
+grep -qx "keyboard=$T/kbd/text-input.sock" "$T/game-run.steam" && grep -qx "keyboard=" <<<"$during" \
+  && ok "steamcli gets the plugin's keyboard socket, and none when nobody listens" || bad "during=$during now=$(tail -1 "$T/game-run.steam")"
 # A launch that died before putting ~/.steam back: the next one does, then lends it again.
 mv "$H/.steam/sdk32" "$H/.steam/sdk32.steamcli-saved"; mkdir "$H/.steam/sdk32"; : >"$H/.steam/sdk32/.steamcli"
 reset_built; rm -f "$CDN"/*

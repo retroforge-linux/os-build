@@ -945,6 +945,17 @@ ok = ("popup_state_machine.allowed_states.append(asking_state)" in c
       and '"pid": os.getpid()' in d)
 sys.exit(0 if ok else 1)
 PYCQ
+# The keyboard a Steam game asks Steam for: the plugin listens where steam-direct tells steamcli to ask, and
+# the game runs under it (it is OGUI's keyboard: pause_on_menu.gd). The "game keyboard-ui" case runs it.
+python3 - "$SRC/game_keyboard.gd" "$SRC/plugin.gd" "$ROOT/rootfs/overlay/usr/bin/retroforge-steam-direct" <<'PYGK' \
+  && ok "a Steam game's keyboard: the plugin listens on the socket steam-direct gives steamcli" \
+  || bad "game_keyboard.gd is not started, or listens where steam-direct does not send steamcli"
+import sys
+k, p, d = (open(f).read() for f in sys.argv[1:4])
+sys.exit(0 if 'Xdg.runtime_dir().path_join("retroforge/text-input.sock")' in k and "popup_state_machine.push_state(osk_state)" in k
+         and '_game_keyboard = load(plugin_base.path_join("game_keyboard.gd")).new().setup(get_tree())' in p
+         and 'TEXT_INPUT = os.path.join(ASK_DIR, "text-input.sock")' in d and 'env["STEAMCLI_TEXT_INPUT"] = TEXT_INPUT' in d else 1)
+PYGK
 # Steam games list, install and uninstall through `store steam` (steamcli), never Valve's client (removed
 # from the image, user 2026-12-10); signed out, steam-library's installed games, still launchable.
 python3 - "$SRC/library_steam.gd" <<'PY2' \
@@ -6389,6 +6400,158 @@ GD
       bad "a script did not compile or failed: $(printf '%s\n' "$out" | grep -A2 'SCRIPT ERROR' | head -6)"
     fi
     rm -f "$OGUI_PROJECT/retroforge_anticheat_test.gd"
+  fi
+
+  # The keyboard a Steam game asks Steam for (game_keyboard.gd), in OGUI with its own keyboard: asked as
+  # steamcli asks (its README, "Showing a keyboard"), answered with what is typed, or closed.
+  CASE="game keyboard-ui"
+  if [ -z "$OGUI_PROJECT" ] || [ ! -f "$OGUI_PROJECT/project.godot" ]; then
+    printf '  skip %s -- no OGUI project (set RETROFORGE_OGUI_PROJECT)\n' "$CASE"
+  else
+    GK="$T/game-keyboard-ui"
+    mkdir -p "$GK/home" "$GK/run/retroforge"
+    # A socket the last session left behind: nobody listens on it
+    python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$GK/run/retroforge/text-input.sock"
+    cp "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
+    cat >"$OGUI_PROJECT/retroforge_game_keyboard_test.gd" <<'GD'
+extends SceneTree
+
+var failed := 0
+var path := OS.get_environment("XDG_RUNTIME_DIR").path_join("retroforge/text-input.sock")
+var global_sm := load("res://assets/state/state_machines/global_state_machine.tres") as StateMachine
+var popup_sm := load("res://assets/state/state_machines/popup_state_machine.tres") as StateMachine
+var in_game := load("res://assets/state/states/in_game.tres") as State
+var menu := load("res://assets/state/states/menu.tres") as State
+var popup := load("res://assets/state/states/popup.tres") as State
+var osk_state := load("res://assets/state/states/osk.tres") as State
+var main_menu := load("res://assets/state/states/main_menu.tres") as State
+var osk := load("res://core/global/keyboard_instance.tres") as KeyboardInstance
+var keyboard: OnScreenKeyboard
+var ours: RefCounted
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   game keyboard-ui -- ", what)
+	else:
+		failed += 1
+		print("  FAIL game keyboard-ui -- ", what, ": got ", got, ", want ", want)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func wait(sec: float) -> void:
+	await create_timer(sec).timeout
+
+## steamcli's end of one request.
+func ask(more := {}) -> StreamPeerUDS:
+	var conn := StreamPeerUDS.new()
+	conn.connect_to_host(path)
+	conn.poll()
+	var req := {"app_id": 480, "pid": 4242, "floating": false, "password": false, "multiline": false, "email": false,
+		"numeric": false, "description": "Your name", "text": "Bob", "max_chars": 6, "field": [0, 0, 0, 0]}
+	req.merge(more, true)
+	conn.put_data((JSON.stringify(req) + "\n").to_utf8_buffer())
+	await wait(0.6)
+	return conn
+
+## What came back since the last look, and whether the connection is still open.
+func heard(conn: StreamPeerUDS) -> Array:
+	conn.poll()
+	var n := conn.get_available_bytes() if conn.get_status() == StreamPeerSocket.STATUS_CONNECTED else 0
+	var said: String = conn.get_data(n)[1].get_string_from_utf8() if n > 0 else ""
+	conn.poll()
+	return [said, conn.get_status() == StreamPeerSocket.STATUS_CONNECTED]
+
+func field() -> Control:
+	return root.find_child("RetroForgeGameKeyboardField", true, false) as Control
+
+func press(code: Key, character := "") -> void:
+	var key := KeyboardKeyConfig.new()
+	key.input = InputEventKey.new()
+	key.input.keycode = code
+	if character != "":
+		key.input.unicode = character.unicode_at(0)
+	keyboard._on_key_pressed(key)
+
+func run() -> void:
+	# card_ui.gd: a popup on the popup machine puts the global machine in its popup state
+	popup_sm.state_changed.connect(func(_from: State, to: State) -> void:
+		if to:
+			global_sm.push_state(popup)
+		else:
+			global_sm.remove_state(popup))
+	keyboard = load("res://core/ui/common/osk/on_screen_keyboard.tscn").instantiate()
+	root.add_child(keyboard)
+	global_sm.set_state([in_game])
+	ours = load("res://plugins/retroforge/game_keyboard.gd").new().setup(self)
+	await wait(0.1)
+
+	var game := await ask()
+	check("the game is told the keyboard is up", heard(game), ['{"shown":true}\n', true])
+	check("over the game, as OGUI's own keyboard", [popup_sm.current_state() == osk_state, global_sm.current_state() == popup], [true, true])
+	check("the field starts with the game's text, under its words for it",
+		[field().text, root.find_child("RetroForgeGameKeyboard", true, false).find_children("*", "Label", true, false)[0].text], ["Bob", "Your name"])
+	press(KEY_BACKSPACE)
+	for c in "ëb12":
+		press(KEY_NONE, c)
+	check("typed into it, no longer than the game takes", field().text, "Boëb12")
+	press(KEY_ENTER)
+	await wait(0.4)
+	check("Enter sends it, once, and ends the request", heard(game)[0], '{"text":"Boëb12"}\n')
+	check("the connection is closed", heard(game)[1], false)
+	check("the game has the controller again, the box is gone",
+		[popup_sm.current_state() == null, global_sm.current_state() == in_game, field() == null], [true, true, true])
+
+	game = await ask({"password": true, "text": ""})
+	check("a password is not shown", field().secret, true)
+	heard(game)
+	osk.close()
+	await wait(0.4)
+	check("B closes it: cancelled, no text", heard(game), ["", false])
+
+	game = await ask({"multiline": true, "text": "one\ntwo", "max_chars": 0, "description": ""})
+	check("several lines", [field() is TextEdit, field().text], [true, "one\ntwo"])
+	game.disconnect_from_host()
+	await wait(0.8)
+	check("the game took it back (or ended): the keyboard closes",
+		[popup_sm.current_state() == null, global_sm.current_state() == in_game, field() == null], [true, true, true])
+
+	game = await ask({"floating": true})
+	check("one that types into the game, with no virtual keyboard: told no", [heard(game), popup_sm.current_state()], [["", false], null])
+	popup_sm.push_state(main_menu)
+	game = await ask()
+	check("under the Guide menu: told no, the menu stays", [heard(game), popup_sm.current_state() == main_menu], [["", false], true])
+	popup_sm.clear_states()
+	global_sm.set_state([menu])
+	game = await ask()
+	await wait(1.0)  # looked for less often with no game
+	check("with no game in front: told no", [heard(game), popup_sm.current_state()], [["", false], null])
+	global_sm.set_state([in_game])
+	await wait(1.0)
+	game = await ask()
+	check("and the next request is answered as ever", heard(game), ['{"shown":true}\n', true])
+	osk.close()
+	game = StreamPeerUDS.new()
+	game.connect_to_host(path)
+	game.put_data('{"text":""}\n'.to_utf8_buffer())
+	while osk.context == null:
+		await process_frame
+	osk.close()  # at once: a script error here is a FAIL below
+	await wait(0.6)
+	check("closed as soon as it opens: nothing left behind", field() == null, true)
+	quit(failed)
+GD
+    out="$(cd "$OGUI_PROJECT" && HOME="$GK/home" XDG_DATA_HOME="$GK/home/.local/share" XDG_RUNTIME_DIR="$GK/run" \
+      timeout 40 "$GODOT" --headless --path . --script res://retroforge_game_keyboard_test.gd 2>&1)"; rc=$?
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    PASS=$((PASS + $(printf '%s\n' "$out" | grep -c '^  ok '))); n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"; FAIL=$((FAIL + n_bad))
+    if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'SCRIPT ERROR|ERROR' | head -3)"
+    fi
+    if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
+      bad "a script did not compile or failed: $(printf '%s\n' "$out" | grep -A2 'SCRIPT ERROR' | head -6)"
+    fi
+    rm -f "$OGUI_PROJECT/retroforge_game_keyboard_test.gd"
   fi
 fi
 
