@@ -1,0 +1,75 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 29 Dec 2026 16:45:00 +0000
+Subject: [PATCH] cpufreq: qcom-cpufreq-hw: restore the limit interrupt after
+ offline
+
+While a CPU limit is active, the LMh handler keeps its interrupt disabled
+and the driver polls. If all CPUs of the cluster go offline in that state,
+->offline() cancels the polling and disables the interrupt a second time,
+but ->ready() enables it only once. The driver then never hears about a
+limit on that cluster again, and the scheduler keeps the last HW pressure
+until a reboot.
+
+Remember that a limit is being polled, and in that case undo the handler's
+disable and drop the pressure in ->offline(). Also wait for a running
+handler before cancelling the work, as it can queue the work again.
+
+Signed-off-by: sunshineinabox <aqemail@gmail.com>
+---
+ drivers/cpufreq/qcom-cpufreq-hw.c | 21 +++++++++++++++++++--
+ 1 file changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/cpufreq/qcom-cpufreq-hw.c b/drivers/cpufreq/qcom-cpufreq-hw.c
+index f0a4533..4550830 100644
+--- a/drivers/cpufreq/qcom-cpufreq-hw.c
++++ b/drivers/cpufreq/qcom-cpufreq-hw.c
+@@ -56,6 +56,8 @@ struct qcom_cpufreq_data {
+ 	int throttle_irq;
+ 	char irq_name[15];
+ 	bool cancel_throttle;
++	/* Polling a limit, with throttle_irq disabled by its handler */
++	bool throttle_polling;
+ 	struct delayed_work throttle_work;
+ 	struct cpufreq_policy *policy;
+ 	struct clk_hw cpu_clk;
+@@ -367,6 +369,7 @@ static void qcom_lmh_dcvs_notify(struct qcom_cpufreq_data *data)
+ 	 */
+ 	if (throttled_freq >= qcom_cpufreq_get_freq(cpufreq_cpu_get_raw(cpu))) {
+ 		throttled_freq = policy->cpuinfo.max_freq;
++		data->throttle_polling = false;
+ 		enable_irq(data->throttle_irq);
+ 	} else {
+ 		mod_delayed_work(system_highpri_wq, &data->throttle_work,
+@@ -394,6 +397,7 @@ static irqreturn_t qcom_lmh_dcvs_handle_irq(int irq, void *data)
+ 
+ 	/* Disable interrupt and enable polling */
+ 	disable_irq_nosync(c_data->throttle_irq);
++	c_data->throttle_polling = true;
+ 	schedule_delayed_work(&c_data->throttle_work, 0);
+ 
+ 	if (qcom_cpufreq.soc_data->reg_intr_clr)
+@@ -515,9 +519,22 @@ static int qcom_cpufreq_hw_cpu_offline(struct cpufreq_policy *policy)
+ 	data->cancel_throttle = true;
+ 	mutex_unlock(&data->throttle_lock);
+ 
+-	cancel_delayed_work_sync(&data->throttle_work);
++	/* Wait for the handler first, it may still queue the work */
+ 	irq_set_affinity_and_hint(data->throttle_irq, NULL);
+-	disable_irq_nosync(data->throttle_irq);
++	disable_irq(data->throttle_irq);
++	cancel_delayed_work_sync(&data->throttle_work);
++
++	/*
++	 * If a limit was being polled, the handler has disabled the interrupt
++	 * too. Undo that, as ->ready() enables it only once, and drop the
++	 * pressure, which nothing updates any more.
++	 */
++	if (data->throttle_polling) {
++		data->throttle_polling = false;
++		enable_irq(data->throttle_irq);
++		arch_update_hw_pressure(policy->related_cpus,
++					policy->cpuinfo.max_freq);
++	}
+ 
+ 	return 0;
+ }
