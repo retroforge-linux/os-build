@@ -99,6 +99,7 @@ var _menu_sounds: RefCounted  # menu_sounds.gd: Settings > Audio > Menu sounds
 var _buttons: RefCounted  # button_layout.gd
 var _pause: RefCounted  # pause_on_menu.gd: Settings > Games > Pause game in menus
 var _cloud: RefCounted  # cloud_conflict.gd: which saves to keep when Steam Cloud's and this device's differ
+var _anticheat: RefCounted  # anticheat_warning.gd: a Steam game with an anti-cheat asks before its first start
 var _power_hold: RefCounted  # power_hold.gd: a hold of the power key opens the power menu
 var _background: RefCounted  # background_freeze.gd: background work frozen while a game runs
 var _motion: RefCounted  # motion_sensors.gd: the Sensor Core's accel and gyro stream while a game runs
@@ -255,6 +256,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	_pause = load(plugin_base.path_join("pause_on_menu.gd")).new().setup(get_tree())
 	_cloud = load(plugin_base.path_join("cloud_conflict.gd")).new().setup(get_tree())
+	_anticheat = load(plugin_base.path_join("anticheat_warning.gd")).new().setup(get_tree())
 	if not _pause.attach(games):
 		logger.warn("OGUI general settings layout not found; no pause-in-menus toggle")
 	await get_tree().process_frame

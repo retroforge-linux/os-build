@@ -6264,6 +6264,132 @@ GD
     fi
     rm -f "$OGUI_PROJECT/retroforge_cloud_question_test.gd"
   fi
+
+  # =================================================================================================
+  # The anti-cheat warning before a Steam game's first start (user, 2026-12-29): the save question's popup
+  # (the case above) with its own words, "Don't start" focused and what B answers.
+  CASE="anti-cheat warning-ui"
+  if [ -z "$OGUI_PROJECT" ] || [ ! -f "$OGUI_PROJECT/project.godot" ]; then
+    printf '  skip %s -- no OGUI project (set RETROFORGE_OGUI_PROJECT)\n' "$CASE"
+  else
+    AQ="$T/anticheat-ui"
+    mkdir -p "$AQ/home" "$AQ/run/retroforge"
+    cp -R "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
+    cat >"$OGUI_PROJECT/retroforge_anticheat_test.gd" <<'GD'
+extends SceneTree
+
+const TEXT := "Left 4 Dead 2 uses Valve Anti-Cheat (VAC).\n\nThis device runs it without Valve's Steam client. The anti-cheat could take that for cheating and ban your Steam account."
+
+var failed := 0
+var ask_dir := OS.get_environment("XDG_RUNTIME_DIR").path_join("retroforge")
+var global_sm := load("res://assets/state/state_machines/global_state_machine.tres") as StateMachine
+var popup_sm := load("res://assets/state/state_machines/popup_state_machine.tres") as StateMachine
+var in_game := load("res://assets/state/states/in_game.tres") as State
+var popup := load("res://assets/state/states/popup.tres") as State
+var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   anti-cheat warning-ui -- ", what)
+	else:
+		failed += 1
+		print("  FAIL anti-cheat warning-ui -- ", what, ": got ", got, ", want ", want)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func wait(sec: float) -> void:
+	await create_timer(sec).timeout
+
+func ask(token: String, pid: int, names: Array) -> void:
+	var f := FileAccess.open(ask_dir.path_join("anticheat-warning.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify({"token": token, "pid": pid, "appid": 550, "name": "Left 4 Dead 2", "anticheat": names}))
+	f.close()
+
+func answer() -> Dictionary:
+	var path := ask_dir.path_join("anticheat-warning.answer")
+	var got = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
+	DirAccess.remove_absolute(path)
+	return got if got is Dictionary else {}
+
+func press(action: String) -> void:
+	for pressed in [true, false]:
+		var ev := InputEventAction.new()
+		ev.action = action
+		ev.pressed = pressed
+		Input.parse_input_event(ev)
+		await process_frame
+		await process_frame
+
+func run() -> void:
+	popup_sm.state_changed.connect(func(_from: State, to: State) -> void:
+		if to:
+			global_sm.push_state(popup)
+		else:
+			global_sm.remove_state(popup))
+	var dialog: Dialog = load("res://core/ui/components/dialog.tscn").instantiate()
+	root.add_child(dialog)
+	var cloud = load("res://plugins/retroforge/cloud_conflict.gd").new().setup(self)
+	var script := load("res://plugins/retroforge/anticheat_warning.gd")
+	var warning = script.new().setup(self)
+	var pause = load("res://plugins/retroforge/pause_on_menu.gd").new().setup(self)
+	var game := RunningApp.new(LibraryLaunchItem.new(), ":1")
+	game.pid = OS.create_process("sleep", ["300"])
+	game.state = RunningApp.STATE.RUNNING
+	launch_manager._current_app = game
+	var asker := OS.create_process("sleep", ["300"])
+	check("two anti-cheats, and three, in one sentence", [script.listed(["A", "B"]), script.listed(["A", "B", "C"])], ["A and B", "A, B and C"])
+
+	global_sm.set_state([in_game])
+	ask("t1", asker, ["Valve Anti-Cheat (VAC)"])
+	await wait(1.6)
+	check("the warning is up over the launching game, in the words agreed", [dialog.visible, dialog.label.text], [true, TEXT])
+	check("its buttons, both shown", [dialog.confirm_button.text, dialog.cancel_button.text, dialog.cancel_button.visible], ["Don't start", "Start anyway", true])
+	check("OGUI's focus profile on the gamepads, the launch running under it", [launch_manager._ogui_focused, pause._paused == null], [true, true])
+	check("Don't start has the focus", root.gui_get_focus_owner() == dialog.confirm_button, true)
+	check("it is this warning, not the save question", [warning._req.get("token", ""), cloud._req], ["t1", {}])
+	await press("ui_accept")
+	check("A on it: not started", answer(), {"token": "t1", "choice": "stop"})
+	check("answered: the game has the gamepad back", [global_sm.current_state() == in_game, launch_manager._ogui_focused], [true, false])
+	await wait(0.6)
+
+	ask("t2", asker, ["Valve Anti-Cheat (VAC)"])
+	await wait(1.6)
+	await press("ogui_east")
+	check("B: not started", answer(), {"token": "t2", "choice": "stop"})
+	await wait(0.6)
+
+	ask("t3", asker, ["Easy Anti-Cheat", "BattlEye"])
+	await wait(1.6)
+	check("both named", dialog.label.text.begins_with("Left 4 Dead 2 uses Easy Anti-Cheat and BattlEye."), true)
+	dialog.cancel_button.grab_focus()
+	await press("ui_accept")
+	check("Start anyway", answer(), {"token": "t3", "choice": "start"})
+	await wait(0.6)
+
+	ask("t4", asker, ["BattlEye"])
+	await wait(1.6)
+	DirAccess.remove_absolute(ask_dir.path_join("anticheat-warning.json"))
+	await wait(1.6)
+	check("the launch no longer waits: closed, unanswered, the game's profile back",
+		[dialog.visible, global_sm.current_state() == in_game, launch_manager._ogui_focused, answer()], [false, true, false, {}])
+
+	OS.kill(asker)
+	OS.kill(game.pid)
+	quit(failed)
+GD
+    out="$(cd "$OGUI_PROJECT" && HOME="$AQ/home" XDG_DATA_HOME="$AQ/home/.local/share" XDG_RUNTIME_DIR="$AQ/run" \
+      timeout 120 "$GODOT" --headless --path . --script res://retroforge_anticheat_test.gd 2>&1)"; rc=$?
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    PASS=$((PASS + $(printf '%s\n' "$out" | grep -c '^  ok '))); n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"; FAIL=$((FAIL + n_bad))
+    if [ "$rc" -ne 0 ] && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'SCRIPT ERROR|ERROR' | head -3)"
+    fi
+    if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
+      bad "a script did not compile or failed: $(printf '%s\n' "$out" | grep -A2 'SCRIPT ERROR' | head -6)"
+    fi
+    rm -f "$OGUI_PROJECT/retroforge_anticheat_test.gd"
+  fi
 fi
 
 # Updates (user, 2026-12-09): an Update button beside Play while one waits (OGUI 0080: the library's

@@ -463,6 +463,17 @@ Default is the board's `RETROFORGE_GAMESCOPE_NESTED_W/H`, 1280x720 on the Air X)
 emulator gets that again. Game settings offers the same sizes (Native, 900p, 720p, 540p, 480p at the
 panel's aspect) and keeps the one chosen as `WxH`.
 
+**Anti-cheat (2026-12-29).** A game's Steam calls are answered by steamcli's `steamclient.so`, not
+Valve's, and VAC, Easy Anti-Cheat or BattlEye could take it for tampering and get the player's Steam
+account banned. So a game with one of them asks before its first start, over the loading screen ("Don't
+start", the default, or "Start anyway"). "Start anyway" is kept per game (`anticheat` in
+`steam-games.json`) and asked again only when another anti-cheat turns up; with no answer in 5 minutes
+the game is not started. Easy Anti-Cheat and BattlEye are found by their files in the game's folder, VAC
+by the game's store page (category 8 of `store.steampowered.com/api/appdetails`, one request per build of
+the game, the app id only). With no network and nothing kept, a VAC game starts without the warning, and
+a game with no store page counts as having no VAC. Tested on the Pocket Max with Ghostrunner standing in
+for a VAC game: "Don't start", "Start anyway", and the next start without the question.
+
 **umu-launcher** was the other way to do this. Upstream (2026-08) supports aarch64: it maps Proton's
 `require_tool_appid` 4185400 to `steamrt4-arm64`. But it downloads its own copy of that runtime from
 repo.steampowered.com into `~/.local/share/umu`, instead of the one Steam installed. It checks for a

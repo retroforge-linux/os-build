@@ -25,9 +25,9 @@ extends RefCounted
 ## The on-screen keyboard is the exception: it types into the game (KeyboardContext.TYPE.X11), so
 ## the game runs while the keyboard is the popup on top, and a keyboard opened over a menu resumes
 ## it. Frozen behind the keyboard, a game never saw the keys (Air X, 2026-10-28).
-## The Steam Cloud save question (cloud_conflict.gd) runs the launch under it the same way:
-## retroforge-steam-direct waits for its answer, and frozen, its wait ran out and the answer was never
-## read.
+## The Steam Cloud save question (cloud_conflict.gd) and the anti-cheat warning (anticheat_warning.gd, the
+## same popup state) run the launch under them the same way: retroforge-steam-direct waits for the answer,
+## and frozen, its wait ran out and the answer was never read.
 
 const GeneralBox := preload("general_box.gd")
 const CloudConflict := preload("cloud_conflict.gd")

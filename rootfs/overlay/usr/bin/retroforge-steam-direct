@@ -40,6 +40,8 @@
 #
 # Exit 0; 1 when (launch, check, run) the game cannot start; 2 for a bad invocation.
 #
+# A game with an anti-cheat asks the player before its first start (ANTI-CHEAT).
+#
 # TEST SEAMS (tests/test-steam-direct.sh, test-steam-tool.sh): RETROFORGE_STEAM_ROOT (exported by
 # launch for what the game's tools run), RETROFORGE_SHADER_REPLAY_CLI, RETROFORGE_PROC (/proc), RETROFORGE_STEAM_LIBRARY (the steam-library whose readers
 # this uses), XDG_CONFIG_HOME, XDG_CACHE_HOME, RETROFORGE_STEAM_XWAYLAND (a JSON file standing in for the
@@ -65,6 +67,7 @@ import urllib.request
 import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "retroforge", "python"))
+import anticheat  # noqa: E402  (which anti-cheat a game uses)
 import crash_dumps  # noqa: E402
 import fastcores  # noqa: E402
 import launch_files  # noqa: E402  (Proton and its runtime read ahead from Play: shared with the store helper)
@@ -101,7 +104,7 @@ COMPAT_TOOLS = os.environ.get("RETROFORGE_STEAM_COMPAT_TOOLS", "/usr/lib/retrofo
 RUNTIME_NAME = "SteamLinuxRuntime_4-arm64"
 INFO_WAIT = 30  # s `steamcli apps info` may take (a sign-in to Steam, then one app's info)
 SYNC_WAIT = 300  # s one `steamcli cloud sync` may take
-CONFLICT_WAIT = float(os.environ.get("RETROFORGE_STEAM_CONFLICT_WAIT", "300"))  # s the player has to answer
+ANSWER_WAIT = float(os.environ.get("RETROFORGE_STEAM_CONFLICT_WAIT", "300"))  # s the player has to answer (ask_player)
 
 
 def log(msg):
@@ -526,6 +529,15 @@ def beta_key(sl, appid):
     return ""
 
 
+def installed_facts(sl, lib, appid):
+    """(name, build id) of appid from its app manifest in lib, "" for what it does not say."""
+    facts = {}
+    for depth, key, value in sl.vdf_pairs(sl.read_text(os.path.join(lib, "steamapps", f"appmanifest_{appid}.acf"))):
+        if depth == 1:
+            facts.setdefault(key.lower(), value)
+    return facts.get("name", ""), facts.get("buildid", "")
+
+
 # STEAM'S WORKING FOLDER. A launch entry that names no working folder runs from the game's folder (its
 # install folder), not from its program's: Steam starts it there, and a program that needs it finds
 # its files only there. Stealth Inc 2's only entry is settings/settings.exe, a py2exe launcher; from
@@ -621,7 +633,7 @@ def game_path(game, rel, build="windows"):
 # process, so a question left behind by a launch that was ended is not asked) for the plugin's dialog,
 # which answers in cloud-conflict.answer ({token, side: local|remote}). Both copies are kept in
 # SAVE_BACKUPS/steam-<appid>/<time>-<this-device|cloud>/ first; "local" fetches the Cloud copy (to keep
-# it), puts this device's back and sends it up. No answer in CONFLICT_WAIT s: the game starts on this
+# it), puts this device's back and sends it up. No answer in ANSWER_WAIT s: the game starts on this
 # device's saves and nothing is synced, logged. Nothing goes up after a sync that did not come down.
 # STEAM'S API: steamcli answers it when its libraries are installed (STEAM'S API, VALVE'S CLIENT DLLS);
 # otherwise a game's steam_api finds nothing, and a game that needs Steam (Steam DRM) closes.
@@ -1341,24 +1353,25 @@ def conflicting(appid, lib, build):
     return str(data.get("name") or ""), files
 
 
-def ask(appid, name, files):
-    """The player's "local" or "remote" for appid's conflict (see STEAM CLOUD), else None."""
-    newest = lambda side: max((int((f.get(side) or {}).get("time", 0)) for f in files), default=0)  # noqa: E731
+def ask_player(question, appid, name, about, field, answers):
+    """The player's answer to a question the plugin asks during a launch: <question>.json in ASK_DIR
+    ({token, pid, appid, name} and about: pid this process, so a question left behind by a launch that was
+    ended is not asked), answered in <question>.answer ({token, <field>: one of answers}). None when there
+    is none in ANSWER_WAIT s, or it could not be asked (said here, about what)."""
     token = f"{appid}-{os.getpid()}-{time.time_ns()}"
-    request, answer = os.path.join(ASK_DIR, "cloud-conflict.json"), os.path.join(ASK_DIR, "cloud-conflict.answer")
+    request, answer = os.path.join(ASK_DIR, f"{question}.json"), os.path.join(ASK_DIR, f"{question}.answer")
+    what = {"cloud-conflict": "the Cloud conflict", "anticheat-warning": "its anti-cheat"}[question]
     try:
         os.makedirs(ASK_DIR, exist_ok=True)
         with contextlib.suppress(FileNotFoundError):
             os.unlink(answer)
         with open(request + ".tmp", "w", encoding="utf-8") as f:
-            json.dump({"token": token, "pid": os.getpid(), "appid": appid, "name": name or f"App {appid}", "local": newest("local"),
-                       "remote": newest("remote"), "files": len(files)}, f)
+            json.dump({"token": token, "pid": os.getpid(), "appid": appid, "name": name or f"App {appid}"} | about, f)
         os.replace(request + ".tmp", request)
     except OSError as err:
-        log(f"app {appid}: could not ask about the Cloud conflict ({err})")
+        log(f"app {appid}: could not ask about {what} ({err})")
         return None
-    log(f"app {appid}: asking which saves to keep, this device's or Steam Cloud's")
-    side, deadline = None, time.monotonic() + CONFLICT_WAIT
+    chosen, deadline = None, time.monotonic() + ANSWER_WAIT
     while time.monotonic() < deadline:
         try:
             with open(answer, encoding="utf-8") as f:
@@ -1366,16 +1379,25 @@ def ask(appid, name, files):
         except (OSError, ValueError):
             time.sleep(0.5)
             continue
-        if isinstance(got, dict) and got.get("token") == token and got.get("side") in ("local", "remote"):
-            side = got["side"]
+        if isinstance(got, dict) and got.get("token") == token and got.get(field) in answers:
+            chosen = got[field]
             break
         time.sleep(0.5)
     for path in (request, answer):
         with contextlib.suppress(OSError):
             os.unlink(path)
-    if side is None:
-        log(f"app {appid}: no answer about the Cloud conflict in {CONFLICT_WAIT:.0f} s")
-    return side
+    if chosen is None:
+        log(f"app {appid}: no answer about {what} in {ANSWER_WAIT:.0f} s")
+    return chosen
+
+
+def ask(appid, name, files):
+    """The player's "local" or "remote" for appid's conflict (see STEAM CLOUD), else None."""
+    newest = lambda side: max((int((f.get(side) or {}).get("time", 0)) for f in files), default=0)  # noqa: E731
+    log(f"app {appid}: asking which saves to keep, this device's or Steam Cloud's")
+    return ask_player("cloud-conflict", appid, name,
+                      {"local": newest("local"), "remote": newest("remote"), "files": len(files)},
+                      "side", ("local", "remote"))
 
 
 def keep_copy(appid, files, label, stamp):
@@ -2079,13 +2101,48 @@ def fetch_shaders(appid, lib, held):
         log(f"app {appid}: no shader pre-cache ({err})")
 
 
+# ANTI-CHEAT. A game's Steam calls are answered by steamcli's steamclient.so, not Valve's (STEAM'S API). VAC,
+# Easy Anti-Cheat and BattlEye watch the game's process, where they could take that library for tampering and
+# get the player's Steam account banned. There is no Steam client here to run the game with instead, so the
+# player is told before the game's first start and decides (user, 2026-12-29: warn, once per game):
+# anticheat-warning.json in ASK_DIR ({token, pid, appid, name, anticheat: [names]}), answered by the
+# plugin's dialog in anticheat-warning.answer ({token, choice: start|stop}). "start" is kept as `anticheat`
+# in steam-games.json (the anti-cheats agreed to), so the game is asked about again only when another one
+# turns up. No answer: the game is not started, and the player is told why. Not asked while the game's
+# Steam calls go nowhere (signed out). Which anti-cheat: python/anticheat.py.
+def may_start(appid, launch):
+    """0 when appid's launch goes on (ANTI-CHEAT), else the launch's exit status."""
+    if not steam_api_ready():
+        return 0
+    name, build = installed_facts(steam_library(), launch["lib"], appid)
+    found = anticheat.used_by(appid, launch["game"], build, CACHE, log, online=clock_set())
+    mine = read_games().get(str(appid))
+    agreed = str(mine.get("anticheat", "")).split() if isinstance(mine, dict) else []
+    if set(found) <= set(agreed):
+        return 0
+    names = [anticheat.NAMES[k] for k in found]
+    log(f"app {appid} uses {', '.join(names)}: asking whether to start it without Valve's Steam client")
+    choice = ask_player("anticheat-warning", appid, name, {"anticheat": names}, "choice", ("start", "stop"))
+    if choice is None:
+        return refused(appid, f"it uses {' and '.join(names)}, and the warning about that was not answered")
+    if choice == "stop":
+        log(f"app {appid} is not started: the player chose not to")
+        return 1
+    try:
+        save_game_setting(appid, "anticheat", " ".join(k for k in anticheat.NAMES if k in found or k in agreed))
+    except OSError as err:
+        log(f"app {appid}: could not keep the answer, it will be asked again: {err}")
+    return 0
+
+
 SHADER_REPLAY = os.environ.get("RETROFORGE_SHADER_REPLAY_CLI", "/usr/lib/retroforge/shader-replay")
 GAME_URL = re.compile(r"steam://rungameid/(\d+)")
 
 
 def launch_game(appid):
-    """OGUI's launch of appid: planned (Refused: exit 1, nothing started), its core files off unless the
-    player turned crash dumps on (the soft limit only), its shaders replayed, then run_built."""
+    """OGUI's launch of appid: planned (Refused: exit 1, nothing started), its anti-cheat agreed to
+    (may_start), its core files off unless the player turned crash dumps on (the soft limit only), its
+    shaders replayed, then run_built."""
     try:
         launch = built_plan(appid)
     except Refused as why:
@@ -2093,6 +2150,9 @@ def launch_game(appid):
     os.environ["RETROFORGE_STEAM_ROOT"] = STEAM_ROOT
     if launch["prefix"]:
         launch_files.play(*launch["tools"])
+    stopped = may_start(appid, launch)
+    if stopped:
+        return stopped
     if not crash_dumps.wanted():
         try:
             resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
@@ -2124,7 +2184,7 @@ def main(argv):
         if cmd == "check":
             print("built")
             return 0
-        return run_built(appid, launch)
+        return may_start(appid, launch) or run_built(appid, launch)
     if cmd == "restore-resolution" and len(argv) == 5 and argv[1].isdigit():
         sizes = [re.fullmatch(r"(\d+)x(\d+)", a) for a in argv[3:]]
         if all(sizes):

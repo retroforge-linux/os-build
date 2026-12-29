@@ -19,6 +19,9 @@ extends RefCounted
 ## A question nobody waits for any more is closed: steam-direct's wait ran out, a newer launch asks
 ## instead, or the launch was ended (Exit game kills steam-direct, which leaves its question behind).
 ## Left open, it kept the controller away from the game that started anyway.
+##
+## anticheat_warning.gd extends this for its own question: what is asked and answered is in _file, _words,
+## _reply and _answered.
 
 const Xdg := preload("xdg.gd")
 
@@ -59,10 +62,33 @@ static func ask_dir() -> String:
 	return Xdg.runtime_dir().path_join("retroforge")
 
 
+## The question's files in ask_dir: <this>.json, answered in <this>.answer.
+func _file() -> String:
+	return "cloud-conflict"
+
+
+## What the dialog says for req: [message, confirm button (the focused one), cancel button, what B answers
+## (true: the confirm button, false: the cancel button, null: nothing)].
+func _words(req: Dictionary) -> Array:
+	return [question(req), "Use Steam Cloud", "Use this device", null]
+
+
+## What the answer file says, beside the question's token.
+func _reply(confirmed: bool) -> Dictionary:
+	return {"side": "remote" if confirmed else "local"}
+
+
+## The question was answered: said in the log, and to the player.
+func _answered(req: Dictionary, confirmed: bool) -> void:
+	logger.info("%s: keeping %s's saves" % [req.get("name", ""), "Steam Cloud" if confirmed else "this device"])
+	notification_manager.show(Notification.new("%s: keeping %s saves; the other copy is backed up" % [
+		str(req.get("name", "")), "Steam Cloud's" if confirmed else "this device's"]))
+
+
 func _look() -> void:
 	while is_instance_valid(_tree.root):
 		await _tree.create_timer(POLL).timeout
-		var path := ask_dir().path_join("cloud-conflict.json")
+		var path := ask_dir().path_join(_file() + ".json")
 		var req = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
 		if not req is Dictionary:
 			req = {}
@@ -105,9 +131,9 @@ func _ask(req: Dictionary) -> void:
 	_seen = str(req["token"])
 	var dialog := _tree.get_first_node_in_group("dialog") as Dialog
 	if not dialog:
-		logger.warn("no OGUI dialog to ask about %s's Cloud conflict; the launch goes on after its wait" % req.get("name", ""))
+		logger.warn("%s: no OGUI dialog to ask with (%s); its launch waits in vain" % [req.get("name", ""), _file()])
 		return
-	logger.info("%s: Cloud conflict, asking" % req.get("name", ""))
+	logger.info("%s: asking (%s)" % [req.get("name", ""), _file()])
 	_req = req
 	_dialog = dialog
 	_cancel_was_visible = dialog.cancel_visible
@@ -116,7 +142,8 @@ func _ask(req: Dictionary) -> void:
 	if global_state_machine.has_state(in_game_state):
 		popup_state_machine.push_state(asking_state)
 	dialog.choice_selected.connect(_on_choice, CONNECT_ONE_SHOT)
-	dialog.open(null, question(req), "Use Steam Cloud", "Use this device")
+	var words := _words(req)
+	dialog.open(null, words[0], words[1], words[2], words[3])
 
 
 ## Back on top when the popups were cleared under the open question (a menu's Resume): the game
@@ -126,20 +153,20 @@ func _hold_input() -> void:
 		popup_state_machine.push_state(asking_state)
 
 
-func _on_choice(cloud: bool) -> void:
+func _on_choice(confirmed: bool) -> void:
 	var req := _req
 	_close()
-	var answer := ask_dir().path_join("cloud-conflict.answer")
+	var answer := ask_dir().path_join(_file() + ".answer")
 	var f := FileAccess.open(answer + ".tmp", FileAccess.WRITE)
 	if f == null:
-		logger.warn("could not answer the Cloud conflict: %s" % error_string(FileAccess.get_open_error()))
+		logger.warn("could not write %s: %s" % [answer, error_string(FileAccess.get_open_error())])
 		return
-	f.store_string(JSON.stringify({"token": str(req["token"]), "side": "remote" if cloud else "local"}))
+	var reply := _reply(confirmed)
+	reply["token"] = str(req["token"])
+	f.store_string(JSON.stringify(reply))
 	f.close()
 	DirAccess.rename_absolute(answer + ".tmp", answer)
-	logger.info("%s: keeping %s's saves" % [req.get("name", ""), "Steam Cloud" if cloud else "this device"])
-	notification_manager.show(Notification.new("%s: keeping %s saves; the other copy is backed up" % [
-		str(req.get("name", "")), "Steam Cloud's" if cloud else "this device's"]))
+	_answered(req, confirmed)
 
 
 ## The launch no longer waits for an answer: the question goes, unanswered.

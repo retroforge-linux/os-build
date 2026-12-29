@@ -14,8 +14,10 @@
 #     win), the size chosen in Game settings, fast cores;
 #     Steam's API through steamcli; the game's install scripts through Valve's evaluator, once per prefix
 #     and again on a change, never stopping the game; a Linux build under FEX; branches; an update holding
-#     the game; Steam Cloud before and after, a conflict asked about; and every refusal saying why.
+#     the game; Steam Cloud before and after, a conflict asked about; a game with an anti-cheat asked
+#     about before its first start; and every refusal saying why.
 # The runtime, Proton, Valve's evaluator, FEX and steamcli are stubs that record how they were called;
+# Steam's store is a folder ($T/store/<appid>);
 # Steam's app cache is written by tests/lib-steam-appinfo.py.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -101,7 +103,14 @@ printf '{"ICD": {"api_version": "1.4.363", "library_arch": "64", "library_path":
 DENV=(env -u RETROFORGE_STEAM_ROOT -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u RETROFORGE_STEAM_DIRECT
       -u SteamAppId -u STEAM_COMPAT_CONFIG -u STEAM_COMPAT_DATA_PATH -u DISPLAY -u RETROFORGE_GAMESCOPE_NESTED_W
       -u RETROFORGE_GAMESCOPE_NESTED_H HOME="$H" RETROFORGE_PROC="$T/proc"
-      RETROFORGE_STEAM_LIBRARY="$LIBRARY" RETROFORGE_VULKAN_ICD="$T/turnip_icd.json")
+      RETROFORGE_STEAM_LIBRARY="$LIBRARY" RETROFORGE_VULKAN_ICD="$T/turnip_icd.json"
+      RETROFORGE_STEAM_STORE_API="file://$T/store/")
+store_says() {  # store_says <appid> [category id...]: the game's page on Steam's store
+  local ids=""; local app="$1"; shift
+  for id in "$@"; do ids="$ids${ids:+,}{\"id\":$id,\"description\":\"x\"}"; done
+  mkdir -p "$T/store"; printf '{"%s":{"success":true,"data":{"categories":[%s]}}}' "$app" "$ids" >"$T/store/$app"
+}
+store_says 5550 2 22
 direct() {  # direct [VAR=value...] -- args...
   local -a vars=()
   while [ "$1" != -- ]; do vars+=("$1"); shift; done; shift
@@ -857,6 +866,81 @@ direct "${BENV[@]}" RETROFORGE_STEAMCLIENT_LIBS="$T/none" RETROFORGE_STEAM_CLIEN
   && [ "$(built_env UMU_ID)" = 5550 ] && ! grep -q "client DLLs" <<<"$ERR" \
   && ok "without steamcli's libraries: the game alone with UMU_ID, nothing fetched, ~/.steam untouched" || bad "calls=$(cat "$T/steamcli.calls" 2>&1) err=$ERR"
 rm -rf "$H/.steam"; cp -a "$T/dotsteam.orig" "$H/.steam"
+
+CASE="anti-cheat"
+# A game whose Steam calls steamcli answers and that has an anti-cheat asks the player before its first
+# start (ANTI-CHEAT; user, 2026-12-29: once per game): VAC from its store page, Easy Anti-Cheat and
+# BattlEye from its files.
+AENV=("${SAPI[@]}" RETROFORGE_STEAM_ASK_DIR="$T/ask" RETROFORGE_STEAM_CONFLICT_WAIT=5)
+NOTE="$H/.local/share/retroforge/stores/notices-steam"; mkdir -p "${NOTE%/*}"
+KEPT="$CACHE/5550.anticheat.json"
+build_is() {  # build_is <build id>: the manifest of an update
+  acf "$S" 5550 Built 4
+  sed -i "s/^\t\"name\".*/\t\"name\"\t\t\"Built Game\"\n\t\"buildid\"\t\t\"$1\"/" "$S/steamapps/appmanifest_5550.acf"
+}
+says() {  # says start|stop: the plugin's answer, once the launch asks
+  ( for _ in $(seq 100); do [ -f "$T/ask/anticheat-warning.json" ] && break; sleep 0.05; done
+    python3 -c 'import json,os,sys; d=sys.argv[1]; r=json.load(open(d+"/anticheat-warning.json")); json.dump(r, open(d+"/asked", "w")); json.dump({"token": r["token"], "choice": sys.argv[2]}, open(d+"/a", "w")); os.replace(d+"/a", d+"/anticheat-warning.answer")' \
+      "$T/ask" "$1" 2>/dev/null ) &
+}
+asked() { python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert isinstance(r["pid"], int) and r["token"].split("-")[1] == str(r["pid"]); print(r["appid"], r["name"], "+".join(r["anticheat"]), sep="|")' "$T/ask/asked" 2>&1; }
+agreed() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("5550", {}).get("anticheat", ""))' "$GAMES" 2>/dev/null; }
+again() { reset_built; rm -rf "$T/ask"; : >"$NOTE"; }
+client_cdn ""; build_is 1; rm -f "$KEPT" "$GAMES"
+again; direct "${AENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ ! -e "$T/ask" ] && ok "a game with none: it starts, nothing asked" || bad "rc=$RC err=$ERR"
+
+build_is 2; store_says 5550 2 8 22
+again; direct "${AENV[@]}" -- check 5550
+[ "$RC" = 0 ] && [ "$OUT" = built ] && [ ! -e "$T/ask" ] && ok "check never asks" || bad "rc=$RC out=$OUT err=$ERR"
+again; says stop; direct "${AENV[@]}" -- run 5550; wait
+[ "$(asked)" = "5550|Built Game|Valve Anti-Cheat (VAC)" ] && ok "VAC on its store page: asked, with the game's name, the anti-cheat and the pid that waits" || bad "asked=$(asked) err=$ERR"
+[ "$RC" = 1 ] && [ ! -e "$T/built.args" ] && [ ! -e "$T/steamcli.calls" ] && [ -z "$(agreed)" ] && [ ! -s "$NOTE" ] \
+  && [ ! -e "$T/ask/anticheat-warning.json" ] && [ ! -e "$T/ask/anticheat-warning.answer" ] \
+  && ok "Don't start: exit 1, nothing started or synced, no error shown to the player, nothing kept" || bad "rc=$RC kept=$(agreed) note=$(cat "$NOTE") calls=$(cat "$T/steamcli.calls" 2>&1) err=$ERR"
+again; direct "${AENV[@]}" RETROFORGE_STEAM_CONFLICT_WAIT=1 -- run 5550
+[ "$RC" = 1 ] && [ ! -e "$T/built.args" ] && [ -z "$(agreed)" ] && [ ! -e "$T/ask/anticheat-warning.json" ] \
+  && [ "$(cat "$NOTE")" = "could not start: it uses Valve Anti-Cheat (VAC), and the warning about that was not answered" ] \
+  && ok "no answer: not started, and the player is told why" || bad "rc=$RC note=$(cat "$NOTE") err=$ERR"
+again; says start; direct "${AENV[@]}" -- run 5550; wait
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ "$(agreed)" = vac ] && ok "Start anyway: it starts, and that is kept" || bad "rc=$RC kept=$(agreed) err=$ERR"
+rm "$T/store/5550"
+again; direct "${AENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ ! -e "$T/ask" ] && ! grep -q "store did not say" <<<"$ERR" \
+  && ok "the next start goes straight in, the store not asked again for the same build" || bad "rc=$RC err=$ERR"
+
+# An update brings another one, deep in the folder as Unreal games ship it, in any case.
+build_is 3; store_says 5550 8; mkdir -p "$B/Proj/Binaries/Win64/battleye"
+again; says stop; direct "${AENV[@]}" -- run 5550; wait
+[ "$RC" = 1 ] && [ "$(asked)" = "5550|Built Game|Valve Anti-Cheat (VAC)+BattlEye" ] && [ "$(agreed)" = vac ] \
+  && ok "an update that adds BattlEye: asked again, what was agreed to before kept" || bad "rc=$RC asked=$(asked) kept=$(agreed) err=$ERR"
+again; says start; direct "${AENV[@]}" -- run 5550; wait
+again; direct "${AENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ ! -e "$T/ask" ] && [ "$(agreed)" = "vac battleye" ] && ok "agreed to: both kept, not asked again" || bad "rc=$RC kept=$(agreed) err=$ERR"
+rm -r "$B/Proj"; build_is 4; store_says 5550
+again; direct "${AENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ ! -e "$T/ask" ] && [ "$(agreed)" = "vac battleye" ] && ok "an update that drops them: not asked" || bad "rc=$RC kept=$(agreed) err=$ERR"
+
+# With no network the files still say it, and VAC is asked about once the store answers.
+rm -f "$GAMES" "$T/store/5550"; build_is 5
+again; direct "${AENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ ! -e "$T/ask" ] && grep -q "Steam's store did not say whether it uses VAC" <<<"$ERR" \
+  && ok "the store out of reach: the game starts, and that is said" || bad "rc=$RC err=$ERR"
+store_says 5550 8
+again; says stop; direct "${AENV[@]}" -- run 5550; wait
+[ "$RC" = 1 ] && [ "$(asked)" = "5550|Built Game|Valve Anti-Cheat (VAC)" ] && ok "asked at the next start, when it answers" || bad "rc=$RC asked=$(asked) err=$ERR"
+rm "$T/store/5550"; build_is 6; : >"$B/start_protected_game.exe"
+again; says stop; direct "${AENV[@]}" -- run 5550; wait
+[ "$RC" = 1 ] && [ "$(asked)" = "5550|Built Game|Easy Anti-Cheat" ] && ok "Easy Anti-Cheat's launcher in its files: asked with no network" || bad "rc=$RC asked=$(asked) err=$ERR"
+
+# Its shaders are not replayed before the answer, and a game whose Steam calls go nowhere is not asked about.
+printf '#!/bin/sh\necho replay >>"%s"\n' "$T/ac.replay" >"$T/ac-replay"; chmod +x "$T/ac-replay"
+again; says stop; direct "${AENV[@]}" RETROFORGE_SHADER_REPLAY_CLI="$T/ac-replay" -- launch steam://rungameid/5550; wait
+[ "$RC" = 1 ] && [ ! -e "$T/ac.replay" ] && [ ! -e "$T/built.args" ] && [ -f "$T/ask/asked" ] && ok "launch: asked before the shaders are replayed" || bad "rc=$RC replay=$(cat "$T/ac.replay" 2>&1) err=$ERR"
+again; direct "${AENV[@]}" RETROFORGE_STEAMCLIENT_LIBS="$T/none" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ ! -e "$T/ask" ] && ok "its Steam calls not answered by steamcli: not asked" || bad "rc=$RC err=$ERR"
+rm -f "$B/start_protected_game.exe" "$KEPT" "$GAMES" "$NOTE"; rm -rf "$T/ask" "$H/.steam"; cp -a "$T/dotsteam.orig" "$H/.steam"
+acf "$S" 5550 Built 4; store_says 5550 2 22; reset_built
 
 CASE="built: install scripts"
 # STEAM'S INSTALL SCRIPTS: the game's scripts run once per prefix with Valve's evaluator through its
