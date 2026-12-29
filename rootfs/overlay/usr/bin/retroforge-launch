@@ -151,7 +151,7 @@ import gui_mouse  # noqa: E402
 from launch_common import (CONFIG_HOME, EMU_DATA_DIR, EMU_DIR, ENV, HOME, VRAM_REPORT_LIMIT_VARS,  # noqa: E402
                            Exit, device_field, emulator_child, log)
 from launch_def import (FILE, ROM, SEED_BOARD_DIR, SYSTEM, SYSTEM_ID, TEXT, apply_system_settings,  # noqa: E402
-                        dual_screen, emulator_for, load_definition, missing_requirement,
+                        dual_screen, emulator_for, load_definition, make_folders, missing_requirement,
                         missing_requirements, seed_first_run,
                         sync_files, systems_of)
 from launch_formats import FORMATS, prepare_readable  # noqa: E402
@@ -498,6 +498,7 @@ def run(argv):
     args = ([boot if a == ROM else a.replace(SYSTEM, system)
              for a in definition["system_args"].get(system, []) + definition["args"]]
             if rom is not None else definition["gui_args"])
+    make_folders(emulator, definition["folders"])
     seed_first_run(emulator, definition["seed"])
     sync_files(emulator, definition["sync"])
     achievements.apply(emulator, definition["achievements"], HOME, log_warning)

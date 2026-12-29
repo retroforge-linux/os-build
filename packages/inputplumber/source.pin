@@ -84,7 +84,13 @@
 #         to the composite device as one batch, which handles the batch's releases, then its layer
 #         activations, then its other presses; a read holding an input twice is left as it is.
 #         Tests in layers_test.rs. Drop once upstream carries it.
+#   0009  upstream PR #779 (griffi-gh, merged 2026-11-20, 8ceeeea0), as it is there: a change of target
+#         devices that adds two at once (a PC game's Xbox 360 pad and the touchpad beside it, OGUI
+#         0085 and 0087) could attach one before the creation was reported done; its path then stayed
+#         in the attach queue, and every later change was deferred for good, with only a debug line.
+#         Pocket Max, 2026-12-29: the pad stayed an Xbox 360 one in every emulator after a Steam
+#         game, ten requests for ds5-edge unanswered. In v0.85.0: drop at that version or later.
 name: inputplumber
 pkgbuild_local: PKGBUILD
-patches: 0001-feat-Input-Layers-add-input-layers-to-map-button-com.patch 0002-feat-Input-Layers-emit-events-when-a-layer-activatio.patch 0003-fix-Input-Layers-release-layer-outputs-before-loadin.patch 0004-fix-DBus-threshold-axis-and-trigger-input-a-profile-translated.patch 0005-perf-wait-for-input-instead-of-polling-source-and-target-devices.patch 0006-feat-SSC-Qualcomm-Sensor-Core-accelerometer-and-gyro.patch 0007-feat-Gyro-a-device-profile-can-aim-with-the-gyro-as-a-stick-or-the-mouse.patch 0008-fix-Input-Layers-handle-a-layer-activation-first-in-its-frame.patch
+patches: 0001-feat-Input-Layers-add-input-layers-to-map-button-com.patch 0002-feat-Input-Layers-emit-events-when-a-layer-activatio.patch 0003-fix-Input-Layers-release-layer-outputs-before-loadin.patch 0004-fix-DBus-threshold-axis-and-trigger-input-a-profile-translated.patch 0005-perf-wait-for-input-instead-of-polling-source-and-target-devices.patch 0006-feat-SSC-Qualcomm-Sensor-Core-accelerometer-and-gyro.patch 0007-feat-Gyro-a-device-profile-can-aim-with-the-gyro-as-a-stick-or-the-mouse.patch 0008-fix-Input-Layers-handle-a-layer-activation-first-in-its-frame.patch 0009-fix-CompositeDevice-don-t-queue-target-devices-that-are-already-attached.patch
 pkgrel_suffix: 1

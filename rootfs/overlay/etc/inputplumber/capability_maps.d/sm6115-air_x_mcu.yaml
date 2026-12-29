@@ -8,18 +8,21 @@
 # sm8250-pocket_max_mcu.yaml for the full argument). ROCKNIX's map for this pad (devices/SM6115/
 # filesystem/usr/share/inputplumber/capability_maps/mangmi_airx.yaml) restates twenty-one rows the
 # default translation already produces -- Guide, Start/Select, bumpers, triggers, sticks, stick
-# clicks, the hat D-pad. Those are gone. What remains is the two things the default cannot know:
+# clicks, the hat D-pad. Those are gone. What remains is what the default cannot know:
 #
 #   Face buttons     The driver reports Nintendo labels: the button in the SOUTH position is
 #                    BTN_EAST (BTN_B), east is BTN_SOUTH (BTN_A), north is BTN_WEST (BTN_Y), west
 #                    is BTN_NORTH (BTN_X). The four rows below put each code back on its physical
 #                    position, exactly as ROCKNIX's map does.
 #
+#   Back button      BTN_BACK, the curved arrow left of Home (product photo, 2026-12-29) -> QuickAccess,
+#                    the quick bar, as on the other boards with a Back button. Home is BTN_MODE,
+#                    Guide by default.
+#
 # No paddle rows: ROCKNIX's map still claims BTN_C / BTN_Z for M1/M2, but the driver revision we
 # carry (ROCKNIX 0009 at its 2026-10-06 state, kernel/patches/0760) never emits those codes -- its
 # Air X key set is A/B/X/Y, TL/TR, THUMBL/THUMBR, SELECT/START/MODE and BTN_BACK, plus the analog
-# triggers on ABS_Z/ABS_RZ, all of which the default translation already handles. Which physical
-# button BTN_BACK is on this board is unknown until it is pressed; map it here once that is known.
+# triggers on ABS_Z/ABS_RZ, all of which the default translation already handles.
 version: 2
 kind: CapabilityMap
 name: MANGMI Air X MCU joypad
@@ -62,3 +65,12 @@ mapping:
       target_event:
           gamepad:
               button: West
+    - name: Back Button
+      source_events:
+          - evdev:
+                event_type: KEY
+                event_code: BTN_BACK
+                value_type: button
+      target_event:
+          gamepad:
+              button: QuickAccess

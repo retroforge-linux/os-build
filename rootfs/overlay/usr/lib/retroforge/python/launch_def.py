@@ -43,6 +43,8 @@
 #    "window_size": {"lines": {"psx": 240},        for a fullscreen emulator, the games display sized to
 #                    "scale": {...}},              its picture for the run (below)
 #    "seed": [{"file": "x.ini", "to": ".config/x/x.ini"}],   first-run settings (below)
+#    "folders": [".config/x/saves"],              folders under $HOME made before every start, for an
+#                                                  emulator that drops a configured folder it cannot find
 #    "sync": [{"file": "x.txt", "to": "roms/x/x.txt"}],      RetroForge's own files, kept current (below)
 #    "install": [{"from": "bios/fw.bin",            a one-time step with the emulator's own binary
 #                 "unless": ".config/x/fw/ok",       (below); paths under $HOME
@@ -145,7 +147,7 @@ SEED_BOARD_DIR = os.path.join(HOME, ".config", "retroforge", "seed-board")
 SYSTEM_ID = re.compile(r"[a-z0-9_]+")
 DEFINITION_KEYS = {"format", "root", "binary", "args", "gui_args", "gui_requires", "system_args", "system_requires",
                    "system_settings", "env",
-                   "seed", "sync", "install", "stub", "core_dumps", "exit_resend",
+                   "seed", "folders", "sync", "install", "stub", "core_dumps", "exit_resend",
                    "gamepad_profile", "gui_mouse", "achievements", "secondary_window_title", "dual_screen_args",
                    "window_size", "reset", "footprint", "notes"}
 EXIT_RESEND_MAX = 30  # s: an exit_resend longer than this is a typo, not a plan
@@ -327,6 +329,9 @@ def load_definition(emulator):
     if exit_resend is not None and not (isinstance(exit_resend, (int, float)) and not isinstance(exit_resend, bool)
                                         and 0 < exit_resend <= EXIT_RESEND_MAX):
         raise bad(f"exit_resend must be a number of seconds, more than 0 and at most {EXIT_RESEND_MAX}")
+    folders = d.get("folders", [])
+    if not (isinstance(folders, list) and all(safe_relative(p) and "{" not in p for p in folders)):
+        raise bad("folders must be a list of paths under $HOME, relative, without '..' or braces")
     reset = d.get("reset", [])
     if not (isinstance(reset, list) and all(emu_reset.reset_entry_ok(p, safe_relative) for p in reset)):
         raise bad(f"reset must be a list of paths under $HOME, relative, without '..' or braces, of at least "
@@ -347,7 +352,7 @@ def load_definition(emulator):
             "sync": sync, "install": install, "stub": stub, "core_dumps": core_dumps,
             "exit_resend": exit_resend, "gamepad_profile": gamepad_profile, "gui_mouse": mouse, "achievements": cheevos,
             "secondary_window_title": title, "dual_screen_args": dual_screen_args, "window_size": size,
-            "reset": reset, "footprint": footprint}
+            "folders": folders, "reset": reset, "footprint": footprint}
 
 
 def regex_ok(pattern):
@@ -452,6 +457,15 @@ def follow_pad(emulator, dst):
         log(f"warning: {emulator}: could not point {dst} at the DualSense Edge pad: {err}")
         return
     log(f"{emulator}: {dst} named an old pad (Xbox One Elite 2 or 360): now the DualSense Edge pad")
+
+
+def make_folders(emulator, folders):
+    """Make the definition's "folders" that are missing. One that cannot be made does not stop the start."""
+    for folder in folders:
+        try:
+            os.makedirs(os.path.join(HOME, folder), exist_ok=True)
+        except OSError as err:
+            log(f"warning: {emulator}: could not make {folder}: {err}")
 
 
 def seed_first_run(emulator, seed):

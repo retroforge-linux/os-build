@@ -205,6 +205,22 @@ for m in "AYANEO Pocket DS" "AYANEO Pocket EVO" "AYANEO Pocket S 1K" "AYANEO Poc
     || bad "$m: RETROFORGE_FACE_LABELS is '$(value "$m" RETROFORGE_FACE_LABELS)'"
 done
 
+# The menu buttons as printed (RETROFORGE_BUTTON_ICONS): known slots, icons the plugin has, and only on boards.
+CASE="button icons"
+icons_dir="$ROOT/apps/ogui-retroforge-plugin/plugin/buttons"; wrong=""; boards=0
+while IFS= read -r m; do
+  v="$(value "$m" RETROFORGE_BUTTON_ICONS)"
+  [ -n "$v" ] && boards=$((boards+1))
+  for pair in $v; do
+    case "${pair%%=*}" in guide|quickaccess|start|select) ;; *) wrong="$wrong $m:$pair" ;; esac
+    [ -f "$icons_dir/${pair#*=}.svg" ] || wrong="$wrong $m:$pair"
+  done
+done < <(sed -n 's/^ *"\([^"]*\)") *profile=[a-z0-9-][a-z0-9-]* ;;$/\1/p' "$DEVENV")
+[ -z "$wrong" ] && [ "$boards" -ge 38 ] && ok "$boards boards name icons the plugin has" || bad "$boards boards;$wrong"
+[ "$(value "Anbernic RG DDS" RETROFORGE_BUTTON_ICONS)" = "guide=dev_r quickaccess=home start=dev_st select=dev_se" ] \
+  && ok "RG DDS: R is the main menu, the house the quick bar" || bad "RG DDS: '$(value "Anbernic RG DDS" RETROFORGE_BUTTON_ICONS)'"
+[ -z "$(value "some board nobody knows" RETROFORGE_BUTTON_ICONS)" ] && ok "an unknown board keeps the plain icons" || bad "an unknown board has icons"
+
 # =================================================================================================
 # Automatic GPU ceiling (powerstation 0005 through powerstation-start): every SM8250 board shares the
 # sm8250.dtsi GPU table (kernel 1120/1122, up to 905 MHz) and runs it automatically only up to 800.
@@ -227,6 +243,47 @@ done < <(sed -n 's/^ *"\([^"]*\)") *profile=[a-z0-9-][a-z0-9-]* ;;$/\1/p' "$DEVE
 grep -qx "RETROFORGE_GPU_AUTO_MAX_MHZ=''" <<<"$(report "some board nobody knows")" \
   && ok "an unknown board reports it, empty" || bad "an unknown board does not report RETROFORGE_GPU_AUTO_MAX_MHZ empty"
 
+
+# =================================================================================================
+CASE="controller configs"
+# etc/inputplumber: a wrong name or id there fails silently (the pad or a button is just missing). Each
+# config is for a board we build, no board has two, and each source's map and gpio-keys/pad name exist.
+out="$(python3 - "$ROOT" <<'PYIP'
+import glob, os, re, sys
+root = sys.argv[1]; ip = root + "/rootfs/overlay/etc/inputplumber/"
+read = lambda f: re.sub(r"(?m)^\s*#.*$", "", open(f).read())
+UPSTREAM = {"rsinput1", "dinput_generic", "aya9"}  # maps InputPlumber ships that our configs use
+bad = []
+dts = "".join(open(f).read() for f in glob.glob(root + "/kernel/dts/qcom/*.dts*"))
+patches = "".join(open(f, errors="replace").read() for f in glob.glob(root + "/kernel/patches/*.patch"))
+boards = set(re.findall(r'(?m)^\tmodel = "([^"]+)"', dts)) | set(re.findall(r'"([a-z0-9]+,[a-z0-9-]+)"', dts))
+maps, used, seen = {}, set(), {}
+for f in glob.glob(ip + "capability_maps.d/*.yaml"):
+    id = re.search(r"(?m)^id: (\S+)", read(f)).group(1)
+    if id in maps or id in UPSTREAM: bad.append(f"map id {id} twice")
+    maps[id] = f
+for f in sorted(glob.glob(ip + "devices.d/50-*.yaml")):
+    t = read(f); name = os.path.basename(f)
+    head, sources = t.split("source_devices:")
+    for value in re.findall(r"value: (.+)", head):
+        value = value.strip()
+        if value not in boards: bad.append(f"{name}: no board {value}")
+        if value in seen: bad.append(f"{name}: {value} is in {seen[value]} too")
+        seen[value] = name
+    for id in re.findall(r"capability_map_id: (\S+)", sources):
+        used.add(id)
+        if id not in maps and id not in UPSTREAM: bad.append(f"{name}: no map {id}")
+    for source in re.findall(r"evdev:\s*\n\s+name: ([^\n]+)", sources):
+        source = source.strip().strip('"')
+        if source in ("AYANEO Controller", "AYANEO DEVICE", "adc-joystick", "pwm-vibrator", "pm8xxx_vib_ffmemless", "aw86927-haptics"):
+            continue  # a USB pad's own name, or a mainline driver's
+        if f'"{source}"' not in dts and source + " {" not in dts and f'"{source}"' not in patches:
+            bad.append(f"{name}: nothing is called {source}")
+bad += [f"map {id} is not used" for id in maps if id not in used]
+print("\n".join(bad))
+PYIP
+)"
+[ -z "$out" ] && ok "every config, map and input device name fits the boards we build" || bad "$out"
 
 echo
 echo "test-device-env.sh: $PASS passed, $FAIL failed"

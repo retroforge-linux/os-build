@@ -2,7 +2,7 @@
 #
 # MANGMI Pocket Max (sm8250-mangmi-pocket-max.dts). Upstream describes no MANGMI board at any
 # release, and this one could not adopt an upstream description even if it did: the pad is an SPI
-# MCU on its own driver -- `compatible = "mangmi,pocket-max-joypad"`, kernel/patches/0037 -- that
+# MCU on its own driver -- `compatible = "mangmi,pocket-max-joypad"`, kernel/patches/0755 -- that
 # nothing else in the tree or upstream's uses. So the capability map stays ours
 # (capability_maps.d/sm8250-pocket_max_mcu.yaml, id sm8250_pocket_max_mcu); only the shape of this
 # file follows upstream's ARM configs.
@@ -34,11 +34,11 @@
 # touchpad. Steam, GOG and Epic games still get the 360 pad while they run (OpenGamepadUI patch 0087),
 # unless set to DualSense in Game settings > Controller (its per-game gamepad_profile_target, 0099).
 #
-# THE KEYBOARD TARGET IS GONE, and that follows from the `...` button moving to gamepad QuickAccess
+# THE KEYBOARD TARGET IS GONE, and that follows from the Back button moving to gamepad QuickAccess
 # (2026-09-06, settled by a press on an AYN Thor Lite running upstream's ret1). It was here for
 # exactly one reason -- the capability map used to send KEY_BACK to keyboard F1 -- and with that row
 # retargeted, nothing in this composite produces a keyboard capability at all. The joypad's whole
-# key set is BTN_* plus that single KEY_BACK (kernel/patches/0037), and the pwm-vibrator is
+# key set is BTN_* plus that single KEY_BACK (kernel/patches/0755), and the pwm-vibrator is
 # force-feedback only, so the target had nothing left to carry. 50-ayn_thor_lite.yaml and upstream's
 # Retroid configs emit one pad alone for the same reason; the rp6 and nova configs keep a
 # keyboard target only because their gpio-keys volume-up node is a source, which it is not here.

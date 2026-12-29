@@ -51,3 +51,39 @@ of a retail unit would still settle.
 Open: Pocket S special editions (real photos), Pocket DMG limited editions, Odin 2 Mini other
 colours / retail units, Thor Lite own photo, Air X per-MQ, Air Y / Y Pro retail photos, Pocket FIT
 Elite own photo, Pocket S Mini black unit.
+
+# The menu buttons per board
+
+The rule on every board: Home opens the main menu (Guide), Back the quick bar (QuickAccess). On the RG DDS the
+house is the quick bar and R the main menu, chosen on the device 2026-12-27. Pressed and confirmed on the MANGMI
+Pocket Max, 2026-12-29.
+
+Prompts use one plain icon set (the plugin's button_icons.gd, drawn by make-buttons.py). While the board's own
+pad is in use, its menu buttons look as they do on it: `RETROFORGE_BUTTON_ICONS` in its profile, icons `dev_*`
+in plugin/buttons/. A profile names a button only where a photo shows it and its button map settles what it
+does; the rest keep the plain icon. Printed on the boards, from product photos, 2026-12-29:
+
+| boards | Home | Back | Start | Select | others |
+|---|---|---|---|---|---|
+| MANGMI Pocket Max, Air X | home | dev_back | start | dev_screen | |
+| MANGMI Air Y, Air Y Pro | | | dev_st_caption | dev_se_caption | dev_m, the only menu button |
+| Retroid Pocket 5, 6, Nova, Duo, Duo Lite+ (1) | home | dev_back | start | dev_square | |
+| AYN Odin 2, Thor, Thor Lite (1) | home | dev_back | dev_start_line | dev_square_line | |
+| Retroid Pocket Mini, Mini V2 (1) | home | dev_back_square | start | dev_square | |
+| AYN Odin 2 Mini, Odin 2 Portal, Odin 3, Odin 3 Portal | home | dev_back_square | dev_start_line | dev_square_line | |
+| Retroid Pocket Flip 2 | home | | start | dev_square | |
+| Retroid Pocket Classic, Classic 6 | nothing printed | | | | |
+| AYN Odin | home | | dev_start | dev_select | |
+| Anbernic RG DDS | home | | dev_st | dev_se | dev_r, dev_ai, dev_dual_screen |
+| Anbernic RG 47G1 | dev_home_back, one key | | dev_start | dev_select | |
+| Anbernic RG 55G1 | dev_home_back, one key | | dev_menu_lines | dev_windows | dev_r |
+| AYANEO Pocket S, S2, S Mini, EVO, DS | | | dev_menu_lines | dev_windows | dev_aya, dev_equals; S2 dev_quad; EVO quickaccess; DS dev_screens, quickaccess, dev_list |
+| AYANEO Pocket ACE, MICRO 2 | | | dev_st_key | dev_se_key | dev_aya, dev_equals; ACE dev_quad, dev_turbo |
+| AYANEO Pocket DMG | | | dev_st_caption | dev_se_caption | dev_aya |
+| KONKR Pocket FIT, FIT Elite (1) | | | dev_menu_lines | dev_windows | dev_k, dev_equals, dev_quad, dev_screen_arrow |
+
+(1) No clear photo of its own: taken from its sibling. So are the Visionox and Rev Q variants.
+
+Open, for a press on a unit: which key sends F10 (Guide) and which Back on the RG 47G1 and 55G1; whether the
+MICRO 2's Home key (KEY_PROG1 in its map) is the one printed "=", as no house is on it; whether the Air Y and
+Air Y Pro have a Back key, which their devicetrees declare; the FIT Elite's Right-C2 and mode switch.

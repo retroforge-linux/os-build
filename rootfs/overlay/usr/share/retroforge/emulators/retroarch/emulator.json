@@ -4,9 +4,10 @@
     "seed retroforge.cfg, as .config/retroarch/retroforge/retroarch/retroarch.cfg, which XDG_CONFIG_HOME makes RetroArch's default config: RetroArch restarts itself without its arguments (a changed menu or video driver: frontend_unix_exec), and with --config alone it came back on factory settings (HW, Pocket Max, 2026-12-29). Not ~/.config/retroarch/retroarch.cfg: homes from releases that shipped RetroArch before hold one that hides the core downloader, and a seed never overwrites. RetroArch rewrites the whole file on exit, so no comments in it.",
     "core_updater_buildbot_cores_url: RetroArch has no default address on aarch64 Linux (config.def.h, DEFAULT_BUILDBOT_SERVER_URL is empty), so without it the Core Downloader lists nothing.",
     "Menu: ozone, RetroArch's own default. The AppImage has no menu icons, fonts or core info, and every menu but rgui is broken without them, so the catalog's data entries fetch libretro's with the download (user, 2026-12-29), of the icon themes only monochrome: Online Updater > Update Assets gets the others.",
+    "folders: RetroArch drops a configured save, state or screenshot folder that does not exist and falls back to one under XDG_CONFIG_HOME, which Delete settings would take (HW, Pocket Max, 2026-12-29), so they are made before it starts (assets and info come with the download).",
     "Folders: each is named in the seed, under ~/.config/retroarch: RetroArch's defaults would follow XDG_CONFIG_HOME. Cores, core info, assets and shaders there are writable (the AppImage's own data folders are in its read-only mount). Saves and states stay in RetroArch's own ~/.config/retroarch/saves and states, never ~/saves/<system>: a core could overwrite a standalone emulator's save of the same game there. system_directory is the shared ~/bios; the file browser starts in ~/roms.",
     "seed retroforge-ds5-edge.cfg: the pad's autoconfig, matched by ids (054c:0df2 = 1356/3570, InputPlumber's DualSense Edge). The sdl2 driver reads it through SDL's game controller API, whose button numbers are the same for every pad.",
-    "gamepad_profile guide-hotkeys.yaml: hold Guide for L1 load state, R1 save state, R2 fast-forward (held), Select RetroArch's menu, Start quit (pressed twice): F1, F2, F3, F5, F4 in the seed.",
+    "gamepad_profile guide-hotkeys.yaml: hold Guide for L1 load state, R1 save state, R2 fast-forward (held), Select RetroArch's menu, Start quit (pressed twice): F1, F2, F3, F5, F4 in the seed. RetroArch's own defaults on F3 (FPS display) and F5 (desktop window) are off there: it drops the menu press when another hotkey has the same key (input_driver.c, INP_FLAG_MENU_PRESS_CANCEL), so the menu never opened (HW, Pocket Max, 2026-12-29).",
     "gui_mouse false: games are played inside Open here, and the mouse would take L1, R1 and the right stick from them. RetroArch's menu is pad-driven.",
     "reset: the seeds and the per-core options, overrides and remaps (config/). Cores, saves and states stay."
   ],
@@ -22,6 +23,26 @@
     "XDG_CONFIG_HOME": "/home/player/.config/retroarch/retroforge"
   },
   "gamepad_profile": "guide-hotkeys.yaml",
+  "folders": [
+    ".config/retroarch/autoconfig",
+    ".config/retroarch/cheats",
+    ".config/retroarch/config",
+    ".config/retroarch/config/remaps",
+    ".config/retroarch/cores",
+    ".config/retroarch/database/rdb",
+    ".config/retroarch/downloads",
+    ".config/retroarch/logs",
+    ".config/retroarch/overlays",
+    ".config/retroarch/overlays/keyboards",
+    ".config/retroarch/playlists",
+    ".config/retroarch/records",
+    ".config/retroarch/records_config",
+    ".config/retroarch/saves",
+    ".config/retroarch/screenshots",
+    ".config/retroarch/shaders",
+    ".config/retroarch/states",
+    ".config/retroarch/thumbnails"
+  ],
   "seed": [
     {
       "file": "retroforge.cfg",

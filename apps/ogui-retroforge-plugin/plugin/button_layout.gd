@@ -45,6 +45,7 @@ extends RefCounted
 ## the InputPlumber D-Bus target (what the menus receive); the swap waits for them, MAX_WAIT at
 ## most.
 
+const ButtonIcons := preload("button_icons.gd")
 const SECTION := "retroforge"
 const KEY := "nintendo_layout"
 const OUT_DIR := "user://data/gamepad/profiles/nintendo"
@@ -70,6 +71,7 @@ var toggle_scene := load("res://core/ui/components/toggle.tscn") as PackedScene
 var logger := Log.get_logger("RetroForgeButtons", Log.LEVEL.INFO)
 var tree: SceneTree
 var _toggle: Control  # OGUI Toggle
+var _icons: RefCounted  # button_icons.gd: our icons, in place before the swap
 var _timer: Timer
 var _poll: Timer
 var _held := {}  # InputPlumber D-Bus event names currently pressed
@@ -81,6 +83,7 @@ const MAX_WAIT := 3.0
 ## Start watching OGUI's profile loads and apply the stored choice.
 func setup(scene_tree: SceneTree) -> RefCounted:
 	tree = scene_tree
+	_icons = ButtonIcons.new().setup()
 	_timer = Timer.new()
 	_timer.one_shot = true
 	_timer.wait_time = 0.5
@@ -132,6 +135,7 @@ func detach() -> void:
 	if "profile_filter" in launch_manager and (launch_manager.get("profile_filter") as Callable).get_object() == self:
 		launch_manager.set("profile_filter", Callable())
 	_sync_icons(false)
+	_icons.detach()
 	if is_instance_valid(_toggle):
 		_toggle.queue_free()
 	for t in [_timer, _poll]:
@@ -239,7 +243,7 @@ func _sync_icons(swap: Variant = null) -> void:
 		return
 	if swap == null:
 		swap = letters_swapped(settings)
-	var changed := false
+	var changed: bool = _icons.sync()
 	for mapping in input_icons._loaded.values():
 		if not mapping is InputIconMapping or bool(mapping.get_meta(ICON_META, false)) == swap:
 			continue

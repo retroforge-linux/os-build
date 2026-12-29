@@ -1,0 +1,27 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 29 Dec 2026 15:00:00 +0000
+Subject: [PATCH] LaunchManager: the quick bar button works in a game
+
+The profile a game gets only carried Guide, so a gamepad's own quick bar
+button reached the game as Guide + South and the quick bar stayed closed.
+
+Map it to ui_quick there too, unless the profile maps it itself.
+---
+diff --git a/core/global/launch_manager.gd b/core/global/launch_manager.gd
+--- a/core/global/launch_manager.gd
++++ b/core/global/launch_manager.gd
+@@ -833,6 +833,14 @@ func _with_guide_layer(profile_path: String) -> String:
+ 			"target_events": [{"dbus": combo[1]}],
+ 		})
+ 		changed = true
++	# The quick bar's own button: unmapped, it reaches the game as Guide + South and no menu opens
++	if not _find_button_mapping(profile["mapping"], "QuickAccess"):
++		profile["mapping"].append({
++			"name": "Quick bar (OpenGamepadUI)",
++			"source_event": {"gamepad": {"button": "QuickAccess"}},
++			"target_events": [{"dbus": "ui_quick"}],
++		})
++		changed = true
+ 	if not changed:
+ 		return profile_path
+ 

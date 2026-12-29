@@ -1,0 +1,26 @@
+From 8ceeeea05dbf7ad33fc5b250f633fa244914e5fd Mon Sep 17 00:00:00 2001
+From: griffi-gh <prasol258@gmail.com>
+Date: Thu, 29 Oct 2026 22:27:25 +0100
+Subject: [PATCH] fix(CompositeDevice): don't queue target devices that are
+ already attached
+
+Assisted-By: LLM
+---
+ src/input/composite_device/targets.rs | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/input/composite_device/targets.rs b/src/input/composite_device/targets.rs
+index 13bf4953..293b7768 100644
+--- a/src/input/composite_device/targets.rs
++++ b/src/input/composite_device/targets.rs
+@@ -296,6 +296,10 @@ impl CompositeDeviceTargets {
+     /// their attachment message.
+     pub fn finish_target_creation(&mut self, paths: Vec<String>) {
+         self.target_creation_in_progress = false;
++        // avoid queuing devices that are already attached.
++        let paths = paths
++            .into_iter()
++            .filter(|path| !self.target_devices.contains_key(path));
+         self.target_devices_queued.extend(paths);
+     }
+ 

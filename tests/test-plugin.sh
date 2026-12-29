@@ -1319,13 +1319,17 @@ CASE="zip"
 "$BUILD" "$T" >/dev/null && [ -f "$T/retroforge.zip" ] && ok "build.sh writes retroforge.zip" || bad "build.sh failed"
 sum1="$(sha256sum "$T/retroforge.zip" | cut -d' ' -f1)"
 mapfile -t files < <(python3 -c 'import sys,zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$T/retroforge.zip")
-want=(); for f in "$SRC"/*; do want+=("plugins/retroforge/$(basename "$f")"); done
+mapfile -t want < <(cd "$SRC" && find . -type f | sed 's|^\./|plugins/retroforge/|')
 [ "$(printf '%s\n' "${files[@]}" | sort)" = "$(printf '%s\n' "${want[@]}" | sort)" ] \
   && ok "holds exactly plugin/* under plugins/retroforge/ (where PluginLoader looks)" \
   || bad "zip contents: ${files[*]}"
 "$BUILD" "$T" >/dev/null
 [ "$(sha256sum "$T/retroforge.zip" | cut -d' ' -f1)" = "$sum1" ] \
   && ok "rebuilding gives the same bytes (store sha256 stays valid)" || bad "the zip changes between builds"
+
+CASE="buttons"
+mkdir -p "$T/buttons" && python3 "$ROOT/apps/ogui-retroforge-plugin/make-buttons.py" "$T/buttons" && diff -r "$T/buttons" "$SRC/buttons" >/dev/null \
+  && ok "plugin/buttons is what make-buttons.py draws" || bad "plugin/buttons is out of date: run apps/ogui-retroforge-plugin/make-buttons.py"
 
 CASE="image"
 # The assembler puts the zip where OGUI patch 0118 mounts system plugins from.
@@ -3562,7 +3566,7 @@ GD
     printf '  skip %s -- no OGUI project (set RETROFORGE_OGUI_PROJECT)\n' "$CASE"
   else
     mkdir -p "$RETROFORGE_OGUI_PROJECT/plugins/retroforge"
-    cp "$SRC"/* "$RETROFORGE_OGUI_PROJECT/plugins/retroforge/"
+    cp -R "$SRC"/* "$RETROFORGE_OGUI_PROJECT/plugins/retroforge/"
     for gd in "$SRC"/*.gd; do
       name="${gd##*/}"
       err="$("$GODOT" --headless --path "$RETROFORGE_OGUI_PROJECT" --check-only \
@@ -3577,7 +3581,7 @@ GD
     printf '  skip %s -- no OGUI project (set RETROFORGE_OGUI_PROJECT)\n' "$CASE"
   else
     mkdir -p "$OGUI_PROJECT/plugins/retroforge" "$T/updates/d"
-    cp "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
+    cp -R "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
     cat >"$T/updates/fake-update" <<'SH'
 #!/bin/bash
 # Fake retroforge-update. State in $FAKE_DIR: channel, staged (version), latest.<channel>, and
@@ -4456,7 +4460,7 @@ func run() -> void:
 	check("Help takes the part", Rows.add_to_help(self), true)
 	await frames()
 	var part: Node = help.find_child("RetroForgeEmulatorShortcuts", true, false)
-	check("a title, six combos, a note", part.get_child_count(), 8)
+	check("a title, five combos, a note", part.get_child_count(), 7)
 	var blank := []
 	for icon in part.find_children("*", "InputIcon", true, false):
 		var label: Label = icon.get_parent().get_child(icon.get_index() + 1)
@@ -4489,7 +4493,7 @@ func load_catalog() -> void:
 	await frames()
 	check("a ROM's section is Emulator", [page.button.visible, page.button.text], [true, "Emulator"])
 	check("it leads to the emulator's page and names the menu's buttons",
-		[page._apps.visible, page._apps.label.text, "Guide + Select" in page._apps.description], [true, "Settings for all arqN64 games", true])
+		[page._apps.visible, page._apps.label.text, "Home + Select" in page._apps.description], [true, "Settings for all arqN64 games", true])
 	page._apps.pressed.emit()
 	await frames()
 	check("the link opens Apps on that emulator", [menu_sm.current_state() == apps_state, screen.page.emulator_id, screen._list_focus.current_focus.get_meta("emulator")], [true, "arqn64", "arqn64"])
@@ -4518,10 +4522,59 @@ func load_catalog() -> void:
 		[texts.has("Buttons in a game"), texts.has("Emulator menu"), texts.find("Buttons in a game") < texts.find("Settings"),
 		texts.any(func(s): return s.begins_with("For every arqN64 game."))], [true, true, true, true])
 
+	# Our button icons in every gamepad's icon set: one size, and each pad's own face buttons
+	var icons := load("res://core/systems/input/input_icon_manager.tres") as InputIconManager
+	var sets := ["XBox 360", "PS5", "Switch", "Steam Deck", "Ayaneo 2021"]
+	var drawn := func(set_name: String, path: String): return icons.parse_path("joypad/" + path, set_name, InputIconManager.InputType.GAMEPAD)
+	var stock := {}
+	for s in sets:
+		stock[s] = drawn.call(s, "a") + drawn.call(s, "guide")
+	var ours = load(P + "button_icons.gd").new().setup()
+	check("our icons go into the loaded sets, once", [ours.sync(), ours.sync()], [true, false])
+	check("A is the bottom button's own mark on each", sets.map(func(s): return drawn.call(s, "a")[0] == ours.icon({"PS5": "cross", "Switch": "b"}.get(s, "a"))),
+		[true, true, true, true, true])
+	check("Guide is the house on all", sets.map(func(s): return drawn.call(s, "guide")[0] == ours.icon("home")), [true, true, true, true, true])
+	check("a set with no quick bar button still has none", drawn.call("XBox 360", "quickaccess").is_empty(), true)
+	var off_size := []
+	for slot in ours.SLOTS + ["a", "b", "x", "y", "cross", "circle", "square", "triangle"]:
+		var texture: Texture2D = ours.icon(ours.NAMES.get(slot, slot))
+		var used := texture.get_image().get_used_rect() if texture else Rect2i()
+		if not texture or texture.get_size() != Vector2(64, 64) or used.size[used.size.max_axis_index()] not in range(46, 51):
+			off_size.append([slot, used])
+	check("every icon is there, 64 x 64 with its shape 48 across", off_size, [])
+	ours.detach()
+	# The board's own menu buttons, only while its own pad is in use
+	ours.detach()
+	OS.set_environment("RETROFORGE_BUTTON_ICONS", "guide=dev_r quickaccess=home start=dev_st bogus=home select=nope")
+	OS.set_environment("RETROFORGE_DEVICE_NAME", "Anbernic RG DDS")
+	ours = load(P + "button_icons.gd").new().setup()
+	var slots := ["guide", "quickaccess", "start", "select"]
+	var shown := func(): return slots.map(func(slot): return drawn.call("XBox 360", slot))
+	var last_pad: String = icons.last_input_device
+	icons.last_input_device = "Anbernic RG DDS"
+	ours.sync()
+	check("the board's own pad: its buttons as printed", [shown.call(), load(P + "hotkeys.gd").hint("arqn64")],
+		[[[ours.icon("dev_r")], [ours.icon("home")], [ours.icon("dev_st")], [ours.icon("select")]], "arqN64: R + Select opens the emulator's menu"])
+	icons.last_input_device = "Xbox Wireless Controller"
+	icons.refresh()
+	await frames()
+	check("another pad: the plain ones, and no quick bar button", [shown.call(), load(P + "hotkeys.gd").hint("arqn64")],
+		[[[ours.icon("home")], [], [ours.icon("start")], [ours.icon("select")]], "arqN64: Home + Select opens the emulator's menu"])
+	icons.last_input_device = "Anbernic RG DDS"
+	icons.refresh()
+	await frames()
+	check("and back", drawn.call("XBox 360", "guide"), [ours.icon("dev_r")])
+	ours.detach()
+	check("unloaded: no quick bar button added", drawn.call("XBox 360", "quickaccess").is_empty(), true)
+	icons.last_input_device = last_pad
+	OS.unset_environment("RETROFORGE_BUTTON_ICONS")
+	OS.unset_environment("RETROFORGE_DEVICE_NAME")
+	check("unloaded: OGUI's icons again", sets.map(func(s): return drawn.call(s, "a") + drawn.call(s, "guide") == stock[s]), [true, true, true, true, true])
+
 	var hint = load(P + "hotkey_hint.gd").new().setup(self, Roms.new())
 	var settings := load("res://core/global/settings_manager.tres") as SettingsManager
 	var launch: LibraryLaunchItem = game.launch_items[0]
-	check("a game's hint", hint.text_for(launch), "arqN64: Guide + Select opens the emulator's menu")
+	check("a game's hint", hint.text_for(launch), "arqN64: Home + Select opens the emulator's menu")
 	check("none for a port", hint.text_for(rom("Celeste", "ports").launch_items[0]), "")
 	check("none for an emulator's Open", hint.text_for(LibraryLaunchItem.new()), "")
 	var sent := []
@@ -4532,7 +4585,7 @@ func load_catalog() -> void:
 	hint.launch_manager.app_launched.emit(app)
 	await create_timer(1.5).timeout
 	check("shown once the game is up, and counted", [sent, settings.get_value("retroforge", "hotkey_hint_arqn64", 0)],
-		[["arqN64: Guide + Select opens the emulator's menu"], 1])
+		[["arqN64: Home + Select opens the emulator's menu"], 1])
 	hint.launch_manager._running.erase(app)
 	hint.launch_manager.app_launched.emit(app)
 	await create_timer(1.5).timeout
@@ -5265,7 +5318,7 @@ GD
   else
     PH="$T/power-hold"
     mkdir -p "$PH/run"
-    cp "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
+    cp -R "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
     cat >"$OGUI_PROJECT/retroforge_power_hold_test.gd" <<'GD'
 extends SceneTree
 
@@ -5351,7 +5404,7 @@ GD
     printf '  skip %s -- no OGUI project (set RETROFORGE_OGUI_PROJECT)\n' "$CASE"
   else
     CU="$T/cleanup-ui"
-    cp "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
+    cp -R "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
     cu_home() {
       rm -rf "$CU"; mkdir -p "$CU/home/.config/oldemu" "$CU/home/.local/share/oldemu" "$CU/home/saves/n64/OldCore" "$CU/emus/oldemu" \
         "$CU/emus/dummy" "$CU/home/.config/dummy" "$CU/home/.local/share/dummy" "$CU/defs/dummy"
@@ -5481,7 +5534,7 @@ GD
   else
     DB="$T/downloads-back"
     mkdir -p "$DB/state/retroforge"
-    cp "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
+    cp -R "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
     printf '[{"library": "retroforge-steam", "id": "2608970", "name": "Mirage", "update": false, "percent": 37, "at": 2}, {"library": "retroforge-gog", "id": "1207658924", "name": "Fable", "update": true, "percent": 12, "at": 1}]\n' \
       > "$DB/state/retroforge/downloads-paused.json"
     printf '{"entries": [{"name": "Hades", "what": "Installed", "ok": true, "at": 1}], "background_seen": 0}\n' \
@@ -5649,7 +5702,7 @@ GD
   else
     SA="$T/steam-art-ui"
     mkdir -p "$SA/home" "$SA/cdn" "$SA/own"
-    cp "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
+    cp -R "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
     printf '#!/bin/sh\n[ "$1 $2" = "steam games" ] && exec cat "%s/games.json"\nexit 0\n' "$SA" > "$SA/store"
     chmod +x "$SA/store"
     echo '{}' > "$SA/creds.json"
@@ -5747,7 +5800,7 @@ GD
   else
     CQ="$T/cloud-question-ui"
     mkdir -p "$CQ/home" "$CQ/run/retroforge"
-    cp "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
+    cp -R "$SRC"/* "$OGUI_PROJECT/plugins/retroforge/"
     cat >"$OGUI_PROJECT/retroforge_cloud_question_test.gd" <<'GD'
 extends SceneTree
 
@@ -5980,17 +6033,21 @@ seed = lambda p: open(f"{share}/emulators/{p}").read()
 both = {"Emulator menu": set(), "Quit the game": set()}
 for id, e in emus.items():
     if "both" in e: both[e["both"]].add(id)
-assert both == {"Emulator menu": {"armsx2", "duckstation", "flycast", "ppsspp", "rpcs3"}, "Quit the game": {"azahar", "dolphin"}}, both
+assert both == {"Emulator menu": set(), "Quit the game": {"azahar", "dolphin"}}, both
+# One menu combo everywhere, Guide + Select; where the emulator's own is Select + Start, the layer presses that.
+menus = {id: r["buttons"] for id, rows in d["rows"].items() for r in rows if r["what"] == "Emulator menu"}
+assert set(menus) == {"armsx2", "arqgba", "arqgen", "arqn64", "arqnes", "arqsnes", "dsperate", "duckstation", "flycast", "ppsspp", "retroarch", "rpcs3"}, menus
+assert all(b == ["Guide", "Select"] for b in menus.values()), menus
 assert "OpenPauseMenu = SDL-0/Back & SDL-0/Start" in seed("armsx2/PCSX2.ini") and "OpenPauseMenu = SDL-0/Back & SDL-0/Start" in seed("duckstation/settings.ini")
 assert "4,6:btn_menu" in seed("flycast/pad.cfg") and "Pause = 10-196:10-197" in seed("ppsspp/controls.ini")
 assert "PS Button: Back&Start" in seed("rpcs3/Default.yml") and "General/Stop = @(Back+Start)" in seed("dolphin/Hotkeys.ini")
 used = {b for rows in d["rows"].values() for r in rows for b in r["buttons"]}
 assert used <= set(d["icons"]), used - set(d["icons"])
 assert d["rows"]["arqn64"][0] == {"what": "Emulator menu", "buttons": ["Guide", "Select"]}
-assert d["hints"]["arqn64"] == "arqN64: Guide + Select opens the emulator's menu"
-assert d["hints"]["dolphin"] == "Dolphin: Guide + Start quits the game" and d["hints"]["portmaster"] == d["hints"]["chiaki-ng"] == ""
+assert d["hints"]["arqn64"] == "arqN64: Home + Select opens the emulator's menu"
+assert d["hints"]["dolphin"] == "Dolphin: Home + Start quits the game" and d["hints"]["portmaster"] == d["hints"]["chiaki-ng"] == ""
 assert d["unknown"] == [[], "", "nope"]
-assert [r["buttons"] for r in d["help"][:2]] == [["Select", "Start"], ["Guide", "Select"]] and len(d["help"]) == 6, d["help"]
+assert [r["buttons"] for r in d["help"][:2]] == [["Guide", "Select"], ["Guide", "L1"]] and len(d["help"]) == 5, d["help"]
 PYHK
   then ok "every emulator's combos, names and menu match what the image ships"
   else bad "hotkeys.gd does not match the guide-hotkeys.yaml files, the seeds or the catalog"; fi

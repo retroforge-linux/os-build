@@ -117,6 +117,8 @@ export RETROFORGE_GAMESCOPE_NESTED_W="${RETROFORGE_GAMESCOPE_NESTED_W:-}" RETROF
 # The letters printed on the face buttons (device-env RETROFORGE_FACE_LABELS): the plugin's button
 # prompts follow them.
 export RETROFORGE_FACE_LABELS="${RETROFORGE_FACE_LABELS:-xbox}"
+# And show its menu buttons as printed while its own pad is in use, which the board's name tells.
+export RETROFORGE_BUTTON_ICONS="${RETROFORGE_BUTTON_ICONS:-}" RETROFORGE_DEVICE_NAME="${RETROFORGE_DEVICE_NAME:-}"
 # The stock system's volume curves (device-env RETROFORGE_VOLUME_CURVE_*), for the shell's volume
 # keys and sliders (OGUI 0048).
 export RETROFORGE_VOLUME_CURVE_SPEAKER="${RETROFORGE_VOLUME_CURVE_SPEAKER:-}" RETROFORGE_VOLUME_CURVE_HEADPHONES="${RETROFORGE_VOLUME_CURVE_HEADPHONES:-}"

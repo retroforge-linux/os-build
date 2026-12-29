@@ -387,7 +387,7 @@ func _fill_apps() -> void:
 		_apps.label.text = _apps.text
 	var menu := Hotkeys.menu_buttons(emulator)
 	_apps.description = "This page is for this game only. %s's own page in Main menu > Apps has the settings all its games start with, and its buttons." % emulator_name \
-		+ ("" if menu.is_empty() else " During a game, %s opens its menu." % " + ".join(menu))
+		+ ("" if menu.is_empty() else " During a game, %s opens its menu." % Hotkeys.spoken(menu))
 
 
 func _on_open_apps() -> void:

@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
 #
-# MANGMI Pocket Max SPI MCU joypad -- `mangmi,pocket-max-joypad`, kernel/patches/0037. Nothing
+# MANGMI Pocket Max SPI MCU joypad -- `mangmi,pocket-max-joypad`, kernel/patches/0755. Nothing
 # upstream describes this part, so this map is ours; 50-mangmi_pocket_max.yaml is the device config
 # that references it.
 #
@@ -14,34 +14,13 @@
 #
 # WHAT REMAINS, AND WHY EACH ROW EARNS ITS PLACE:
 #
-#   KEY_BACK          The `...` button -> Guide.
-#   BTN_MODE          The home button -> QuickAccess.
-#
-#                     THE TWO ARE SWAPPED against every other board we ship, deliberately. Do not
-#                     "fix" this back by matching upstream's ret1: the pairing is what this board
-#                     is meant to do, and reverting it is a silent behaviour change on hardware
-#                     nobody is looking at.
-#
-#                     Both rows are load-bearing, and each for a different reason. KEY_BACK's
-#                     default is keyboard KeyBack, which is not a gamepad control at all. BTN_MODE's
-#                     default IS correct in isolation -- evdev.rs already translates it to Guide --
-#                     so on its own that row would be exactly the dead weight this header warns
-#                     about. It earns its place only as the other half of the swap: claim one
-#                     without the other and both buttons open the same panel.
-#
-#                     The swap is not symmetric underneath, which is worth knowing before
-#                     debugging it: on the gamepad target this config emits, QuickAccess is
-#                     not a button at all. src/input/target/dualsense.rs::write_event (as xpad.rs
-#                     did on the Xbox targets) intercepts it and synthesises a timed Guide+South
-#                     chord, PS + Cross (PS at 0 ms, Cross at 80 ms; Cross released at 160 ms, PS
-#                     at 240 ms) -- the Steam QAM chord. Guide passes through as itself. So the
-#                     home button produces a chord and the `...` button a plain press, and a
-#                     stopwatch on an evdev trace will show it.
-#
-#                     History, so the swap is not mistaken for the bug it replaced: KEY_BACK
-#                     emitted keyboard F1 until 2026-09-06, as the deleted sm8250_retroid_mcu did,
-#                     and was then pointed at QuickAccess to match ret1 when the AYN Thor Lite
-#                     moved onto it. That was right for Thor Lite. This board is not Thor Lite.
+#   KEY_BACK          The Back button (the curved arrow above Home, bottom left) -> QuickAccess, the
+#                     quick bar, as on the Retroid, AYN and Air X boards. Its default is keyboard
+#                     KeyBack, not a gamepad control. Home needs no row: BTN_MODE is Guide by
+#                     default. Until 2026-12-29 the two were swapped here (Back was Guide), and this
+#                     header called Back a `...` button, which the board does not have (user, product
+#                     photos). Both pressed on the device 2026-12-29: Home opens the main menu, Back
+#                     the quick bar.
 #   (no trigger rows) The triggers are ABS_Z/ABS_RZ since kernel/patches/0755 moved onto joypad-cal
 #                     (0742), and the default translation already makes those the triggers.
 #   HAPPY1 / HAPPY2   The M1/M2 back buttons. The default table covers BTN_TRIGGER_HAPPY5..10 only,
@@ -76,25 +55,11 @@ name: MANGMI Pocket Max Gamepad
 id: sm8250_pocket_max_mcu
 
 mapping:
-  # The `...` button -> Guide. Swapped with the home button below; see the header before changing
-  # either, and change both or neither.
-  - name: Guide
+  - name: Back Button
     source_events:
       - evdev:
           event_type: KEY
           event_code: KEY_BACK
-          value_type: button
-    target_event:
-      gamepad:
-        button: Guide
-
-  # The home button -> QuickAccess. The other half of the swap. Its default is Guide, so this row
-  # is only meaningful alongside the one above.
-  - name: QuickAccess
-    source_events:
-      - evdev:
-          event_type: KEY
-          event_code: BTN_MODE
           value_type: button
     target_event:
       gamepad:

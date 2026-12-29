@@ -406,12 +406,15 @@ CASE="every emulator definition"
 # A gamepad_profile replaces what OGUI's intercept did for Guide (OGUI patch 0017 adds the same to
 # its own JSON profiles): Guide holds a layer whose on_deactivation taps dbus ui_guide only when the
 # layer went unused (InputPlumber 0002, upstream PR #771), and that layer maps South -> ui_quick
-# (quick bar) and North -> ui_osk (keyboard). CPAN::Meta::YAML (core perl) reads our block-style profiles.
+# (quick bar) and North -> ui_osk (keyboard). The quick bar button itself (QuickAccess) must go to
+# ui_quick too: unmapped, it reaches the game as PS + Cross and no menu opens. CPAN::Meta::YAML (core perl) reads our block-style profiles.
 guide_layer_ok() {
   perl -MCPAN::Meta::YAML -e '
     my $p = CPAN::Meta::YAML->read($ARGV[0]) or exit 1; $p = $p->[0];
-    my ($layer, $tap);
+    my ($layer, $tap, $quick);
     for my $m (@{ $p->{mapping} || [] }) {
+      $quick = 1 if ((($m->{source_event} || {})->{gamepad} || {})->{button} // "") eq "QuickAccess"
+        && grep { ($_->{dbus} // "") eq "ui_quick" } @{ $m->{target_events} || [] };
       next unless ((($m->{source_event} || {})->{gamepad} || {})->{button} // "") eq "Guide";
       for my $t (@{ $m->{target_events} || [] }) {
         next unless ref $t->{layer};
@@ -421,7 +424,7 @@ guide_layer_ok() {
         $tap = 1 if grep { ($_->{dbus} // "") eq "ui_guide" } @{ $off->{emit_events} || [] };
       }
     }
-    exit 1 unless defined $layer && $tap;
+    exit 1 unless defined $layer && $tap && $quick;
     my %row;
     for my $l (@{ $p->{layers} || [] }) {
       next unless $l->{name} eq $layer;
@@ -449,7 +452,7 @@ for def in "$SEED_DIR"/*/emulator.json; do
   profile="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("gamepad_profile") or "")' "$def")"
   [ -z "$profile" ] || { guide_layer_ok "$(dirname "$def")/$profile" \
     && ok "$emu: its gamepad profile carries OGUI's Guide (layer + unused ui_guide tap, Guide+A/X)" \
-    || bad "$emu: $profile lacks Guide -> layer with on_deactivation ui_guide (only_when_unused) or the layer's South -> ui_quick / North -> ui_osk"; }
+    || bad "$emu: $profile lacks Guide -> layer with on_deactivation ui_guide (only_when_unused), QuickAccess -> ui_quick, or the layer's South -> ui_quick / North -> ui_osk"; }
 done
 # Footprints (plan emulator-cleanup D1; emu_footprint): retroforge-emu remove --clean | --everything
 # removes what a definition's footprint lists, so it must not fall behind the definition. Every path
@@ -798,6 +801,16 @@ sys.exit(not (i == [{"from": "bios/PS3UPDAT.PUP", "unless": ".config/rpcs3/dev_f
 
 # =================================================================================================
 CASE="Guide hotkeys"
+# Guide+Select opens the menu everywhere: in these five it presses Select + Start, which their seeds bind.
+for e in duckstation armsx2 ppsspp flycast rpcs3; do
+  python3 - "$SEED_DIR/$e/guide-hotkeys.yaml" <<'PY' && ok "$e: Guide+Select presses Select + Start (its menu)" || bad "$e: Guide+Select does not press Select + Start"
+import re, sys
+layer = open(sys.argv[1]).read().split("\nlayers:\n")[1]
+rows = [r for r in re.split(r"\n(?=      - name: )", layer) if "name: Guide+Select ->" in r]
+assert len(rows) == 1
+assert re.findall(r"button: (\w+)", rows[0]) == ["Select", "Select", "Start"] and "keyboard" not in rows[0]
+PY
+done
 # Each gamepad_profile's guide layer turns Guide+L1/R1/R2/Start into keys the seed binds: load
 # state, save state, fast-forward, quit (keyboard F1-F4 where the emulator lets us bind them; its
 # fixed shortcuts where it does not). A seed that loses one of these rows leaves that Guide chord
@@ -957,6 +970,8 @@ bad_def "a seed to an absolute path" 'd["seed"] = [{"file": "settings.ini", "to"
 bad_def "a seed out of \$HOME (..)" 'd["seed"] = [{"file": "settings.ini", "to": "../../escape"}]'
 bad_def "a seed with no destination" 'd["seed"] = [{"file": "settings.ini", "to": ""}]'
 bad_def "a seed with no file" 'd["seed"] = [{"to": ".config/x.ini"}]'
+bad_def "a folder out of \$HOME" 'd["folders"] = ["../../x"]'
+bad_def "folders that are not a list" 'd["folders"] = ".config/x"'
 bad_def "a seed file the image lacks" 'd["seed"] = [{"file": "missing.ini", "to": ".config/x.ini"}]'
 bad_def "an unknown key (behaviour belongs in a format)" 'd["pre_launch"] = "touch ~/pwned"'
 bad_def "an unknown format" 'd["format"] = "flatpak"'
@@ -3108,6 +3123,30 @@ data = {"/home/player/" + d["to"]: d["unzip"] for d in json.load(open(sys.argv[2
 assert cfg["menu_driver"] == "ozone"
 assert {"ozone", "pkg", "xmb/monochrome"} <= set(data[cfg["assets_directory"]]) and data[cfg["libretro_info_path"]] == ["."]
 PY
+# RetroArch's defaults on the keys the layer sends (config.def.keybinds.h 1.22.2: F1 menu, F2 save, F3 FPS,
+# F4 load, F5 desktop window): each is moved or off, or the menu press is dropped (HW, Pocket Max, 2026-12-29).
+python3 - "$RC" <<'PY' && ok "retroarch: no key of the layer has a second hotkey" || bad "retroarch: two hotkeys share a key"
+import re, sys
+binds = {"menu_toggle": "f1", "save_state": "f2", "fps_toggle": "f3", "load_state": "f4", "desktop_menu_toggle": "f5"}
+binds.update(re.findall(r'^input_(\w+) = "(f\d+|nul)"$', open(sys.argv[1]).read(), re.M))
+used = [k for k in binds.values() if k != "nul"]
+assert sorted(used) == ["f1", "f2", "f3", "f4", "f5"], binds
+PY
+# RetroArch drops a save, state or screenshot folder that is missing and saves elsewhere (HW, Pocket Max, 2026-12-29).
+python3 - "$RA" "$RC" "$ROOT/rootfs/overlay/usr/lib/retroforge/python" <<'PY' && ok "retroarch: every folder its seed names is made before it starts" || bad "retroarch: a folder the seed names is not made"
+import json, os, re, sys, tempfile
+sys.dont_write_bytecode = True
+home = os.environ["HOME"] = tempfile.mkdtemp()
+sys.path.insert(0, sys.argv[3])
+import launch_def
+launch_def.HOME = home
+launch_def.make_folders("retroarch", json.load(open(sys.argv[1]))["folders"])
+named = re.findall(r'^\w+ = "/home/player/(\.config/retroarch/.*)"$', open(sys.argv[2]).read(), re.M)
+missing = {f for f in named if not os.path.isdir(os.path.join(home, f))}
+assert len(named) >= 15 and missing == {".config/retroarch/assets", ".config/retroarch/info"}  # the download brings these
+PY
+grep -q '^    make_folders(emulator, definition\["folders"\])$' "$ROOT/rootfs/overlay/usr/bin/retroforge-launch" \
+  && ok "retroarch: the launcher makes a definition's folders" || bad "the launcher never makes a definition's folders"
 ! grep -qE '/home/player/(saves|states)' "$RC" && ok "retroarch: never writes into the shared saves" || bad "retroarch: the seed points into ~/saves or ~/states"
 [ "$(sed -nE 's/^input_(vendor|product)_id = "([0-9]+)"$/\2/p' "$SEED_DIR/retroarch/retroforge-ds5-edge.cfg" | tr '\n' ' ')" = "$((0x054c)) $((0x0df2)) " ] \
   && ok "retroarch: the pad's autoconfig matches the DualSense Edge" || bad "retroarch: the autoconfig's ids are not 054c:0df2"

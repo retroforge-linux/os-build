@@ -37,6 +37,13 @@ mapping:
             emit_events:
               - dbus: ui_guide
 
+  - name: Quick bar button -> ui_quick (OpenGamepadUI quick bar)
+    source_event:
+      gamepad:
+        button: QuickAccess
+    target_events:
+      - dbus: ui_quick
+
   - name: D-pad up -> Up
     source_event:
       gamepad:

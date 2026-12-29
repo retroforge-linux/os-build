@@ -6,11 +6,11 @@
 # sm8250-pocket_max_mcu.yaml for the argument); ROCKNIX's map for this pad restates the sticks,
 # bumpers, hat D-pad and stick clicks, which the default already produces, and those rows are gone.
 #
-#   Home button           The board has ONE system button, the home key on the MCU's gpio15
+#   Home button           The board has ONE system button, the round M key on the MCU's gpio15
 #                         (BTN_MODE). The default translation already makes BTN_MODE the Guide
 #                         button -- OGUI's left panel and the emulator Guide hotkey layer -- so it
 #                         has no row here. There is no QuickAccess button on this board. (An
-#                         earlier revision copied the Pocket Max pairing, `...` KEY_BACK -> Guide
+#                         earlier revision copied the Pocket Max's pairing then, KEY_BACK -> Guide
 #                         and home BTN_MODE -> QuickAccess; on the Air Y Pro that sent its only
 #                         button to the right panel and left emulators without Guide. The driver
 #                         still declares KEY_BACK for the MCU's gpio4, which has no button here.)

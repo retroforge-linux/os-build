@@ -1927,6 +1927,14 @@ GD
   fi
 fi
 
+# 0122: a game's profile sends the quick bar's own button to the menu; without the row the button reached the
+# game as Guide + South (Pocket Max, 2026-12-29).
+CASE="the quick bar button in a game (0122)"
+P0122="$PATCHES/0122-launch-manager-the-quick-bar-button-works-in-a-game.patch"
+grep -q '^+	if not _find_button_mapping(profile\["mapping"\], "QuickAccess"):$' "$P0122" \
+  && grep -q '^+			"target_events": \[{"dbus": "ui_quick"}\],$' "$P0122" \
+  && ok "QuickAccess opens the quick bar, unless the profile maps it" || bad "a game's profile has no quick bar button"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

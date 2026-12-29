@@ -330,7 +330,7 @@ MESA_X86_DEP   := $(if $(filter 0,$(RETROFORGE_X86_MESA)),,$(MESA_X86_STAMP))
 # prerequisite too: its mtime moves when a file is deleted or renamed, which no remaining file's does.
 PLUGIN_ZIP   := $(OUT)/plugins/retroforge.zip
 PLUGIN_SRC   := apps/ogui-retroforge-plugin/build.sh apps/ogui-retroforge-plugin/plugin \
-                $(wildcard apps/ogui-retroforge-plugin/plugin/*)
+                $(wildcard apps/ogui-retroforge-plugin/plugin/* apps/ogui-retroforge-plugin/plugin/*/*)
 
 # Repo sources the rootfs assembler reads directly (itself + the unified rootfs/overlay/ payload tree
 # it copies in wholesale). find recurses, so files added under rootfs/overlay/ are tracked

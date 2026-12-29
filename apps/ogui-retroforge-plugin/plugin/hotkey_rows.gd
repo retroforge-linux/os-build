@@ -27,7 +27,7 @@ static func row(combo: Dictionary) -> Control:
 		icon.force_type = 2  # Controller
 		icon.path = Hotkeys.ICONS[button]
 		var name_label := Label.new()
-		name_label.text = button
+		name_label.text = Hotkeys.button_name(button)
 		name_label.visible = false
 		var show_name := func() -> void: name_label.visible = icon.textures.is_empty()
 		icon.ready.connect(show_name)

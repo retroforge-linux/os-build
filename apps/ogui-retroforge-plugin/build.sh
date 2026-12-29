@@ -13,7 +13,9 @@ import os, sys, zipfile
 src, dst = sys.argv[1:3]
 # Fixed timestamps so the same sources give the same zip.
 with zipfile.ZipFile(dst + ".part", "w", zipfile.ZIP_DEFLATED) as z:
-    for name in sorted(os.listdir(src)):
+    # plugin/ itself and its folders (buttons/)
+    names = sorted(os.path.relpath(os.path.join(d, f), src) for d, _, fs in os.walk(src) for f in fs)
+    for name in names:
         info = zipfile.ZipInfo(f"plugins/retroforge/{name}", date_time=(2026, 1, 1, 0, 0, 0))
         info.compress_type = zipfile.ZIP_DEFLATED
         info.external_attr = 0o644 << 16
