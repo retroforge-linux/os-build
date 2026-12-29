@@ -15,8 +15,8 @@
  * Differences from the RG 55G1:
  * - FocalTech FT8201P 1280x960 video mode LCD (kernel patch 0592), native
  *   landscape: no rotation. Its rails are GPIO switches: 3.3 V on gpio98,
- *   1.8 V on gpio107 (off L21B), AVDD 5.5 V on gpio127. There is no AVEE
- *   and no AW37503 bias chip on i2c8.
+ *   1.8 V on gpio107 (off L21B). The 5.5 V AVDD switch on gpio127 stays off,
+ *   as on stock. There is no AVEE and no AW37503 bias chip on i2c8.
  * - Touch is the same FocalTech IC as the panel: edt-ft5x06's ft8201,
  *   1280x960 not inverted, on stock's L4E 3.3 V rail.
  * - Fan tach on gpio97 (gpio93 on the RG 55G1).
@@ -84,7 +84,12 @@
 		pinctrl-names = "default";
 	};
 
-	/* Stock display_panel_avdd: a fixed 5.5 V switch, ramp 233 us */
+	/*
+	 * Stock display_panel_avdd: a fixed 5.5 V switch, ramp 233 us. Stock's
+	 * panel does not use it and gpio127 stays low with the screen on. The
+	 * panel works without it here too (picture, touch, sleep; 2026-12-29), so
+	 * it has no consumer and this node only holds the pin low.
+	 */
 	vreg_panel_avdd: regulator-panel-avdd {
 		compatible = "regulator-fixed";
 		regulator-name = "vreg_panel_avdd";
@@ -92,7 +97,6 @@
 		regulator-max-microvolt = <5500000>;
 		gpio = <&tlmm 127 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-boot-on;
 		startup-delay-us = <233>;
 		vin-supply = <&vph_pwr>;
 		pinctrl-0 = <&panel_avdd_en_default>;
@@ -139,6 +143,7 @@
 	compatible = "focaltech,ft8201p";
 
 	vdd-supply = <&vreg_panel_3p3>;
+	/delete-property/ avdd-supply;
 	/delete-property/ avee-supply;
 	/delete-property/ rotation;
 };
