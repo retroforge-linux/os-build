@@ -1935,6 +1935,63 @@ grep -q '^+	if not _find_button_mapping(profile\["mapping"\], "QuickAccess"):$' 
   && grep -q '^+			"target_events": \[{"dbus": "ui_quick"}\],$' "$P0122" \
   && ok "QuickAccess opens the quick bar, unless the profile maps it" || bad "a game's profile has no quick bar button"
 
+# 0123, 0124: every menu walked in the Mac VM (2026-12-29) with long names and at Scale 1.1 to 1.5: what
+# was cut off or pushed off the screen.
+CASE="long names and messages stay on the screen (0123)"
+P0123="$PATCHES/0123-long-names-messages-and-descriptions-stay-on-the-screen.patch"
+P0124="$PATCHES/0124-library-help-and-game-settings-fit-at-a-larger-scale.patch"
+for p in "$P0123" "$P0124"; do
+  grep -q "^patches: .* ${p##*/}" "$ROOT/packages/opengamepadui/source.pin" && [ -f "$p" ] \
+    && ok "${p##*/} is in the series" || bad "${p##*/} is not in source.pin's series"
+done
+# Added lines of one file in a patch.
+added() { awk -v f="+++ b/$2" '/^\+\+\+ /{on=($0==f)} on && /^\+/ && !/^\+\+\+ /{print substr($0,2)}' "$1"; }
+added "$P0123" core/ui/card_ui/launch/game_launch_menu.gd | grep -q '^	_fit_name()$' \
+  && ok "a game's name is sized to its room" || bad "a long game name grows over the buttons"
+added "$P0123" core/ui/card_ui/navigation/running_game_card.tscn | grep -q '^autowrap_mode = 3$' \
+  && ok "a running game's name wraps in the main menu" || bad "a running game's name widens the main menu"
+toast="$(added "$P0123" core/ui/card_ui/navigation/in-game_notification.gd)"
+printf '%s\n' "$toast" | grep -q '^	_wrap_text()$' \
+  && printf '%s\n' "$toast" | grep -q 'OVERRUN_TRIM_ELLIPSIS if wraps else TextServer.OVERRUN_NO_TRIMMING$' \
+  && ok "a long notification wraps, and a short one is never trimmed to nothing" || bad "a notification runs off the screen or comes up empty"
+added "$P0123" core/ui/components/text_input.tscn | grep -q '^autowrap_mode = 3$' \
+  && ok "a text field's description wraps" || bad "a text field's description widens its page"
+added "$P0123" core/ui/components/wifi_network_tree.gd | grep -q '^	set_column_expand_ratio(1, 5)$' \
+  && ok "a Wi-Fi name gets most of its row" || bad "a Wi-Fi name is cut short"
+CASE="the menus fit at a larger scale (0124)"
+for f in card_button_setting toggle; do
+  added "$P0124" "core/ui/components/$f.tscn" | grep -q '^autowrap_mode = 3$' \
+    && ok "a row's title wraps ($f)" || bad "a row's title pushes its button off the page ($f)"
+done
+added "$P0124" core/ui/card_ui/navigation/search_bar_menu.gd | grep -q '^	get_window().size_changed.connect(_fit_tabs)$' \
+  && ok "the library's tab strip fits the screen" || bad "the library's tab strip is wider than the screen"
+added "$P0124" core/ui/card_ui/help/help_menu.gd | grep -q '^	resized.connect(_fit_margins)$' \
+  && ok "Help's margins follow the screen" || bad "Help is cut on the right"
+added "$P0124" core/ui/card_ui/launch/game_settings.tscn | grep -q '^horizontal_scroll_mode = 0$' \
+  && ok "the list of a game's settings is as wide as its names" || bad "the list of a game's settings is cut"
+for f in location options; do
+  added "$P0124" "core/ui/components/install_${f}_dialog.gd" | grep -q '^	var tallest := mini(scroll_maximum_size.y, ' \
+    && ok "the install $f dialog is no taller than the screen" || bad "the install $f dialog is taller than the screen"
+done
+
+# 0125: the plugin's Library tabs copy the built-in ones' spacing.
+CASE="the library's first row clears the top bar (0125)"
+P0125="$PATCHES/0125-library-the-lifted-card-stays-clear-of-the-top-bar.patch"
+grep -q "^patches: .* ${P0125##*/}" "$ROOT/packages/opengamepadui/source.pin" \
+  && [ "$(added "$P0125" core/ui/card_ui/library/library_menu.tscn | grep -c '^theme_override_constants/margin_top = 116$')" = 2 ] \
+  && grep -q '"margin_top", 116)' "$ROOT/apps/ogui-retroforge-plugin/plugin/plugin.gd" \
+  && ok "every Library tab starts its cards at 116" || bad "a Library tab's first row lifts against the top bar"
+
+# 0126: Y put the cursor in the search bar and needed A to bring up the keyboard (RG 47G1, 2026-12-29).
+CASE="the gamepad's search button opens the keyboard (0126)"
+P0126="$PATCHES/0126-search-the-gamepad-button-opens-the-keyboard.patch"
+grep -q "^patches: .* ${P0126##*/}" "$ROOT/packages/opengamepadui/source.pin" \
+  && added "$P0126" core/ui/card_ui/navigation/search_bar_menu.gd | grep -A1 '^		if not event is InputEventKey:$' | grep -q 'search_bar.open_keyboard.call_deferred()$' \
+  && added "$P0126" core/ui/components/search_bar.gd | grep -q '^func open_keyboard() -> void:$' \
+  && ok "Y opens it, F5 does not" || bad "Y only puts the cursor in the search bar"
+added "$P0126" core/ui/card_ui/navigation/search_bar_menu.gd | grep -A1 '^	if popup_state_machine.current_state() != null:$' | grep -q '^		return$' \
+  && ok "not while the main menu or the quick bar is open" || bad "Y opens the keyboard behind an open menu"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

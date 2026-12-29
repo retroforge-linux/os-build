@@ -1,0 +1,28 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 29 Dec 2026 22:30:00 +0000
+Subject: [PATCH] Library: the lifted card stays clear of the top bar
+
+The focused card lifts, and in the first row it stopped against the top
+bar, in the bar's shadow. The rows start a little lower.
+---
+diff --git a/core/ui/card_ui/library/library_menu.tscn b/core/ui/card_ui/library/library_menu.tscn
+--- a/core/ui/card_ui/library/library_menu.tscn
++++ b/core/ui/card_ui/library/library_menu.tscn
+@@ -67,7 +67,7 @@
+ size_flags_horizontal = 3
+ size_flags_vertical = 3
+ theme_override_constants/margin_left = 15
+-theme_override_constants/margin_top = 100
++theme_override_constants/margin_top = 116
+ theme_override_constants/margin_right = 15
+ 
+ [node name="InstalledGrid" type="HFlowContainer" parent="TabContainer/InstalledTab/MarginContainer"]
+@@ -124,7 +124,7 @@
+ size_flags_horizontal = 3
+ size_flags_vertical = 3
+ theme_override_constants/margin_left = 15
+-theme_override_constants/margin_top = 100
++theme_override_constants/margin_top = 116
+ theme_override_constants/margin_right = 15
+ 
+ [node name="AllGamesGrid" type="HFlowContainer" parent="TabContainer/AllGamesTab/MarginContainer"]

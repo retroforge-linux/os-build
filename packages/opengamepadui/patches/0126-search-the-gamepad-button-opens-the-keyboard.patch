@@ -1,0 +1,50 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 29 Dec 2026 22:40:00 +0000
+Subject: [PATCH] Search: the gamepad's search button opens the keyboard
+
+Y only put the cursor in the search bar, and A was needed to open the
+on-screen keyboard. Y opens it now. F5, the same shortcut on a real
+keyboard, still only moves the cursor there. Neither does anything while
+the main menu or the quick bar is open: the focus went to the bar behind.
+---
+diff --git a/core/ui/card_ui/navigation/search_bar_menu.gd b/core/ui/card_ui/navigation/search_bar_menu.gd
+--- a/core/ui/card_ui/navigation/search_bar_menu.gd
++++ b/core/ui/card_ui/navigation/search_bar_menu.gd
+@@ -3,6 +3,7 @@
+ var library_tween: Tween
+ var search_tween: Tween
+ var library_state := load("res://assets/state/states/library.tres") as State
++var popup_state_machine := load("res://assets/state/state_machines/popup_state_machine.tres") as StateMachine
+ var default_size := Vector2(custom_minimum_size.x, custom_minimum_size.y)
+ 
+ @export var animate_time := 0.2
+@@ -102,6 +103,13 @@
+ 	if osk and osk.is_visible_in_tree():
+ 		return
+ 
++	# Nor under the main menu or the quick bar: the focus left the open menu for the bar behind it
++	if popup_state_machine.current_state() != null:
++		return
++
+ 	if event.is_action_released("ogui_search"):
+ 		search_bar.grab_focus.call_deferred()
++		# From the gamepad there is nothing to type with yet. F5 comes from a real keyboard.
++		if not event is InputEventKey:
++			search_bar.open_keyboard.call_deferred()
+ 		get_viewport().set_input_as_handled()
+diff --git a/core/ui/components/search_bar.gd b/core/ui/components/search_bar.gd
+--- a/core/ui/components/search_bar.gd
++++ b/core/ui/components/search_bar.gd
+@@ -29,7 +29,11 @@
+ 		return
+ 	if not event.is_action_released("ogui_south"):
+ 		return
+-	
++	open_keyboard()
++
++
++## Shows the library, where the results are, and opens the on-screen keyboard on the search bar.
++func open_keyboard() -> void:
+ 	if state_machine.current_state() != library_state:
+ 		state_machine.push_state(library_state)
+ 		

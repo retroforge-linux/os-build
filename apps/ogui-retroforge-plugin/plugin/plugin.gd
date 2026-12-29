@@ -878,7 +878,7 @@ func _make_tab() -> Dictionary:
 	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	margin.add_theme_constant_override("margin_left", 15)
-	margin.add_theme_constant_override("margin_top", 100)
+	margin.add_theme_constant_override("margin_top", 116)  # a lifted card clears the top bar (OGUI 0125)
 	margin.add_theme_constant_override("margin_right", 15)
 	tab.add_child(margin)
 	var grid := HFlowContainer.new()

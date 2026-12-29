@@ -1,0 +1,142 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 29 Dec 2026 18:30:00 +0000
+Subject: [PATCH] Long names, messages and descriptions stay on the screen
+
+A game with no logo shows its name instead, always at one size: a long one
+grew over Play Now and the buttons beside it and under the bottom bar. A
+notification was one line however long, so a long one ran off the left of
+the screen with its start. In the main menu a running game's long name made
+the menu as wide as the name, over the whole screen. A text field's description did not wrap, unlike
+every other row's, and pushed the switches of Settings > Library off the
+right at a larger Scale.
+
+The name is as large as fits, and the others wrap. Wi-Fi and Bluetooth names, cut
+short in columns as narrow as the ones beside them, get most of the row.
+---
+diff --git a/core/ui/card_ui/launch/game_launch_menu.gd b/core/ui/card_ui/launch/game_launch_menu.gd
+--- a/core/ui/card_ui/launch/game_launch_menu.gd
++++ b/core/ui/card_ui/launch/game_launch_menu.gd
+@@ -463,6 +463,17 @@
+ 	dialog.open(delete_button, question, "Uninstall", "Keep", false)
+ 	var yes: bool = await dialog.choice_selected
+ 	return yes and dialog.text == question
++
++
++## The name as large as fits between the buttons and the bottom bar: a long one grew over both.
++func _fit_name() -> void:
++	var room := Vector2(logo.custom_minimum_size.x, minf(logo.custom_minimum_size.y, size.y / 2 - 80))
++	var font := _name_label.get_theme_font("font")
++	var font_size := 44
++	while font_size > 20 and font.get_multiline_string_size(_name_label.text, HORIZONTAL_ALIGNMENT_CENTER, room.x, font_size).y > room.y * 0.9:
++		font_size -= 2
++	_name_label.add_theme_font_size_override("font_size", font_size)
++	_name_label.custom_minimum_size = room
+ 
+ 
+ ## The logo, or with none the game's name in its place, as a card without art shows its name.
+@@ -473,9 +484,10 @@
+ 		_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+ 		_name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+ 		_name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+-		_name_label.custom_minimum_size = logo.custom_minimum_size
+-		_name_label.add_theme_font_size_override("font_size", 44)
++		_name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
++		_name_label.clip_text = true
+ 		logo.add_sibling(_name_label)
+ 	_name_label.text = game_name
++	_fit_name()
+ 	_name_label.visible = texture == null
+ 	logo.visible = texture != null
+diff --git a/core/ui/card_ui/navigation/in-game_notification.gd b/core/ui/card_ui/navigation/in-game_notification.gd
+--- a/core/ui/card_ui/navigation/in-game_notification.gd
++++ b/core/ui/card_ui/navigation/in-game_notification.gd
+@@ -55,11 +55,23 @@
+ 	return panel.visible
+ 
+ 
++# A text wider than the toast may be goes on more lines: on one line it ran off the left of the screen,
++# its start and its icon with it.
++func _wrap_text() -> void:
++	var widest := minf(560, get_viewport_rect().size.x * 0.6)
++	var width := label.get_theme_font("font").get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.get_theme_font_size("font_size")).x
++	var wraps := width > widest
++	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wraps else TextServer.AUTOWRAP_OFF
++	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS if wraps else TextServer.OVERRUN_NO_TRIMMING
++	label.custom_minimum_size.x = widest if wraps else 0.0
++
++
+ # Shows the toast with the given text and icon which will be dismissed after
+ # the given timeout.
+ func show_toast(text: String, icon: Texture2D = null, timeout_sec: float = 5.0):
+ 	# Set the toast's text and icon
+ 	label.text = text
++	_wrap_text()
+ 	texture.texture = default_icon
+ 	if icon != null:
+ 		texture.texture = icon
+diff --git a/core/ui/card_ui/navigation/in-game_notification.tscn b/core/ui/card_ui/navigation/in-game_notification.tscn
+--- a/core/ui/card_ui/navigation/in-game_notification.tscn
++++ b/core/ui/card_ui/navigation/in-game_notification.tscn
+@@ -73,6 +73,7 @@
+ layout_mode = 2
+ text = "Some text notification"
+ vertical_alignment = 1
++max_lines_visible = 6
+ 
+ [node name="TimeoutTimer" type="Timer" parent="."]
+ unique_name_in_owner = true
+diff --git a/core/ui/card_ui/navigation/running_game_card.tscn b/core/ui/card_ui/navigation/running_game_card.tscn
+--- a/core/ui/card_ui/navigation/running_game_card.tscn
++++ b/core/ui/card_ui/navigation/running_game_card.tscn
+@@ -123,6 +123,9 @@
+ layout_mode = 2
+ text = "Game Name"
+ horizontal_alignment = 1
++autowrap_mode = 3
++text_overrun_behavior = 3
++max_lines_visible = 4
+ 
+ [node name="GameLogo" type="TextureRect" parent="MarginContainer/VBoxContainer"]
+ unique_name_in_owner = true
+diff --git a/core/ui/card_ui/settings/bluetooth_settings_menu.gd b/core/ui/card_ui/settings/bluetooth_settings_menu.gd
+--- a/core/ui/card_ui/settings/bluetooth_settings_menu.gd
++++ b/core/ui/card_ui/settings/bluetooth_settings_menu.gd
+@@ -30,6 +30,9 @@
+ 	tree.set_column_title_alignment(3, HORIZONTAL_ALIGNMENT_CENTER)
+ 	tree.set_column_title(4, "Connected")
+ 	tree.set_column_title_alignment(4, HORIZONTAL_ALIGNMENT_CENTER)
++	# The icon takes little, a device's name the most: in five equal columns it was cut short.
++	for column in 5:
++		tree.set_column_expand_ratio(column, [1, 8, 4, 2, 3][column])
+ #	tree.set_column_title(5, "Signal Strength")
+ #	tree.set_column_title_alignment(5, HORIZONTAL_ALIGNMENT_CENTER)
+ 
+diff --git a/core/ui/components/text_input.tscn b/core/ui/components/text_input.tscn
+--- a/core/ui/components/text_input.tscn
++++ b/core/ui/components/text_input.tscn
+@@ -21,9 +21,11 @@
+ 
+ [node name="DescriptionLabel" type="Label" parent="."]
+ unique_name_in_owner = true
++custom_minimum_size = Vector2(100, 0)
+ layout_mode = 2
+ text = "Description"
+ label_settings = ExtResource("3_8vwuq")
++autowrap_mode = 3
+ 
+ [node name="LineEdit" type="LineEdit" parent="."]
+ unique_name_in_owner = true
+diff --git a/core/ui/components/wifi_network_tree.gd b/core/ui/components/wifi_network_tree.gd
+--- a/core/ui/components/wifi_network_tree.gd
++++ b/core/ui/components/wifi_network_tree.gd
+@@ -42,6 +42,10 @@
+ 	# Adjust column sizes
+ 	set_column_expand(0, false)
+ 	set_column_expand(2, false)
++	# Most of the row to the name: as wide as the speed and the status, a long one was cut short.
++	set_column_expand_ratio(1, 5)
++	set_column_expand_ratio(3, 2)
++	set_column_expand_ratio(4, 3)
+ 
+ 	visibility_changed.connect(refresh_networks)
+ 	item_activated.connect(_on_wifi_selected)

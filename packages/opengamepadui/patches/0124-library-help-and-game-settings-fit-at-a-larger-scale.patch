@@ -1,0 +1,141 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 29 Dec 2026 18:30:00 +0000
+Subject: [PATCH] Library, Help and game settings fit at a larger Scale
+
+With Settings > Display > Scale above about 1.25 the library's tab strip
+kept its width and made the whole page wider than the screen, so the cards
+and both bars were cut at the edges. Help and the list on the left of a
+game's settings lost their right side.
+
+The tab strip takes what the search box leaves, Help's margins shrink with
+the screen, and that list is as wide as its longest name. A row's title
+wraps as its description does: a long one pushed its button off the right.
+The dialog that asks where to install is no taller than the screen.
+---
+diff --git a/core/ui/components/card_button_setting.tscn b/core/ui/components/card_button_setting.tscn
+--- a/core/ui/components/card_button_setting.tscn
++++ b/core/ui/components/card_button_setting.tscn
+@@ -40,10 +40,12 @@
+ 
+ [node name="Label" type="Label" parent="VBoxContainer/PanelContainer/MarginContainer/VBoxContainer/ToggleContainer"]
+ unique_name_in_owner = true
++custom_minimum_size = Vector2(150, 0)
+ layout_mode = 2
+ size_flags_horizontal = 3
+ text = "Setting"
+ label_settings = ExtResource("1_bah65")
++autowrap_mode = 3
+ 
+ [node name="CardButton" parent="VBoxContainer/PanelContainer/MarginContainer/VBoxContainer/ToggleContainer" instance=ExtResource("3_kep31")]
+ unique_name_in_owner = true
+diff --git a/core/ui/components/install_location_dialog.gd b/core/ui/components/install_location_dialog.gd
+--- a/core/ui/components/install_location_dialog.gd
++++ b/core/ui/components/install_location_dialog.gd
+@@ -83,8 +83,10 @@
+ 	else:
+ 		scroll_container.custom_minimum_size.x = child_size.x
+ 
+-	if scroll_maximum_size.y != 0.0 and child_size.y > scroll_maximum_size.y:
+-		scroll_container.custom_minimum_size.y = scroll_maximum_size.y
++	# Never taller than the screen leaves: a larger Settings > Display > Scale makes it smaller.
++	var tallest := mini(scroll_maximum_size.y, int(get_viewport_rect().size.y) - 130)
++	if scroll_maximum_size.y != 0.0 and child_size.y > tallest:
++		scroll_container.custom_minimum_size.y = tallest
+ 	else:
+ 		scroll_container.custom_minimum_size.y = child_size.y
+ 
+diff --git a/core/ui/components/install_options_dialog.gd b/core/ui/components/install_options_dialog.gd
+--- a/core/ui/components/install_options_dialog.gd
++++ b/core/ui/components/install_options_dialog.gd
+@@ -162,8 +162,10 @@
+ 	else:
+ 		scroll_container.custom_minimum_size.x = child_size.x
+ 
+-	if scroll_maximum_size.y != 0.0 and child_size.y > scroll_maximum_size.y:
+-		scroll_container.custom_minimum_size.y = scroll_maximum_size.y
++	# Never taller than the screen leaves: a larger Settings > Display > Scale makes it smaller.
++	var tallest := mini(scroll_maximum_size.y, int(get_viewport_rect().size.y) - 130)
++	if scroll_maximum_size.y != 0.0 and child_size.y > tallest:
++		scroll_container.custom_minimum_size.y = tallest
+ 	else:
+ 		scroll_container.custom_minimum_size.y = child_size.y
+ 
+diff --git a/core/ui/components/toggle.tscn b/core/ui/components/toggle.tscn
+--- a/core/ui/components/toggle.tscn
++++ b/core/ui/components/toggle.tscn
+@@ -37,10 +37,12 @@
+ 
+ [node name="Label" type="Label" parent="VBoxContainer/PanelContainer/MarginContainer/VBoxContainer/ToggleContainer"]
+ unique_name_in_owner = true
++custom_minimum_size = Vector2(150, 0)
+ layout_mode = 2
+ size_flags_horizontal = 3
+ text = "Setting"
+ label_settings = ExtResource("2_msehc")
++autowrap_mode = 3
+ 
+ [node name="CheckButton" type="CheckButton" parent="VBoxContainer/PanelContainer/MarginContainer/VBoxContainer/ToggleContainer"]
+ unique_name_in_owner = true
+diff --git a/core/ui/card_ui/help/help_menu.gd b/core/ui/card_ui/help/help_menu.gd
+--- a/core/ui/card_ui/help/help_menu.gd
++++ b/core/ui/card_ui/help/help_menu.gd
+@@ -4,8 +4,22 @@
+ var help_state := load("res://assets/state/states/help_menu.tres") as State
+ 
+ @onready var scroll := $MarginContainer/PanelContainer/ScrollContainer as ScrollContainer
++@onready var margins := $MarginContainer as MarginContainer
+ 
+ 
++func _ready() -> void:
++	resized.connect(_fit_margins)
++	_fit_margins()
++
++
++## Narrower margins on a narrow screen (a large Settings > Display > Scale): the shortcuts' two
++## columns did not fit between the usual ones.
++func _fit_margins() -> void:
++	var side := int(clampf((size.x - 780) / 2, 20, 120))
++	margins.add_theme_constant_override("margin_left", side)
++	margins.add_theme_constant_override("margin_right", side)
++
++
+ ## Help has nothing to select, so focus stays on the page behind it: Up and Down scroll Help, and
+ ## nothing else of the D-pad or A gets through to that page.
+ func _input(event: InputEvent) -> void:
+diff --git a/core/ui/card_ui/launch/game_settings.tscn b/core/ui/card_ui/launch/game_settings.tscn
+--- a/core/ui/card_ui/launch/game_settings.tscn
++++ b/core/ui/card_ui/launch/game_settings.tscn
+@@ -132,6 +132,7 @@
+ [node name="ScrollContainer" type="ScrollContainer" parent="MarginContainer/HBoxContainer/MenuContainer/VBoxContainer/ButtonContainer/MarginContainer"]
+ layout_mode = 2
+ follow_focus = true
++horizontal_scroll_mode = 0
+ 
+ [node name="MarginContainer" type="MarginContainer" parent="MarginContainer/HBoxContainer/MenuContainer/VBoxContainer/ButtonContainer/MarginContainer/ScrollContainer"]
+ layout_mode = 2
+diff --git a/core/ui/card_ui/navigation/search_bar_menu.gd b/core/ui/card_ui/navigation/search_bar_menu.gd
+--- a/core/ui/card_ui/navigation/search_bar_menu.gd
++++ b/core/ui/card_ui/navigation/search_bar_menu.gd
+@@ -16,6 +16,8 @@
+ func _ready() -> void:
+ 	tabs_container.visible = false
+ 	tabs_container.modulate = Color(1, 1, 1, 0)
++	get_window().size_changed.connect(_fit_tabs)
++	_fit_tabs()
+ 	library_state.state_entered.connect(_on_library_entered)
+ 	library_state.state_exited.connect(_on_library_exited)
+ 	
+@@ -28,6 +30,13 @@
+ 	search_button.pressed.connect(on_search_pressed)
+ 
+ 
++## The tabs scroll in what the search box leaves of the screen: on a narrow one (a large Settings >
++## Display > Scale) they made the whole page wider than the screen, its cards cut at both edges.
++func _fit_tabs() -> void:
++	var tabs := tabs_container.get_node("%EnhancedScrollContainer") as EnhancedScrollContainer
++	tabs.maximum_size.x = int(clampf(get_viewport_rect().size.x - 480, 150, 550))
++
++
+ func _on_library_entered(_from: State) -> void:
+ 	tabs_container.set_process_input(true)
+ 	# In the library the bar spans the screen, so every tab shows without scrolling.
