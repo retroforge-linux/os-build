@@ -9,7 +9,7 @@
 # WHY THE RELEASE BINARY: upstream (retroforge-linux/steamcli, MIT) ships a static aarch64 musl build
 # with each release, checked here by sha256 against the release's SHA256SUMS. Building it would add a
 # Rust toolchain to the overlay build for the same bytes. Its only LSE atomics (33, the same in 0.1.0
-# through 0.1.12) are in the outline-atomic helpers, each of which runs its LL/SC loop on a CPU without LSE (a
+# through 0.1.13) are in the outline-atomic helpers, each of which runs its LL/SC loop on a CPU without LSE (a
 # flag read at start-up; objdump, 2026-12-08, 0.1.6 again 2026-12-09), so it runs on ARMv8.0 (SM6115) without kernel patch 0025. Its only
 # runtime need is the system CA bundle (ca-certificates, in the base).
 #
@@ -46,9 +46,12 @@
 # (Cities: Skylines crashed at its menu on a Workshop query by page). LSE scan 2026-12-19: as 0.1.10.
 # 0.1.12 (2026-12-22): installs, updates and verify use less CPU: SHA-1 checks use the CPU's own instructions
 # where it has them, and zstd chunks are decoded by libzstd instead of ruzstd. LSE scan 2026-12-22: as 0.1.10.
+# 0.1.13 (2026-12-29): games on old Steamworks SDKs get their own SDK's interfaces (Batman: Arkham Asylum
+# closed at start), SDK 1.47-1.52 games hear of their connections, a lobby names its server, and `game run
+# --text-input` hands a frontend the keyboard a game asks for. LSE scan 2026-12-29: as 0.1.10.
 
 pkgname=steamcli
-pkgver=0.1.12
+pkgver=0.1.13
 pkgrel=1
 pkgdesc='Headless Steam client: install and update games, sync Steam Cloud saves'
 arch=('aarch64')
@@ -58,7 +61,7 @@ depends=('ca-certificates')
 options=('!strip' '!debug')
 _dir="${pkgname}-${pkgver}-aarch64-linux-musl"
 source=("${_dir}.tar.gz::${url}/releases/download/v${pkgver}/${_dir}.tar.gz")
-sha256sums=('40e36ee129eaa91da4e362eb86f53d3dc8045f70727bb237e458240dba5cb597')
+sha256sums=('aa321999e666c98fcbcb67e85c15ef1abab87ad8d929dd684258f34902b1093e')
 
 package() {
   cd "${_dir}"
