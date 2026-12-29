@@ -3,7 +3,7 @@ extends RefCounted
 ## copies on one card, by name, so per-game fixes (umu-protonfixes, winetricks) follow the game
 ## whatever store it came from; its Play and ogui://run start the card's "provider" (OGUI's
 ## game.<name> setting), else the first store that listed it. Here: the store that installed it
-## first, until the player picks one in Game settings > Compatibility > Store (user, 2026-12-04).
+## first, until the player picks one in Game settings > Graphics & compatibility > Store (user, 2026-12-04).
 ## Xbox Cloud tiles never join such a card (library_store.gd names a clashing one "... (Cloud)").
 
 const LIBRARIES := ["retroforge-steam", "retroforge-gog", "retroforge-epic"]

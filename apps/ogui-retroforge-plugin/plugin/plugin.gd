@@ -475,7 +475,7 @@ func _install_os_platform() -> void:
 	logger.info("RetroForge OS platform installed")
 
 
-## Game settings > Emulator, or Compatibility for a PC game (the gear on a game's launch menu): per-game options.
+## Game settings > Emulator, or Graphics & compatibility for a PC game (the gear on a game's launch menu): per-game options.
 func _add_game_settings_page() -> void:
 	var menu: Node = get_tree().root.find_child("GameSettingsMenu", true, false)
 	var page = load(plugin_base.path_join("game_settings_page.gd")).new()

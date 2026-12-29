@@ -1,6 +1,6 @@
 extends ScrollContainer
 
-## Game settings > Emulator (a ROM) or Compatibility (a Steam or store game): per-game options, in the
+## Game settings > Emulator (a ROM) or Graphics & compatibility (a Steam or store game): per-game options, in the
 ## screen the gear on OGUI's launch menu opens.
 ## For Steam games: their compatibility tool (retroforge-steam-direct `set tool`, python/steam_tool.py),
 ## FEX TSO, launch option and resolution, which retroforge-steam-direct
@@ -21,6 +21,8 @@ extends ScrollContainer
 ## (python/graphics_api.py), Run on fast cores ("cpus": on, python/fastcores.py; how is Settings >
 ## Games > Fast cores only). A Steam or store game's pad and gyro aiming are on Game settings >
 ## Controller (controller_page.gd).
+## "Run with", first, while there is another choice: the system's own emulator or RetroArch with a core
+## the player downloaded (run_with.gd). The rows under it are the chosen one's.
 ## "Run on fast cores": the emulator's default (Main menu > Apps), On or Off for this game
 ## (CPUS=big / all in the game's conf, which retroforge-launch reads; launch_args.gd). "Screen size"
 ## (SCREEN=WxH: gamescope's games display for this game, the sizes of Settings > Display > Game
@@ -39,12 +41,13 @@ const LIBRARY_ID := "retroforge-roms"
 const EmuOptions := preload("emu_options.gd")
 const LaunchArgs := preload("launch_args.gd")
 const Hotkeys := preload("hotkeys.gd")
+const RunWith := preload("run_with.gd")
 const ScrapeRunner := preload("scrape_runner.gd")
 const SCRAPER_DEVID := "/usr/share/retroforge/scraper/devid"
 const ART_DESCRIPTION := "Fetch this game's box art from ScreenScraper again."
 ## The section's name: what its rows are about, for a ROM and for a Steam or store game.
 const TITLE_ROM := "Emulator"
-const TITLE_PC := "Compatibility"
+const TITLE_PC := "Graphics & compatibility"
 const SECTION := "emulator"  # the game-settings state's "section" meta (OGUI patch 0089) that opens it
 
 var game_settings_state := load("res://assets/state/states/game_settings.tres") as State
@@ -67,6 +70,8 @@ var _focus_group: FocusGroup
 ## Dropdown entries, in order: the game override each one saves.
 const CPUS_CHOICES := ["", "big", "all"]
 
+var _run_with: Control  # OGUI Dropdown
+var _run_with_values: Array = []  # what each item saves
 var _fast_cores: Control  # OGUI Dropdown
 var _screen: Control  # OGUI Dropdown: "Screen size"
 var _screen_keys: Array = []  # "", then WxH: what each item saves
@@ -222,6 +227,8 @@ func _build_page() -> void:
 	_focus_group = focus_group_scene.instantiate() as FocusGroup
 	_focus_group.focus_stack = focus_stack
 	rows.add_child(_focus_group)
+	_run_with = _rom_dropdown(rows, RunWith.TITLE, "", _on_run_with_selected)
+	_run_with.visible = false
 	rows.add_child(_fast_cores)
 	_focus_group.current_focus = _fast_cores
 	_screen = _rom_dropdown(rows, "Screen size", SCREEN_ABOUT, _on_screen_selected)
@@ -289,6 +296,7 @@ func _build_button(buttons: Node) -> void:
 	button = button_scene.instantiate()
 	button.name = "RetroForgeButton"
 	button.text = TITLE_ROM
+	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # TITLE_PC is wider than the list on a 16:10 screen (HW, Pocket Max, 2026-12-29)
 	var show_page = state_updater_scene.instantiate()
 	show_page.state_machine = settings_state_machine
 	show_page.state = _state
@@ -343,6 +351,7 @@ func _on_game_settings_entered(_from: State) -> void:
 	for row in [_fast_cores, _screen, _art]:
 		row.visible = _item != null
 	button.text = TITLE_ROM if _item != null else TITLE_PC
+	_fill_run_with()
 	_fill_apps()
 	_fill_game_rows()
 	if button.visible != show:
@@ -351,13 +360,7 @@ func _on_game_settings_entered(_from: State) -> void:
 	if _item == null:
 		_build_options("")  # no RetroForge game: no rows of the last one left behind
 	else:
-		# Filled on each visit: the default's label follows the emulator's current setting.
-		# select() does not emit item_selected, so loading never saves.
-		_fast_cores.clear()
-		_fast_cores.add_item("Emulator default (%s)" % ("On" if roms.emulator_fast_cores(_item) else "Off"))
-		_fast_cores.add_item("On")
-		_fast_cores.add_item("Off")
-		_fast_cores.select(CPUS_CHOICES.find(roms.get_cpus(_item)))
+		_fill_fast_cores()
 		_fill_screen()
 		_art.disabled = not FileAccess.file_exists(SCRAPER_DEVID) or _scrape.running
 		if not _scrape.running:
@@ -368,6 +371,51 @@ func _on_game_settings_entered(_from: State) -> void:
 	if game_settings_state.has_meta("section") and str(game_settings_state.get_meta("section")) == SECTION:
 		game_settings_state.remove_meta("section")
 		_open.call_deferred()
+
+
+## Filled on each visit: the default's label follows the emulator's current setting.
+## select() does not emit item_selected, so loading never saves.
+func _fill_fast_cores() -> void:
+	_fast_cores.clear()
+	_fast_cores.add_item("Emulator default (%s)" % ("On" if roms.emulator_fast_cores(_item) else "Off"))
+	_fast_cores.add_item("On")
+	_fast_cores.add_item("Off")
+	_fast_cores.select(CPUS_CHOICES.find(roms.get_cpus(_item)))
+
+
+## "Run with": hidden while the system's own emulator is all there is.
+func _fill_run_with() -> void:
+	var items: Array = []
+	if _item != null:
+		var system: String = _item.metadata["system"]
+		var own := Hotkeys.display_name(LaunchArgs.emulator_for(system, LaunchArgs.read_text(LaunchArgs.LAUNCH_CONF)))
+		items = RunWith.game_items(system, _item.metadata["rom"], own)
+		_run_with.description = RunWith.about(own)
+	_run_with_values = items.map(func(item: Dictionary) -> String: return item["value"])
+	_run_with.visible = not items.is_empty()
+	if items.is_empty():
+		return
+	_run_with.clear()
+	for item in items:
+		_run_with.add_item(item["label"])
+	_run_with.select(maxi(0, _run_with_values.find(RunWith.game_choice(_item.metadata["system"], _item.metadata["rom"]))))
+
+
+func _on_run_with_selected(index: int) -> void:
+	if not _item or index < 0 or index >= _run_with_values.size():
+		return
+	var system: String = _item.metadata["system"]
+	var rom: String = _item.metadata["rom"]
+	if not RunWith.set_game_choice(system, rom, _run_with_values[index]):
+		logger.warn("could not write " + LaunchArgs.game_conf_path(system, rom))
+		notification_manager.show(Notification.new("Could not save what this game runs with"))
+		_run_with.select(maxi(0, _run_with_values.find(RunWith.game_choice(system, rom))))  # what is saved
+		return
+	logger.info("%s: run with %s" % [_item.name, _run_with_values[index] if _run_with_values[index] != "" else "(system default)"])
+	# The other rows are the emulator's: the new one's now.
+	_fill_apps()
+	_fill_fast_cores()
+	_build_options(roms.emulator_of(_item))
 
 
 func _open() -> void:
@@ -419,7 +467,7 @@ func _fill_game_rows() -> void:
 	for row in [_build, _branch, _tool, _dxvk, _tso, _fex, _proton, _fixes, _online, _launch, _resolution, _driver, _api, _game_cpus]:
 		row.visible = false
 	if _item != null:
-		_focus_group.current_focus = _fast_cores
+		_focus_group.current_focus = _run_with if _run_with.visible else _fast_cores
 	if cmd.is_empty() or not FileAccess.file_exists(cmd[0]):
 		return
 	var output: String = await _output_of(cmd[0], cmd.slice(1))

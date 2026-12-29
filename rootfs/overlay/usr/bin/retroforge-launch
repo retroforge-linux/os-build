@@ -39,6 +39,10 @@
 # A game's own screen size (Game settings > Emulator: SCREEN=WxH in its conf): gamescope's games
 # display for that run, put back when it ends (window_size; its journal and the watcher cover a killed run).
 #
+# Run with (RUN_WITH in a game's conf, <system>= in run-with.conf): the game starts in RetroArch, with a core
+# the player downloaded there, instead of launch.conf's emulator (run_with). A core that is gone ends the
+# launch (exit 3, `missing-core retroarch <core>`).
+#
 # One-time installs (install): a file the PLAYER provides that the emulator must import before any
 # game runs (RPCS3's PS3 firmware). When `unless` is missing under $HOME, the emulator's binary is run
 # with `args` ("{file}" = $HOME/<from>) from the mounted download, before the game, and waited for;
@@ -126,7 +130,7 @@
 # or a one-time install cannot run or fails. OGUI runs games through its reaper and never sees this
 # status, so an exit 3 is also written to $RETROFORGE_LAUNCH_STATUS (`not-installed <emulator>`,
 # `mount-failed <emulator>`, `missing-file <emulator> <path under $HOME>`, `install-failed
-# <emulator>`, `bad-stub <emulator>`, `psn-installing <emulator>` or `card-missing <system>`: a
+# <emulator>`, `bad-stub <emulator>`, `missing-core <emulator> <core>`, `psn-installing <emulator>` or `card-missing <system>`: a
 # ROM under SD_CARD, on an SD card that is not in any more), cleared at every start: the
 # RetroForge plugin's EXIT hook reads it and tells the player what to do.
 
@@ -148,6 +152,7 @@ import emu_reset  # noqa: E402
 import emuopts  # noqa: E402
 import fastcores  # noqa: E402
 import gui_mouse  # noqa: E402
+import run_with  # noqa: E402
 from launch_common import (CONFIG_HOME, EMU_DATA_DIR, EMU_DIR, ENV, HOME, VRAM_REPORT_LIMIT_VARS,  # noqa: E402
                            Exit, device_field, emulator_child, log)
 from launch_def import (FILE, ROM, SEED_BOARD_DIR, SYSTEM, SYSTEM_ID, TEXT, apply_system_settings,  # noqa: E402
@@ -163,6 +168,7 @@ import x11_root  # noqa: E402
 SECONDARY_TITLE_PROP = "GAMESCOPE_SECONDARY_WINDOW_TITLE"  # gamescope patch 0041 reads it
 
 PLAYER_CONF_DIR = ENV.get("RETROFORGE_PLAYER_CONF_DIR", os.path.join(CONFIG_HOME, "retroforge", "emulators"))
+RUN_WITH_CONF = ENV.get("RETROFORGE_RUN_WITH_CONF", os.path.join(CONFIG_HOME, "retroforge", "run-with.conf"))
 GAME_CONF_DIR = ENV.get("RETROFORGE_GAME_CONF_DIR", os.path.join(CONFIG_HOME, "retroforge", "games"))
 # What starts the games display's watcher outside the game's process tree (test seam).
 DETACH = ENV.get("RETROFORGE_LAUNCH_DETACH", "systemd-run --user --quiet --collect --")
@@ -408,6 +414,16 @@ def player_confs(emulator, system, rom):
     return emuopts.read_conf(os.path.join(PLAYER_CONF_DIR, f"{emulator}.conf")), game
 
 
+def retroarch_core(system, rom):
+    """The RetroArch core the player chose for this game or its system (run_with), or None."""
+    game = emuopts.read_conf(emuopts.game_conf_path(GAME_CONF_DIR, system, rom))
+    core = run_with.chosen_core(system, game, emuopts.read_conf(RUN_WITH_CONF), log_warning)
+    if core is not None and system not in (load_definition(run_with.RETROARCH)["cores"] or {}).get("systems", {}):
+        log_warning(f"{system} never runs in RetroArch: its own emulator is used")
+        return None
+    return core
+
+
 def load_options(emulator, definition):
     try:
         options = emuopts.load_options(EMU_DATA_DIR, emulator)
@@ -456,8 +472,12 @@ def run(argv):
     if len(argv) == 2 and argv[0] == "--reset":
         return reset_settings(argv[1])
     system, rom, emulator = parse_args(argv)
+    core = None
     if emulator is None:
         emulator = emulator_for(system)
+        core = retroarch_core(system, rom)
+        if core is not None:
+            emulator = run_with.RETROARCH
     definition = load_definition(emulator)
     if rom is not None and definition["args"] is None:
         raise Exit(2, f"{emulator} runs no games (its emulator.json has no args)")
@@ -468,6 +488,8 @@ def run(argv):
         image = installed = os.path.join(EMU_DIR, emulator, "current")
     if not os.access(installed, os.X_OK):
         fail("not-installed", emulator, f"{emulator} is not installed ({installed} missing or not executable)")
+    if core is not None and not os.path.isfile(os.path.join(HOME, run_with.core_file(definition["cores"], core))):
+        fail("missing-core", emulator, f"its {core} core, which {system} games are set to run with, is not there", core)
     # One RPCS3 at a time (header): a ps3 launch takes the installer's lock and HOLDS it until the
     # game exits, so --psn-install mid-game is refused and a launch mid-install fails readably
     # instead of two RPCS3s sharing dev_hdd0 and running the 8 GiB ACE out of memory. Do not drop
@@ -495,7 +517,7 @@ def run(argv):
     # gb, gbc, gba) with per-system folders, on its command line or in its settings file.
     # A stub ROM boots what its first line names (after the not-installed check: that message wins).
     boot = stub_boot_target(emulator, rom, definition["stub"]) if rom is not None else None
-    args = ([boot if a == ROM else a.replace(SYSTEM, system)
+    args = ([boot if a == ROM else a.replace(SYSTEM, system).replace(run_with.CORE, core or "")
              for a in definition["system_args"].get(system, []) + definition["args"]]
             if rom is not None else definition["gui_args"])
     make_folders(emulator, definition["folders"])

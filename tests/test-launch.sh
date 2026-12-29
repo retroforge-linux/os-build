@@ -3093,10 +3093,10 @@ CN="$SEED_DIR/chiaki-ng/emulator.json"
   && ok "chiaki-ng: usr/bin/chiaki, its UI only, the system glib preloaded, no Steam-shortcut question (seed)" || bad "chiaki-ng definition: $(cat "$CN")"
 
 CASE="apps (RetroArch)"
-# RetroArch (user, 2026-12-28): an app, on the Apps page and the Library's Apps tab. No system runs on it, RetroForge ships none of
+# RetroArch (user, 2026-12-28): an app, on the Apps page and the Library's Apps tab. No system runs on it by itself, RetroForge ships none of
 # its cores, and its own Core Downloader works: RetroArch has no server address for aarch64 Linux.
 RA="$SEED_DIR/retroarch/emulator.json"; RC="$SEED_DIR/retroarch/retroforge.cfg"
-[ "$(jget "$RA" args)" = null ] && [ "$(jget "$RA" gui_mouse)" = false ] \
+[ "$(jget "$RA" gui_mouse)" = false ] \
   && [ "$(jget "$RA" gui_args)" = '["--config", "/home/player/.config/retroarch/retroforge/retroarch/retroarch.cfg", "--menu"]' ] \
   && ! grep -q '=retroarch' "$LAUNCH_CONF" \
   && python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["emulators"]["retroarch"]; sys.exit(e["systems"] != [] or "cores" in e)' "$ROOT/rootfs/overlay/usr/share/retroforge/catalog.json" \
@@ -3154,6 +3154,64 @@ for b in "F1 (load:input_load_state" "F2 (save:input_save_state" "F3 (fast:input
   k="${b%% *}"; grep -qF -- "-> ${b%:*}" "$SEED_DIR/retroarch/guide-hotkeys.yaml" && grep -qx "${b##*:} = \"$(echo "$k" | tr F f)\"" "$RC" \
     && ok "retroarch: $k is ${b##*:} in the layer and the seed" || bad "retroarch: $k is not ${b##*:} in both the layer and the seed"
 done
+
+CASE="run with (RetroArch)"
+# A game, or a system's games, in RetroArch with a core the player downloaded (run_with.py; user, 2026-12-29).
+RW="$T/rw-defs"; mkdir -p "$RW" "$HOME/.config/retroforge"; cp -r "$SEED_DIR/duckstation" "$SEED_DIR/retroarch" "$RW/"
+python3 - "$RW/retroarch/emulator.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); d.update(format="appimage", binary="usr/bin/duckstation-qt")  # the fake AppImage's
+json.dump(d, open(sys.argv[1], "w"))
+PY
+mkdir -p "$T/emus/retroarch"; ln -sfn ../duckstation/0.1-test.AppImage "$T/emus/retroarch/current"
+RWC="$HOME/.config/retroforge/run-with.conf"; RGC="$HOME/.config/retroforge/games/psx/Crash Team Racing (USA).chd.conf"
+RCORES="$HOME/.config/retroarch/cores"; mkdir -p "$(dirname "$RGC")" "$RCORES"; : > "$RCORES/swanstation_libretro.so"; : > "$RCORES/pcsx_rearmed_libretro.so"
+RROM="$T/roms/psx/Other Game.chd"; : > "$RROM"
+# rw <rom>: launch it; $rw_core = the core it started with, "own" = DuckStation, "" = no start.
+rw() {
+  reset_logs; RETROFORGE_EMU_DATA_DIR="$RW" "$LAUNCH" psx "$1" 2>"$T/launch.err" & lpid=$!; echo "$lpid" >> "$T/pids"
+  rw_core=""
+  if wait_for emu_up; then
+    rw_core="$(sed -n 's/^arg=.*\/cores\/\(.*\)_libretro.so$/\1/p' "$T/emu.log")"; rw_core="${rw_core:-own}"
+    grep -qxF "arg=$1" "$T/emu.log" || rw_core="$rw_core without the ROM"
+  fi
+  touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null
+}
+is() { [ "$rw_core" = "$1" ] && ok "$2" || bad "$2: ran '$rw_core', want '$1': $(tail -2 "$T/launch.err")"; }
+rm -f "$RWC" "$RGC"
+rw "$ROM"; is own "nothing chosen: the system's own emulator"
+echo 'RUN_WITH=retroarch:swanstation' > "$RGC"
+rw "$ROM"; is swanstation "a game's choice: RetroArch with that core and the ROM"
+[ "$(sed -n 's/^arg=//p' "$T/emu.log" | tr '\n' '|')" = "--config|/home/player/.config/retroarch/retroforge/retroarch/retroarch.cfg|-L|/home/player/.config/retroarch/cores/swanstation_libretro.so|$ROM|" ] \
+  && ok "its command line: our config, the core, the ROM, not the menu" || bad "command line: $(grep '^arg=' "$T/emu.log")"
+rw "$RROM"; is own "another game of the system is unchanged"
+echo 'psx=retroarch:pcsx_rearmed' > "$RWC"
+rw "$RROM"; is pcsx_rearmed "a system's choice: its games run in it"
+rw "$ROM"; is swanstation "the game's choice wins over the system's"
+echo 'RUN_WITH=own' > "$RGC"
+rw "$ROM"; is own "a game can go back to the system's own emulator"
+rm -f "$RCORES/pcsx_rearmed_libretro.so"; reset_logs
+rc=$(RETROFORGE_EMU_DATA_DIR="$RW" RETROFORGE_LAUNCH_STATUS="$ST" code psx "$RROM")
+[ "$rc" = 3 ] && [ "$(cat "$ST" 2>/dev/null)" = "missing-core retroarch pcsx_rearmed" ] && [ ! -e "$T/emu.log" ] \
+  && ok "a core that is gone: exit 3 and why, never the other emulator" || bad "missing core: rc=$rc status='$(cat "$ST" 2>/dev/null)'"
+mv "$T/emus/retroarch" "$T/emus/retroarch.off"
+rc=$(RETROFORGE_EMU_DATA_DIR="$RW" RETROFORGE_LAUNCH_STATUS="$ST" code psx "$RROM")
+[ "$rc" = 3 ] && [ "$(cat "$ST" 2>/dev/null)" = "not-installed retroarch" ] && ok "RetroArch deleted: not-installed retroarch" || bad "no RetroArch: rc=$rc status='$(cat "$ST" 2>/dev/null)'"
+mv "$T/emus/retroarch.off" "$T/emus/retroarch"
+echo 'RUN_WITH=retroarch:../../evil' > "$RGC"; echo 'psx=other' > "$RWC"
+rw "$ROM"; is own "a choice that is no core name is ignored"
+grep -q "run with 'retroarch:../../evil', which is no choice" "$T/launch.err" && ok "and said in the log" || bad "nothing logged: $(cat "$T/launch.err")"
+RETROFORGE_EMU_DATA_DIR="$RW" "$LAUNCH" --gui duckstation 2>"$T/launch.err" & lpid=$!; echo "$lpid" >> "$T/pids"
+echo 'psx=retroarch:swanstation' > "$RWC"
+wait_for emu_up && ! grep -q libretro "$T/emu.log" && ok "Open of an emulator is that emulator" || bad "--gui duckstation did not open it"
+touch "$T/stop-emu"; reap_launcher "$lpid" >/dev/null
+rm -f "$RWC" "$RGC"
+python3 - "$RA" "$ROOT/rootfs/overlay/usr/share/retroforge/catalog.json" "$LAUNCH_CONF" <<'PY' && ok "every system but Ports, PS3, Switch, Wii U and Xbox can run in it" || bad "retroarch: its systems are not launch.conf's"
+import json, re, sys
+mapped = {m for m in re.findall(r"^([a-z0-9_]+)=", open(sys.argv[3]).read(), re.M)}
+assert set(json.load(open(sys.argv[1]))["cores"]["systems"]) == mapped - {"ports", "ps3", "switch", "wiiu", "xbox"}
+PY
+grep -qx 'quit_on_close_content = "2"' "$RC" && ok "Close Content ends a game started from the library" || bad "the seed leaves Close Content in RetroArch's menu"
 
 echo
 echo "$PASS passed, $FAIL failed"

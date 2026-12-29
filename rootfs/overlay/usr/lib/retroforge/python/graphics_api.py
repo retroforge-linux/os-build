@@ -1,4 +1,4 @@
-# graphics_api — the graphics API a Windows game renders with (Game settings > Compatibility > Graphics API),
+# graphics_api — the graphics API a Windows game renders with (Game settings > Graphics & compatibility > Graphics API),
 # for Steam games (retroforge-steam-direct) and the stores' (/usr/lib/retroforge/store).
 #
 # A game picks its API itself; the engines that ship more than one take it from the command line:

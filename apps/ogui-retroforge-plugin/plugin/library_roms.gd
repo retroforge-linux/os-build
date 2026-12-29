@@ -9,6 +9,7 @@ const LAUNCHER := "/usr/bin/retroforge-launch"
 # Relative to this script, so it resolves under res://plugins/retroforge/ once the zip is loaded.
 const RomNames := preload("rom_names.gd")
 const LaunchArgs := preload("launch_args.gd")
+const RunWith := preload("run_with.gd")
 const GameDirs := preload("game_dirs.gd")
 const RomRoots := preload("rom_roots.gd")
 const Xdg := preload("xdg.gd")
@@ -179,9 +180,11 @@ func get_cpus(item: LibraryLaunchItem) -> String:
 	return LaunchArgs.game_cpus(item.metadata["system"], item.metadata["rom"])
 
 
-## The emulator this game runs in ("" when launch.conf maps its system to none).
+## The emulator this game runs in: its system's, or RetroArch when the player chose it (run_with.gd).
+## "" when launch.conf maps its system to none.
 func emulator_of(item: LibraryLaunchItem) -> String:
-	return LaunchArgs.emulator_for(item.metadata["system"], LaunchArgs.read_text(LaunchArgs.LAUNCH_CONF))
+	var own := LaunchArgs.emulator_for(item.metadata["system"], LaunchArgs.read_text(LaunchArgs.LAUNCH_CONF))
+	return RunWith.emulator_of(item.metadata["system"], item.metadata["rom"], own) if own != "" else ""
 
 
 ## The icon of the emulator a launch runs in, for OGUI's loading screen when the game has no art of
@@ -213,6 +216,8 @@ func set_cpus(item: LibraryLaunchItem, cpus: String) -> void:
 class LaunchFailure extends AppLifecycleHook:
 	const EMU_TOOL := "/usr/bin/retroforge-emu"
 	var logger := Log.get_logger("RetroForgeRoms", Log.LEVEL.INFO)
+	var start := func(item: LibraryLaunchItem) -> void:
+		(load("res://core/global/launch_manager.tres") as LaunchManager).launch(item)
 
 	func _init() -> void:
 		super(AppLifecycleHook.TYPE.EXIT)
@@ -234,9 +239,15 @@ class LaunchFailure extends AppLifecycleHook:
 			return
 		var name := _emulator_name(words[1])
 		var msg: String
+		var offer := ""  # what the game could run with instead (run_with.gd): asked, not told
 		match words[0]:
 			"not-installed":
 				msg = "%s is not installed.\nDownload it from Apps in the main menu first." % name
+				var system := str(item.metadata.get("system", ""))
+				if words[1] != RunWith.RETROARCH and SYSTEMS.has(system) and item.metadata.has("rom"):
+					var instead := RunWith.instead(system, name, SYSTEMS[system]["name"])
+					msg = instead.get("text", msg)
+					offer = instead.get("value", "")
 			"mount-failed":
 				msg = "%s could not be started.\nDelete it and download it again from Apps in the main menu." % name
 			"missing-file":
@@ -262,6 +273,13 @@ class LaunchFailure extends AppLifecycleHook:
 				needed.remove_at(needed.size() - 1)
 				msg = "%s needs %s and %s.\nCopy them to the %s folder (network share), then try again." \
 						% [name, ", ".join(needed), last, words[2].get_base_dir()]
+			"missing-core":
+				# retroforge-launch: `missing-core retroarch <core>`: the player set the game or its system to
+				# run with it (run_with.gd). Not replaced by the system's emulator, which has other saves.
+				if words.size() < 3:
+					return
+				msg = "%s's %s core is not there any more.\nDownload it in %s (Online Updater > Core Downloader), or change Run with in the game's settings, under Emulator." \
+						% [name, RunWith.core_name(words[2]), name]
 			"install-failed":
 				msg = "%s could not install its firmware or system files.\nCheck the file in the bios folder, then try again." % name
 			"bad-stub":
@@ -282,14 +300,25 @@ class LaunchFailure extends AppLifecycleHook:
 			logger.warn("no OGUI dialog to show: " + msg)
 			return
 		var cancel_was_visible := dialog.cancel_visible
-		dialog.cancel_visible = false
-		dialog.open(null, msg, "OK")
-		await dialog.choice_selected
+		dialog.cancel_visible = offer != ""
+		if offer != "":
+			dialog.open(null, msg, "Use RetroArch", "Cancel", false)
+		else:
+			dialog.open(null, msg, "OK")
+		var accepted: bool = await dialog.choice_selected
 		# The dialog is shared: put its Cancel button back, but only once it has faded out, or
 		# the button reappears on screen while it closes.
 		if dialog.visible:
 			await dialog.visibility_changed
 		dialog.cancel_visible = cancel_was_visible
+		if offer == "" or not accepted:
+			return
+		if not RunWith.set_game_choice(item.metadata["system"], item.metadata["rom"], offer):
+			logger.warn("could not write " + LaunchArgs.game_conf_path(item.metadata["system"], item.metadata["rom"]))
+			(load("res://core/global/notification_manager.tres") as NotificationManager).show(Notification.new("Could not save what this game runs with"))
+			return
+		logger.info("%s: run with %s" % [item.name, offer])
+		start.call(item)
 
 	## The catalog's display name for an emulator id (retroforge-emu list), or the id itself.
 	func _emulator_name(emu_id: String) -> String:

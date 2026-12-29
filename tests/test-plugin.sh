@@ -48,6 +48,10 @@ PY
 [ -f "$SRC/$(meta entrypoint)" ] && ok "entrypoint $(meta entrypoint) exists" || bad "entrypoint $(meta entrypoint) is not in plugin/"
 
 # =================================================================================================
+CASE="game settings title"
+grep -q '^const TITLE_PC := "Graphics & compatibility"$' "$SRC/game_settings_page.gd" && ok "a PC game's section is Graphics & compatibility" || bad "game_settings_page.gd names a PC game's section otherwise"
+grep -q '"missing-core":' "$SRC/library_roms.gd" && ok "a missing RetroArch core has its message" || bad "library_roms.gd has no missing-core message"
+
 CASE="scripts"
 for gd in "$SRC"/*.gd; do
   name="$(basename "$gd")"
@@ -4494,6 +4498,10 @@ func load_catalog() -> void:
 	check("a ROM's section is Emulator", [page.button.visible, page.button.text], [true, "Emulator"])
 	check("it leads to the emulator's page and names the menu's buttons",
 		[page._apps.visible, page._apps.label.text, "Home + Select" in page._apps.description], [true, "Settings for all arqN64 games", true])
+	page.button.text = page.TITLE_PC
+	await frames()
+	check("the longer PC name wraps, never wider than the list", page.button.get_combined_minimum_size().x < 200, true)
+	page.button.text = page.TITLE_ROM
 	page._apps.pressed.emit()
 	await frames()
 	check("the link opens Apps on that emulator", [menu_sm.current_state() == apps_state, screen.page.emulator_id, screen._list_focus.current_focus.get_meta("emulator")], [true, "arqn64", "arqn64"])
@@ -4511,6 +4519,99 @@ func load_catalog() -> void:
 	check("a port: no menu buttons to name", "During a game" in page._apps.description, false)
 	menu_sm.pop_state()
 	await frames()
+
+	# "Run with" (run_with.gd): a game or a system in RetroArch with a downloaded core
+	var RunWith = load(P + "run_with.gd")
+	var LaunchArgs = load(P + "launch_args.gd")
+	RunWith.data_dir = OS.get_environment("RF_EMU_DATA")
+	var home := OS.get_environment("HOME")
+	var put := func(path: String, text: String):
+		DirAccess.make_dir_recursive_absolute(home.path_join(path).get_base_dir())
+		FileAccess.open(home.path_join(path), FileAccess.WRITE).store_string(text)
+	var labels := func(items: Array): return items.map(func(i): return i["label"])
+	const ROM_PATH := "/r/n64/Wave Race 64.z64"
+	check("no core: nothing to choose", [RunWith.game_items("n64", ROM_PATH, "arqN64"), RunWith.system_items("n64", "arqN64")], [[], []])
+	gs_state.data = {"item": game}
+	menu_sm.push_state(gs_state)
+	await frames()
+	check("no core: no Run with row", page._run_with.visible, false)
+	menu_sm.pop_state()
+	await frames()
+	put.call(".config/retroarch/info/parallel_n64_libretro.info", 'corename = "ParaLLEl N64"\ndatabase = "Nintendo - Nintendo 64"\n')
+	put.call(".config/retroarch/info/mupen64plus_next_libretro.info", 'display_name = "x"\ncorename="Mupen64Plus-Next"\ndatabase   =  "Nintendo - Nintendo 64|Nintendo - Nintendo 64DD"\n')
+	put.call(".config/retroarch/info/gambatte_libretro.info", 'corename = "Gambatte"\ndatabase = "Nintendo - Game Boy|Nintendo - Game Boy Color"\n')
+	for core in ["mupen64plus_next", "gambatte", "noinfo"]:
+		put.call(".config/retroarch/cores/%s_libretro.so" % core, "x")
+	check("RetroArch not installed: its cores are not offered", RunWith.system_items("n64", "arqN64"), [])
+	put.call("emulators/retroarch/current", "x")
+	check("a system lists the downloaded cores that play it", labels.call(RunWith.system_items("n64", "arqN64")), ["arqN64 (default)", "RetroArch: Mupen64Plus-Next"])
+	check("one core, both its systems", [RunWith.cores_for("gb").size(), RunWith.cores_for("gbc").size(), RunWith.cores_for("gba").size()], [1, 1, 0])
+	check("Switch, PS3, Wii U, Xbox and Ports: never", ["switch", "ps3", "wiiu", "xbox", "ports"].filter(func(s): return not RunWith.cores_for(s).is_empty()), [])
+	gs_state.data = {"item": game}
+	menu_sm.push_state(gs_state)
+	await frames()
+	check("a game's Run with row comes first", [page._run_with.visible, page._focus_group.current_focus == page._run_with, page._run_with_values],
+		[true, true, ["", "own", "retroarch:mupen64plus_next"]])
+	page._run_with.item_selected.emit(2)
+	await frames()
+	check("choosing a core is saved for the game", LaunchArgs.game_value("n64", ROM_PATH, "RUN_WITH"), "retroarch:mupen64plus_next")
+	check("only that game runs in RetroArch", [RunWith.emulator_of("n64", ROM_PATH, "arqn64"), RunWith.emulator_of("n64", "/r/n64/Other.z64", "arqn64")], ["retroarch", "arqn64"])
+	page._run_with.item_selected.emit(0)
+	await frames()
+	check("System default takes it out again", LaunchArgs.game_value("n64", ROM_PATH, "RUN_WITH"), "")
+	menu_sm.pop_state()
+	await frames()
+
+	var ra_rows := func() -> Array:
+		screen.page.show_emulator("retroarch")
+		await frames()
+		return screen.page._rows.get_children().filter(func(n): return "title" in n and n.title == "Nintendo 64" and not n.is_queued_for_deletion())
+	screen.page.catalog = {"retroarch": {"name": "RetroArch", "installed": "1", "pinned": "1"}}
+	var row: Node = (await ra_rows.call())[0]
+	row.item_selected.emit(1)
+	check("RetroArch's page sets a system", RunWith.system_choice("n64"), "retroarch:mupen64plus_next")
+	check("its games follow, and say so", [RunWith.emulator_of("n64", ROM_PATH, "arqn64"), labels.call(RunWith.game_items("n64", ROM_PATH, "arqN64"))],
+		["retroarch", ["System default (RetroArch: Mupen64Plus-Next)", "arqN64", "RetroArch: Mupen64Plus-Next"]])
+	RunWith.set_game_choice("n64", ROM_PATH, "own")
+	check("a game can keep the system's own", RunWith.emulator_of("n64", ROM_PATH, "arqn64"), "arqn64")
+	RunWith.set_game_choice("n64", ROM_PATH, "")
+	# A game whose emulator is not installed: RetroArch is offered when a core there plays it
+	RunWith.set_system_choice("n64", "")
+	var hook = load(P + "library_roms.gd").LaunchFailure.new()
+	var started := []
+	hook.start = func(i): started.append(i.name)
+	var dialog = load("res://core/ui/components/dialog.tscn").instantiate()
+	root.add_child(dialog)
+	await frames()
+	var fail := func(words: String, accept: bool) -> Array:
+		FileAccess.open(hook.status_path(), FileAccess.WRITE).store_string(words)
+		hook.execute(game.launch_items[0])
+		await frames()
+		var shown := [dialog.text.split("\n")[1], dialog.cancel_visible]
+		await create_timer(1.0).timeout
+		dialog.choice_selected.emit(accept)
+		dialog.closed.emit()
+		await create_timer(1.0).timeout
+		return shown
+	check("emulator missing, a core there: asked", await fail.call("not-installed arqn64", false), ["Run this game in RetroArch (Mupen64Plus-Next) instead?", true])
+	check("Cancel: nothing saved or started", [RunWith.game_choice("n64", ROM_PATH), started], ["", []])
+	await fail.call("not-installed arqn64", true)
+	check("Use RetroArch: saved for that game only, and started", [RunWith.game_choice("n64", ROM_PATH), RunWith.system_choice("n64"), started],
+		["retroarch:mupen64plus_next", "", ["Wave Race 64"]])
+	RunWith.set_game_choice("n64", ROM_PATH, "")
+	check("RetroArch itself missing: told, not asked", await fail.call("not-installed retroarch", true), ["Download it from Apps in the main menu first.", false])
+	put.call(".config/retroarch/cores/parallel_n64_libretro.so", "x")
+	check("two cores: sent to Run with", await fail.call("not-installed arqn64", true),
+		["RetroArch can run this game: choose a core under Run with, in the game's settings under Emulator.", false])
+	DirAccess.remove_absolute(home.path_join(".config/retroarch/cores/parallel_n64_libretro.so"))
+	DirAccess.remove_absolute(home.path_join(".config/retroarch/cores/mupen64plus_next_libretro.so"))
+	check("no core: told to download the emulator", await fail.call("not-installed arqn64", true), ["Download it from Apps in the main menu first.", false])
+	check("only the one start", [RunWith.game_choice("n64", ROM_PATH), started.size()], ["", 1])
+	dialog.queue_free()
+	RunWith.set_system_choice("n64", "retroarch:mupen64plus_next")
+	check("a deleted core stays, as missing", labels.call(RunWith.system_items("n64", "arqN64")), ["arqN64 (default)", "RetroArch: Mupen64Plus-Next (missing)"])
+	row.item_selected.emit(0)
+	check("and the system's own emulator can be set again", [RunWith.system_choice("n64"), RunWith.system_items("n64", "arqN64")], ["", []])
 
 	screen.page.load_catalog()
 	screen.page.show_emulator("arqn64")
@@ -4601,7 +4702,7 @@ func load_catalog() -> void:
 	check("the plugin unloaded: Help is OGUI's again", help.find_child("RetroForgeEmulatorShortcuts", true, false), null)
 	quit(1 if failed else 0)
 GD
-    out="$(cd "$OGUI_PROJECT" && HOME="$T/hotkeys-home" timeout 120 "$GODOT" --headless --path . --script res://retroforge_hotkeys_test.gd 2>&1)"; rc=$?
+    out="$(cd "$OGUI_PROJECT" && HOME="$T/hotkeys-home" RF_EMU_DATA="$ROOT/rootfs/overlay/usr/share/retroforge/emulators" timeout 120 "$GODOT" --headless --path . --script res://retroforge_hotkeys_test.gd 2>&1)"; rc=$?
     rm -f "$OGUI_PROJECT/retroforge_hotkeys_test.gd"
     printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
     n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"

@@ -37,6 +37,8 @@ const EmuReset := preload("emu_reset.gd")
 const EmuCleanup := preload("emu_cleanup.gd")
 const Hotkeys := preload("hotkeys.gd")
 const HotkeyRows := preload("hotkey_rows.gd")
+const RunWith := preload("run_with.gd")
+const SystemNames := preload("library_roms.gd")  # its SYSTEMS
 ## Under the "Settings" title (%s: the emulator).
 const SETTINGS_NOTE := "For every %s game. To change one game only: the settings button on its page, then Emulator."
 const LEFTOVER := "leftover:"  # before a retired emulator's id, in the screen's list and emulator_id
@@ -400,6 +402,49 @@ func _add_emulator(id: String, emu: Dictionary) -> void:
 
 	for option in EmuOptions.options_for(id):
 		_add_option(id, name_text, option)
+	if id == RunWith.RETROARCH:
+		_add_systems(installed != null)
+
+
+## RetroArch's page: which of the systems its downloaded cores play run in it (run_with.gd). A system set to
+## a core that is gone, or while RetroArch is not installed, stays: this is where to change it back.
+func _add_systems(is_installed: bool) -> void:
+	var conf := LaunchArgs.read_text(LaunchArgs.LAUNCH_CONF)
+	var rows: Array = []
+	for system in SystemNames.SYSTEMS:
+		var own := Hotkeys.display_name(LaunchArgs.emulator_for(system, conf))
+		var items := RunWith.system_items(system, own)
+		if not items.is_empty():
+			rows.append({"system": system, "own": own, "items": items})
+	if rows.is_empty() and not is_installed:
+		return
+	_rows.add_child(HSeparator.new())
+	_add_label("Systems")
+	_add_note("What a system's games run with. A game can have its own choice, in its settings under Emulator."
+		if not rows.is_empty() else RunWith.GET_CORES)
+	for row in rows:
+		var dropdown = dropdown_scene.instantiate()
+		dropdown.title = SystemNames.SYSTEMS[row["system"]]["name"]
+		dropdown.description = RunWith.about(row["own"])
+		_rows.add_child(dropdown)
+		dropdown.clear()
+		var values: Array = []
+		for item in row["items"]:
+			values.append(item["value"])
+			dropdown.add_item(item["label"])
+		dropdown.select(maxi(0, values.find(RunWith.system_choice(row["system"]))))
+		dropdown.item_selected.connect(_set_system.bind(row["system"], values, dropdown))
+
+
+func _set_system(index: int, system: String, values: Array, dropdown: Control) -> void:
+	if index < 0 or index >= values.size():
+		return
+	if RunWith.set_system_choice(system, values[index]):
+		logger.info("%s: run with %s" % [system, values[index] if values[index] != "" else "its own emulator"])
+		return
+	logger.warn("could not write " + RunWith.conf_path())
+	_notify("Could not save what %s games run with" % SystemNames.SYSTEMS[system]["name"])
+	dropdown.select(maxi(0, values.find(RunWith.system_choice(system))))  # what is saved
 
 
 ## One row of emu_state.gd: its button runs retroforge-emu with the row's args, or Open without.

@@ -33,7 +33,7 @@
 # overrides it, for testing (python/steam_tool.py's needs_sarek, which Game settings asks too).
 #
 # DXVK PER GAME (user, 2026-12-01). Elsewhere every tool of ours gets DXVK_SETTINGS: PROTON_DXVK_SAREK for
-# the game being started (SteamAppId) as the player chose it in Game settings > Compatibility > DXVK
+# the game being started (SteamAppId) as the player chose it in Game settings > Graphics & compatibility > DXVK
 # (retroforge-steam-direct keeps it in ~/.config/retroforge/steam-games.json, "dxvk": "sarek" | "dxvk"),
 # else the GPU's default: upstream DXVK (steam_tool.sarek_default; the SM8250's Adreno 650 had DXVK-Sarek
 # from 2026-12-01 to 12-04; its file of then is ours, rewritten at the next install like the others). With the client or without it; the store sets PROTON_DXVK_SAREK itself, and a

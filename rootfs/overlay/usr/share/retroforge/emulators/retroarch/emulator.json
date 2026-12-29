@@ -1,6 +1,7 @@
 {
   "notes": [
-    "RetroArch, as an app: Main menu > Apps lists it, the Library's Apps tab has its card while it is installed (library_retroarch.gd, user 2026-12-29), no system runs on it (user 2026-12-28: no launch.conf row, no core from RetroForge). The player downloads cores in RetroArch itself (Online Updater > Core Downloader) and loads games there. pkgforge-dev's sharun AppImage, as when RetroArch ran seven systems (dropped 2026-12-11, 85b16b7d); this build has not run on a device yet.",
+    "RetroArch, as an app: Main menu > Apps lists it, the Library's Apps tab has its card while it is installed (library_retroarch.gd, user 2026-12-29), no system runs on it by itself (user 2026-12-28: no launch.conf row, no core from RetroForge). The player downloads cores in RetroArch itself (Online Updater > Core Downloader) and loads games there. pkgforge-dev's sharun AppImage, as when RetroArch ran seven systems (dropped 2026-12-11, 85b16b7d); this build has not run on a device yet.",
+    "cores, args: a game or a whole system can be set to run in it with a core the player downloaded (user 2026-12-29; python/run_with.py): Game settings > Emulator > Run with, and this page's Systems. systems = our folders, by the database names in the cores' .info files (which come with the download), so a core shows where its .info lists the system. Saves are RetroArch's own, a folder per core (sort_savefiles_enable, its default): never shared with the system's own emulator. quit_on_close_content 2: Close Content ends a game started from the library, and goes to RetroArch's menu for one started there. HW, Pocket Max, 2026-12-29, Mario 64 set to Mupen64Plus-Next: starts from the library in that core, its earlier RetroArch save loads, Guide + Select opens RetroArch's menu, Exit from the main menu ends it; Crash Team Racing without DuckStation asks, and Use RetroArch starts it in PCSX-ReARMed. Not yet run on a device: a system's choice, Close Content, a missing core, Guide + Start in a game.",
     "seed retroforge.cfg, as .config/retroarch/retroforge/retroarch/retroarch.cfg, which XDG_CONFIG_HOME makes RetroArch's default config: RetroArch restarts itself without its arguments (a changed menu or video driver: frontend_unix_exec), and with --config alone it came back on factory settings (HW, Pocket Max, 2026-12-29). Not ~/.config/retroarch/retroarch.cfg: homes from releases that shipped RetroArch before hold one that hides the core downloader, and a seed never overwrites. RetroArch rewrites the whole file on exit, so no comments in it.",
     "core_updater_buildbot_cores_url: RetroArch has no default address on aarch64 Linux (config.def.h, DEFAULT_BUILDBOT_SERVER_URL is empty), so without it the Core Downloader lists nothing.",
     "Menu: ozone, RetroArch's own default. The AppImage has no menu icons, fonts or core info, and every menu but rgui is broken without them, so the catalog's data entries fetch libretro's with the download (user, 2026-12-29), of the icon themes only monochrome: Online Updater > Update Assets gets the others.",
@@ -13,11 +14,90 @@
   ],
   "format": "appimage-sharun",
   "binary": "bin/retroarch",
+  "args": [
+    "--config",
+    "/home/player/.config/retroarch/retroforge/retroarch/retroarch.cfg",
+    "-L",
+    "/home/player/.config/retroarch/cores/{core}_libretro.so",
+    "{rom}"
+  ],
   "gui_args": [
     "--config",
     "/home/player/.config/retroarch/retroforge/retroarch/retroarch.cfg",
     "--menu"
   ],
+  "cores": {
+    "folder": ".config/retroarch/cores",
+    "info": ".config/retroarch/info",
+    "systems": {
+      "3ds": [
+        "Nintendo - Nintendo 3DS"
+      ],
+      "dreamcast": [
+        "Sega - Dreamcast"
+      ],
+      "gamecube": [
+        "Nintendo - GameCube"
+      ],
+      "gamegear": [
+        "Sega - Game Gear"
+      ],
+      "gb": [
+        "Nintendo - Game Boy"
+      ],
+      "gba": [
+        "Nintendo - Game Boy Advance"
+      ],
+      "gbc": [
+        "Nintendo - Game Boy Color"
+      ],
+      "genesis": [
+        "Sega - Mega Drive - Genesis"
+      ],
+      "mastersystem": [
+        "Sega - Master System - Mark III"
+      ],
+      "megacd": [
+        "Sega - Mega-CD - Sega CD"
+      ],
+      "megadrive": [
+        "Sega - Mega Drive - Genesis"
+      ],
+      "n64": [
+        "Nintendo - Nintendo 64"
+      ],
+      "nds": [
+        "Nintendo - Nintendo DS"
+      ],
+      "nes": [
+        "Nintendo - Nintendo Entertainment System"
+      ],
+      "ps2": [
+        "Sony - PlayStation 2"
+      ],
+      "psp": [
+        "Sony - PlayStation Portable"
+      ],
+      "psx": [
+        "Sony - PlayStation"
+      ],
+      "saturn": [
+        "Sega - Saturn"
+      ],
+      "sega32x": [
+        "Sega - 32X"
+      ],
+      "segacd": [
+        "Sega - Mega-CD - Sega CD"
+      ],
+      "snes": [
+        "Nintendo - Super Nintendo Entertainment System"
+      ],
+      "wii": [
+        "Nintendo - Wii"
+      ]
+    }
+  },
   "gui_mouse": false,
   "env": {
     "XDG_CONFIG_HOME": "/home/player/.config/retroarch/retroforge"

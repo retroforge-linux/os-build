@@ -16,6 +16,8 @@
 #    "args": ["-batch", "--", "{rom}"],            a game's command line; "{rom}" exactly once,
 #                                                  "{system}" (the card's system) anywhere in an arg;
 #                                                  none for an app no system runs (chiaki-ng)
+#    "cores": {"folder": ..., "info": ..., "systems": {...}},   RetroArch: a game may run in it with a core the
+#                                                  player downloaded, "{core}" in args (run_with)
 #    "gui_args": ["-bigpicture"],                  --gui's command line (no "{rom}")
 #    "system_args": {"megadrive":                  put before args when the card's system has
 #                    ["--system", "Mega Drive"]},  an entry (one emulator, several systems it must
@@ -138,6 +140,7 @@ import achievements
 import emu_footprint
 import emu_reset
 import emuopts
+import run_with
 import window_size
 from launch_common import EMU_DATA_DIR, ENV, HOME, Exit, device_field, log
 from launch_formats import FORMATS
@@ -149,7 +152,7 @@ DEFINITION_KEYS = {"format", "root", "binary", "args", "gui_args", "gui_requires
                    "system_settings", "env",
                    "seed", "folders", "sync", "install", "stub", "core_dumps", "exit_resend",
                    "gamepad_profile", "gui_mouse", "achievements", "secondary_window_title", "dual_screen_args",
-                   "window_size", "reset", "footprint", "notes"}
+                   "window_size", "reset", "footprint", "cores", "notes"}
 EXIT_RESEND_MAX = 30  # s: an exit_resend longer than this is a typo, not a plan
 TITLE_MAX = 256  # characters of a secondary_window_title regex
 ROM = "{rom}"
@@ -243,6 +246,11 @@ def load_definition(emulator):
     gui_args = d.get("gui_args", [])
     if not str_list(gui_args) or ROM in gui_args or any(SYSTEM in a for a in gui_args):
         raise bad(f'gui_args must be a list of strings without "{ROM}" or "{SYSTEM}" (no game, no system)')
+    cores = d.get("cores")
+    if cores is not None and not run_with.cores_ok(cores, safe_relative):
+        raise bad('cores must be {"folder", "info": <paths under $HOME>, "systems": {<system>: [<database name>, ...]}}')
+    if (cores is not None) != any(run_with.CORE in a for a in args or []) or any(run_with.CORE in a for a in gui_args):
+        raise bad(f'"{run_with.CORE}" goes in args, with cores and only with it')
     system_args = d.get("system_args", {})
     if not (isinstance(system_args, dict)
             and all(isinstance(k, str) and SYSTEM_ID.fullmatch(k) and str_list(v) and ROM not in v
@@ -352,7 +360,7 @@ def load_definition(emulator):
             "sync": sync, "install": install, "stub": stub, "core_dumps": core_dumps,
             "exit_resend": exit_resend, "gamepad_profile": gamepad_profile, "gui_mouse": mouse, "achievements": cheevos,
             "secondary_window_title": title, "dual_screen_args": dual_screen_args, "window_size": size,
-            "folders": folders, "reset": reset, "footprint": footprint}
+            "folders": folders, "reset": reset, "footprint": footprint, "cores": cores}
 
 
 def regex_ok(pattern):
