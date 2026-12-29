@@ -258,7 +258,7 @@ func _build_page() -> void:
 	_proton = _game_dropdown("Proton", PROTON_ABOUT, "proton")
 	_fixes = _game_dropdown("Game fixes", FIXES_ABOUT, "protonfixes")
 	_online = _game_dropdown("Online", ONLINE_ABOUT, "online")
-	_launch = _game_dropdown("Launch option", "Which of the game's programs starts, when it has more than one. Default: the first the game lists.", "launch")
+	_launch = _game_dropdown("Launch option", "Which of the game's programs starts, when it has more than one. Default: the first in the game's list that is installed.", "launch")
 	_resolution = _game_dropdown("Resolution", "The size the game draws at; the display scales it to the panel. Default: its Game resolution in Steam, else Settings > Display.", "resolution")
 	_driver = _game_dropdown("Graphics driver", DRIVER_ABOUT, "driver")
 	_api = _game_dropdown("Graphics API", API_ABOUT, "api")
