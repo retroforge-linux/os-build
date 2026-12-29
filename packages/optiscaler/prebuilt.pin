@@ -1,0 +1,22 @@
+# OptiScaler — Vela's build of it (https://github.com/zrprod9-cmyk/vela, GPL-3.0): the library that answers a
+# Windows game's FSR, DLSS or XeSS calls with Qualcomm's SGSR 2. For Game settings > Graphics & compatibility >
+# Upscaler in the game: rootfs/overlay/usr/lib/retroforge/python/game_upscaler.py puts it in a game's prefix.
+#
+# Vela's, because OptiScaler's own releases have neither SGSR 2 nor an ARM64EC build. Its source is upstream's
+# 6de775c5 (github.com/optiscaler/OptiScaler) with fork/base-b/patches of Vela's repository at the same tag;
+# assets/sgsr3/VERSION.json in the zip names both and the library's md5. Of the 32 MB the image takes the
+# library (26 MB unpacked) and the licences of what is in it; Vela's plugin, its FSR 4 and NPU parts stay out.
+#
+# Played on the Pocket Max with a build of the same source (Ghostrunner, DirectX 12, DLSS, 2026-12-29).
+#
+# To bump: set version, url and sha256 (the release's own digest) together, check that the archive still has
+# the paths of `only`, play a game with it, then update the row in rootfs/manifest.lock and run
+# tools/source-mirror/lock.py.
+name: optiscaler
+version: 0.35.0
+url: https://github.com/zrprod9-cmyk/vela/releases/download/v0.35.0/vela-0.35.0.zip
+sha256: 3d08a19d286afe2ae1bdbcd3623a011d441840f8c5b9e2cb5f04ef601bb9adea
+kind: zip
+strip: 3
+only: upscale/assets/sgsr3/OptiScaler.dll,upscale/assets/licenses/OptiScaler-GPL-3.0.txt,upscale/assets/licenses/Detours-MIT.txt,upscale/assets/licenses/fakenvapi-MIT.txt,upscale/assets/licenses/LatencyFleX-Apache-2.0.txt,upscale/assets/licenses/SGSR-BSD-3-Clause-Qualcomm.txt,upscale/assets/licenses/FidelityFX-MIT.txt
+dest: /usr/share/retroforge/optiscaler

@@ -18,8 +18,8 @@
 #   retroforge-steam-direct game APPID [set KEY VALUE]
 #                                        print (JSON) APPID's Game settings > Graphics & compatibility choices (FEX TSO,
 #                                        launch option, resolution, graphics driver, graphics API, Run on
-#                                        fast cores, Multithreaded PhysX, DXVK, build, branch, FEX
-#                                        version), after saving one;
+#                                        fast cores, Multithreaded PhysX, upscaler in the game, DXVK,
+#                                        build, branch, FEX version), after saving one;
 #                                        and its compatibility tool (`set tool NAME|default`, written to
 #                                        Steam's config.vdf: python/steam_tool.py)
 #   retroforge-steam-direct build APPID  the build (linux|windows) the store's `steam install` gets
@@ -69,6 +69,7 @@ import crash_dumps  # noqa: E402
 import fastcores  # noqa: E402
 import launch_files  # noqa: E402  (Proton and its runtime read ahead from Play: shared with the store helper)
 import game_fixes  # noqa: E402  (what a game is known to need: /usr/share/retroforge/steam/game-fixes)
+import game_upscaler  # noqa: E402  (SGSR 2 in a game: shared with the store helper)
 import graphics_api  # noqa: E402
 import physx  # noqa: E402  (Multithreaded PhysX: shared with the store helper)
 import steam_tool  # noqa: E402
@@ -158,8 +159,10 @@ GAMES = os.path.join(os.path.dirname(CONF), "steam-games.json")
 # fex: the FEX build a Linux build runs (Game settings > FEX version; retroforge-steam-fex BUILDS PER GAME).
 FEX_BRANCHES = ("public", "beta", "bleeding-edge")
 CHOICES = {"tso": ("default", "on", "off"), "driver": ("default", "native", "x86"), "cpus": ("default", "on"),
-           "fex": ("default",) + FEX_BRANCHES, "physx": ("default",) + physx.CHOICES}
-SETTING_KEYS = ("tso", "launch", "resolution", "driver", "api", "cpus", "dxvk", "build", "branch", "fex", "physx")
+           "fex": ("default",) + FEX_BRANCHES, "physx": ("default",) + physx.CHOICES,
+           "upscaler": ("default",) + game_upscaler.CHOICES}
+SETTING_KEYS = ("tso", "launch", "resolution", "driver", "api", "cpus", "dxvk", "build", "branch", "fex", "physx",
+                "upscaler")
 
 
 def read_games():
@@ -2012,6 +2015,13 @@ def run_built(appid, launch):
             env["STEAM_FEX_TSOENABLED"] = "1"
     elif held is not None:
         physx.take_out(launch["game"], log, f"app {appid}")  # what a run cut off left
+    sgsr2 = {}
+    if launch["prefix"] and held is not None:
+        if game_settings(appid)["upscaler"] == "sgsr2":
+            sgsr2 = game_upscaler.put(launch["prefix"], launch["game"], launch["tools"][0], env, log, f"app {appid}")
+            env.update(sgsr2)
+        else:
+            game_upscaler.take_out(launch["prefix"], log, f"app {appid}")
     try:
         proc = subprocess.Popen(fast + host + launch["command"], cwd=launch["workdir"], env=steamcli_env() | env if host else env,
                                 preexec_fn=game_child)
@@ -2034,6 +2044,8 @@ def run_built(appid, launch):
     code = proc.wait()
     if held is not None:
         physx.take_out(launch["game"], log, f"app {appid}")
+    if sgsr2:
+        game_upscaler.said(launch["prefix"], log, f"app {appid}")
     if tree:
         wait_orphans(appid)
     if host:
@@ -2188,6 +2200,7 @@ def main(argv):
                           "steam_resolution": "", "tso_hint": tso_hint(app),
                           "x86": x86, "apis": apis, "tool": tool,
                           "physx": "" if build == "linux" else physx.default(f"steam-{appid}"),
+                          "upscaler": [] if build == "linux" else game_upscaler.choices(),
                           "dxvk": {"choices": steam_tool.dxvk_choices(),
                                    "default": "sarek" if steam_tool.sarek_default() else "dxvk"}}))
         return 0

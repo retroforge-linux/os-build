@@ -292,6 +292,7 @@ the LICENSE file alone would misrepresent them:
 | `kernel/patches/*` | derivatives of Linux — **GPL-2.0-only**, not "or later" |
 | `packages/*/patches/*` | each carries the license of the project it patches |
 | UnhobbleX's `PhysXLoader.dll` (`packages/unhobblex/prebuilt.pin`, fetched, not in the tree) | **MIT**, its licence file ships beside it |
+| OptiScaler's `OptiScaler.dll` (`packages/optiscaler/prebuilt.pin`, fetched, not in the tree) | **GPL-3.0**, built by Vela from the source the pin names; its licence files ship beside it |
 | `apps/retroforge-splash/src/stb_truetype.h` | stb_truetype v1.26, **public domain** (Sean Barrett), vendored verbatim |
 
 `apps/retroforge-splash` is a from-scratch implementation whose design is derived from Armada's

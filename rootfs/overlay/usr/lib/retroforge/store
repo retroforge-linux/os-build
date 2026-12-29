@@ -99,6 +99,8 @@
 #                (python/fastcores.py); off by default
 #   physx        on | off: Multithreaded PhysX for a Windows build (python/physx.py), which keeps FEX TSO on;
 #                off by default, on for the games tested
+#   upscaler     sgsr2: SGSR 2 in place of a Windows build's own FSR, DLSS or XeSS (python/game_upscaler.py);
+#                the game's own by default
 #   build        linux | windows: the GOG build an install gets (LINUX BUILDS), when GOG has it and it
 #                runs here; else the installed one, else Linux when it can run
 #   dxvk         sarek | dxvk: DXVK-Sarek or upstream DXVK for a Windows build (PROTON_DXVK_SAREK, set for
@@ -207,6 +209,7 @@ import chromium_signin  # noqa: E402
 import crash_dumps  # noqa: E402
 import fastcores  # noqa: E402
 import launch_files  # noqa: E402  (Proton and its runtime read ahead from Play)
+import game_upscaler  # noqa: E402
 import graphics_api  # noqa: E402
 import physx  # noqa: E402
 import steam_tool  # noqa: E402  (needs_sarek, sarek_default, dxvk_choices: DXVK below)
@@ -623,7 +626,8 @@ def proton_dir(store=None, gid=None, progress=None, update=False):
 
 # The player's per-game choices (GAME CHOICES in the header), keyed "<store>-<id>".
 GAME_CHOICES = os.path.join(CONFIG_HOME, "retroforge", "store-games.json")
-CHOICE_KEYS = ("tso", "proton", "protonfixes", "online", "resolution", "api", "cpus", "build", "dxvk", "fex", "physx")
+CHOICE_KEYS = ("tso", "proton", "protonfixes", "online", "resolution", "api", "cpus", "build", "dxvk", "fex", "physx",
+               "upscaler")
 FEX_BRANCHES = ("public", "beta", "bleeding-edge")  # a Linux build's FEX version (retroforge-steam-fex)
 
 
@@ -977,6 +981,12 @@ def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None, a
             env["STEAM_FEX_TSOENABLED"] = "1"
     elif alone:
         physx.take_out(game_dir, log, f"{store} {gid}")  # what a run cut off left
+    prefix, sgsr2 = prefix_path(store, gid), {}
+    if alone and game_choice(store, gid, "upscaler") == "sgsr2":
+        sgsr2 = game_upscaler.put(prefix, game_dir, proton, env, log, f"{store} {gid}")
+        env.update(sgsr2)
+    elif alone:
+        game_upscaler.take_out(prefix, log, f"{store} {gid}")
     try:
         return run_game(store, gid, cmd, env, workdir, f"{exe} with {os.path.basename(proton)} in {os.path.basename(runtime)}, "
                         "protonfixes " + ("off" if "PROTONFIXES_DISABLE" in env else env.get("UMU_ID", "")) +
@@ -984,6 +994,8 @@ def run_windows_game(store, gid, exe, args, workdir, game_dir, extra_env=None, a
     finally:
         if alone:
             physx.take_out(game_dir, log, f"{store} {gid}")
+        if sgsr2:
+            game_upscaler.said(prefix, log, f"{store} {gid}")
 
 
 def game_fex(store, gid):
@@ -3503,6 +3515,7 @@ def game_settings(store, gid, change=None):
             "proton": value in [n for n, _ in found],
             "resolution": bool(window_size.SCREEN_VALUE.fullmatch(value)),
             "api": value in apis, "cpus": value == "on", "physx": not linux and value in physx.CHOICES,
+            "upscaler": not linux and value in game_upscaler.CHOICES,
             "fex": linux and value in FEX_BRANCHES}.get(key, False)
         if key not in CHOICE_KEYS or not ok:
             raise Usage(f"not a choice for {store.name} {gid}: {key} {value}")
@@ -3515,6 +3528,7 @@ def game_settings(store, gid, change=None):
             "engine": engine or "", "online": store.name == "epic", "linux": linux,
             "build": store.platform(gid), "builds": builds,
             "physx": "" if linux else physx.default(f"{store.name}-{gid}"),
+            "upscaler": [] if linux else game_upscaler.choices(),
             "dxvk": {"choices": [] if linux else steam_tool.dxvk_choices(),
                      "default": "sarek" if steam_tool.sarek_default() else "dxvk"}}
 

@@ -1228,7 +1228,7 @@ r, g = game("set", "api", "vulkan")
 ok(r.returncode == 0 and g["apis"] == ["d3d11", "d3d12", "vulkan"] and g["settings"]["api"] == "vulkan",
    "a build that lists Vulkan offers it; the choice saved", str(g))
 ok(g and g["settings"] == {"tso": "off", "proton": "cachy-test", "protonfixes": "off", "online": "default",
-                           "resolution": "1280x720", "api": "vulkan", "cpus": "default", "build": "default", "dxvk": "default", "fex": "default", "physx": "default"}, "every choice as saved", str(g))
+                           "resolution": "1280x720", "api": "vulkan", "cpus": "default", "build": "default", "dxvk": "default", "fex": "default", "physx": "default", "upscaler": "default"}, "every choice as saved", str(g))
 reset_calls()
 r = store("gog", "launch", "1", unset=["DISPLAY"])
 run = game_run(calls())
@@ -1290,6 +1290,33 @@ ok(sorted(os.listdir(bindir)) == was and not os.path.exists(os.path.join(gamedir
 os.remove(os.path.join(bindir, "old.exe"))
 for key in ("physx", "tso"):
     game("set", key, "default")
+# Upscaler in the game (python/game_upscaler.py, tests/test-game-upscaler.sh): SGSR 2's library in the
+# game's prefix for a run that has it on.
+r, g = game()
+ok(g and g["upscaler"] == [] and g["settings"]["upscaler"] == "default", "Upscaler in the game: nothing to offer in an image without SGSR 2", str(g))
+opti = os.path.join(T, "optiscaler")
+os.makedirs(opti)
+with open(os.path.join(opti, "OptiScaler.dll"), "wb") as f:
+    f.write(b"MZ the library")
+os.makedirs(os.path.join(cachy, "files", "lib", "wine", "aarch64-windows"))
+with open(os.path.join(cachy, "files", "lib", "wine", "aarch64-windows", "ntdll.dll"), "wb") as f:
+    f.write("WINE_OPTISCALER_NAME".encode("utf-16-le"))
+opti_env = dict(fast_env, RETROFORGE_OPTISCALER=opti)
+r = store("gog", "game", "1", env=opti_env)
+ok(r.returncode == 0 and json.loads(r.stdout)["upscaler"] == ["sgsr2"], "SGSR 2 with it", r.stdout + r.stderr)
+r, g = game("set", "upscaler", "fsr")
+ok(r.returncode == 2, "it is sgsr2 or default, nothing else", r.stderr)
+game("set", "proton", "cachy-test")
+r, g = game("set", "upscaler", "sgsr2")
+ok(r.returncode == 0 and g and g["settings"]["upscaler"] == "sgsr2", "SGSR 2 saved", r.stderr)
+r = store("gog", "launch", "1", env=opti_env, unset=["DISPLAY"])
+found = [os.path.join(d, f) for d, _, files in os.walk(T) for f in files if d.endswith("gog-1/pfx/drive_c/windows/system32/umu")]
+ok(r.returncode == 0 and "gog 1: SGSR 2 in place of the game's own upscaler" in r.stderr and "gog 1: SGSR 2 was not loaded" in r.stderr
+   and "dxgi.dll" in [os.path.basename(f) for f in found], "a run with it: in the prefix, and the log says what came of it", str(found) + r.stderr)
+for key in ("upscaler", "proton"):
+    game("set", key, "default")
+r = store("gog", "launch", "1", env=opti_env, unset=["DISPLAY"])
+ok(r.returncode == 0 and "SGSR 2" not in r.stderr and not any(os.path.exists(f) for f in found), "off again: nothing of it is left", r.stderr)
 shutil.rmtree(cachy)
 shutil.rmtree(os.path.join(bindir, "D3D12"))
 shutil.rmtree(os.path.join(bindir, "game_Data"))

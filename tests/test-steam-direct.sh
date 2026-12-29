@@ -140,7 +140,7 @@ direct -- check Hades; [ "$RC" = 2 ] && grep -q "not an app id" <<<"$ERR" && ok 
 CASE="game: per-game choices"
 GAMES="$H/.config/retroforge/steam-games.json"
 direct -- game 1145360
-[ "$RC" = 0 ] && python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["settings"] == {"tso": "default", "launch": "default", "resolution": "default", "driver": "default", "api": "default", "cpus": "default", "dxvk": "default", "build": "default", "branch": "default", "fex": "default", "physx": "default"}, d; assert d["physx"] == "off", d; assert d["apis"] == [], d; assert d["x86"] is False, d; assert d["tso_hint"] == "0", d; assert [e["key"] for e in d["launch"]] == ["0", "1", "2", "3", "4", "15"], d; assert d["launch"][-1]["description"] == "Hades (Steam Deck)", d; assert d["steam_resolution"] == "", d; assert "direct" not in d, d' "$OUT" \
+[ "$RC" = 0 ] && python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["settings"] == {"tso": "default", "launch": "default", "resolution": "default", "driver": "default", "api": "default", "cpus": "default", "dxvk": "default", "build": "default", "branch": "default", "fex": "default", "physx": "default", "upscaler": "default"}, d; assert d["physx"] == "off", d; assert d["upscaler"] == [], d; assert d["apis"] == [], d; assert d["x86"] is False, d; assert d["tso_hint"] == "0", d; assert [e["key"] for e in d["launch"]] == ["0", "1", "2", "3", "4", "15"], d; assert d["launch"][-1]["description"] == "Hades (Steam Deck)", d; assert d["steam_resolution"] == "", d; assert "direct" not in d, d' "$OUT" \
   && ok "game: every choice at its default, and the launch entries Steam's dialog offers here, in its order" || bad "rc=$RC out=$OUT err=$ERR"
 [ -z "$ERR" ] && ok "game: Steam's app cache shards read without a word" || bad "err=$ERR"
 mkappinfo 29; ENTRIES="$OUT"
@@ -178,6 +178,12 @@ direct -- game 1145360 set physx on
 direct -- game 1145360 set physx 8
 [ "$RC" = 2 ] && ok "physx is on, off or default, nothing else" || bad "rc=$RC err=$ERR"
 direct -- game 1145360 set physx default
+direct -- game 1145360 set upscaler sgsr2
+[ "$RC" = 0 ] && python3 -c 'import json, sys; assert json.loads(sys.argv[1])["settings"]["upscaler"] == "sgsr2"' "$OUT" \
+  && ok "set upscaler sgsr2: saved" || bad "rc=$RC out=$OUT err=$ERR"
+direct -- game 1145360 set upscaler fsr
+[ "$RC" = 2 ] && ok "upscaler is sgsr2 or default, nothing else" || bad "rc=$RC err=$ERR"
+direct -- game 1145360 set upscaler default
 direct -- game 1145360 set resolution 1000x1
 [ "$RC" = 2 ] && ok "set: a size that is not one is refused" || bad "rc=$RC"
 direct -- game 1145360 set tool proton_11-arm64
@@ -606,6 +612,30 @@ direct "${BENV[@]}" "${PHX[@]}" -- run 5550
 [ "$(folder)" = "$WAS" ] && ok "and put right at the next start" || bad "$(diff <(echo "$WAS") <(folder))"
 direct "${BENV[@]}" -- game 5550 set tso default
 mv "$SLR/_v2-entry-point.orig" "$SLR/_v2-entry-point"; mv "$T/Game.exe.sh" "$B/bin/Game.exe"
+# Upscaler in the game (python/game_upscaler.py, tests/test-game-upscaler.sh): SGSR 2's library is in the
+# game's prefix and its name in the run's variables, and neither with the row off.
+OPTI=(RETROFORGE_OPTISCALER="$T/optiscaler"); UMU="$S/steamapps/compatdata/5550/pfx/drive_c/windows/system32/umu"
+mkdir -p "$T/optiscaler" "$UP/files/lib/wine/aarch64-windows"; echo "MZ the library" >"$T/optiscaler/OptiScaler.dll"
+python3 -c 'import sys; sys.stdout.buffer.write("WINE_OPTISCALER_NAME".encode("utf-16-le"))' >"$UP/files/lib/wine/aarch64-windows/ntdll.dll"
+direct "${BENV[@]}" "${OPTI[@]}" -- game 5550
+python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["upscaler"] == ["sgsr2"] and d["settings"]["upscaler"] == "default"' "$OUT" \
+  && ok "Upscaler in the game: SGSR 2 offered once the image has it, the game's own by default" || bad "$OUT"
+reset_built; direct "${BENV[@]}" "${OPTI[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -z "$(built_env WINE_OPTISCALER_NAME)" ] && [ ! -e "$UMU" ] && ! grep -q "SGSR 2" <<<"$ERR" \
+  && ok "the game's own: its variables and its prefix as before, nothing said" || bad "rc=$RC $(ls "$UMU" 2>&1) err=$ERR"
+direct "${BENV[@]}" "${OPTI[@]}" -- game 5550 set upscaler sgsr2; reset_built
+direct "${BENV[@]}" "${OPTI[@]}" -- run 5550
+[ "$RC" = 0 ] && [ "$(built_env WINE_OPTISCALER_NAME)" = dxgi.dll ] && cmp -s "$UMU/dxgi.dll" "$T/optiscaler/OptiScaler.dll" \
+  && grep -q "app 5550: SGSR 2 in place of the game's own upscaler" <<<"$ERR" && grep -q "app 5550: SGSR 2 was not loaded" <<<"$ERR" \
+  && ok "SGSR 2: in the prefix, named to Proton, and the log says what came of it" || bad "rc=$RC name=$(built_env WINE_OPTISCALER_NAME) err=$ERR"
+reset_built; direct "${BENV[@]}" RETROFORGE_OPTISCALER="$T/none" -- run 5550
+[ "$RC" = 0 ] && [ -f "$T/built.args" ] && [ -z "$(built_env WINE_OPTISCALER_NAME)" ] \
+  && ok "SGSR 2, in an image without it: the game starts with its own" || bad "rc=$RC err=$ERR"
+direct "${BENV[@]}" "${OPTI[@]}" -- game 5550 set upscaler default; reset_built
+direct "${BENV[@]}" "${OPTI[@]}" -- run 5550
+[ "$RC" = 0 ] && [ -z "$(built_env WINE_OPTISCALER_NAME)" ] && [ ! -e "$UMU" ] \
+  && ok "and off again: nothing of it is left in the prefix" || bad "rc=$RC $(ls "$UMU" 2>&1) err=$ERR"
+rm -r "$UP/files/lib/wine/aarch64-windows"
 
 CASE="built: what a game needs"
 # A Windows game's variables by app id and by a file in its folder (the game fixes shipped); one the

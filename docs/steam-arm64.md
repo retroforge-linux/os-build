@@ -962,6 +962,34 @@ the game what it made of its PhysX ("hook installed in core ..."). The more thre
 lock waits: a 32-bit game can lose a wake-up to them and freeze, with or without UnhobbleX, until Proton has
 `patches/wine/0018` (proton-cachyos-armv8 revision 11).
 
+**Upscaler in the game: SGSR 2, per game (2026-12-29).** The row after it, for a Windows build, once the image
+has the library. A game with FSR 2 or 3, DLSS or XeSS then upscales with Qualcomm's SGSR 2 instead; the player
+switches one of those on in the game, and its quality setting still picks the size drawn. The library is
+OptiScaler (GPL-3.0) at `6de775c5` with Vela's patches, from Vela's release (`packages/optiscaler/prebuilt.pin`),
+built as ARM64EC, so it runs without FEX; only its SGSR 2 is switched on. `python/game_upscaler.py` copies it and its settings into
+the game's prefix, `drive_c/windows/system32/umu/dxgi.dll`, and sets `WINE_OPTISCALER_NAME=dxgi.dll`, which
+makes Proton-CachyOS load that file for the game's `dxgi.dll`. The game's folder is not touched. Proton's own
+`PROTON_USE_OPTISCALER=1` uses the same folder with an x86-64 build it downloads: a game started with it, or a
+prefix with an OptiScaler of the player's, is left alone.
+
+Measured on the Pocket Max (Adreno 650) with a D3D12 test scene calling AMD's FSR 3.1 library, GPU time of the
+upscaler and its error against the same scene drawn at 1080p with many samples (higher is better):
+
+| Drawn at, shown at 1080p | FSR 3.1 | SGSR 2 |
+|---|---|---|
+| 540p, standing still | 14.0 ms, 34.0 dB | 3.8 ms, 33.9 dB |
+| 540p, moving | 15.2 ms, 31.7 dB | 3.8 ms, 26.2 dB |
+| 720p, standing still | 19.3 ms, 36.4 dB | 4.3 ms, 35.6 dB |
+| 720p, moving | 21.2 ms, 32.7 dB | 4.4 ms, 28.0 dB |
+
+So SGSR 2 is as sharp as FSR on a still picture and softer on a moving one: thin bright lines lose contrast.
+Plain bilinear scaling is 24.5 dB at 540p and 26.8 at 720p. Ghostrunner (DirectX 12, DLSS on Performance) ran 540p to 1080p with it: smoother,
+with shimmer in motion. The DirectX 11 way (OptiScaler hands those frames to Direct3D 12) and a game's own FSR
+or XeSS are not tried yet. OptiScaler shows a game an NVIDIA card so that it offers DLSS, but not one with FSR
+3.1 or XeSS libraries, which needs no DLSS. It does so only with NVIDIA's signed `nvngx_dlss.dll` beside it, so
+the game's own is linked there. The journal says after the game whether
+SGSR 2 ran and at which sizes; its own log is `OptiScaler.log` in the folder above.
+
 **Steam's driver query ends at once (2026-11-23; every board and Valve's Protons 2026-12-01).** The
 client runs `proton run d3ddriverquery64.exe` (and `-d3d12`) with each Proton, inside Steam Linux
 Runtime 4.0, to pick its shader-cache buckets (`CGetCompatToolBucketJob` in `shader_log.txt`). A tool in

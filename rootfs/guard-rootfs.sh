@@ -571,6 +571,12 @@ for f in UnhobbleX-files/loader/PhysXLoader.dll LICENSE; do
     || bad "/usr/share/retroforge/unhobblex/$f is missing (packages/unhobblex/prebuilt.pin)"
 done
 
+# As above for Upscaler in the game (python/game_upscaler.py): without the library its row is not shown.
+for f in OptiScaler.dll OptiScaler-GPL-3.0.txt; do
+  [ -s "$STAGE/usr/share/retroforge/optiscaler/$f" ] \
+    || bad "/usr/share/retroforge/optiscaler/$f is missing (packages/optiscaler/prebuilt.pin)"
+done
+
 # The primitives the hook and the installer share. Asserted here as well as on the RAUC list above,
 # because the two readers fail differently: without them an OTA dies on post-install.sh's first line,
 # while an install has no way to write the ESP's boot entry and leaves a disk nothing boots.

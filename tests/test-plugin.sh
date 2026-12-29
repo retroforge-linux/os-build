@@ -1249,11 +1249,24 @@ python3 - "$SRC/game_settings_page.gd" <<'PYPX' \
 import sys
 s = open(sys.argv[1]).read()
 assert s.index('_game_cpus = _game_dropdown("Run on fast cores"') < s.index('_physx = _game_dropdown("Multithreaded PhysX", PHYSX_ABOUT, "physx")')
-assert "_game_cpus, _physx]:" in s
+assert "_game_cpus, _physx," in s
 fill = s[s.index("func _fill_game_rows("):s.index("func _fill_store_row(")]
 assert 'var physx := str(data.get("physx", ""))' in fill and '"Default (On)" if physx == "on" else "Default (Off)"' in fill
 assert '_physx.visible = physx != ""' in fill
 PYPX
+# Upscaler in the game (python/game_upscaler.py): a row after it for every Windows build, only once the
+# image has SGSR 2 for games, which the helpers say.
+python3 - "$SRC/game_settings_page.gd" <<'PYUP' \
+  && ok "Game settings: an Upscaler in the game row (the game's own, SGSR 2), only when the helper offers SGSR 2" \
+  || bad "game_settings_page.gd has no Upscaler in the game row, or shows it without SGSR 2"
+import sys
+s = open(sys.argv[1]).read()
+assert s.index('_physx = _game_dropdown("Multithreaded PhysX"') < s.index('_upscaler = _game_dropdown("Upscaler in the game", UPSCALER_ABOUT, "upscaler")')
+assert "_physx, _upscaler]:" in s
+fill = s[s.index("func _fill_game_rows("):s.index("func _fill_store_row(")]
+assert '[["default", "Default (the game\'s own)"], ["sgsr2", "SGSR 2"]]' in fill
+assert '_upscaler.visible = "sgsr2" in upscalers' in fill and 'data.get("upscaler", [])' in fill
+PYUP
 # The FEX tool's branch (x86 Linux games) is Steam's own setting too, one for every game: its row is
 # Settings > Games' "Steam" section (not Apps > Steam Client's page), shows what retroforge-steam-fex
 # says and changes it through that command, and says why nothing changed while Steam runs a game
