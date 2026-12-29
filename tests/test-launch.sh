@@ -3078,17 +3078,36 @@ CN="$SEED_DIR/chiaki-ng/emulator.json"
   && ok "chiaki-ng: usr/bin/chiaki, its UI only, the system glib preloaded, no Steam-shortcut question (seed)" || bad "chiaki-ng definition: $(cat "$CN")"
 
 CASE="apps (RetroArch)"
-# RetroArch (user, 2026-12-28): an app, on the Apps page only. No system runs on it, RetroForge ships none of
+# RetroArch (user, 2026-12-28): an app, on the Apps page and the Library's Apps tab. No system runs on it, RetroForge ships none of
 # its cores, and its own Core Downloader works: RetroArch has no server address for aarch64 Linux.
 RA="$SEED_DIR/retroarch/emulator.json"; RC="$SEED_DIR/retroarch/retroforge.cfg"
 [ "$(jget "$RA" args)" = null ] && [ "$(jget "$RA" gui_mouse)" = false ] \
-  && [ "$(jget "$RA" gui_args)" = '["--config", "/home/player/.config/retroarch/retroforge.cfg", "--menu"]' ] \
+  && [ "$(jget "$RA" gui_args)" = '["--config", "/home/player/.config/retroarch/retroforge/retroarch/retroarch.cfg", "--menu"]' ] \
   && ! grep -q '=retroarch' "$LAUNCH_CONF" \
   && python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["emulators"]["retroarch"]; sys.exit(e["systems"] != [] or "cores" in e)' "$ROOT/rootfs/overlay/usr/share/retroforge/catalog.json" \
   && ok "retroarch: an app without a system or cores, its menu only, no mouse over L1/R1 and the right stick" || bad "retroarch definition: $(cat "$RA")"
 grep -qx 'core_updater_buildbot_cores_url = "https://buildbot.libretro.com/nightly/linux/aarch64/latest/"' "$RC" \
   && [ "$(grep -cE '^menu_show_(online_updater|core_updater|load_core) = "true"$' "$RC")" = 3 ] \
   && ok "retroarch: its core downloader is shown and has the aarch64 address" || bad "retroarch: the seed hides the core downloader or lacks its address"
+# RetroArch restarts itself without its arguments (a changed menu driver) and reads its default config then:
+# $XDG_CONFIG_HOME/retroarch/retroarch.cfg, which must be the seeded one (HW, Pocket Max, 2026-12-29).
+python3 - "$RA" <<'PY' && ok "retroarch: the config it restarts with is the seeded one" || bad "retroarch: a restart would read another config than --config's"
+import json, sys
+d = json.load(open(sys.argv[1]))
+cfg = d["env"]["XDG_CONFIG_HOME"] + "/retroarch/retroarch.cfg"
+assert d["gui_args"][:2] == ["--config", cfg]
+assert {"file": "retroforge.cfg", "to": cfg.removeprefix("/home/player/")} in d["seed"]
+PY
+# Its other default folders would follow XDG_CONFIG_HOME, away from what Delete and Reset know: all named.
+[ "$(grep -cE '^(savefile_directory|savestate_directory|rgui_config_directory|input_remapping_directory|playlist_directory|screenshot_directory|thumbnails_directory|overlay_directory|cheat_database_path|content_database_path|core_assets_directory|log_dir) = "/home/player/.config/retroarch/[a-z_/]+"$' "$RC")" = 12 ] \
+  && ok "retroarch: saves, states, per-core options, playlists and the rest stay in ~/.config/retroarch" || bad "retroarch: the seed leaves a folder to XDG_CONFIG_HOME"
+python3 - "$RC" "$ROOT/rootfs/overlay/usr/share/retroforge/catalog.json" <<'PY' && ok "retroarch: opens in ozone, whose icons and fonts come with the download" || bad "retroarch: menu_driver without the assets it needs"
+import json, re, sys
+cfg = dict(re.findall(r'^(\w+) = "(.*)"$', open(sys.argv[1]).read(), re.M))
+data = {"/home/player/" + d["to"]: d["unzip"] for d in json.load(open(sys.argv[2]))["emulators"]["retroarch"]["data"]}
+assert cfg["menu_driver"] == "ozone"
+assert {"ozone", "pkg", "xmb/monochrome"} <= set(data[cfg["assets_directory"]]) and data[cfg["libretro_info_path"]] == ["."]
+PY
 ! grep -qE '/home/player/(saves|states)' "$RC" && ok "retroarch: never writes into the shared saves" || bad "retroarch: the seed points into ~/saves or ~/states"
 [ "$(sed -nE 's/^input_(vendor|product)_id = "([0-9]+)"$/\2/p' "$SEED_DIR/retroarch/retroforge-ds5-edge.cfg" | tr '\n' ' ')" = "$((0x054c)) $((0x0df2)) " ] \
   && ok "retroarch: the pad's autoconfig matches the DualSense Edge" || bad "retroarch: the autoconfig's ids are not 054c:0df2"

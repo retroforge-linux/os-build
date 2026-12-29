@@ -112,7 +112,7 @@ case \$url in
     src="$W/srv/\$tag.AppImage"; [ -f "$W/srv/override" ] && src="$W/srv/override"
     [ -f "\$src" ] || exit 22
     cp "\$src" "\${out:?no -o}" ;;
-  https://data.example/db)
+  https://data.example/*)
     [ -f "$W/srv/fail-data" ] && exit 22
     cp "$W/srv/data" "\${out:?no -o}" ;;
   *) exit 22 ;;
@@ -267,6 +267,43 @@ with_data '[{"url": "http://data.example/db", "to": "a"}, {"url": "https://data.
 run install dummy
 [ "$RC" = 0 ] && [ "$(grep -c "skipping a bad data entry" <<<"$ERR")" = 3 ] && ! grep -q data.example "$W/curl.log" && [ ! -e "$W/escape" ] \
   && ok "plain http, '..' and absolute targets are skipped (never fetched), the install succeeds" || bad "bad entries: rc=$RC $ERR"
+
+# RetroArch's menu icons and fonts: chosen parts of a zip, into a folder, once.
+ASSETS='[{"url": "https://data.example/assets.zip", "to": ".config/dummy/assets", "unzip": ["ozone", "COPYING"], "size": 1000}]'
+mkzip() {  # mkzip <name=text>...: the served data file is a zip of them
+  python3 -c 'import sys,zipfile
+z = zipfile.ZipFile(sys.argv[1], "w")
+for a in sys.argv[2:]: z.writestr(*a.split("=", 1))' "$W/srv/data" "$@"
+}
+A="$W/home/.config/dummy/assets"
+clean_zip() { [ -z "$(find "$W/home" "$D" -name '*.retroforge-part' -o -name '*.retroforge-new' -o -name .progress)" ]; }
+reset; catalog v1; api v1; with_data "$ASSETS"; mkzip ozone/a.png=icon COPYING=licence ozoneX/no=n xmb/big=n
+mkdir -p "$A"; echo mine > "$A/mine"
+run list; python3 -c 'import json,sys; e=json.loads(sys.argv[1])["emulators"]["dummy"]; sys.exit(e["size"] != int(sys.argv[2]) + 1000 or not e["progress"].endswith("/dummy/.progress"))' "$OUT" "$(size "$W/srv/v1.AppImage")" \
+  && ok "list: a zip not fetched yet counts in the size, and names the progress file" || bad "list: $OUT"
+run install dummy
+[ "$RC" = 0 ] && [ "$(cat "$A/ozone/a.png")" = icon ] && [ "$(cat "$A/COPYING")" = licence ] && [ ! -e "$A/xmb" ] && [ ! -e "$A/ozoneX" ] && [ "$(cat "$A/mine")" = mine ] \
+  && ok "a data zip: the listed parts are unpacked, the rest is not, what was there stays" || bad "zip: rc=$RC $(find "$A") $ERR"
+pct_only && [ "$(tail -n1 <<<"$OUT")" = "100%" ] && clean_zip && ok "a data zip: N% lines up to 100%, nothing left behind" || bad "stdout: $OUT; $(find "$W/home" "$D")"
+grep assets.zip "$W/curl.log" | grep -q -- "--proto =https" && ok "a data zip is https only" || bad "$(cat "$W/curl.log")"
+run list; [ "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["emulators"]["dummy"]["size"])' "$OUT")" = "$(size "$W/srv/v1.AppImage")" ] \
+  && ok "list: once fetched it no longer counts" || bad "list: $OUT"
+: > "$W/curl.log"; catalog v2; api v2; with_data "$ASSETS"; run install dummy
+[ "$RC" = 0 ] && [ "$(readlink "$D/dummy/current")" = v2.AppImage ] && ! grep -q assets.zip "$W/curl.log" \
+  && ok "an update does not fetch it again" || bad "rc=$RC $(cat "$W/curl.log")"
+reset; catalog v1; api v1; with_data "$ASSETS"; touch "$W/srv/fail-data"; run install dummy
+[ "$RC" = 0 ] && [ "$(readlink "$D/dummy/current")" = v1.AppImage ] && grep -q "could not fetch ~/.config/dummy/assets" <<<"$ERR" && clean_zip \
+  && ok "a failed zip fetch warns, the emulator is installed" || bad "rc=$RC $ERR"
+rm -f "$W/srv/fail-data"; run install dummy
+[ "$RC" = 0 ] && [ "$(cat "$A/ozone/a.png" 2>/dev/null)" = icon ] && ok "the next install fetches it, the emulator being current" || bad "rc=$RC $ERR"
+for z in "ozone/../../../../escape=x" "other=x" ; do
+  reset; catalog v1; api v1; with_data "$ASSETS"; mkzip ozone/a.png=icon "$z"; [ "$z" = other=x ] && printf 'not a zip' > "$W/srv/data"
+  run install dummy
+  [ "$RC" = 0 ] && grep -q "could not fetch" <<<"$ERR" && [ ! -e "$A/ozone" ] && [ -z "$(find "$W" -name escape)" ] && clean_zip \
+    && ok "a zip with an unsafe member, or no zip at all, unpacks nothing" || bad "$z: rc=$RC $ERR $(find "$A")"
+done
+reset; catalog v1; api v1; with_data '[{"url": "https://data.example/z", "to": "../x", "unzip": ["."], "size": 9}]'; run install dummy
+[ "$RC" = 0 ] && grep -q "skipping a bad data entry" <<<"$ERR" && ! grep -q data.example "$W/curl.log" && ok "a bad zip entry is skipped, never fetched" || bad "rc=$RC $ERR"
 
 # =================================================================================================
 CASE="list"

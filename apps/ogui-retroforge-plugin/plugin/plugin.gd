@@ -21,11 +21,13 @@ const PLAYTOGETHER_TAB := "playtogether"
 ## PlayStation Remote Play's card (library_playstation.gd, .claude/plans/chiaki-ng.plan.md): chiaki-ng's
 ## UI, on the Apps tab, there while chiaki-ng is installed.
 const PLAYSTATION_LIBRARY_ID := "retroforge-playstation"
+## RetroArch's card (library_retroarch.gd), on the Apps tab while RetroArch is installed.
+const RETROARCH_LIBRARY_ID := "retroforge-retroarch"
 ## OGUI's own library of .desktop files (core/systems/library/library_desktop.tscn).
 const DESKTOP_LIBRARY_ID := "desktop"
 ## The Apps tab: applications, not games, gathered from their launch items' APP_TAG: the image's own
-## desktop apps below, tagged as OGUI lists them, and PlayStation Remote Play's card
-## (library_playstation.gd). They stay on OGUI's Installed tab, not All Games (OGUI 0077). User
+## desktop apps below, tagged as OGUI lists them, and the cards of PlayStation Remote Play
+## (library_playstation.gd) and RetroArch (library_retroarch.gd). They stay on OGUI's Installed tab, not All Games (OGUI 0077). User
 ## request 2026-12-07.
 const APPS_TAB := "apps"
 const APP_TAG := "app"
@@ -61,6 +63,7 @@ var steam  # library_steam.gd
 var stores := {}  # store -> its library_store.gd
 var playtogether  # library_playtogether.gd: a tile per host this device joined
 var playstation  # library_playstation.gd: one card while chiaki-ng is installed
+var retroarch  # library_retroarch.gd: one card while RetroArch is installed
 ## system (or STEAM_TAB, or a store) -> {"tab": ScrollContainer, "grid": HFlowContainer}
 var _tabs := {}
 var _scroll_tween: Tween  # a library tab's scroll to its focused card (_scroll_to_card)
@@ -126,10 +129,12 @@ var _leds: RefCounted  # led_settings.gd: Settings > Controllers > Lighting
 var _watch: RefCounted  # rom_watch.gd
 var _steam_watch: RefCounted  # steam_watch.gd
 var _chiaki_watch: RefCounted  # chiaki_watch.gd: chiaki-ng's install, for the PlayStation card
+var _retroarch_watch: RefCounted  # chiaki_watch.gd over RetroArch's install, for its card
 var _rescan_timer: Timer
 var _rescanning := false
 var _steam_rescanning := false
 var _chiaki_rescanning := false
+var _retroarch_rescanning := false
 ## Tabs whose library loaded since their cards were last built, in the order they asked
 ## (_on_library_loaded), built one at a time once _ready() is done, CARDS_USEC_PER_FRAME a frame.
 ## Built inside the library's signal, they held the main thread before the shell's first frames
@@ -159,6 +164,8 @@ func _ready() -> void:
 	add_library(playtogether)
 	playstation = load(plugin_base.path_join("library_playstation.gd")).new()
 	add_library(playstation)
+	retroarch = load(plugin_base.path_join("library_retroarch.gd")).new()
+	add_library(retroarch)
 	library_manager.library_launch_item_added.connect(_drop_steam_shortcut)
 	library_manager.library_launch_item_added.connect(_tag_app)
 	for app in library_manager.get_library_items([]):
@@ -179,6 +186,7 @@ func _ready() -> void:
 	_steam_watch = load(plugin_base.path_join("steam_watch.gd")).new().watch_steam(steam.steam_root())
 	var chiaki_watch = load(plugin_base.path_join("chiaki_watch.gd"))
 	_chiaki_watch = chiaki_watch.new().watch_chiaki(chiaki_watch.default_dir())
+	_retroarch_watch = chiaki_watch.new().watch_chiaki(chiaki_watch.default_dir(retroarch.RETROARCH))
 	_rescan_timer = Timer.new()
 	_rescan_timer.wait_time = RESCAN_INTERVAL
 	_rescan_timer.timeout.connect(_on_rescan_timer)
@@ -657,6 +665,10 @@ func _on_rescan_timer() -> void:
 		logger.info("chiaki-ng installed or removed: listing its card again")
 		_chiaki_rescanning = true
 		library_manager.load_library(PLAYSTATION_LIBRARY_ID)
+	if _retroarch_watch.poll(_retroarch_rescanning or running):
+		logger.info("RetroArch installed or removed: listing its card again")
+		_retroarch_rescanning = true
+		library_manager.load_library(RETROARCH_LIBRARY_ID)
 
 
 func _on_library_loaded(library_id: String) -> void:
@@ -678,6 +690,11 @@ func _on_library_loaded(library_id: String) -> void:
 	if library_id == PLAYSTATION_LIBRARY_ID:
 		_chiaki_watch.mark_loaded()
 		_chiaki_rescanning = false
+		_queue_tab(APPS_TAB)
+		return
+	if library_id == RETROARCH_LIBRARY_ID:
+		_retroarch_watch.mark_loaded()
+		_retroarch_rescanning = false
 		_queue_tab(APPS_TAB)
 		return
 	if library_id == DESKTOP_LIBRARY_ID:

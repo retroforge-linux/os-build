@@ -373,9 +373,9 @@ grep -q 'set_block_signals(true)' "$PT" \
 ! grep -A6 'for host in _found:' "$PT" | grep -q 'disabled = joined' \
   && ok "Play Together: a host already joined can be joined again (after the host removed this guest)" \
   || bad "playtogether_page.gd disables Join on a joined host, so a removed guest cannot pair again"
-grep -q 'item.args = PackedStringArray(\["--gui", APP\])' "$SRC/library_playstation.gd" \
+grep -q 'item.args = PackedStringArray(\["--gui", id\])' "$SRC/library_playstation.gd" \
   && grep -q 'const APP := "chiaki-ng"' "$SRC/library_playstation.gd" \
-  && grep -q 'return FileAccess.file_exists(emulators.path_join(APP).path_join("current"))' "$SRC/library_playstation.gd" \
+  && grep -q 'return FileAccess.file_exists(emulators.path_join(id).path_join("current"))' "$SRC/library_playstation.gd" \
   && ok "PlayStation: one card while chiaki-ng is installed, running its UI (retroforge-launch --gui chiaki-ng)" \
   || bad "library_playstation.gd: one card, \`retroforge-launch --gui chiaki-ng\`, while ~/emulators/chiaki-ng/current exists"
 grep -q 'LibraryRoms.LaunchFailure.new()' "$SRC/library_playstation.gd" \
@@ -384,6 +384,16 @@ grep -q 'LibraryRoms.LaunchFailure.new()' "$SRC/library_playstation.gd" \
   && grep -q 'library_manager.load_library(PLAYSTATION_LIBRARY_ID)' "$SRC/plugin.gd" \
   && ok "PlayStation: no tab of its own, the card is an app (Installed and Apps tabs, not All Games), listed again when chiaki-ng is installed or removed" \
   || bad "PlayStation: the card must not get its own tab (no PLAYSTATION_TAB), be tagged retroforge + app, and be relisted"
+# RetroArch's card (user, 2026-12-29): the Library's Apps tab lists it while it is installed.
+grep -q '^extends "library_playstation.gd"$' "$SRC/library_retroarch.gd" \
+  && grep -q 'const RETROARCH := "retroarch"' "$SRC/library_retroarch.gd" && grep -q '	app = RETROARCH$' "$SRC/library_retroarch.gd" \
+  && grep -q 'library_id = "retroforge-retroarch"' "$SRC/library_retroarch.gd" \
+  && grep -q 'const RETROARCH_LIBRARY_ID := "retroforge-retroarch"' "$SRC/plugin.gd" \
+  && grep -q 'add_library(retroarch)' "$SRC/plugin.gd" \
+  && grep -q 'library_manager.load_library(RETROARCH_LIBRARY_ID)' "$SRC/plugin.gd" \
+  && grep -A1 '_retroarch_rescanning = false$' "$SRC/plugin.gd" | grep -q '_queue_tab(APPS_TAB)' \
+  && ok "RetroArch: one card on the Apps tab while it is installed, listed again when it is installed or removed" \
+  || bad "library_retroarch.gd is not PlayStation's card library for RetroArch, or plugin.gd does not add and relist it"
 # The Apps tab (user request 2026-12-07): Moonlight, TV Commander and PlayStation Remote Play, on the
 # Apps and Installed tabs, not All Games. OGUI 0077 leaves a game whose launch items are all tagged
 # "app" out of All Games only; the plugin tags the image's two desktop apps as OGUI lists them and
@@ -432,6 +442,10 @@ grep -q ' 0083-home-back-from-a-game-page-returns-to-its-card.patch' "$ROOT/pack
 for f in portrait landscape hero logo; do
   [ -f "$ROOT/rootfs/overlay/usr/share/retroforge/stores/art/playstation-remoteplay/$f.png" ] || bad "PlayStation art: no $f.png in the image"
 done
+for f in portrait landscape hero logo; do
+  [ -f "$ROOT/rootfs/overlay/usr/share/retroforge/stores/art/retroarch/$f.png" ] || bad "RetroArch art: no $f.png in the image"
+done
+grep -q 'stores/art/retroarch"' "$SRC/boxart_retroforge.gd" && ok "RetroArch: its card shows the image's art (4 layouts)" || bad "boxart_retroforge.gd does not read the RetroArch art"
 grep -q 'stores/art/playstation-remoteplay"' "$SRC/boxart_retroforge.gd" && ok "PlayStation: its card shows the image's art (4 layouts)" || bad "boxart_retroforge.gd does not read the PlayStation art"
 grep -q 'PackedStringArray(\["join", "stream", str(host\["uuid"\])\])' "$SRC/library_playtogether.gd" \
   && ok "Play Together: a tile streams its host by id" || bad "library_playtogether.gd: a tile must run \`playtogether join stream <id>\`"
@@ -2589,6 +2603,8 @@ func test_steam_apps() -> void:
 		[cw.poll(true), cw.poll(true), cw.poll(false), cw.poll(false)], [false, false, false, true])
 	check("chiaki rescan: chiaki-ng's folder is ~/emulators/chiaki-ng (retroforge-emu)",
 		ChiakiWatch.default_dir(), OS.get_environment("HOME").path_join("emulators/chiaki-ng"))
+	check("chiaki rescan: RetroArch's folder is ~/emulators/retroarch",
+		ChiakiWatch.default_dir("retroarch"), OS.get_environment("HOME").path_join("emulators/retroarch"))
 
 func write(path: String, text: String) -> void:
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())

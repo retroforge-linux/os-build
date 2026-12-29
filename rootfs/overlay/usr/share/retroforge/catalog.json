@@ -334,7 +334,31 @@
       "licence": {
         "name": "GPL-3.0",
         "url": "https://github.com/libretro/RetroArch/blob/master/COPYING"
-      }
+      },
+      "data": [
+        {
+          "url": "https://buildbot.libretro.com/assets/frontend/assets.zip",
+          "to": ".config/retroarch/assets",
+          "unzip": [
+            "COPYING",
+            "glui",
+            "ozone",
+            "pkg",
+            "rgui/font",
+            "sounds",
+            "xmb/monochrome"
+          ],
+          "size": 75084780
+        },
+        {
+          "url": "https://buildbot.libretro.com/assets/frontend/info.zip",
+          "to": ".config/retroarch/info",
+          "unzip": [
+            "."
+          ],
+          "size": 342160
+        }
+      ]
     },
     "portmaster": {
       "name": "PortMaster",

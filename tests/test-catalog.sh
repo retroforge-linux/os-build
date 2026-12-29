@@ -167,8 +167,13 @@ for emu, e in emus.items():
     # Optional data files retroforge-emu fetches after an install (RPCS3's config database): https only,
     # a normalised path under $HOME. retroforge-emu skips a bad entry; the catalog must not carry one.
     data = e.get("data", [])
+    # With "unzip", a zip whose listed parts go into the folder `to` (RetroArch's menu icons and fonts).
+    path_ok = lambda p: (isinstance(p, str) and p and not p.startswith("/")
+                         and os.path.normpath(p) == p and ".." not in p.split("/"))
     good = isinstance(data, list) and all(
-        isinstance(d, dict) and set(d) == {"url", "to"} and isinstance(d["url"], str)
+        isinstance(d, dict) and (set(d) == {"url", "to"} or set(d) == {"url", "to", "unzip", "size"}
+                                 and isinstance(d["unzip"], list) and d["unzip"] and all(map(path_ok, d["unzip"]))
+                                 and type(d["size"]) is int and 0 < d["size"] <= 256 << 20) and isinstance(d["url"], str)
         and d["url"].startswith("https://") and isinstance(d["to"], str) and d["to"]
         and not d["to"].startswith("/") and os.path.normpath(d["to"]) == d["to"]
         and ".." not in d["to"].split("/") for d in data)

@@ -38,6 +38,10 @@ const STORES := ["gog", "epic", "xbox"]
 const PLAYSTATION_LIBRARY_ID := "retroforge-playstation"
 static var playstation_art_dir := "/usr/share/retroforge/stores/art/playstation-remoteplay"  # tests: the repo's copy
 
+## RetroArch's card (library_retroarch.gd), likewise (image/store-art/retroarch.sh).
+const RETROARCH_LIBRARY_ID := "retroforge-retroarch"
+static var retroarch_art_dir := "/usr/share/retroforge/stores/art/retroarch"  # tests: the repo's copy
+
 const STEAM_RETRY := 120.0  ## s before a Steam card whose art the CDN did not answer for asks again
 
 var fetcher: RefCounted  # art_fetch.gd, set by plugin.gd; none: no fetching
@@ -65,6 +69,9 @@ func get_boxart(item: LibraryItem, kind: LAYOUT) -> Texture2D:
 		if item.get_launch_item(PLAYSTATION_LIBRARY_ID):
 			var shipped := playstation_art(kind)
 			return await _texture(shipped, kind, ArtPaths.cards_dir().path_join("playstation").path_join("remoteplay.jpg")) if shipped != "" else null
+		if item.get_launch_item(RETROARCH_LIBRARY_ID):
+			var shipped := shipped_art(retroarch_art_dir, kind)
+			return await _texture(shipped, kind, ArtPaths.cards_dir().path_join("retroarch").path_join("retroarch.jpg")) if shipped != "" else null
 		for store in STORES:
 			var store_launch: LibraryLaunchItem = item.get_launch_item("retroforge-" + store)
 			if store_launch:
@@ -90,9 +97,14 @@ func get_boxart(item: LibraryItem, kind: LAYOUT) -> Texture2D:
 
 ## A PlayStation card's art file for a layout, or "" (art_paths.gd's layout order, as desktop_art).
 static func playstation_art(kind: int) -> String:
+	return shipped_art(playstation_art_dir, kind)
+
+
+## A layout's PNG in a folder of art the image ships, or "".
+static func shipped_art(dir: String, kind: int) -> String:
 	if kind < 0 or kind >= ArtPaths.DESKTOP_ART_FILES.size():
 		return ""
-	var path := playstation_art_dir.path_join(ArtPaths.DESKTOP_ART_FILES[kind] + ".png")
+	var path := dir.path_join(ArtPaths.DESKTOP_ART_FILES[kind] + ".png")
 	return path if FileAccess.file_exists(path) else ""
 
 

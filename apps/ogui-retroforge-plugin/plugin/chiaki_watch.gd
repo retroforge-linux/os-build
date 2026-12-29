@@ -4,7 +4,7 @@ extends "rom_watch.gd"
 ## D1): rom_watch.gd's rules (a change counts once two polls in a row agree, never while a game runs),
 ## over chiaki-ng's install (~/emulators/chiaki-ng/current, retroforge-emu's link to its AppImage)
 ## instead of ~/roms. chiaki-ng downloaded or removed from Apps shows or hides the card. No OGUI
-## types, as rom_watch.gd.
+## types, as rom_watch.gd. plugin.gd watches RetroArch's install with it too (library_retroarch.gd).
 
 const APP := "chiaki-ng"
 
@@ -17,9 +17,9 @@ func watch_chiaki(dir_path: String) -> RefCounted:
 	return self
 
 
-## chiaki-ng's folder under ~/emulators (retroforge-emu's EMU_DIR).
-static func default_dir() -> String:
-	return OS.get_environment("HOME").path_join("emulators").path_join(APP)
+## The app's folder under ~/emulators (retroforge-emu's EMU_DIR).
+static func default_dir(app := APP) -> String:
+	return OS.get_environment("HOME").path_join("emulators").path_join(app)
 
 
 func snapshot() -> PackedStringArray:

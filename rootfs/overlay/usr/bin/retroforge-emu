@@ -58,6 +58,12 @@
 # only, at most DATA_MAX bytes, swapped in atomically. They are living upstream files, so NOT
 # checksummed: the emulator reads them as data. A failed fetch keeps the previous file and never
 # fails the install (the emulator itself is in place): a warning on stderr.
+# With "unzip": ["<path in the zip>", ...] the file is a zip and `to` a folder: those files and folders
+# of it ("." = all of it) are unpacked over `to` -- RetroArch's menu icons and fonts, which its AppImage
+# lacks. "size" (bytes, an estimate) is then required: it counts in the progress and in `list`'s size.
+# Fetched once: a MARKER in `to` says so, and RetroArch's own Online Updater refreshes it from there.
+# An install finding it missing (a failed fetch) tries again, also when the emulator is current. The
+# download is then more than one file, so `list` names a "progress" file the page reads: the last N%.
 #
 # UNPACKED ARCHIVES (catalog "unpack": {"to": "<folder under $HOME>", "version": "<file in it>"},
 # optional): the asset is a zip or a tar archive (gzip, xz or bzip2) with ONE top-level folder, unpacked
@@ -174,6 +180,7 @@ SAFE_TAG = re.compile(r"[A-Za-z0-9._@-]+")
 ROLLING = {"latest", "preview", "nightly", "continuous", "dev", "master", "main"}
 SPACE_MARGIN = 16 << 20  # bytes kept free beyond the AppImage itself
 DATA_MAX = 16 << 20  # bytes, per data file
+UNZIP_MAX = 256 << 20  # bytes, per data zip, and what it unpacks to
 HOME = os.path.expanduser("~")
 CHECK_CACHE = os.path.join(HOME, ".cache/retroforge/emu-check.json")
 CHECK_TTL = 3600  # s a resolved newest build is trusted for, per emulator
@@ -403,18 +410,32 @@ def remember_newest(emu, e, tag):
 
 
 SHOWN = [-1]      # the highest N% printed: stdout never goes back
+SCALE = [0, 99]    # where a download's 0-99% lands on stdout (an entry with data zips: a share each)
+PROGRESS = [None]  # the file that holds it too (an entry with data zips), or None
 
 
 def emit(pct):
     if pct > SHOWN[0]:
         print(f"{pct}%", flush=True)
         SHOWN[0] = pct
+        if PROGRESS[0] is not None:
+            try:
+                with open(PROGRESS[0], "w") as f:
+                    f.write(f"{pct}\n")
+            except OSError as err:
+                log(f"warning: cannot write {PROGRESS[0]}: {err}")
+                PROGRESS[0] = None
 
 
-def download(url, part, size):
-    """curl into `part`, printing forward-only N% (capped at 99 until verified)."""
+def progress_path(emu):
+    return os.path.join(EMU_DIR, emu, ".progress")
+
+
+def download(url, part, size, limit=()):
+    """curl into `part`, printing forward-only N% (capped at 99 until verified). `limit`: more curl
+    options."""
     try:
-        proc = subprocess.Popen(curl_base() + ["-o", part, url],
+        proc = subprocess.Popen(curl_base() + [*limit, "-o", part, url],
                                 stdout=subprocess.DEVNULL)
     except OSError as err:
         raise Fail(EXIT_NET, f"cannot run curl: {err}")
@@ -422,7 +443,7 @@ def download(url, part, size):
         rc = proc.poll()
         done = os.path.getsize(part) if os.path.exists(part) else 0
         pct = min(99, done * 100 // size) if size else 0
-        emit(pct)
+        emit(SCALE[0] + (SCALE[1] - SCALE[0]) * pct // 99)
         if rc is not None:
             break
         time.sleep(POLL)
@@ -606,9 +627,9 @@ def unpack_tar_member(t, m, top, stage):
 
 def unpack_member(z, m, top, stage):
     """Write one archive member under `stage`, refusing anything that is not a plain file or folder
-    inside the top folder."""
+    inside the top folder ("": an archive without one)."""
     rel = m.filename[len(top):].strip("/")
-    if not m.filename.startswith(top) or m.filename[len(top):len(top) + 1] not in ("", "/"):
+    if top and (not m.filename.startswith(top) or m.filename[len(top):len(top) + 1] not in ("", "/")):
         raise Fail(EXIT_VERIFY, f"archive member outside its folder: {m.filename!r}")
     if not rel:
         return
@@ -635,7 +656,13 @@ def safe_relative(path):
 
 def fetch_data(emu, e):
     """The catalog's data files for this emulator (see DATA FILES above). Never raises."""
+    zips = data_zips(e)
     for item in e.get("data", []):
+        if item in zips:
+            continue  # fetch_zips
+        if isinstance(item, dict) and "unzip" in item:
+            log(f"warning: {emu}: skipping a bad data entry {item!r} (https url, relative paths, size)")
+            continue
         url = item.get("url") if isinstance(item, dict) else None
         to = item.get("to") if isinstance(item, dict) else None
         if not (isinstance(url, str) and url.startswith("https://") and safe_relative(to)):
@@ -657,6 +684,67 @@ def fetch_data(emu, e):
         finally:
             if os.path.exists(part):
                 os.unlink(part)
+
+
+def data_zips(e):
+    """The catalog's data entries with "unzip" (see DATA FILES above), the well-formed ones."""
+    return [i for i in e.get("data", []) if isinstance(i, dict) and set(i) == {"url", "to", "unzip", "size"}
+            and isinstance(i["url"], str) and i["url"].startswith("https://") and safe_relative(i["to"])
+            and isinstance(i["unzip"], list) and i["unzip"]
+            and all(p == "." or safe_relative(p) for p in i["unzip"])
+            and type(i["size"]) is int and 0 < i["size"] <= UNZIP_MAX]
+
+
+def due_zips(e):
+    """The data zips not unpacked yet."""
+    return [i for i in data_zips(e) if not os.path.isfile(os.path.join(HOME, i["to"], MARKER))]
+
+
+def fetch_zips(emu, todo, lo):
+    """Download and unpack the data zips, their progress from `lo` to 99 by size. Never raises."""
+    total, done = sum(i["size"] for i in todo), 0
+    for item in todo:
+        dst = os.path.join(HOME, item["to"])
+        parent, name = os.path.split(dst)
+        part = os.path.join(parent, f".{name}.retroforge-part")
+        stage = os.path.join(parent, f".{name}.retroforge-new")
+        SCALE[0] = lo + (99 - lo) * done // total
+        done += item["size"]
+        SCALE[1] = lo + (99 - lo) * done // total
+        try:
+            os.makedirs(dst, exist_ok=True)
+            if shutil.disk_usage(parent).free < item["size"] + SPACE_MARGIN:
+                raise OSError("not enough free space")
+            download(item["url"], part, item["size"],
+                     ("--max-filesize", str(UNZIP_MAX), "--speed-limit", "1000", "--speed-time", "60"))
+            unzip_parts(emu, part, item["unzip"], stage, dst)
+            log(f"{emu}: fetched ~/{item['to']}")
+        except (Fail, OSError, zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, ValueError,
+                RuntimeError, NotImplementedError) as err:
+            log(f"warning: {emu}: could not fetch ~/{item['to']} from {item['url']} ({err}); keeping what was there")
+        finally:
+            for left in (part, stage):
+                try:
+                    discard(left)
+                except OSError as err:
+                    log(f"warning: could not clean {left}: {err}")
+
+
+def unzip_parts(emu, archive, parts, stage, dst):
+    """Unpack `parts` of the zip over the folder `dst`, through `stage`; the MARKER goes last."""
+    with zipfile.ZipFile(archive) as z:
+        members = [m for m in z.infolist()
+                   if any(p == "." or m.filename == p or m.filename.startswith(p + "/") for p in parts)]
+        size = sum(m.file_size for m in members)
+        if not size or size > UNZIP_MAX:
+            raise ValueError(f"{size} bytes to unpack")
+        discard(stage)
+        make_stage(stage, os.path.dirname(stage), size, True)
+        for m in members:
+            unpack_member(z, m, "", stage)
+    shutil.copytree(stage, dst, dirs_exist_ok=True)
+    with open(os.path.join(dst, MARKER), "w") as f:
+        f.write(f"{emu}\n")
 
 
 def checked_entry(emu, e):
@@ -700,8 +788,29 @@ def cmd_install(emu, tested=False):
     e = checked_entry(emu, entry(load_catalog(), emu))
     if tested and tested_tag(e) is None:
         raise Fail(EXIT_USAGE, f"{emu} has no tested build: it follows {e['tag']}")
-    install_build(emu, e, tested)
-    emit(100)
+    zips = due_zips(e)
+    if not zips:
+        install_build(emu, e, tested)
+        emit(100)
+        return EXIT_OK
+    # The emulator's share of the progress, by size; the data zips take the rest.
+    built = 99 * e["size"] // (e["size"] + sum(i["size"] for i in zips))
+    d = os.path.join(EMU_DIR, emu)
+    os.close(lock_dir(d))  # makes the folder, once no other run holds it
+    try:
+        discard(progress_path(emu))  # a killed install's: the page would show its percentage
+        PROGRESS[0] = progress_path(emu)
+        SCALE[1] = built
+        install_build(emu, e, tested)
+        lock = lock_dir(d)
+        try:
+            fetch_zips(emu, zips, built)
+        finally:
+            os.close(lock)
+        PROGRESS[0] = None
+        emit(100)
+    finally:
+        discard(progress_path(emu))
     return EXIT_OK
 
 
@@ -782,6 +891,9 @@ def cmd_list():
             "homepage": e.get("homepage"),
             "licence": e.get("licence"),
         }
+        if data_zips(e):
+            out[emu]["progress"] = progress_path(emu)
+            out[emu]["size"] += sum(i["size"] for i in due_zips(e))
     print(json.dumps({"emulators": out}, sort_keys=True))
     return EXIT_OK
 
