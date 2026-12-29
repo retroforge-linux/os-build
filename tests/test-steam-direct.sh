@@ -467,6 +467,68 @@ direct "${BENV[@]}" -- run 5550
   && ok "the graphics API chosen: its flag after the entry's own arguments" || bad "rc=$RC args=$(tail -3 "$T/built.args" | tr '\n' '|') err=$ERR"
 direct "${BENV[@]}" -- game 5550 set api default
 rm -rf "$B/bin/UnityPlayer.dll" "$B/bin/Game_Data" "$H/.config/protonfixes"
+
+CASE="built: which launch entry"
+# Jurassic World Evolution 3 lists two developer builds it does not ship before its real program: the
+# first entry whose program is installed starts, unless the player chose one.
+cp "$CACHE/5550.info.json" "$T/info.saved"
+python3 - "$CACHE/5550.info.json" <<'PYW'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+entry = lambda i, exe, text: {"id": i, "executable": exe, "arguments": "", "working_dir": "", "description": text,
+                              "kind": "default", "os_list": ["windows"], "arch": "", "beta_key": "", "owns_dlc": []}
+d["os_list"] = ["windows"]
+d["launch"] = [entry("0", "Dev.release.exe", "Release"), entry("1", "Dev.profile.exe", "Profile"),
+               entry("2", "BIN\\game.exe", "Play"), entry("3", "Other.exe", "Other")]
+json.dump(d, open(p, "w"))
+PYW
+printf '#!/bin/sh\nexit 0\n' >"$B/Other.exe"
+starts() { grep -A1 -x waitforexitandrun "$T/built.args" 2>/dev/null | tail -n1; }  # the program the launch ran
+program() {  # the program game_program (the graphics API's) gives for 5550
+  "${DENV[@]}" "${BENV[@]}" python3 -c 'import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("steam_direct", sys.argv[1])
+module = importlib.util.module_from_spec(importlib.util.spec_from_loader("steam_direct", loader))
+loader.exec_module(module)
+print(module.game_program(5550, module.app_node(module.steam_library(), 5550))[1])' "$DIRECT" 2>&1
+}
+reset_built; direct "${BENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ "$(starts)" = "$B/bin/Game.exe" ] && [ "$(program)" = "$B/bin/Game.exe" ] \
+  && ok "the first entries' programs not installed: the first one that is starts (whatever its case), and the graphics API row reads it" || bad "rc=$RC starts=$(starts) program=$(program) err=$ERR"
+direct "${BENV[@]}" -- game 5550
+python3 -c 'import json, sys; assert [e["key"] for e in json.loads(sys.argv[1])["launch"]] == ["0", "1", "2", "3"]' "$OUT" \
+  && ok "game: every entry is still offered" || bad "out=$OUT err=$ERR"
+direct "${BENV[@]}" -- game 5550 set launch 3; reset_built; direct "${BENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ "$(starts)" = "$B/Other.exe" ] && [ "$(program)" = "$B/Other.exe" ] \
+  && ok "the player's Launch option before an earlier one that is installed" || bad "rc=$RC starts=$(starts) program=$(program) err=$ERR"
+direct "${BENV[@]}" -- game 5550 set launch 1; reset_built; direct "${BENV[@]}" -- run 5550
+[ "$RC" = 1 ] && [ ! -e "$T/built.args" ] && grep -qF "its program Dev.profile.exe is not in $B" <<<"$ERR" && [ "$(program)" = "$B/Dev.profile.exe" ] \
+  && ok "the player's Launch option not installed: refused, naming it, no other program started" || bad "rc=$RC starts=$(starts) program=$(program) err=$ERR"
+# The graphics API goes with the program: a Godot 4 game in bin/, nothing known in Other.exe's folder.
+LF="$H/.config/protonfixes/localfixes/5550.py"
+cp "$B/bin/Game.exe" "$T/Game.exe"
+python3 - "$ROOT/rootfs/overlay/usr/lib/retroforge/python" "$B/bin" <<'PYW'
+import os, struct, sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import graphics_api as ga
+open(os.path.join(sys.argv[2], "Game.pck"), "wb").write(b"GDPC" + struct.pack("<IIII", 2, 4, 3, 0))
+open(os.path.join(sys.argv[2], "Game.exe"), "wb").write(b"MZ " + b" ".join(ga.MARKS[a] for a in ga.ARGS["godot"]))
+PYW
+direct "${BENV[@]}" -- game 5550 set launch default; direct "${BENV[@]}" -- game 5550 set api vulkan
+[ "$RC" = 0 ] && grep -q "^ARGS = \['" "$LF" && ok "the graphics API row is the installed program's, though it is not in the first entry" || bad "rc=$RC out=$OUT $(cat "$LF" 2>&1) err=$ERR"
+direct "${BENV[@]}" -- game 5550 set launch 3; gone="$([ -e "$LF" ] || echo gone)"; direct "${BENV[@]}" -- game 5550
+[ "$gone" = gone ] && [ -z "$(apis)" ] && ok "set launch: another program without that API, and its local fix goes" || bad "gone=$gone out=$OUT err=$ERR"
+direct "${BENV[@]}" -- game 5550 set launch default
+grep -q "^ARGS = \['" "$LF" && ok "and it is back with the program" || bad "$(cat "$LF" 2>&1) err=$ERR"
+direct "${BENV[@]}" -- game 5550 set api default
+rm -rf "$B/bin/Game.pck" "$B/bin/Game.exe" "$B/Other.exe" "$H/.config/protonfixes"
+reset_built; direct "${BENV[@]}" -- run 5550
+[ "$RC" = 1 ] && [ ! -e "$T/built.args" ] && grep -qF "its program Dev.release.exe is not in $B" <<<"$ERR" && [ "$(program)" = "$B/Dev.release.exe" ] \
+  && ok "none installed: refused, naming the first" || bad "rc=$RC starts=$(starts) program=$(program) err=$ERR"
+mv "$T/Game.exe" "$B/bin/Game.exe"; mv "$T/info.saved" "$CACHE/5550.info.json"
+reset_built; direct "${BENV[@]}" -- run 5550
+[ "$RC" = 0 ] && [ "$(starts)" = "$B/bin/Game.exe" ] && [ "$(program)" = "$B/bin/Game.exe" ] \
+  && ok "a game whose first entry is installed starts it, as before" || bad "rc=$RC starts=$(starts) program=$(program) err=$ERR"
+CASE="built: run"
 # Run on fast cores (python/fastcores.py): a fake topology (4 little at 284, 4 big at 1024), and a
 # uclampset that says what it was asked and runs the rest as the real one does.
 mkdir -p "$T/fbin" "$T/cpu"; echo 0-7 >"$T/cpu/online"; echo disabled >"$T/scx"
