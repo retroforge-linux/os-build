@@ -849,6 +849,78 @@ the top one the steps up from 0 are lowered, as they overshot. The bottom one is
 Steps above 128 on the top screen, and up to 192 and 224 on the bottom one, were not measured. Falls to black gain
 little, as there is no level below 0.
 
+`0070` and `0071` come from checking gamescope against Qualcomm's Snapdragon Game Developer Guide
+(80-78185-2 Rev AN, "Adreno GPU on Mobile: Best Practices"). The whole check, and what is left to
+test on hardware, is in [`docs/gamescope-adreno-guide.md`](../../../docs/gamescope-adreno-guide.md).
+
+`0070` — **every lazily built pipeline is logged.** The guide asks for every
+`vkCreateGraphicsPipelines()` / `vkCreateComputePipelines()` call to happen at init, so shader
+builds never stall a frame. `0019`'s fragment pipelines are never precompiled: `gfxPipeline()`
+builds a missing one on the compositor thread, mid-frame, the first time a layer / colourspace /
+format combination appears. The one it builds at init (`vulkan_make_output_images`) is for a single
+layer in colourspace 0 (LINEAR), which is what any 8-bit window counts as. A second layer, a filter
+or a 10-bit window (SRGB) is another pipeline. The compute precompile covers only part of what `pipeline()` is asked for too.
+The patch logs `lazily built fragment|compute pipeline: type .. in N ms` on each such build. A
+session's journal then names the keys worth building ahead, which `0072` does. The Mesa disk cache in `~player/.cache` means only the first-ever build of a key is
+slow, so measure on a fresh cache.
+
+`0071` — **SGSR, its sharpening and the composite in one pass.** Valve's SGSR (8543837) wrote a scratch
+image in a compute pass, and RCAS with the composite followed it. On the MANGMI Air X (A610, GPU pinned
+at 1050 MHz, 720p to the rotated 1080p panel) that was 5 ms and then 15 ms. Drawing the first pass as a
+fragment pass, which is what this patch did before 2026-12-22, saved 1.3 ms of the 20. RCAS was the cost.
+Qualcomm's own `sgsr1_shader_mobile.frag` has no second pass: it filters green only, sharpens while it
+does, and moves red and blue by as much as green moved. The Arqulators front end runs it that way
+(their 3bee4f7).
+- `sgsr1.h` is back to the reference's shape: 5 texture reads for an edge, 13 before. Valve's narrower
+  kernel and its distance-faded outlier test stay; they stop far texels outvoting a lone dark one.
+- `composite_sgsr.h` is the composite that samples the game through it. `fs_composite_sgsr.frag` draws it
+  under `--composite-graphics`; `cs_sgsr.comp` is the compute twin for captures and without the flag.
+- `scaling_sharpness` 0-20 becomes the reference's EdgeSharpness, 2.0 (its default) down to 1.0 (none).
+- **The game's pixels are written raw when nothing recolours them** (`layer0_stays_raw()`): SDR, and no
+  LUT bound (none needed, or the DPU holds them, `0018`), or a transform that is the identity by
+  `calcScanoutLinearScale()`. That is the rule for direct scanout and `composite-blit`, so the picture has
+  the same colours under SGSR as under Display, and the gamut mapping is left out in the same way. With
+  night mode on and the game alone, the CRTC matrix does it, as for `composite-blit`. Under an overlay a
+  pixel is decoded, blended and encoded again. One read per overlay finds the pixels it leaves alone.
+- With night mode on, an overlay over the game and no DPU LUTs, every pixel takes the full colour path.
+- There is no fp16 copy of the shader. 3bee4f7 says turnip leaves `mediump` at 32 bits, but the Mesa we ship
+  honours it (`mediump_16bit_alu`): explicit fp16 compiled to the same registers and 1% fewer instructions.
+
+turnip 26.3.1's compiler for the A610, game alone: 423 instructions, 5 texture reads and 4 registers,
+where the two passes were 335 + 531, 13 + 22 and 12 / 6. A flat pixel leaves after about 30. Checked on
+lavapipe 2026-12-22 against a separate implementation of the filter: all four rotations, black borders,
+a translucent overlay, compute against fragment. Turned pictures, borders and compute differ by 1/255 at
+most. Against the separate implementation 36 of 21378 sampled pixels are off by more than 3/255, nearly
+all at the edge threshold, where rounding decides. In the Mac VM a paused frame has the same flat
+colours under SGSR as under Display, with night mode on as well. **On an A650 it takes 0.5 ms where FSR takes 3.8; not timed on an A610 yet.** The guide
+doc lists what to measure.
+
+`0072` — **the pipelines a session first asks for are built ahead, on a thread of their own.** With
+a cold Mesa cache, `0070` logged these built mid-frame on the A610:
+- the first SRGB blit
+- RCAS, about 230 ms at the first upscaled frame
+- SGSR's pass, about 35-50 ms (the two-pass `0071`)
+- FSR's EASU, about 320-470 ms
+
+`vulkan_make_output_images()` knows the output format once `0019`'s check passes. It hands those
+keys, spelled exactly as their callers ask for them, to a `gamescope-gfxp` thread. That thread builds
+each pipeline outside `m_pipelineMutex` and inserts it under the lock, the way Valve's
+`compileAllPipelines()` does, so the compositor never waits on a build it did not ask for. It runs
+once per gamescope run and logs `precompiled N of M session pipelines in X ms`. EASU is on the list
+because the shader thread's own EASU never hits. `compileAllPipelines()` loops `blur_layers` from 1,
+and a frame asks for EASU with 0. The same holds for every compute shader that is not a blur, which
+is worth taking upstream. The quick bar, the performance overlay or both over a game make two or three
+layers, and those are on the list for the blit, SGSR and RCAS. Every one of them is an 8-bit window, so the
+colourspace mask is 0 (4 for SGSR, which keys a game left raw as PASSTHRU). A cursor on top, a 10-bit
+game under an overlay, night mode without DPU LUTs and HDR are left out: `0070` names them when they
+come up. `0019`'s own startup check stays synchronous (about 280 ms cold),
+because the output images' usage depends on its result.
+Measured on the MANGMI Air X on 2026-11-04, cold cache, switching the filter 12 s into a run. With
+`0071` alone, the switch built 282 ms (SGSR) and 551 ms (FSR) of pipelines on the compositor
+thread. With `0072` it built none, the thread logged 6 of 6 in about 1.8 s, and vkmark's score did
+not move. The two- and three-layer keys came later (2026-12-22, from the code and the Mac VM's log), so
+the thread's time with them has not been measured on a board.
+
 Drop the patch files here with those exact names (or rename and update `source.pin`'s
 `patches:` line). **Until a declared patch is present, `make overlay` / `make base` fail fast**
 with a clear "missing patch" message from `build-overlay.sh`.

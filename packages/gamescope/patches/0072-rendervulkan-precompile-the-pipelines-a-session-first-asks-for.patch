@@ -1,0 +1,141 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 3 Nov 2026 22:57:45 -0800
+Subject: [PATCH] rendervulkan: precompile the pipelines a session first asks
+ for
+
+With a cold Mesa cache the first SRGB blit, RCAS, SGSR and EASU frame each
+built a pipeline on the compositor thread, 35-450 ms apiece on an A610; the
+shader thread's own EASU never hit, keyed with blur 1 where a frame asks
+with 0. So did the first frame with a shell or a performance overlay over a
+game: two or three layers are pipelines of their own. Build those keys on a
+thread of their own once the output format is known.
+---
+ src/rendervulkan.cpp | 83 ++++++++++++++++++++++++++++++++++++++++++++
+ src/rendervulkan.hpp |  3 ++
+ 2 files changed, 86 insertions(+)
+
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index b09b7b6..32f3b16 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -1443,6 +1443,58 @@ VkPipeline CVulkanDevice::gfxPipeline(GfxShaderType type, VkFormat outputFormat,
+ 	}
+ }
+ 
++void CVulkanDevice::precompileSessionPipelines(std::vector<PipelineInfo_t> computeInfos, std::vector<GfxPipelineInfo_t> gfxInfos)
++{
++	if ( m_gfxPipelineThread.joinable() )
++		return;
++
++	m_gfxPipelineThread = std::jthread([this, computeInfos = std::move( computeInfos ), gfxInfos = std::move( gfxInfos )](std::stop_token st)
++	{
++		pthread_setname_np( pthread_self(), "gamescope-gfxp" );
++		const uint64_t ulStart = get_time_in_nanos();
++		size_t uBuilt = 0;
++
++		// built outside the lock, so the compositor never waits on one it did not ask for
++		auto build = [&]( auto &map, const auto &info, auto &&compile ) -> bool
++		{
++			{
++				std::lock_guard<std::mutex> lock(m_pipelineMutex);
++				if ( map.contains( info ) )
++					return true;
++			}
++
++			VkPipeline newPipeline = compile();
++
++			std::lock_guard<std::mutex> lock(m_pipelineMutex);
++			const bool bStored = !st.stop_requested() && map.emplace( info, newPipeline ).second;
++			if ( newPipeline != VK_NULL_HANDLE )
++			{
++				if ( bStored )
++					uBuilt++;
++				else
++					vk.DestroyPipeline( device(), newPipeline, nullptr );
++			}
++			return !st.stop_requested();
++		};
++
++		for ( const GfxPipelineInfo_t &info : gfxInfos )
++		{
++			if ( !build( m_gfxPipelineMap, info, [&]{ return compileGfxPipeline( info.shaderType, VkFormat( info.outputFormat ), info.layerCount,
++					info.ycbcrMask, info.blurLayerCount, info.compositeDebug, info.colorspaceMask, info.outputEOTF ); } ) )
++				return;
++		}
++		for ( const PipelineInfo_t &info : computeInfos )
++		{
++			if ( !build( m_pipelineMap, info, [&]{ return compilePipeline( info.layerCount, info.ycbcrMask, info.shaderType, info.blurLayerCount,
++					info.compositeDebug, info.colorspaceMask, info.outputEOTF, info.itmEnable ); } ) )
++				return;
++		}
++
++		vk_log.infof( "precompiled %zu of %zu session pipelines in %.0f ms", uBuilt, gfxInfos.size() + computeInfos.size(),
++			( get_time_in_nanos() - ulStart ) / 1'000'000.0 );
++	});
++}
++
+ void CVulkanDevice::compileAllPipelines(std::stop_token st)
+ {
+ 	pthread_setname_np( pthread_self(), "gamescope-shdr" );
+@@ -3969,6 +4021,37 @@ static bool vulkan_make_output_images( VulkanOutput_t *pOutput )
+ 			vk_log.errorf( "composite-graphics: pipeline validation failed, falling back to compute compositing" );
+ 			g_bCompositeGraphics = false;
+ 		}
++		else
++		{
++			// the keys a session's first composites ask for (0070 logs any other), keyed as their callers ask
++			constexpr uint32_t uSrgb = GAMESCOPE_APP_TEXTURE_COLORSPACE_SRGB;
++			constexpr uint32_t uLinear = GAMESCOPE_APP_TEXTURE_COLORSPACE_LINEAR;
++			constexpr uint32_t uRaw = GAMESCOPE_APP_TEXTURE_COLORSPACE_PASSTHRU; // SGSR, nothing recolouring the game
++			std::vector<GfxPipelineInfo_t> infos = {
++				{ GFX_SHADER_TYPE_BLIT, uint32_t( outputFmt ), 1, 0, 0, 0, uSrgb, EOTF_Gamma22 },
++				{ GFX_SHADER_TYPE_RCAS, uint32_t( outputFmt ), 1, 0, 0, 0, uLinear, EOTF_Gamma22 },
++				{ GFX_SHADER_TYPE_RCAS, uint32_t( outputFmt ), 1, 0, 0, 0, uSrgb, EOTF_Gamma22 },
++				{ GFX_SHADER_TYPE_SGSR, uint32_t( outputFmt ), 1, 0, 0, 0, uRaw, EOTF_Count },
++			};
++			if ( overlayFmt != outputFmt )
++				infos.push_back( { GFX_SHADER_TYPE_BLIT, uint32_t( overlayFmt ), 1, 0, 0, 0, uSrgb, EOTF_Gamma22 } );
++			// a shell, a performance overlay or both over a game; 8-bit windows are LINEAR, so the layers' mask is 0
++			for ( uint32_t uLayers = 2; uLayers <= 3; uLayers++ )
++			{
++				infos.push_back( { GFX_SHADER_TYPE_SGSR, uint32_t( outputFmt ), uLayers, 0, 0, 0, uRaw, EOTF_Gamma22 } );
++				infos.push_back( { GFX_SHADER_TYPE_RCAS, uint32_t( outputFmt ), uLayers, 0, 0, 0, uLinear, EOTF_Gamma22 } );
++				infos.push_back( { GFX_SHADER_TYPE_BLIT, uint32_t( outputFmt ), uLayers, 0, 0, 0, uLinear, EOTF_Gamma22 } );
++			}
++			// both overlays, composited without the game (partial composition)
++			if ( overlayFmt != outputFmt )
++				infos.push_back( { GFX_SHADER_TYPE_BLIT, uint32_t( overlayFmt ), 2, 0, 0, 0, uLinear, EOTF_Gamma22 } );
++			// FSR's first pass: the shader thread keys its EASU with blur 1, a frame asks with blur 0
++			std::vector<PipelineInfo_t> computeInfos = {
++				{ SHADER_TYPE_EASU, 1, 0, 0, 0, uLinear, EOTF_Gamma22, false },
++				{ SHADER_TYPE_EASU, 1, 0, 0, 0, uSrgb, EOTF_Gamma22, false },
++			};
++			g_device.precompileSessionPipelines( std::move( computeInfos ), std::move( infos ) );
++		}
+ 	}
+ 
+ 	CVulkanTexture::createFlags outputImageflags;
+diff --git a/src/rendervulkan.hpp b/src/rendervulkan.hpp
+index b3f266f..6cab493 100644
+--- a/src/rendervulkan.hpp
++++ b/src/rendervulkan.hpp
+@@ -938,6 +938,8 @@ public:
+ 	VkSampler sampler(SamplerState key);
+ 	VkPipeline pipeline(ShaderType type, uint32_t layerCount = 1, uint32_t ycbcrMask = 0, uint32_t blur_layers = 0, uint32_t colorspace_mask = 0, uint32_t output_eotf = EOTF_Gamma22, bool itm_enable = false);
+ 	VkPipeline gfxPipeline(GfxShaderType type, VkFormat outputFormat, uint32_t layerCount, uint32_t ycbcrMask, uint32_t blur_layers, uint32_t colorspace_mask, uint32_t output_eotf);
++	// builds them on a thread of their own, once per run
++	void precompileSessionPipelines(std::vector<PipelineInfo_t> computeInfos, std::vector<GfxPipelineInfo_t> gfxInfos);
+ 	int32_t findMemoryType( VkMemoryPropertyFlags properties, uint32_t requiredTypeBits );
+ 	std::unique_ptr<CVulkanCmdBuffer> commandBuffer();
+ 	uint64_t submit( std::unique_ptr<CVulkanCmdBuffer> cmdBuf);
+@@ -1071,6 +1073,7 @@ protected:
+ private:
+ 	std::vector<VkExtensionProperties> m_supportedExts;
+ 	std::jthread m_pipelineThread;
++	std::jthread m_gfxPipelineThread;
+ };
+ 
+ struct TextureState
+-- 
+2.56.1
+

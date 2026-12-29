@@ -1,0 +1,603 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 22 Dec 2026 07:49:10 -0800
+Subject: [PATCH] rendervulkan: SGSR and the composite in one pass
+
+An upscaled frame ran SGSR into a scratch image, then RCAS and the composite over
+the output. RCAS costs four times what SGSR does on an Adreno 610. Do as the
+reference shader does instead: filter green only, sharpen with it, and move the
+three channels together. The composite then samples the game through it, in one
+pass, on the graphics pipe under --composite-graphics.
+
+Where nothing recolours the game (the case direct scanout covers too), its pixels
+are written as they are and decoded only under an overlay.
+---
+ src/Backends/DRMBackend.cpp        |   3 +-
+ src/meson.build                    |   1 +
+ src/rendervulkan.cpp               | 129 ++++++++++++++++++++++++-----
+ src/rendervulkan.hpp               |   6 +-
+ src/shaders/composite_sgsr.h       | 106 ++++++++++++++++++++++++
+ src/shaders/cs_sgsr.comp           |  23 ++---
+ src/shaders/fs_composite_sgsr.frag |  16 ++++
+ src/shaders/sgsr1.h                | 125 +++++++++++-----------------
+ 8 files changed, 293 insertions(+), 116 deletions(-)
+ create mode 100644 src/shaders/composite_sgsr.h
+ create mode 100644 src/shaders/fs_composite_sgsr.frag
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index 2b800cd..2eec795 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -5275,6 +5275,7 @@ namespace gamescope
+ 			// a direct scanout -- so it is only allowed where a direct scanout would be colour
+ 			// managed (or there is nothing to manage). Otherwise the shader has to apply it.
+ 			compositeFrameInfo.scanoutIsColorManaged = drm_scanout_is_color_managed( &g_DRM, pFrameInfo->outputLuts );
++			compositeFrameInfo.displayTakesLinearScale = drm_supports_crtc_ctm( &g_DRM );
+ 
+ 			// Only present composites advance the output ring, so the last one is still on screen.
+ 			const bool bReuseLastComposite = pFrameInfo->bRepeatFrame && bNeedsFullComposite &&
+@@ -5362,7 +5363,7 @@ namespace gamescope
+ 			}
+ 
+ 			// vulkan_composite() has already applied the transform to these pixels, so
+-			// the DPU must not apply it again -- unless it only blitted layer 0, which
++			// the DPU must not apply it again -- unless it only blitted or upscaled layer 0, which
+ 			// reaches the panel raw and takes the CTM exactly as a direct scanout does.
+ 			drm_update_crtc_ctm( &g_DRM, compositeFrameInfo.compositeBlitted );
+ 
+diff --git a/src/meson.build b/src/meson.build
+index 7d3daed..a0f6560 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -76,6 +76,7 @@ shader_src = [
+   'shaders/fs_composite_blur.frag',
+   'shaders/fs_composite_blur_cond.frag',
+   'shaders/fs_composite_rcas.frag',
++  'shaders/fs_composite_sgsr.frag',
+   'shaders/fs_overdrive.frag',
+   'shaders/fullscreen_tri.vert',
+   'shaders/cs_sgsr.comp',
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index 8c39f54..b09b7b6 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -56,6 +56,7 @@
+ #include "fs_composite_blur.h"
+ #include "fs_composite_blur_cond.h"
+ #include "fs_composite_rcas.h"
++#include "fs_composite_sgsr.h"
+ #include "fullscreen_tri.h"
+ #include "cs_sgsr.h"
+ 
+@@ -1021,13 +1022,14 @@ bool CVulkanDevice::createShaders()
+ 		}
+ 	}
+ 
+-	const std::array<std::pair<ShaderInfo_t, VkShaderModule *>, 6> gfxShaders = {{
++	const std::array<std::pair<ShaderInfo_t, VkShaderModule *>, 7> gfxShaders = {{
+ 		{ { fullscreen_tri, sizeof(fullscreen_tri) }, &m_vsFullscreenModule },
+ 		{ { fs_composite_blit, sizeof(fs_composite_blit) }, &m_gfxShaderModules[GFX_SHADER_TYPE_BLIT] },
+ 		{ { fs_composite_rcas, sizeof(fs_composite_rcas) }, &m_gfxShaderModules[GFX_SHADER_TYPE_RCAS] },
+ 		{ { fs_composite_blur, sizeof(fs_composite_blur) }, &m_gfxShaderModules[GFX_SHADER_TYPE_BLUR] },
+ 		{ { fs_composite_blur_cond, sizeof(fs_composite_blur_cond) }, &m_gfxShaderModules[GFX_SHADER_TYPE_BLUR_COND] },
+ 		{ { fs_overdrive, sizeof(fs_overdrive) }, &m_gfxShaderModules[GFX_SHADER_TYPE_OVERDRIVE] },
++		{ { fs_composite_sgsr, sizeof(fs_composite_sgsr) }, &m_gfxShaderModules[GFX_SHADER_TYPE_SGSR] },
+ 	}};
+ 
+ 	for (auto& [info, pModule] : gfxShaders)
+@@ -4509,7 +4511,7 @@ struct BlitPushData_t
+ 			scale[i] = layer->scale;
+ 			offset[i] = layer->offsetPixelCenter();
+ 			opacity[i] = layer->opacity;
+-            // SGSR only exists as a pre-pass, a layer still carrying it samples as linear.
++            // SGSR has a composite of its own, a layer still carrying it here samples as linear.
+             GamescopeUpscaleFilter eFilter = layer->filter == GamescopeUpscaleFilter::SGSR ? GamescopeUpscaleFilter::LINEAR : layer->filter;
+             if (layer->isScreenSize() || (eFilter == GamescopeUpscaleFilter::LINEAR && layer->viewConvertsToLinearAutomatically()))
+                 u_shaderFilter |= ((uint32_t)GamescopeUpscaleFilter::FROM_VIEW) << (i * 4);
+@@ -4634,17 +4636,6 @@ struct EasuPushData_t
+ 	}
+ };
+ 
+-struct SgsrPushData_t
+-{
+-	uint32_t u_width;
+-	uint32_t u_height;
+-
+-	SgsrPushData_t(uint32_t tempX, uint32_t tempY)
+-		: u_width(tempX), u_height(tempY)
+-	{
+-	}
+-};
+-
+ struct RcasPushData_t
+ {
+ 	uvec2_t u_layer0Offset;
+@@ -4724,6 +4715,44 @@ struct RcasPushData_t
+ 	}
+ };
+ 
++struct SgsrPushData_t
++{
++	RcasPushData_t composite;
++	vec2_t u_layer0Uv[3];
++	float u_edgeSharpness;
++
++	// bGraphics: drawn on the output as it is turned. Compute goes over the scene and turns its writes.
++	SgsrPushData_t(const struct FrameInfo_t *frameInfo, bool bGraphics, uint32_t rotation, uint32_t physWidth, uint32_t physHeight)
++		: composite(frameInfo, 0.0f, rotation, physWidth, physHeight)
++	{
++		// the shader looks a layer's filter up by the index of its scale and offset, one below the layer's
++		composite.u_shaderFilter >>= 4;
++
++		// unrotateOutputCoord() for pixel centres, then into the layer
++		const FrameInfo_t::Layer_t &layer = frameInfo->layers.get( 0 );
++		const float w = layer.integerWidth(), h = layer.integerHeight();
++		const float x = int32_t( layer.offset.x ), y = int32_t( layer.offset.y );
++		const float W = physWidth, H = physHeight;
++		switch ( bGraphics ? rotation : 0u )
++		{
++			default: SetLayer0Uv( { 1 / w, 0 }, { 0, 1 / h }, { x / w, y / h } ); break;
++			case 1:  SetLayer0Uv( { 0, 1 / h }, { -1 / w, 0 }, { ( H + x ) / w, y / h } ); break;
++			case 2:  SetLayer0Uv( { -1 / w, 0 }, { 0, -1 / h }, { ( W + x ) / w, ( H + y ) / h } ); break;
++			case 3:  SetLayer0Uv( { 0, -1 / h }, { 1 / w, 0 }, { x / w, ( W + y ) / h } ); break;
++		}
++
++		// 0 is the sharpest of 0 to 20, as for RCAS: Qualcomm's 2.0. At 20 nothing is sharpened.
++		u_edgeSharpness = 2.0f - std::clamp( frameInfo->nUpscaleSharpness, 0, 20 ) / 20.0f;
++	}
++
++	void SetLayer0Uv( vec2_t perX, vec2_t perY, vec2_t origin )
++	{
++		u_layer0Uv[0] = perX;
++		u_layer0Uv[1] = perY;
++		u_layer0Uv[2] = origin;
++	}
++};
++
+ struct NisPushData_t
+ {
+ 	NISConfig nisConfig;
+@@ -5217,6 +5246,31 @@ std::optional<uint64_t> vulkan_overdrive( gamescope::Rc<CVulkanTexture> pWanted,
+ 	return g_device.submit( std::move( cmdBuffer ) );
+ }
+ 
++// Whether layer 0 reaches the output as its app drew it: SDR both ways, and no colour transform the
++// composite would have to apply. The gamut mapping is not counted, as it is not when the plane scales
++// the layer (calcScanoutLinearScale). A capture carries whatever transform is bound, so it only stays
++// raw without one.
++static bool layer0_stays_raw( struct FrameInfo_t *frameInfo, EOTF outputTF, bool bCapture )
++{
++	const FrameInfo_t::Layer_t &layer = frameInfo->layers.get( 0 );
++	if ( layer.colorspace != GAMESCOPE_APP_TEXTURE_COLORSPACE_LINEAR && layer.colorspace != GAMESCOPE_APP_TEXTURE_COLORSPACE_SRGB )
++		return false;
++	if ( outputTF != EOTF_Gamma22 || g_bHDRItmEnable || layer.ctm || layer.opacity != 1.0f || g_uCompositeDebug & CompositeDebugFlag::Heatmap )
++		return false;
++	// none, or the output's own LUTs hold it
++	if ( !frameInfo->shaperLut[ EOTF_Gamma22 ] )
++		return true;
++	if ( bCapture || !g_ScanoutLinearScale )
++		return false;
++	if ( *g_ScanoutLinearScale == glm::vec3( 1.f ) )
++		return true;
++	// The display's matrix sits after the blend, so it can only stand in while layer 0 is alone.
++	if ( frameInfo->layers.count() != 1 || !frameInfo->displayTakesLinearScale )
++		return false;
++	frameInfo->compositeBlitted = true;
++	return true;
++}
++
+ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamescope::Rc<CVulkanTexture> pPipewireTexture, bool partial, gamescope::Rc<CVulkanTexture> pOutputOverride, bool increment, std::unique_ptr<CVulkanCmdBuffer> pInCommandBuffer, bool bAllowGfxBlit, uint32_t uOverrideRotation )
+ {
+ 	UnrotatedFrameScope_t unrotated( frameInfo );
+@@ -5317,7 +5371,44 @@ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamesco
+ 		// copied by the transfer engine, nothing applied: the display colour manages it
+ 		frameInfo->compositeBlitted = true;
+ 	}
+-	else if ( frameInfo->useFSRLayer0 || frameInfo->useSGSRLayer0 )
++	else if ( frameInfo->useSGSRLayer0 )
++	{
++		// SGSR, its sharpening and the composite in one pass
++		const uint32_t uLayerCount = frameInfo->layers.count();
++		const uint32_t uYcbcrMask = frameInfo->ycbcrMask() & ~1;
++		uint32_t uColorspaceMask = frameInfo->colorspaceMask();
++		EOTF passTF = outputTF;
++		if ( layer0_stays_raw( frameInfo, outputTF, pOutputOverride != nullptr && uOverrideRotation == 0 ) )
++		{
++			uColorspaceMask &= ~( ( 1u << GamescopeAppTextureColorspace_Bits ) - 1u );
++			uColorspaceMask |= GAMESCOPE_APP_TEXTURE_COLORSPACE_PASSTHRU;
++			if ( uLayerCount == 1 )
++				passTF = EOTF_Count;
++		}
++
++		VkPipeline gfxPipeline = bWantGfxBlit ? g_device.gfxPipeline(GFX_SHADER_TYPE_SGSR, compositeImage->format(), uLayerCount, uYcbcrMask, 0u, uColorspaceMask, passTF) : VK_NULL_HANDLE;
++		if ( gfxPipeline != VK_NULL_HANDLE )
++			cmdBuffer->bindGfxPipeline( gfxPipeline );
++		else if ( prepareComputeTarget() )
++			cmdBuffer->bindPipeline(g_device.pipeline(SHADER_TYPE_SGSR, uLayerCount, uYcbcrMask, 0u, uColorspaceMask, passTF));
++		else
++			return std::nullopt;
++
++		bind_all_layers(cmdBuffer.get(), frameInfo);
++		cmdBuffer->setTextureSrgb(0, true);
++		cmdBuffer->setSamplerUnnormalized(0, false);
++		cmdBuffer->setSamplerNearest(0, false);
++		cmdBuffer->bindTarget(compositeImage);
++		cmdBuffer->uploadConstants<SgsrPushData_t>(frameInfo, gfxPipeline != VK_NULL_HANDLE, uOutputRotation, compositeImage->width(), compositeImage->height());
++
++		const int pixelsPerGroup = 16;
++
++		if ( gfxPipeline != VK_NULL_HANDLE )
++			cmdBuffer->draw();
++		else
++			cmdBuffer->dispatch(div_roundup(currentOutputWidth, pixelsPerGroup), div_roundup(currentOutputHeight, pixelsPerGroup));
++	}
++	else if ( frameInfo->useFSRLayer0 )
+ 	{
+ 		uint32_t inputX = frameInfo->layers.get( 0 ).tex->width();
+ 		uint32_t inputY = frameInfo->layers.get( 0 ).tex->height();
+@@ -5328,19 +5419,13 @@ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamesco
+ 		// EASU leaves HDR as PQ, so 10 bits holds it at the bandwidth of 8.
+ 		update_tmp_images(tempX, tempY, ColorspaceIsHDR( frameInfo->layers.get( 0 ).colorspace ) ? DRM_FORMAT_ABGR2101010 : DRM_FORMAT_ARGB8888);
+ 
+-		if ( frameInfo->useSGSRLayer0 )
+-			cmdBuffer->bindPipeline(g_device.pipeline(SHADER_TYPE_SGSR));
+-		else
+-			cmdBuffer->bindPipeline(g_device.pipeline(SHADER_TYPE_EASU, 1, 0, 0, frameInfo->layers.get( 0 ).colorspace));
++		cmdBuffer->bindPipeline(g_device.pipeline(SHADER_TYPE_EASU, 1, 0, 0, frameInfo->layers.get( 0 ).colorspace));
+ 		cmdBuffer->bindTarget(g_output.tmpOutput);
+ 		cmdBuffer->bindTexture(0, frameInfo->layers.get( 0 ).tex);
+ 		cmdBuffer->setTextureSrgb(0, true);
+ 		cmdBuffer->setSamplerUnnormalized(0, false);
+ 		cmdBuffer->setSamplerNearest(0, false);
+-		if ( frameInfo->useSGSRLayer0 )
+-			cmdBuffer->uploadConstants<SgsrPushData_t>(tempX, tempY);
+-		else
+-			cmdBuffer->uploadConstants<EasuPushData_t>(&frameInfo->layers.get( 0 ), inputX, inputY, tempX, tempY);
++		cmdBuffer->uploadConstants<EasuPushData_t>(&frameInfo->layers.get( 0 ), inputX, inputY, tempX, tempY);
+ 
+ 		int pixelsPerGroup = 16;
+ 
+diff --git a/src/rendervulkan.hpp b/src/rendervulkan.hpp
+index 42287b8..b3f266f 100644
+--- a/src/rendervulkan.hpp
++++ b/src/rendervulkan.hpp
+@@ -314,7 +314,10 @@ struct FrameInfo_t
+ 	// display, or there is none to get, so composite-blit may skip the shader. The DRM backend sets
+ 	// it from drm_scanout_is_color_managed(); false makes the blit decline.
+ 	bool scanoutIsColorManaged = true;
+-	// set by vulkan_composite(): the output is a (rotated) raw copy of layer 0, nothing applied
++	// drm only: the display can scale each colour channel of the whole output (night mode), which it
++	// does when compositeBlitted says the output is raw.
++	bool displayTakesLinearScale = false;
++	// set by vulkan_composite(): the output is layer 0 alone, copied or upscaled, no colour applied
+ 	bool compositeBlitted = false;
+ 
+ 	// Maps output space onto the focused window's own space for absolute input.
+@@ -669,6 +672,7 @@ enum GfxShaderType {
+ 	GFX_SHADER_TYPE_BLUR,
+ 	GFX_SHADER_TYPE_BLUR_COND,
+ 	GFX_SHADER_TYPE_OVERDRIVE,
++	GFX_SHADER_TYPE_SGSR,
+ 
+ 	GFX_SHADER_TYPE_COUNT
+ };
+diff --git a/src/shaders/composite_sgsr.h b/src/shaders/composite_sgsr.h
+new file mode 100644
+index 0000000..5bced90
+--- /dev/null
++++ b/src/shaders/composite_sgsr.h
+@@ -0,0 +1,106 @@
++// SGSR 1, its sharpening and the composite in one pass over the output, so no scratch image and no
++// RCAS. Shared by cs_sgsr.comp and fs_composite_sgsr.frag.
++
++// RcasPushData_t, then what SGSR needs
++layout(binding = 0, scalar)
++uniform layers_t {
++    uvec2 u_layer0Offset; // unused, u_layer0Uv holds it
++    vec2 u_scale[VKR_MAX_LAYERS - 1];
++    vec2 u_offset[VKR_MAX_LAYERS - 1];
++    float u_opacity[VKR_MAX_LAYERS];
++    mat3x4 u_ctm[VKR_MAX_LAYERS];
++    uint u_borderMask;
++    uint u_frameId;
++    uint u_c1; // unset
++
++    uint u_shaderFilter;
++    uint u_alphaMode;
++
++    // hdr
++    float u_linearToNits;
++    float u_nitsToLinear;
++    float u_itmSdrNits;
++    float u_itmTargetNits;
++
++    uint u_rotation;
++    uvec2 u_physSize;
++
++    // where a pixel falls in layer 0, 0 to 1 across it: x * [0] + y * [1] + [2], rotation included
++    vec2 u_layer0Uv[3];
++    float u_edgeSharpness;
++};
++
++#include "composite.h"
++#include "sgsr1.h"
++
++vec4 sampleLayer(uint layerIdx, vec2 uv) {
++    if ((c_ycbcrMask & (1 << layerIdx)) != 0)
++        return sampleLayerEx(s_ycbcr_samplers[layerIdx], layerIdx - 1, layerIdx, uv, false);
++    return sampleLayerEx(s_samplers[layerIdx], layerIdx - 1, layerIdx, uv, true);
++}
++
++// One read tells that an overlay leaves this pixel alone. False when one read cannot tell.
++bool layerIsBlank(uint layerIdx, vec2 uv) {
++    uint offsetLayerIdx = layerIdx - 1;
++    uint shaderFilter = get_layer_shaderfilter(offsetLayerIdx);
++    if ((c_ycbcrMask & (1 << layerIdx)) != 0 ||
++        (u_borderMask & (1u << offsetLayerIdx)) != 0 ||
++        get_layer_alphamode(layerIdx) == alpha_mode_none ||
++        shaderFilter == filter_linear_emulated || shaderFilter == filter_pixel)
++        return false;
++
++    vec2 coord = (uv + u_offset[offsetLayerIdx]) * u_scale[offsetLayerIdx];
++    vec2 texSize = textureSize(s_samplers[layerIdx], 0);
++    if (any(lessThan(coord, vec2(0.0f))) || any(greaterThanEqual(coord, texSize)))
++        return true;
++    return all(equal(textureLod(s_samplers[layerIdx], coord, 0), vec4(0.0f)));
++}
++
++// pos: the scene's pixel. coord: the centre of the pixel being drawn, as u_layer0Uv takes it.
++vec3 compositeSgsr(uvec2 pos, vec2 coord)
++{
++    // Nothing recolours layer 0 (layer0_stays_raw): it is written as SGSR leaves it, and decoded
++    // only where an overlay is blended over it.
++    uint colorspace = get_layer_colorspace(0);
++    bool raw = colorspace == colorspace_passthru;
++
++    vec3 outputValue = vec3(0.0f);
++
++    if (checkDebugFlag(compositedebug_PlaneBorders))
++        outputValue = vec3(1.0f, 0.0f, 0.0f);
++
++    vec2 layer0Uv = coord.x * u_layer0Uv[0] + coord.y * u_layer0Uv[1] + u_layer0Uv[2];
++    if (all(lessThan(abs(layer0Uv - 0.5f), vec2(0.5f)))) {
++        outputValue = sampleSgsr1(s_samplers[0], layer0Uv, u_edgeSharpness);
++
++        if (!raw) {
++            // The view is not an sRGB one: SGSR works on encoded colour.
++            if (colorspace == colorspace_linear)
++                colorspace = colorspace_sRGB;
++
++            outputValue = colorspace_plane_degamma_tf(outputValue, colorspace);
++            outputValue = (vec4(outputValue, 1.0f) * u_ctm[0]).rgb;
++            outputValue = apply_layer_color_mgmt(outputValue, 0, colorspace);
++            outputValue *= u_opacity[0];
++        }
++    }
++
++    vec2 uv = vec2(pos);
++
++    if (raw) {
++        bool blank = true;
++        for (int i = 1; i < c_layerCount && blank; i++)
++            blank = layerIsBlank(i, uv);
++        if (blank)
++            return outputValue;
++
++        outputValue = colorspace_blend_tf(outputValue, c_output_eotf);
++    }
++
++    for (int i = 1; i < c_layerCount; i++) {
++        vec4 layerColor = sampleLayer(i, uv);
++        outputValue = BlendLayer( i, outputValue, layerColor, u_opacity[i] );
++    }
++
++    return encodeOutputColor(outputValue);
++}
+diff --git a/src/shaders/cs_sgsr.comp b/src/shaders/cs_sgsr.comp
+index f79e8d0..22d7cdb 100644
+--- a/src/shaders/cs_sgsr.comp
++++ b/src/shaders/cs_sgsr.comp
+@@ -10,25 +10,14 @@ layout(
+   local_size_y = 16,
+   local_size_z = 1) in;
+ 
+-layout(binding = 0, scalar)
+-uniform layers_t {
+-    uint u_width;
+-    uint u_height;
+-};
+-
+-#include "sgsr1.h"
+-
+-void sgsrPass(uvec2 pos, vec2 invSize)
+-{
+-    if (pos.x >= u_width || pos.y >= u_height)
+-        return;
+-    vec4 color = sampleSgsr1(s_samplers[0], (vec2(pos) + 0.5) * invSize);
+-    imageStore(dst, ivec2(pos), vec4(color.rgb, 1));
+-}
++#include "composite_sgsr.h"
+ 
+ void main()
+ {
+     // One pixel per thread, four as EASU does keeps too many gathers live here.
+-    vec2 invSize = 1.0 / vec2(u_width, u_height);
+-    sgsrPass(gl_GlobalInvocationID.xy, invSize);
++    uvec2 pos = gl_GlobalInvocationID.xy;
++    imageStore(dst, rotateOutputCoord(pos, u_rotation), vec4(compositeSgsr(pos, vec2(pos) + 0.5f), 0));
++
++    if (checkDebugFlag(compositedebug_Markers))
++        compositing_debug(pos, u_rotation);
+ }
+diff --git a/src/shaders/fs_composite_sgsr.frag b/src/shaders/fs_composite_sgsr.frag
+new file mode 100644
+index 0000000..6b9a880
+--- /dev/null
++++ b/src/shaders/fs_composite_sgsr.frag
+@@ -0,0 +1,16 @@
++#version 460
++
++#extension GL_GOOGLE_include_directive : require
++#extension GL_EXT_scalar_block_layout : require
++
++#define GAMESCOPE_FRAGMENT_PATH 1
++#include "descriptor_set.h"
++#include "composite_sgsr.h"
++
++layout(location = 0) out vec4 o_color;
++
++void main()
++{
++    uvec2 pos = unrotateOutputCoord(uvec2(gl_FragCoord.xy), u_rotation);
++    o_color = vec4(compositeSgsr(pos, gl_FragCoord.xy), 0);
++}
+diff --git a/src/shaders/sgsr1.h b/src/shaders/sgsr1.h
+index 1d42149..0b98ce9 100644
+--- a/src/shaders/sgsr1.h
++++ b/src/shaders/sgsr1.h
+@@ -46,93 +46,68 @@ mediump float sgsrFastLanczos2(mediump float x)
+ const float sgsrKernelWidth = 0.8;
+ 
+ // Outlier rejection fades in with tap distance, so the texel covering the pixel always votes.
+-mediump float sgsrWeight(mediump float dx, mediump float dy, mediump float g, mediump float std)
++mediump vec2 sgsrWeightY(mediump float dx, mediump float dy, mediump float g, mediump float std)
+ {
+ 	mediump float d2 = (dx*dx)+(dy*dy);
+ 	mediump float outlier = clamp(abs(g)*std, 0.0, 1.0) * min(d2 * 0.5, 1.0);
+-	return sgsrFastLanczos2(d2 * sgsrKernelWidth + outlier);
+-}
+-// Clamped to its own nearest 2x2, so shared weights cannot pull a channel out of range.
+-mediump float sgsrChannel(mediump float w[12], mediump vec4 ud, mediump vec4 l, mediump vec4 r, mediump float invSum)
+-{
+-	mediump float acc = dot(vec4(w[0], w[1], w[2], w[3]), ud) + dot(vec4(w[4], w[5], w[6], w[7]), l) + dot(vec4(w[8], w[9], w[10], w[11]), r);
+-	mediump float lo = min(min(l.y, l.z), min(r.x, r.w));
+-	mediump float hi = max(max(l.y, l.z), max(r.x, r.w));
+-	return clamp(acc * invSum, lo, hi);
++	mediump float w = sgsrFastLanczos2(d2 * sgsrKernelWidth + outlier);
++	return vec2(w, w*g);
+ }
+ mediump float sgsrMean(mediump vec4 l, mediump vec4 r)
+ {
+ 	return (l.y+l.z+r.x+r.w)*0.25;
+ }
+ 
+-vec4 sampleSgsr1(sampler2D tex, vec2 uv)
++// Green only, as the reference has it: how far green moves, sharpening included, moves all three
++// channels. edgeSharpness is the reference's EdgeSharpness, 1.0 (none) to 2.0 (its default).
++mediump vec3 sampleSgsr1(sampler2D tex, highp vec2 uv, mediump float edgeSharpness)
+ {
+ 	const float edgeThreshold = 8.0 / 255.0;
+-	mediump vec4 color = textureLod(tex, uv, 0.0);
+-
+-	vec2 size = vec2(textureSize(tex, 0));
+-	vec4 viewport = vec4(1.0 / size, size);
++	mediump vec3 color = textureLod(tex, uv, 0.0).rgb;
++
++	highp vec2 size = vec2(textureSize(tex, 0));
++	highp vec2 texel = 1.0 / size;
++	highp vec2 imgCoord = uv*size+vec2(-0.5,0.5);
++	highp vec2 imgCoordPixel = floor(imgCoord);
++	highp vec2 coord = imgCoordPixel*texel;
++	mediump vec2 pl = imgCoord-imgCoordPixel;
++	mediump vec4 left = textureGather(tex,coord, 1);
++
++	mediump float edgeVote = abs(left.z - left.y) + abs(color.g - left.y)  + abs(color.g - left.z) ;
++	if(edgeVote > edgeThreshold)
+ 	{
+-		highp vec2 imgCoord = ((uv*viewport.zw)+vec2(-0.5,0.5));
+-		highp vec2 imgCoordPixel = floor(imgCoord);
+-		highp vec2 coord = (imgCoordPixel*viewport.xy);
+-		mediump vec2 pl = (imgCoord+(-imgCoordPixel));
+-		mediump vec4 leftG = textureGather(tex,coord, 1);
+-
+-		mediump float edgeVote = abs(leftG.z - leftG.y) + abs(color.g - leftG.y)  + abs(color.g - leftG.z) ;
+-		if(edgeVote > edgeThreshold)
+-		{
+-			// Red and blue wait on green's weights so twelve gathers are never live at once.
+-			highp vec2 leftCoord = coord;
+-			coord.x += viewport.x;
+-			highp vec2 rightCoord = coord + vec2(viewport.x, 0.0);
+-			highp vec2 upCoord = coord + vec2(0.0, -viewport.y);
+-			highp vec2 downCoord = coord + vec2(0.0, viewport.y);
+-			mediump vec4 rightG = textureGather(tex,rightCoord, 1);
+-			mediump vec4 upDownG;
+-			upDownG.xy = textureGather(tex,upCoord, 1).wz;
+-			upDownG.zw = textureGather(tex,downCoord, 1).yx;
+-
+-			mediump float meanG = sgsrMean(leftG, rightG);
+-			leftG -= vec4(meanG); rightG -= vec4(meanG); upDownG -= vec4(meanG);
+-
+-			mediump float sum = (((((abs(leftG.x)+abs(leftG.y))+abs(leftG.z))+abs(leftG.w))+(((abs(rightG.x)+abs(rightG.y))+abs(rightG.z))+abs(rightG.w)))+(((abs(upDownG.x)+abs(upDownG.y))+abs(upDownG.z))+abs(upDownG.w)));
+-			mediump float std = 2.181818/sum;
+-
+-			mediump float w[12];
+-			w[0]  = sgsrWeight(pl.x,     pl.y+1.0, upDownG.x, std);
+-			w[1]  = sgsrWeight(pl.x-1.0, pl.y+1.0, upDownG.y, std);
+-			w[2]  = sgsrWeight(pl.x-1.0, pl.y-2.0, upDownG.z, std);
+-			w[3]  = sgsrWeight(pl.x,     pl.y-2.0, upDownG.w, std);
+-			w[4]  = sgsrWeight(pl.x+1.0, pl.y-1.0, leftG.x, std);
+-			w[5]  = sgsrWeight(pl.x,     pl.y-1.0, leftG.y, std);
+-			w[6]  = sgsrWeight(pl.x,     pl.y,     leftG.z, std);
+-			w[7]  = sgsrWeight(pl.x+1.0, pl.y,     leftG.w, std);
+-			w[8]  = sgsrWeight(pl.x-1.0, pl.y-1.0, rightG.x, std);
+-			w[9]  = sgsrWeight(pl.x-2.0, pl.y-1.0, rightG.y, std);
+-			w[10] = sgsrWeight(pl.x-2.0, pl.y,     rightG.z, std);
+-			w[11] = sgsrWeight(pl.x-1.0, pl.y,     rightG.w, std);
+-			mediump float invSum = 1.0 / (((w[0]+w[1])+(w[2]+w[3]))+((w[4]+w[5])+(w[6]+w[7]))+((w[8]+w[9])+(w[10]+w[11])));
+-
+-			// Green is centered on its mean, so its clamp window is centered too.
+-			color.g = meanG + sgsrChannel(w, upDownG, leftG, rightG, invSum);
+-			{
+-				mediump vec4 l = textureGather(tex,leftCoord, 0);
+-				mediump vec4 r = textureGather(tex,rightCoord, 0);
+-				mediump vec4 ud;
+-				ud.xy = textureGather(tex,upCoord, 0).wz;
+-				ud.zw = textureGather(tex,downCoord, 0).yx;
+-				color.r = sgsrChannel(w, ud, l, r, invSum);
+-			}
+-			{
+-				mediump vec4 l = textureGather(tex,leftCoord, 2);
+-				mediump vec4 r = textureGather(tex,rightCoord, 2);
+-				mediump vec4 ud;
+-				ud.xy = textureGather(tex,upCoord, 2).wz;
+-				ud.zw = textureGather(tex,downCoord, 2).yx;
+-				color.b = sgsrChannel(w, ud, l, r, invSum);
+-			}
+-		}
++		coord.x += texel.x;
++		mediump vec4 right = textureGather(tex,coord + vec2(texel.x, 0.0), 1);
++		mediump vec4 upDown;
++		upDown.xy = textureGather(tex,coord + vec2(0.0, -texel.y), 1).wz;
++		upDown.zw = textureGather(tex,coord + vec2(0.0, texel.y), 1).yx;
++
++		mediump float mean = sgsrMean(left, right);
++		left -= vec4(mean); right -= vec4(mean); upDown -= vec4(mean);
++
++		mediump float sum = (((((abs(left.x)+abs(left.y))+abs(left.z))+abs(left.w))+(((abs(right.x)+abs(right.y))+abs(right.z))+abs(right.w)))+(((abs(upDown.x)+abs(upDown.y))+abs(upDown.z))+abs(upDown.w)));
++		mediump float std = 2.181818/sum;
++
++		mediump vec2 aWY = sgsrWeightY(pl.x, pl.y+1.0, upDown.x, std);
++		aWY += sgsrWeightY(pl.x-1.0, pl.y+1.0, upDown.y, std);
++		aWY += sgsrWeightY(pl.x-1.0, pl.y-2.0, upDown.z, std);
++		aWY += sgsrWeightY(pl.x,     pl.y-2.0, upDown.w, std);
++		aWY += sgsrWeightY(pl.x+1.0, pl.y-1.0, left.x, std);
++		aWY += sgsrWeightY(pl.x,     pl.y-1.0, left.y, std);
++		aWY += sgsrWeightY(pl.x,     pl.y,     left.z, std);
++		aWY += sgsrWeightY(pl.x+1.0, pl.y,     left.w, std);
++		aWY += sgsrWeightY(pl.x-1.0, pl.y-1.0, right.x, std);
++		aWY += sgsrWeightY(pl.x-2.0, pl.y-1.0, right.y, std);
++		aWY += sgsrWeightY(pl.x-2.0, pl.y,     right.z, std);
++		aWY += sgsrWeightY(pl.x-1.0, pl.y,     right.w, std);
++
++		mediump float maxY = max(max(left.y,left.z),max(right.x,right.w));
++		mediump float minY = min(min(left.y,left.z),min(right.x,right.w));
++		mediump float finalY = clamp(edgeSharpness*(aWY.y/aWY.x), minY, maxY);
++
++		//smooth high contrast input
++		mediump float deltaY = clamp(finalY - (color.g - mean), -23.0/255.0, 23.0/255.0);
++		color = clamp(color + deltaY, 0.0, 1.0);
+ 	}
+ 
+ 	return color;
+-- 
+2.56.1
+

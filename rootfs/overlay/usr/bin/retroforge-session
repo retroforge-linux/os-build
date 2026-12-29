@@ -176,6 +176,8 @@ fi
 # The plugin's brightness slider per screen: whether there is a second one, and which backlight is
 # the first's.
 export RETROFORGE_SECONDARY_CONNECTOR="${RETROFORGE_SECONDARY_CONNECTOR:-}" RETROFORGE_HW_BACKLIGHT="${RETROFORGE_HW_BACKLIGHT:-}"
+# The plugin's Upscaling row (upscaling.gd) says what the GPU filters cost where that is most of the GPU.
+export RETROFORGE_SOC_CLASS="${RETROFORGE_SOC_CLASS:-}"
 # OLED panels (device-env RETROFORGE_PANEL_OLED, RETROFORGE_SECONDARY_PANEL_OLED): gamescope moves the
 # picture 2 px a minute (patches/0061). The plugin reads both flags too: its Pixel shift switch, the
 # screensaver's default.

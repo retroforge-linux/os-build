@@ -88,6 +88,7 @@ var _loading_screen: CanvasItem  # OGUI's GameLoading, once found
 var _display: RefCounted  # display_settings.gd
 var _panel: RefCounted  # panel_settings.gd: Settings > Display > Refresh rate, Panel calibration
 var _screens: RefCounted  # screen_controls.gd: brightness and refresh rate per screen
+var _upscaling: RefCounted  # upscaling.gd: Quick bar > Performance, the running game's upscaling and sharpness
 var _overlay: RefCounted  # overlay_hiding.gd
 var _osk_nav: RefCounted  # osk_navigation.gd
 var _touch_keyboard: RefCounted  # touch_keyboard.gd
@@ -390,6 +391,8 @@ func unload() -> void:
 		_panel.detach()
 	if _screens:
 		_screens.detach()
+	if _upscaling:
+		_upscaling.detach()
 	if _overlay:
 		_overlay.detach()
 	if _touch_keyboard:
@@ -974,8 +977,8 @@ func _add_hardware_card() -> void:
 
 ## Settings > Display: Game resolution and Reduced UI resolution (display_settings.gd), then the
 ## refresh rates (screen_controls.gd, which also has the quick settings menu's) and panel calibration
-## (panel_settings.gd). The stored choices (or the board profile's defaults) are applied at startup
-## whether or not the menu exists.
+## (panel_settings.gd); and a game's upscaling, in the quick bar (upscaling.gd). The stored choices
+## (or the board profile's defaults) are applied at startup whether or not the menu exists.
 func _apply_render_mode() -> void:
 	_display = load(plugin_base.path_join("display_settings.gd")).new()
 	_display.apply_all(get_tree())
@@ -988,6 +991,9 @@ func _apply_render_mode() -> void:
 	if not _screens.attach():
 		logger.warn("OGUI quick settings and display settings layouts not found; no refresh rate rows")
 	_screens.rates_changed.connect(_on_refresh_rate_changed)
+	_upscaling = load(plugin_base.path_join("upscaling.gd")).new().setup(get_tree())
+	if not _upscaling.attach():
+		logger.warn("OGUI performance card layout not found; no Upscaling rows")
 	_panel = load(plugin_base.path_join("panel_settings.gd")).new().setup(get_tree())
 	_panel.screens = _screens
 	if not _panel.attach():

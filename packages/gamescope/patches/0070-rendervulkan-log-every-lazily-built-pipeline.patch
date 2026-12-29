@@ -1,0 +1,44 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Tue, 3 Nov 2026 07:17:14 -0800
+Subject: [PATCH] rendervulkan: log every lazily built pipeline
+
+gfxPipeline() and pipeline() build a missing pipeline on the caller's thread,
+which is the compositor mid-frame. Log the key and the build time so the keys
+a session really uses can be precompiled.
+---
+ src/rendervulkan.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index 89d16a0..8c39f54 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -1426,7 +1426,12 @@ VkPipeline CVulkanDevice::gfxPipeline(GfxShaderType type, VkFormat outputFormat,
+ 	auto search = m_gfxPipelineMap.find(key);
+ 	if (search == m_gfxPipelineMap.end())
+ 	{
++		const uint64_t ulStart = get_time_in_nanos();
+ 		VkPipeline result = compileGfxPipeline(type, outputFormat, layerCount, ycbcrMask, blur_layers, effective_debug, colorspace_mask, output_eotf);
++		// built on the caller's thread, which is the compositor's mid-frame: log it so the key can be precompiled
++		vk_log.infof( "lazily built fragment pipeline: type %u format %u layers %u ycbcr 0x%x blur %u debug 0x%x colorspaces 0x%x eotf %u in %.1f ms",
++			uint32_t(type), uint32_t(outputFormat), layerCount, ycbcrMask, blur_layers, effective_debug, colorspace_mask, output_eotf,
++			( get_time_in_nanos() - ulStart ) / 1'000'000.0 );
+ 		m_gfxPipelineMap[key] = result;
+ 		return result;
+ 	}
+@@ -1491,7 +1496,12 @@ VkPipeline CVulkanDevice::pipeline(ShaderType type, uint32_t layerCount, uint32_
+ 	auto search = m_pipelineMap.find(key);
+ 	if (search == m_pipelineMap.end())
+ 	{
++		const uint64_t ulStart = get_time_in_nanos();
+ 		VkPipeline result = compilePipeline(layerCount, ycbcrMask, type, blur_layers, effective_debug, colorspace_mask, output_eotf, itm_enable);
++		// not precompiled (or not yet): built on the compositor thread
++		vk_log.infof( "lazily built compute pipeline: type %u layers %u ycbcr 0x%x blur %u debug 0x%x colorspaces 0x%x eotf %u itm %d in %.1f ms",
++			uint32_t(type), layerCount, ycbcrMask, blur_layers, effective_debug, colorspace_mask, output_eotf, itm_enable,
++			( get_time_in_nanos() - ulStart ) / 1'000'000.0 );
+ 		m_pipelineMap[key] = result;
+ 		return result;
+ 	}
+-- 
+2.56.1
+

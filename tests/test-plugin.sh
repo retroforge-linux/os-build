@@ -4741,6 +4741,193 @@ GD
     fi
 
     # ===============================================================================================
+    # A game's upscaling and sharpness (upscaling.gd) in OGUI's own performance menu, against a fake
+    # gamescopectl and fake detail enhancer parameters: the rows are there while a game runs; what is
+    # picked is that game's, comes back with it, and ends with it; a game with nothing kept sends
+    # gamescope nothing and leaves the board's display sharpness.
+    CASE="upscaling"
+    mkdir -p "$T/upscaling/bin" "$T/upscaling/home" "$T/upscaling/run" "$T/upscaling/msm"
+    cat >"$T/upscaling/bin/gamescopectl" <<'SH'
+#!/bin/bash
+echo "$*" >>"$FAKE_DIR/gs-calls"
+[ ! -e "$FAKE_DIR/gs-down" ]
+SH
+    chmod +x "$T/upscaling/bin/gamescopectl"
+    cat >"$OGUI_PROJECT/retroforge_upscaling_test.gd" <<'GD'
+extends SceneTree
+
+const P := "res://plugins/retroforge/"
+var failed := 0
+var D := OS.get_environment("FAKE_DIR")
+var launch_manager := load("res://core/global/launch_manager.tres") as LaunchManager
+var settings := load("res://core/global/settings_manager.tres") as SettingsManager
+var menu: Node
+var u
+
+func check(what: String, got, want) -> void:
+	if got == want:
+		print("  ok   upscaling -- ", what)
+	else:
+		failed += 1
+		print("  FAIL upscaling -- ", what, ": got ", got, ", want ", want)
+
+func _initialize() -> void:
+	run.call_deferred()
+
+## What gamescope was told since the last time this asked.
+func calls() -> Array:
+	var f := D.path_join("gs-calls")
+	if not FileAccess.file_exists(f):
+		return []
+	var out := Array(FileAccess.get_file_as_string(f).split("\n", false))
+	DirAccess.remove_absolute(f)
+	return out
+
+func put(name: String, text: String) -> void:
+	FileAccess.open(D.path_join("msm").path_join(name), FileAccess.WRITE).store_string(text + "\n")
+
+func strengths() -> Array:
+	return ["dpu_de_sharpen1", "dpu_de_sharpen2"].map(func(n): return FileAccess.get_file_as_string(D.path_join("msm").path_join(n)).strip_edges().to_int())
+
+## `name` has the focus, or no game runs ("").
+func play(name: String) -> void:
+	var from: RunningApp = launch_manager._current_app
+	var app: RunningApp = null
+	if name != "":
+		var item := LibraryLaunchItem.new()
+		item.name = name
+		app = RunningApp.new(item, ":1")
+	launch_manager._current_app = app
+	if app:
+		launch_manager.app_switched.emit(from, app)
+	else:
+		launch_manager.all_apps_stopped.emit()
+
+func list() -> Node:
+	return menu.get_node("RetroForgeUpscaling")
+
+func slider() -> Node:
+	return menu.get_node("RetroForgeSharpness")
+
+## [the filter shown, the sharpness shown (-1: no slider), its maximum]
+func shown() -> Array:
+	return [list().option_button.get_item_text(list().selected), int(slider().value) if slider().visible else -1, int(slider().max_value)]
+
+func move(value: int) -> void:
+	slider().slider.value = value
+	await create_timer(0.4).timeout
+
+func start() -> void:
+	menu = load("res://core/ui/common/quick_bar/performance_menu.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	u = load(P + "upscaling.gd").new()
+	u.enhancer_dir = D.path_join("msm")
+	u.setup(self)
+	check("the rows are added", u.attach(), true)
+
+func stop() -> void:
+	u.detach()
+	menu.free()
+	await process_frame
+
+func run() -> void:
+	await test_games()
+	await test_restart()
+	await test_no_enhancer()
+	quit(failed)
+
+func test_games() -> void:
+	put("dpu_de", "Y")
+	put("dpu_de_sharpen1", "2")
+	put("dpu_de_sharpen2", "2")
+	await start()
+	check("no row without a game", [list().visible, slider().visible], [false, false])
+	check("they are under Performance Overlay", [list().get_index(), slider().get_index()],
+		[menu.get_node("MangoAppSlider").get_index() + 1, menu.get_node("MangoAppSlider").get_index() + 2])
+	play("Hades")
+	check("a game starts on Display, at the board's own sharpness", [list().visible, shown()], [true, ["Display", 2, 16]])
+	check("which tells gamescope and the display nothing", [calls(), strengths()], [[], [2, 2]])
+	list().item_selected.emit(1)
+	check("SGSR: gamescope's filter, at its own sharpness", [calls(), shown()], [["scaling_filter sgsr"], ["SGSR", 18, 20]])
+	await move(12)
+	check("the slider is then the filter's sharpness, 20 the most (gamescope's 0)", calls(), ["scaling_sharpness 8"])
+	list().item_selected.emit(2)
+	check("FSR takes the same sharpness", [calls(), shown()], [["scaling_filter fsr"], ["FSR", 12, 20]])
+	play("Celeste")
+	check("another game is on Display", [calls(), shown()], [["scaling_filter linear"], ["Display", 2, 16]])
+	await move(9)
+	check("its slider is the display's sharpness", [calls(), strengths()], [[], [9, 9]])
+	play("Hades")
+	check("back in the first, its own; the display has the board's again", [calls(), shown(), strengths()],
+		[["scaling_filter fsr"], ["FSR", 12, 20], [2, 2]])
+	list().item_selected.emit(-1)
+	check("Enter's second report, with no item, changes nothing", [calls(), shown()], [[], ["FSR", 12, 20]])
+	slider().slider.value = 5
+	play("Celeste")
+	await create_timer(0.4).timeout
+	check("a move just before a game switch is kept for the game it was made in",
+		[settings.get_value("game.hades", "upscaling_sharpness"), settings.get_value("game.celeste", "upscaling_sharpness")], [5, null])
+	check("and not shown in the other", shown(), ["Display", 9, 16])
+	list().item_selected.emit(0)
+	await move(2)
+	check("the defaults are not kept", [settings.get_value("game.celeste", "upscaling"), settings.get_value("game.celeste", "display_sharpness")], [null, null])
+	play("Hades")
+	calls()
+	play("")
+	check("no game: Display, the board's sharpness, no rows", [calls(), strengths(), list().visible, slider().visible],
+		[["scaling_filter linear"], [2, 2], false, false])
+	FileAccess.open(D.path_join("gs-down"), FileAccess.WRITE).store_string("")
+	play("Hades")
+	calls()
+	DirAccess.remove_absolute(D.path_join("gs-down"))
+	list().item_selected.emit(2)
+	check("a command gamescope did not take is sent again", calls(), ["scaling_filter fsr"])
+	# Down from the overlay's slider reaches both rows.
+	var at: Control = menu.get_node("MangoAppSlider")
+	var walk := []
+	for i in 2:
+		at = at.find_valid_focus_neighbor(SIDE_BOTTOM)
+		walk.append(str(at.name) if at else "")
+	check("Down walks both rows", walk, ["RetroForgeUpscaling", "RetroForgeSharpness"])
+	await stop()
+	check("unloading puts gamescope back", calls(), ["scaling_filter linear"])
+
+## The shell restarted while a game's strength was set: the board's is the one noted at first.
+func test_restart() -> void:
+	play("")
+	put("dpu_de_sharpen1", "9")
+	put("dpu_de_sharpen2", "9")
+	await start()
+	check("restart: the board's sharpness is back, not taken from the last game", strengths(), [2, 2])
+	await stop()
+
+func test_no_enhancer() -> void:
+	DirAccess.remove_absolute(D.path_join("msm/dpu_de"))
+	OS.set_environment("RETROFORGE_SOC_CLASS", "SM6115")
+	await start()
+	play("Hades")
+	list().item_selected.emit(0)
+	check("no enhancer: Display has no slider", shown(), ["Display", -1, 20])
+	list().item_selected.emit(1)
+	check("no enhancer: SGSR has one", shown(), ["SGSR", 5, 20])
+	check("an SM6115 says what the filters cost", "FSR most of it" in list().description, true)
+	play("")
+	await stop()
+GD
+    out="$(cd "$OGUI_PROJECT" && FAKE_DIR="$T/upscaling" HOME="$T/upscaling/home" XDG_RUNTIME_DIR="$T/upscaling/run" PATH="$T/upscaling/bin:$PATH" timeout 120 "$GODOT" --headless --path . --script res://retroforge_upscaling_test.gd 2>&1)"; rc=$?
+    rm -f "$OGUI_PROJECT/retroforge_upscaling_test.gd"
+    printf '%s\n' "$out" | grep -E '^  (ok|FAIL) '
+    n_ok="$(printf '%s\n' "$out" | grep -c '^  ok ')"; n_bad="$(printf '%s\n' "$out" | grep -c '^  FAIL ')"
+    PASS=$((PASS + n_ok)); FAIL=$((FAIL + n_bad))
+    if { [ "$rc" -ne 0 ] || [ "$n_ok" -eq 0 ]; } && [ "$n_bad" -eq 0 ]; then
+      bad "Godot failed (rc $rc): $(printf '%s\n' "$out" | grep -E 'ERROR' | head -3)"
+    fi
+    if printf '%s\n' "$out" | grep -q 'SCRIPT ERROR'; then
+      bad "a script did not compile: $(printf '%s\n' "$out" | grep 'SCRIPT ERROR' | head -3)"
+    fi
+
+    # ===============================================================================================
     # The Settings menu's layout (settings_layout.gd, 2026-12-01) in OGUI's own settings_menu.tscn, set
     # up as plugin.gd does: the tabs in three groups with Games and Developer pages of ours; Pause game
     # in menus and Fast cores only on Games, Game crash dumps on Developer; Display as Screen,
