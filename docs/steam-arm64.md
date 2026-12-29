@@ -959,8 +959,8 @@ next start puts right what a power cut left. An UnhobbleX the player installed i
 stays on for such a run, whatever the FEX TSO row or Valve's hint says: with it off Batman crashed, since
 the 32-bit Wine lets its locks go with plain x86 stores. The journal says where the loader went, and after
 the game what it made of its PhysX ("hook installed in core ..."). The more threads, the more FEX's own
-lock waits: a 32-bit game can lose a wake-up to them and freeze, with or without UnhobbleX, until Proton has
-`patches/wine/0018` (proton-cachyos-armv8 revision 11).
+lock waits: before proton-cachyos-armv8 revision 11 (`patches/wine/0018`) a 32-bit game could lose a wake-up to
+them and freeze, with or without UnhobbleX.
 
 **Upscaler in the game: SGSR 2, per game (2026-12-29).** The row after it, for a Windows build, once the image
 has the library. A game with FSR 2 or 3, DLSS or XeSS then upscales with Qualcomm's SGSR 2 instead; the player
@@ -1102,8 +1102,8 @@ Drafts, prereleases and assets still uploading are skipped. The tarball (~470 MB
 answer without an ARMv8.1 build, the installed release stays (exit 0, and the log says why); on a card
 with nothing installed yet, it fails (exit 1) and the row says so. A `tag:` in the pin holds one release
 instead (reproducible builds, or keeping players off a bad release), optionally with its `sha512:`;
-once that release is installed nothing is asked. On 2026-12-20 the channel resolves to
-`cachyos-11.0-20261204-slr-armv8-r10`.
+once that release is installed nothing is asked. On 2026-12-29 the channel resolves to
+`cachyos-11.0-20261204-slr-armv8-r11`.
 
 **One name.** Whatever the release, the tool is
 `~/.local/share/Steam/compatibilitytools.d/proton-cachyos-arm64-retroforge/`, and its
