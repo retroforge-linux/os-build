@@ -1,0 +1,55 @@
+From: Vivek Aknurwar <vivek.aknurwar@oss.qualcomm.com>
+Date: Wed, 23 Dec 2026 02:18:55 +0200
+Subject: [PATCH 01/14] cpufreq: qcom-cpufreq-hw: clear hw pressure when
+ throttling ends
+
+The LMh polling loop updates the HW pressure with the throttled frequency
+before deciding whether throttling is over. On the last iteration the
+throttled frequency is only known to be at least the requested one, which
+may still be below the maximum, so the loop exits leaving stale, non-zero
+pressure behind until the next throttling event.
+
+Report the maximum frequency once polling stops, clearing the pressure,
+and update it after that decision.
+
+Fixes: 275157b367f4 ("cpufreq: qcom-cpufreq-hw: Add dcvs interrupt support")
+Signed-off-by: Vivek Aknurwar <vivek.aknurwar@oss.qualcomm.com>
+Signed-off-by: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Link: <20261223-qcom-cpufreq-hw-fixes-v1-1-5ac11efbcc23@oss.qualcomm.com>
+---
+ drivers/cpufreq/qcom-cpufreq-hw.c | 12 +++++++-----
+ 1 file changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/cpufreq/qcom-cpufreq-hw.c b/drivers/cpufreq/qcom-cpufreq-hw.c
+index 2f731ec31774..8c9e5017278d 100644
+--- a/drivers/cpufreq/qcom-cpufreq-hw.c
++++ b/drivers/cpufreq/qcom-cpufreq-hw.c
+@@ -353,9 +353,6 @@ static void qcom_lmh_dcvs_notify(struct qcom_cpufreq_data *data)
+ 
+ 	throttled_freq = freq_hz / HZ_PER_KHZ;
+ 
+-	/* Update HW pressure (the boost frequencies are accepted) */
+-	arch_update_hw_pressure(policy->related_cpus, throttled_freq);
+-
+ 	/*
+ 	 * In the unlikely case policy is unregistered do not enable
+ 	 * polling or h/w interrupt
+@@ -368,11 +365,16 @@ static void qcom_lmh_dcvs_notify(struct qcom_cpufreq_data *data)
+ 	 * If h/w throttled frequency is higher than what cpufreq has requested
+ 	 * for, then stop polling and switch back to interrupt mechanism.
+ 	 */
+-	if (throttled_freq >= qcom_cpufreq_get_freq(cpufreq_cpu_get_raw(cpu)))
++	if (throttled_freq >= qcom_cpufreq_get_freq(cpufreq_cpu_get_raw(cpu))) {
++		throttled_freq = policy->cpuinfo.max_freq;
+ 		enable_irq(data->throttle_irq);
+-	else
++	} else {
+ 		mod_delayed_work(system_highpri_wq, &data->throttle_work,
+ 				 msecs_to_jiffies(10));
++	}
++
++	/* Update HW pressure (the boost frequencies are accepted) */
++	arch_update_hw_pressure(policy->related_cpus, throttled_freq);
+ 
+ out:
+ 	mutex_unlock(&data->throttle_lock);
