@@ -55,6 +55,7 @@ GPU_CACHES=(
   "$H/bios/arqN64/cache/0123456789abcdef.bin"
   "$H/bios/arqSNES/cache/0123456789abcdef.bin"
   "$C/arq_snes/0123456789abcdef.bin"
+  "$C/arq_n64/0123456789abcdef.bin"
   "$S/config/htmlcache/GrShaderCache/data_0"
   "$S/config/htmlcache/GraphiteDawnCache/data_0"
   "$S/config/htmlcache/ShaderCache/data_0"
