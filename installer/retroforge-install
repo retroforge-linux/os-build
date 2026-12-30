@@ -935,7 +935,7 @@ copy_home() {  # <mounted home>
 #   loader        the ESP's \EFI\BOOT\BOOTAA64.EFI, which a bootloader counts as something to boot, as
 #                 it does an entry. Before the entry it would divert the device to a disk with nothing
 #                 to start; after it, a board without OpenABL flips here instead. On OpenABL, which
-#                 boots the entry itself, there is no loader (bls_install_loader).
+#                 boots the entry itself, there is no loader.
 ROOTMNT=""
 mount_new_root() {
   ROOTMNT="$RUNDIR/root-a"
@@ -969,10 +969,12 @@ arm_esp() {
   sync
   unmount_at "$boota"
 
-  mount_at "${DEV[RETROFORGE]}" "$esp"
-  bls_install_loader "$esp" "$ROOTMNT"
-  sync
-  unmount_at "$esp"
+  if ! bls_on_openabl; then
+    mount_at "${DEV[RETROFORGE]}" "$esp"
+    bls_install_loader "$esp" "$ROOTMNT"
+    sync
+    unmount_at "$esp"
+  fi
   unmount_at "$ROOTMNT"
   record "boot: entry $(bls_entry_name A "$BLS_TRIES") for '$(bls_running_model)', root PARTUUID $u_root"
   record "esp: slot A's boot entry written; the device now boots internally"

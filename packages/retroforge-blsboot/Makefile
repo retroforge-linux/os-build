@@ -12,7 +12,8 @@
 #
 # libdeflate's decoder unpacks the kernel. FREESTANDING is its own switch for a build without libc;
 # rt.c has the memcpy family it may call. The -gnu target makes the same COFF objects, but does not
-# claim to be MSVC, whose headers libdeflate would then include.
+# claim to be MSVC, whose headers libdeflate would then include. +crc: a freestanding libdeflate can't
+# look for the CRC-32 instructions, and every SoC we have DTBs for has them.
 
 ifeq ($(origin CC),default)
 CC := clang
@@ -24,16 +25,16 @@ OPENABL    ?= OpenABL
 LIBDEFLATE ?= libdeflate
 OBJ        ?= obj
 
-OWN_SRCS  := blsboot.c fdt.c inflate.c rt.c
+OWN_SRCS  := blsboot.c rt.c
 OABL_SRCS := Base/Buffer.c Base/Print.c Base/Text.c Core/BootEntry.c Core/Bls.c
-LD_SRCS   := lib/deflate_decompress.c lib/utils.c
+LD_SRCS   := lib/crc32.c lib/deflate_decompress.c lib/gzip_decompress.c lib/utils.c
 
 # -O2, not OpenABL's -Oz: the program has no size limit, and inflating the kernel is the one
 # thing it does that takes time.
 COMMON := -ffreestanding -fno-stack-protector -fshort-wchar -O2 -ffunction-sections -fdata-sections
 FLAGS  := -target aarch64-unknown-windows $(COMMON) -fno-math-errno -std=gnu11 -I. -I$(OPENABL) \
 	-I$(LIBDEFLATE)
-LD_FLAGS := -target aarch64-w64-windows-gnu $(COMMON) -DFREESTANDING -DLIBDEFLATE_NO_LIBC_FALLBACKS
+LD_FLAGS := -target aarch64-w64-windows-gnu -march=armv8-a+crc $(COMMON) -DFREESTANDING -DLIBDEFLATE_NO_LIBC_FALLBACKS
 
 .PHONY: all clean
 all: blsbootaa64.efi
@@ -43,7 +44,7 @@ blsbootaa64.efi: $(OWN_SRCS:%.c=$(OBJ)/%.o) $(OABL_SRCS:%.c=$(OBJ)/openabl/%.o) 
 	$(LD) /entry:efi_main /subsystem:efi_application /nodefaultlib /machine:arm64 /opt:ref \
 		/out:$@ $^
 
-$(OBJ)/%.o: %.c efi.h fdt.h inflate.h rt.h
+$(OBJ)/%.o: %.c efi.h rt.h
 	@mkdir -p $(@D)
 	$(CC) $(FLAGS) -Wall -Wextra -Wno-unused-parameter -Werror -c $< -o $@
 

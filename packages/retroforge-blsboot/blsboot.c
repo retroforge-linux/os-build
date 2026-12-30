@@ -17,21 +17,19 @@
  *  - a counted entry is renamed before it boots (retroforge-a+3.conf -> retroforge-a+2-1.conf).
  *    U-Boot's FAT driver refuses renames, so there the entry is written under the new name and
  *    the old file deleted after;
- *  - the kernel is inflated when it is gzip (the plain Image.gz retroforge ships) and started
- *    through LoadImage, with the entry's options as its command line and its initrds served
- *    through the LINUX_EFI_INITRD_MEDIA LoadFile2 handle;
- *  - the devicetree is the entry's own `devicetree` if it has one, else, where OpenABL takes its
- *    Device model setting, the .dtb on the entry's partition (\boot\grub, \dtbs, \dtbs\qcom, \dtb,
- *    \dtb\qcom, OpenABL's folders, in its order) for the device picked earlier, else the one whose
- *    root model is the model of the tree the firmware installed, else one whose first compatible is
- *    that tree's first compatible. The firmware's fix-ups (EFI_DT_FIXUP_PROTOCOL) are applied to it.
+ *  - the devicetree is the .dtb in \dtbs on the entry's partition whose root model is the board's:
+ *    the device picked earlier, else the model of the tree the firmware installed. The firmware's
+ *    fix-ups (EFI_DT_FIXUP_PROTOCOL) are applied to it, and the memory it reserves is set aside
+ *    before the kernel is loaded;
+ *  - the kernel is unpacked when it is gzip, as retroforge's is, and started through LoadImage, with
+ *    the entry's options as its command line and its initrds served through the
+ *    LINUX_EFI_INITRD_MEDIA LoadFile2 handle.
  *
- * The device picker lists the models of those .dtb files when none of that finds one, or when a
- * volume or arrow key is down at boot. The pick is kept in \loader\blsboot-device on the partition
- * this was started from, beside the name the firmware gives the board, so a card moved to another
- * board is asked again. When the last start on a pick was not confirmed (the entry has a try spent),
- * the picker comes back for ten seconds, so a wrong pick can be put right without catching a key.
- * Left alone it boots what would have booted without it: the match, else the firmware's own tree.
+ * The device picker lists the models of those .dtb files when none is the board's, or when a volume or
+ * arrow key is down at boot, which is also how a wrong pick is put right. The pick is kept in
+ * \loader\blsboot-device on the partition this was started from, beside the name the firmware gives
+ * the board, so a card moved to another board is asked again. Left alone it boots what would have
+ * booted without it: the match, else the firmware's own tree.
  *
  * Under OpenABL. 1.3 and older try the entries first and never get here. 1.4 starts BOOTAA64.EFI ahead
  * of the entries, and does not go on to them when it returns, so this has to boot what OpenABL would
@@ -39,8 +37,9 @@
  * own partition, which is why the ESP carries the DTBs too: that tree names the board here, the
  * entry's partition has the DTB, and the setting being the user's word, nothing is asked.
  *
- * Not done: UKIs in \EFI\Linux, extlinux.conf, devicetree overlays, a menu of entries, the
- * loader.conf timeout, and the Boot Loader Interface EFI variables. retroforge uses none of them.
+ * Not done: UKIs in \EFI\Linux, entries that start an EFI program, the devicetree and overlay keys,
+ * extlinux.conf, a menu of entries, the loader.conf timeout, and the Boot Loader Interface EFI
+ * variables. retroforge uses none of them.
  *
  * Otherwise it prints nothing unless something fails, so it leaves the firmware's splash alone. A file
  * \loader\blsboot-verbose on the partition it was started from turns on a log of each step, and a
@@ -54,9 +53,9 @@
 #include "Core/BootEntry.h"
 
 #include "efi.h"
-#include "fdt.h"
-#include "inflate.h"
 #include "rt.h"
+
+#include "libdeflate.h"
 
 // Size limits for what is read whole.
 #define TEXT_LIMIT   (64u << 10)
@@ -64,8 +63,10 @@
 #define FILE_LIMIT   (512u << 20)
 #define VERBOSE_FILE "\\loader\\blsboot-verbose"
 #define DEVICE_FILE  "\\loader\\blsboot-device"
-// DEVICE_FILE's model for "none of the listed devices".
-#define DEVICE_NONE  "none"
+#define DTB_DIR      "\\dtbs"
+
+#define FDT_PROP 3
+#define FDT_NOP  4
 
 #define SECONDS(n) ((UINTN)(n) * 1000 * 1000)
 
@@ -86,12 +87,10 @@ STATIC BOOLEAN    mVerbose;
 STATIC BOOLEAN    mOpenAbl;
 // The partition this program was started from, which holds its own files. May be NULL.
 STATIC EFI_HANDLE mOwnFs;
-// The root of the tree the firmware installed, which names the board.
-STATIC FDT_ROOT mFirmwareTree;
+// The root model of the tree the firmware installed, or NULL.
+STATIC CHAR8 *mFirmwareModel;
 // The model picked for this board, now or at an earlier boot, or NULL.
 STATIC CHAR8  *mDevice;
-// A key that opens the picker was seen before ChooseDtb looked.
-STATIC BOOLEAN mKeyWaiting;
 STATIC BOOLEAN mAsked;
 
 // --- the console --------------------------------------------------------------------------------
@@ -589,7 +588,7 @@ ScanVolume (IN OUT VOLUME *V)
     Path = SPrintAlloc ("%s\\%s", BLS_ENTRIES_DIR, Name);
     Text = Path ? ReadText (V->Fs, Path) : NULL;
     if (Text && BlsType1Entry (Name, TextOf (Text), BLS_ARCH, &Entry)) {
-      if (!VecPush (&V->Entries, Entry)) {
+      if (Entry.Action.Kind != BOOT_ENTRY_ACTION_LINUX || !VecPush (&V->Entries, Entry)) {
         BootEntryFree (&Entry);
       }
     } else if (Text) {
@@ -606,68 +605,29 @@ ScanVolume (IN OUT VOLUME *V)
   FreePool (Conf);
 }
 
-// The FAT volumes on the disk this program was started from, in firmware order, scanned. When
-// that disk is unknown (started from memory), the disk of the first volume with any entry.
+// The FAT volumes on the disk this program was started from, in firmware order, scanned. Every FAT
+// volume when the firmware does not say which disk that is.
 STATIC VOID
 ScanDisk (OUT VOLUMES *Out)
 {
-  EFI_LOADED_IMAGE_PROTOCOL *Self    = NULL;
-  EFI_DEVICE_PATH_PROTOCOL  *Own     = NULL;
-  EFI_HANDLE                *Handles = NULL;
-  UINTN                      Count   = 0;
-  VOLUMES                    All     = {0};
-  UINTN                      DiskLen = 0;
-  CONST UINT8               *Disk    = NULL;
+  EFI_DEVICE_PATH_PROTOCOL *Own     = HandlePath (mOwnFs);
+  EFI_HANDLE               *Handles = NULL;
+  UINTN                     Count   = 0, DiskLen, Len;
+  BOOLEAN                   Known   = Own && DiskPrefix (Own, &DiskLen);
 
   *Out = (VOLUMES){0};
-  if (!EFI_ERROR (gBS->HandleProtocol (mImage, &mLoadedImageGuid, (VOID **)&Self)) && Self) {
-    Own = HandlePath (Self->DeviceHandle);
-  }
-  if (Own && DiskPrefix (Own, &DiskLen)) {
-    Disk = (CONST UINT8 *)Own;
-  }
   if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &mFsGuid, NULL, &Count, &Handles))) {
     return;
   }
   for (UINTN Index = 0; Index < Count; Index++) {
     VOLUME V = {.Fs = Handles[Index], .Path = HandlePath (Handles[Index])};
 
-    if (V.Path && VecPush (&All, V)) {
-      continue;
+    if (V.Path && (!Known || (DiskPrefix (V.Path, &Len) && Len == DiskLen && CompareMem (V.Path, Own, Len) == 0))) {
+      ScanVolume (&V);
+      VecPush (Out, V);
     }
   }
   gBS->FreePool (Handles);
-  for (UINTN Index = 0; Index < All.Count; Index++) {
-    VOLUME *V = &All.Items[Index];
-    UINTN   Len;
-    BOOLEAN Mine;
-
-    if (Disk) {
-      Mine = DiskPrefix (V->Path, &Len) && Len == DiskLen && CompareMem (V->Path, Disk, Len) == 0;
-    } else if (Own) {
-      // A disk without partitions: only the volume this program came from.
-      Mine = PathLength (V->Path) == PathLength (Own) &&
-             CompareMem (V->Path, Own, PathLength (Own)) == 0;
-    } else {
-      ScanVolume (V);
-      Mine = V->Entries.Count && DiskPrefix (V->Path, &Len);
-      BootEntryListFree (&V->Entries);
-      FreePool (V->LoaderDefault);
-      V->LoaderDefault = NULL;
-      if (Mine) {
-        // Start over now that the disk is known.
-        Disk    = (CONST UINT8 *)V->Path;
-        DiskLen = Len;
-        Index   = (UINTN)-1;
-      }
-      continue;
-    }
-    if (Mine) {
-      ScanVolume (V);
-      VecPush (Out, *V);
-    }
-  }
-  VecFree (&All);
 }
 
 STATIC BOOLEAN
@@ -754,12 +714,6 @@ FirmwareTable (IN CONST EFI_GUID *Guid)
   return NULL;
 }
 
-STATIC VOID *
-FirmwareTree (VOID)
-{
-  return FirmwareTable (&mDtbGuid);
-}
-
 STATIC BOOLEAN
 StartedByOpenAbl (VOID)
 {
@@ -769,17 +723,49 @@ StartedByOpenAbl (VOID)
          CompareMem (&Esrt->FwClass, &mOpenAblClass, sizeof (EFI_GUID) - 4) == 0;
 }
 
-STATIC CONST CHAR8 *mDtbFolders[] = {
-  "\\boot\\grub", "\\dtbs", "\\dtbs\\qcom", "\\dtb", "\\dtb\\qcom",
-};
+// The model in the root node of the flattened devicetree at Fdt, which is at most Limit bytes, or NULL
+// if there is none or it isn't a devicetree. Caller frees.
+STATIC CHAR8 *
+FdtModel (
+  IN CONST VOID *Fdt,
+  IN UINTN       Limit
+)
+{
+  CONST UINT8 *H = Fdt;
+  UINTN        Total, Strings, At, Len, Name;
 
-// Calls Visit with each .dtb file on Fs and its root, until it returns TRUE. Visit may take Data
-// and File by emptying them.
+  if (Limit < 40 || ReadBe32 (H) != 0xd00dfeed || ReadBe32 (H + 4) > Limit) {
+    return NULL;
+  }
+  Total   = ReadBe32 (H + 4);
+  Strings = ReadBe32 (H + 12);
+  // Past the root's begin token and its empty name, to its properties, which come before any child.
+  for (At = (UINTN)ReadBe32 (H + 8) + 8; InBounds (Total, At, 12); At = AlignUp (At + Len, 4)) {
+    UINT32 Token = ReadBe32 (H + At);
+
+    Len = 4;
+    if (Token == FDT_NOP) {
+      continue;
+    }
+    Len  = ReadBe32 (H + At + 4);
+    Name = Strings + ReadBe32 (H + At + 8);
+    At  += 12;
+    if (Token != FDT_PROP || !InBounds (Total, At, Len) || !InBounds (Total, Name, sizeof ("model"))) {
+      break;
+    }
+    if (CompareMem (H + Name, "model", sizeof ("model")) == 0) {
+      return Len && !H[At + Len - 1] ? TextDup (TextOf ((CONST CHAR8 *)H + At)) : NULL;
+    }
+  }
+  return NULL;
+}
+
+// Calls Visit with each .dtb file in Fs's DTB_DIR and its root model, until it returns TRUE. Visit may
+// take Data by emptying it.
 typedef BOOLEAN (*DTB_VISIT) (
   IN OUT VOID        *Context,
-  IN CONST FDT_ROOT  *Root,
-  IN OUT OABL_BUFFER *Data,
-  IN OUT CHAR8      **File
+  IN CONST CHAR8     *Model,
+  IN OUT OABL_BUFFER *Data
 );
 
 STATIC VOID
@@ -789,183 +775,96 @@ VisitDtbs (
   IN OUT VOID  *Context
 )
 {
-  BOOLEAN Stop = FALSE;
+  BOOLEAN  Stop = FALSE;
+  DIR_LIST List;
 
-  for (UINTN F = 0; F < sizeof (mDtbFolders) / sizeof (*mDtbFolders) && !Stop; F++) {
-    DIR_LIST List;
+  ListDir (Fs, DTB_DIR, &List);
+  for (UINTN Index = 0; Index < List.Count && !Stop; Index++) {
+    CHAR8      *File = SPrintAlloc ("%s\\%s", DTB_DIR, List.Items[Index].Name);
+    CHAR8      *Model;
+    OABL_BUFFER Data = {0};
 
-    ListDir (Fs, mDtbFolders[F], &List);
-    for (UINTN Index = 0; Index < List.Count && !Stop; Index++) {
-      CHAR8      *File;
-      OABL_BUFFER Data;
-      FDT_ROOT    Root;
-
-      if (List.Items[Index].IsDir || !TextEndsWithNoCase (TextOf (List.Items[Index].Name), ".dtb")) {
-        continue;
+    if (File && TextEndsWithNoCase (TextOf (File), ".dtb") && ReadFile (Fs, File, DTB_LIMIT, &Data)) {
+      Model = FdtModel (Data.Data, Data.Len);
+      Stop  = Model && Visit (Context, Model, &Data);
+      if (Stop) {
+        Log ("devicetree for \"%s\": %s", Model, File);
       }
-      File = SPrintAlloc ("%s\\%s", mDtbFolders[F], List.Items[Index].Name);
-      if (!File || !ReadFile (Fs, File, DTB_LIMIT, &Data)) {
-        FreePool (File);
-        continue;
-      }
-      if (FdtRoot (Data.Data, Data.Len, &Root)) {
-        Stop = Visit (Context, &Root, &Data, &File);
-        FdtRootFree (&Root);
-      }
-      BufferFree (&Data);
-      FreePool (File);
+      FreePool (Model);
     }
-    DirFree (&List);
+    BufferFree (&Data);
+    FreePool (File);
   }
+  DirFree (&List);
 }
 
 typedef struct {
   CONST CHAR8 *Model;
-  CONST CHAR8 *Compatible;
-  OABL_BUFFER  ByModel;
-  CHAR8       *ByModelFile;
-  OABL_BUFFER  ByCompat;
-  CHAR8       *ByCompatFile;
+  OABL_BUFFER  Dtb;
 } DTB_FIND;
 
 STATIC BOOLEAN
 FindVisit (
   IN OUT VOID        *Context,
-  IN CONST FDT_ROOT  *Root,
-  IN OUT OABL_BUFFER *Data,
-  IN OUT CHAR8      **File
+  IN CONST CHAR8     *Model,
+  IN OUT OABL_BUFFER *Data
 )
 {
   DTB_FIND *Find = Context;
 
-  if (Find->Model && Root->Model && AsciiStrEq (Root->Model, Find->Model)) {
-    Find->ByModel     = *Data;
-    Find->ByModelFile = *File;
-  } else if (!Find->ByCompatFile && Find->Compatible && Root->Compatible &&
-             AsciiStrEq (Root->Compatible, Find->Compatible)) {
-    Find->ByCompat     = *Data;
-    Find->ByCompatFile = *File;
-  } else {
+  if (!AsciiStrEq (Model, Find->Model)) {
     return FALSE;
   }
-  *Data = (OABL_BUFFER){0};
-  *File = NULL;
-  return Find->ByModelFile != NULL;
+  Find->Dtb = *Data;
+  *Data     = (OABL_BUFFER){0};
+  return TRUE;
 }
 
-// The first .dtb on Fs whose root model is Model, else the first whose first compatible is
-// Compatible. Either may be NULL.
+// The first .dtb on Fs whose root model is Model, which may be NULL.
 STATIC BOOLEAN
 FindDtb (
   IN EFI_HANDLE    Fs,
   IN CONST CHAR8  *Model OPTIONAL,
-  IN CONST CHAR8  *Compatible OPTIONAL,
   OUT OABL_BUFFER *Out
 )
 {
-  DTB_FIND Find = {.Model = Model, .Compatible = Compatible};
+  DTB_FIND Find = {.Model = Model};
 
-  *Out = (OABL_BUFFER){0};
-  if (!Model && !Compatible) {
-    return FALSE;
+  if (Model) {
+    VisitDtbs (Fs, FindVisit, &Find);
   }
-  VisitDtbs (Fs, FindVisit, &Find);
-  if (Find.ByModelFile) {
-    Log ("devicetree for model \"%s\": %s", Model, Find.ByModelFile);
-    *Out = Find.ByModel;
-    BufferFree (&Find.ByCompat);
-  } else if (Find.ByCompatFile) {
-    Log ("devicetree for compatible \"%s\": %s", Compatible, Find.ByCompatFile);
-    *Out = Find.ByCompat;
-  }
-  FreePool (Find.ByModelFile);
-  FreePool (Find.ByCompatFile);
+  *Out = Find.Dtb;
   return Out->Data != NULL;
-}
-
-typedef struct {
-  BOOLEAN              Installed;
-  VOID                *Previous;
-  EFI_PHYSICAL_ADDRESS Pages;
-  UINTN                PageCount;
-} DTB_INSTALL;
-
-STATIC VOID
-DtbUndo (IN OUT DTB_INSTALL *D)
-{
-  if (D->Installed) {
-    gBS->InstallConfigurationTable (&mDtbGuid, D->Previous);
-  }
-  if (D->PageCount) {
-    gBS->FreePages (D->Pages, D->PageCount);
-  }
-  *D = (DTB_INSTALL){0};
 }
 
 // Copies Dtb into memory the kernel keeps, applies the firmware's fix-ups if it offers them, and
 // installs it as the system's devicetree.
-STATIC BOOLEAN
-DtbInstall (
-  IN CONST OABL_BUFFER *Dtb,
-  OUT DTB_INSTALL      *D
-)
+STATIC VOID
+DtbInstall (IN CONST OABL_BUFFER *Dtb)
 {
-  EFI_DT_FIXUP_PROTOCOL *Fixup = NULL;
-  UINTN                  Size  = FdtTotalSize (Dtb->Data, Dtb->Len);
-  // Room for the fix-ups; U-Boot says how much more when it needs it, once.
-  UINTN   Want  = Size + (64u << 10);
-  BOOLEAN Grown = FALSE;
+  EFI_DT_FIXUP_PROTOCOL *Fixup;
+  EFI_PHYSICAL_ADDRESS   Tree;
+  // Room for the fix-ups: U-Boot asks for 12 KB.
+  UINTN      Pages = (Dtb->Len + (64u << 10) + 4095) / 4096, Size = Pages * 4096;
+  EFI_STATUS Status;
 
-  *D = (DTB_INSTALL){0};
-  if (!Size) {
-    return FALSE;
+  // Reclaim memory, as the UEFI specification asks for a devicetree.
+  if (EFI_ERROR (gBS->AllocatePages (AllocateAnyPages, EfiACPIReclaimMemory, Pages, &Tree))) {
+    Warn ("no memory for the devicetree");
+    return;
   }
-  if (EFI_ERROR (gBS->LocateProtocol (&mDtFixupGuid, NULL, (VOID **)&Fixup))) {
-    Fixup = NULL;
+  CopyMem ((VOID *)(UINTN)Tree, Dtb->Data, Dtb->Len);
+  if (!EFI_ERROR (gBS->LocateProtocol (&mDtFixupGuid, NULL, (VOID **)&Fixup))) {
+    Status = Fixup->Fixup (Fixup, (VOID *)(UINTN)Tree, &Size, EFI_DT_APPLY_FIXUPS | EFI_DT_RESERVE_MEMORY);
+    if (EFI_ERROR (Status)) {
+      // They may have left the copy half edited.
+      Warn ("the firmware's devicetree fix-ups failed (0x%llx); using the tree as it is", (UINT64)Status);
+      CopyMem ((VOID *)(UINTN)Tree, Dtb->Data, Dtb->Len);
+    }
   }
-  for (;;) {
-    UINTN      Buffer;
-    EFI_STATUS Status;
-
-    D->PageCount = (Want + 4095) / 4096;
-    // Reclaim memory, as the UEFI specification asks for a devicetree.
-    if (EFI_ERROR (gBS->AllocatePages (AllocateAnyPages, EfiACPIReclaimMemory, D->PageCount, &D->Pages))) {
-      D->PageCount = 0;
-      Warn ("no memory for the devicetree");
-      return FALSE;
-    }
-    ZeroMem ((VOID *)(UINTN)D->Pages, D->PageCount * 4096);
-    CopyMem ((VOID *)(UINTN)D->Pages, Dtb->Data, Size);
-    if (!Fixup) {
-      break;
-    }
-    Buffer = D->PageCount * 4096;
-    Status = Fixup->Fixup (Fixup, (VOID *)(UINTN)D->Pages, &Buffer, EFI_DT_APPLY_FIXUPS | EFI_DT_RESERVE_MEMORY);
-    if (!EFI_ERROR (Status)) {
-      Log ("firmware devicetree fix-ups applied");
-      break;
-    }
-    gBS->FreePages (D->Pages, D->PageCount);
-    D->PageCount = 0;
-    if (Status == EFI_BUFFER_TOO_SMALL && !Grown && Buffer > Want) {
-      Want  = Buffer;
-      Grown = TRUE;
-      continue;
-    }
-    // Without them the tree still boots; the firmware's own would have had them. A failed fix-up
-    // may have left the copy half edited, so the next pass starts from the file again.
-    Warn ("the firmware's devicetree fix-ups failed (0x%llx); using the tree as it is", (UINT64)Status);
-    Fixup = NULL;
-    Want  = Size;
-  }
-  D->Previous = FirmwareTree ();
-  if (EFI_ERROR (gBS->InstallConfigurationTable (&mDtbGuid, (VOID *)(UINTN)D->Pages))) {
+  if (EFI_ERROR (gBS->InstallConfigurationTable (&mDtbGuid, (VOID *)(UINTN)Tree))) {
     Warn ("installing the devicetree failed");
-    DtbUndo (D);
-    return FALSE;
   }
-  D->Installed = TRUE;
-  return TRUE;
 }
 
 // --- the device picker -------------------------------------------------------------------------
@@ -1024,8 +923,8 @@ FirmwareName (VOID)
 {
   CHAR8 *Vendor, *Name;
 
-  if (mFirmwareTree.Model || mFirmwareTree.Compatible) {
-    return AsciiStrDup (mFirmwareTree.Model ? mFirmwareTree.Model : mFirmwareTree.Compatible);
+  if (mFirmwareModel) {
+    return AsciiStrDup (mFirmwareModel);
   }
   Vendor = Utf16ToStr ((CONST UINT16 *)gST->FirmwareVendor);
   Name   = SPrintAlloc ("unnamed board, %s", Vendor ? Vendor : "");
@@ -1079,25 +978,13 @@ DeviceSave (VOID)
 STATIC BOOLEAN
 NameVisit (
   IN OUT VOID        *Context,
-  IN CONST FDT_ROOT  *Root,
-  IN OUT OABL_BUFFER *Data,
-  IN OUT CHAR8      **File
+  IN CONST CHAR8     *Model,
+  IN OUT OABL_BUFFER *Data
 )
 {
   NAMES *Names = Context;
-  CHAR8 *Copy;
+  CHAR8 *Copy  = AsciiStrDup (Model);
 
-  (VOID)Data;
-  (VOID)File;
-  if (!Root->Model || !*Root->Model) {
-    return FALSE;
-  }
-  for (UINTN Index = 0; Index < Names->Count; Index++) {
-    if (AsciiStrEq (Names->Items[Index], Root->Model)) {
-      return FALSE;
-    }
-  }
-  Copy = AsciiStrDup (Root->Model);
   if (Copy && !VecPush (Names, Copy)) {
     FreePool (Copy);
   }
@@ -1157,26 +1044,20 @@ PutLine (
   StringFree (&Line);
 }
 
-typedef enum { AskNoMatch, AskKey, AskUnconfirmed } ASK;
-
 // The lines around the list.
-#define PICKER_FRAME 8
+#define PICKER_FRAME   8
+#define PICKER_SECONDS 60
 
 // Asks which of the devices the .dtb files on Fs are for this is. TRUE if one was picked, which
-// mDevice then names; FALSE if there was nothing to ask, or no key for a while. Current is the
-// model that boots without a pick, or NULL for none of them.
+// mDevice then names; FALSE if there was nothing to ask, or no key for a minute. Current is the model
+// that boots without a pick, or NULL for the firmware's own tree.
 STATIC BOOLEAN
 PickDevice (
   IN EFI_HANDLE   Fs,
-  IN ASK          Why,
   IN CONST CHAR8 *Current OPTIONAL
 )
 {
   EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *Out     = gST->ConOut;
-  CHAR8                           *None    = AsciiStrDup (
-    FirmwareTree () ? "None of these: keep the firmware's devicetree" : "None of these: start without a devicetree"
-  );
-  UINTN                            Seconds = Why == AskUnconfirmed ? 10 : 60;
   UINTN                            Columns = 80, Rows = 25, Window, Top = 0, At = 0, Idle = 0;
   NAMES                            Names   = {0};
   BOOLEAN                          Picked  = FALSE, Draw = TRUE;
@@ -1184,19 +1065,12 @@ PickDevice (
   if (gST->ConIn && Out) {
     VisitDtbs (Fs, NameVisit, &Names);
   }
-  if (!Names.Count || !None) {
-    if (Why == AskKey) {
-      Warn ("no devicetrees on the entry's partition to pick a device from");
-    }
-    goto Done;
+  if (!Names.Count) {
+    return FALSE;
   }
   SortBy (Names.Items, Names.Count, sizeof (*Names.Items), NameLess, NULL);
   for (UINTN Index = 0; Current && Index < Names.Count; Index++) {
     At = AsciiStrEq (Names.Items[Index], Current) ? Index : At;
-  }
-  if (VecPush (&Names, None)) {
-    None = NULL;
-    At   = mDevice && AsciiStrEq (mDevice, DEVICE_NONE) ? Names.Count - 1 : At;
   }
   if (Out->Mode && (EFI_ERROR (Out->QueryMode (Out, (UINTN)Out->Mode->Mode, &Columns, &Rows)) ||
                     Columns < 20 || Rows < PICKER_FRAME + 3)) {
@@ -1211,17 +1085,14 @@ PickDevice (
   gBS->SetWatchdogTimer (0, 0, 0, NULL);
   Out->SetAttribute (Out, TEXT_NORMAL);
   Out->ClearScreen (Out);
-  while (!Picked && Idle < Seconds * 1000) {
+  while (!Picked && Idle < PICKER_SECONDS * 1000) {
     if (Draw) {
       Top  = At < Top ? At : At >= Top + Window ? At + 1 - Window : Top;
       Draw = FALSE;
       Out->SetCursorPosition (Out, 0, 0);
       PutLine (Columns, TEXT_NORMAL, "Which device is this?");
-      if (Why == AskUnconfirmed) {
-        PutLine (Columns, TEXT_NORMAL, "The last start with this setting did not finish.");
-      } else if (mFirmwareTree.Model || mFirmwareTree.Compatible) {
-        PutLine (Columns, TEXT_NORMAL, "Its firmware says: %s",
-                 mFirmwareTree.Model ? mFirmwareTree.Model : mFirmwareTree.Compatible);
+      if (mFirmwareModel) {
+        PutLine (Columns, TEXT_NORMAL, "Its firmware says: %s", mFirmwareModel);
       } else {
         PutLine (Columns, TEXT_NORMAL, "Its firmware does not say.");
       }
@@ -1232,8 +1103,8 @@ PickDevice (
       }
       PutLine (Columns, TEXT_NORMAL, "%s", Top + Window < Names.Count ? "  ..." : "");
       PutLine (Columns, TEXT_NORMAL, "Volume or arrow keys: move    Power or Enter: pick");
-      PutLine (Columns, TEXT_NORMAL, "With no key for %zu seconds it starts as:", Seconds);
-      PutLine (Columns, TEXT_NORMAL, "%s", Current ? Current : Names.Items[Names.Count - 1]);
+      PutLine (Columns, TEXT_NORMAL, "With no key for %d seconds it starts as:", PICKER_SECONDS);
+      PutLine (Columns, TEXT_NORMAL, "%s", Current ? Current : "what its firmware says");
     }
     switch (ReadKey ()) {
     case KeyUp:
@@ -1256,7 +1127,7 @@ PickDevice (
     }
   }
   if (Picked) {
-    CHAR8 *Device = AsciiStrDup (At + 1 < Names.Count ? Names.Items[At] : DEVICE_NONE);
+    CHAR8 *Device = AsciiStrDup (Names.Items[At]);
 
     Picked = Device != NULL;
     if (Device) {
@@ -1266,80 +1137,45 @@ PickDevice (
   }
   Out->ClearScreen (Out);
   gBS->SetWatchdogTimer (300, 0, 0, NULL);
-Done:
   for (UINTN Index = 0; Index < Names.Count; Index++) {
     FreePool (Names.Items[Index]);
   }
   VecFree (&Names);
-  FreePool (None);
   return Picked;
 }
 
-// The .dtb on Fs for the picked device, else for the board the firmware names. FALSE when neither
-// says; TRUE with Dtb empty when the pick was to keep the firmware's own tree.
-STATIC BOOLEAN
-MatchDtb (
+// The devicetree to start an entry on Fs with, asking which board this is if need be. Empty to keep the
+// firmware's. Asks once: the entries after the first go by the same pick.
+STATIC VOID
+ChooseDtb (
   IN EFI_HANDLE    Fs,
   OUT OABL_BUFFER *Dtb
 )
 {
-  *Dtb = (OABL_BUFFER){0};
-  if (mDevice && AsciiStrEq (mDevice, DEVICE_NONE)) {
-    return TRUE;
-  }
-  return FindDtb (Fs, mDevice, NULL, Dtb) ||
-         FindDtb (Fs, mFirmwareTree.Model, mFirmwareTree.Compatible, Dtb);
-}
+  CHAR8  *Current;
+  BOOLEAN Key;
 
-// The devicetree to start E with: its own, else the board's from its partition, asking which board
-// this is if need be. Left empty to keep the firmware's tree. Asks once: the entries after the first
-// go by the same pick.
-STATIC VOID
-ChooseDtb (
-  IN CONST VOLUME     *V,
-  IN CONST BOOT_ENTRY *E,
-  OUT OABL_BUFFER     *Dtb
-)
-{
-  FDT_ROOT Root = {0};
-  BOOLEAN  Known;
-  ASK      Why;
-
-  if (E->Action.Devicetree) {
-    if (ReadFile (V->Fs, E->Action.Devicetree, DTB_LIMIT, Dtb) && FdtTotalSize (Dtb->Data, Dtb->Len)) {
-      Log ("devicetree from the entry: %s", E->Action.Devicetree);
-      return;
-    }
-    BufferFree (Dtb);
-    Warn ("the entry's devicetree %s is missing or invalid", E->Action.Devicetree);
-  }
   // Its Device model setting decides, ahead of a pick made here and of any key: the volume keys are
   // how its menu is used.
-  if (mOpenAbl && FindDtb (V->Fs, mFirmwareTree.Model, NULL, Dtb)) {
+  if (mOpenAbl && FindDtb (Fs, mFirmwareModel, Dtb)) {
     return;
   }
-  Known = MatchDtb (V->Fs, Dtb);
-  Why   = AskNoMatch;
-  if (MoveKeyWaiting () || mKeyWaiting) {
-    Why = AskKey;
-  } else if (Known && mDevice && E->HasCounter && E->Counter.Done) {
-    Why = AskUnconfirmed;
+  Key = MoveKeyWaiting ();
+  if ((FindDtb (Fs, mDevice, Dtb) || FindDtb (Fs, mFirmwareModel, Dtb)) && !Key) {
+    return;
   }
-  if (!mAsked && (!Known || Why != AskNoMatch)) {
-    mAsked = TRUE;
-    if (Dtb->Data) {
-      FdtRoot (Dtb->Data, Dtb->Len, &Root);
-    }
-    if (PickDevice (V->Fs, Why, Root.Model)) {
+  if (!mAsked) {
+    mAsked  = TRUE;
+    Current = Dtb->Data ? FdtModel (Dtb->Data, Dtb->Len) : NULL;
+    if (PickDevice (Fs, Current)) {
       DeviceSave ();
       BufferFree (Dtb);
-      Known = MatchDtb (V->Fs, Dtb);
+      FindDtb (Fs, mDevice, Dtb);
     }
-    FdtRootFree (&Root);
+    FreePool (Current);
   }
   if (!Dtb->Data) {
-    Log ("%s; keeping the firmware's own",
-         Known ? "no devicetree, as picked" : "no devicetree on the entry's partition for this board");
+    Log ("no devicetree on the entry's partition for this board; keeping the firmware's own");
   }
 }
 
@@ -1405,9 +1241,6 @@ InitrdInstall (
 {
   CONST BOOT_ENTRY_STRINGS *Paths  = &E->Action.Initrds;
   INITRD                   *Initrd;
-  EFI_DEVICE_PATH_PROTOCOL *Probe;
-  EFI_HANDLE                Other  = NULL;
-  VOID                     *OtherProto;
 
   *Ok = Paths->Count == 0;
   if (!Paths->Count) {
@@ -1439,18 +1272,6 @@ InitrdInstall (
   Initrd->Path[21] = DP_END_ENTIRE;
   Initrd->Path[22] = 4;
   Initrd->Proto.LoadFile = InitrdLoadFile;
-  // The firmware may have registered an initrd of its own (U-Boot does for a boot option that
-  // names one). The kernel would take whichever it finds first, so it goes.
-  Probe = (EFI_DEVICE_PATH_PROTOCOL *)Initrd->Path;
-  if (!EFI_ERROR (gBS->LocateDevicePath (&mLoadFile2Guid, &Probe, &Other)) && Other &&
-      !EFI_ERROR (gBS->HandleProtocol (Other, &mLoadFile2Guid, &OtherProto))) {
-    if (EFI_ERROR (gBS->UninstallProtocolInterface (Other, &mLoadFile2Guid, OtherProto))) {
-      Warn ("the firmware has an initrd registered that can't be removed");
-      InitrdFree (Initrd);
-      return NULL;
-    }
-    Log ("removed the firmware's own initrd");
-  }
   if (EFI_ERROR (gBS->InstallProtocolInterface (&Initrd->Handle, &mDevicePathGuid,
                                                 EFI_NATIVE_INTERFACE, Initrd->Path))) {
     Initrd->Handle = NULL;
@@ -1486,45 +1307,90 @@ IsPe (
   return InBounds (Size, Pe, 4) && CompareMem (Data + Pe, "PE\0\0", 4) == 0;
 }
 
-// Loads the entry's kernel, inflated if it is gzip, as an image.
-STATIC EFI_HANDLE
-LoadKernel (
-  IN CONST VOLUME     *V,
-  IN CONST BOOT_ENTRY *E
+STATIC VOID *
+Allocate (size_t Size)
+{
+  return AllocatePool (Size);
+}
+
+STATIC VOID
+Release (VOID *Buffer)
+{
+  FreePool (Buffer);
+}
+
+// Unpacks the gzip file in Data, whose last four bytes are the unpacked size, into a new pool buffer.
+// libdeflate checks the size and the CRC-32.
+STATIC UINT8 *
+Gunzip (
+  IN CONST UINT8 *Data,
+  IN UINTN        Size,
+  OUT UINTN      *OutSize
 )
 {
-  OABL_BUFFER               File;
-  UINT8                    *Image = NULL;
-  UINTN                     Size  = 0;
-  EFI_DEVICE_PATH_PROTOCOL *Path;
-  EFI_HANDLE                Handle = NULL;
-  EFI_STATUS                Status;
-  CONST CHAR8              *Why;
+  CONST struct libdeflate_options Options = {
+    .sizeof_options = sizeof (Options), .malloc_func = Allocate, .free_func = Release};
+  struct libdeflate_decompressor *Decoder = libdeflate_alloc_decompressor_ex (&Options);
+  UINT8                          *Out;
+
+  *OutSize = ReadLe32 (Data + Size - 4);
+  Out      = Decoder ? AllocatePool (*OutSize) : NULL;
+  if (Out && libdeflate_gzip_decompress (Decoder, Data, Size, Out, *OutSize, NULL) != LIBDEFLATE_SUCCESS) {
+    FreePool (Out);
+    Out = NULL;
+  }
+  libdeflate_free_decompressor (Decoder);
+  return Out;
+}
+
+// The entry's kernel, unpacked if it is gzip, in a new pool buffer, or NULL.
+STATIC UINT8 *
+ReadKernel (
+  IN CONST VOLUME     *V,
+  IN CONST BOOT_ENTRY *E,
+  OUT UINTN           *Size
+)
+{
+  OABL_BUFFER File;
+  UINT8      *Kernel;
 
   if (!ReadFile (V->Fs, E->Action.Kernel, FILE_LIMIT, &File)) {
     Warn ("can't read the kernel %s", E->Action.Kernel);
     return NULL;
   }
-  if (GzipIs (File.Data, File.Len)) {
-    if (!GzipInflate (File.Data, File.Len, &Image, &Size, &Why)) {
-      Warn ("inflating the kernel %s failed: %s", E->Action.Kernel, Why);
-      BufferFree (&File);
-      return NULL;
-    }
-    Log ("kernel %s inflated: %zu -> %zu bytes", E->Action.Kernel, (UINTN)File.Len, Size);
-    BufferFree (&File);
-  } else {
-    Image = BufferTake (&File, &Size);
+  if (File.Len < 18 || File.Data[0] != 0x1f || File.Data[1] != 0x8b) {
+    return BufferTake (&File, Size);
   }
-  if (!IsPe (Image, Size)) {
+  Kernel = Gunzip (File.Data, File.Len, Size);
+  BufferFree (&File);
+  if (Kernel) {
+    Log ("kernel %s unpacked: %zu bytes", E->Action.Kernel, *Size);
+  } else {
+    Warn ("unpacking the kernel %s failed", E->Action.Kernel);
+  }
+  return Kernel;
+}
+
+// Loads Kernel, read from the entry's file, as an image.
+STATIC EFI_HANDLE
+LoadKernel (
+  IN CONST VOLUME     *V,
+  IN CONST BOOT_ENTRY *E,
+  IN UINT8            *Kernel,
+  IN UINTN             Size
+)
+{
+  EFI_DEVICE_PATH_PROTOCOL *Path;
+  EFI_HANDLE                Handle = NULL;
+  EFI_STATUS                Status;
+
+  if (!IsPe (Kernel, Size)) {
     Warn ("the kernel %s isn't an EFI image (it needs CONFIG_EFI_STUB)", E->Action.Kernel);
-    FreePool (Image);
     return NULL;
   }
   Path   = FilePathOn (V->Path, E->Action.Kernel);
-  Status = Path ? gBS->LoadImage (FALSE, mImage, Path, Image, Size, &Handle) : EFI_OUT_OF_RESOURCES;
+  Status = Path ? gBS->LoadImage (FALSE, mImage, Path, Kernel, Size, &Handle) : EFI_OUT_OF_RESOURCES;
   FreePool (Path);
-  FreePool (Image);
   if (EFI_ERROR (Status)) {
     Warn ("LoadImage %s: 0x%llx", E->Action.Kernel, (UINT64)Status);
     return NULL;
@@ -1565,17 +1431,19 @@ Boot (
 {
   BOOT_ENTRY  *E       = &V->Entries.Items[Index];
   OABL_BUFFER  Tree;
+  UINTN        Size;
+  UINT8       *Kernel;
   EFI_HANDLE   Image   = NULL;
   INITRD      *Initrd  = NULL;
   UINT16      *Options = NULL;
-  DTB_INSTALL  Dtb     = {0};
   BOOLEAN      Ok      = TRUE;
-  CONST CHAR8 *Cmdline;
   EFI_STATUS   Status;
 
   Log ("entry %s \"%s\"", E->Id, E->Title);
-  // Before the try is counted: switching the device off at the picker is not a failed boot.
-  ChooseDtb (V, E, &Tree);
+  // The slow part first, so that a key pressed or held meanwhile opens the picker; and the picker before
+  // the try is counted: switching the device off there is not a failed boot.
+  Kernel = ReadKernel (V, E, &Size);
+  ChooseDtb (V->Fs, &Tree);
   // Automatic Boot Assessment: the try is recorded before the boot.
   if (E->HasCounter) {
     BLS_COUNTER Next = BlsCounterBumped (E->Counter);
@@ -1589,41 +1457,22 @@ Boot (
     }
     FreePool (Name);
   }
-  if (E->Action.Kind == BOOT_ENTRY_ACTION_LINUX) {
-    Image   = LoadKernel (V, E);
-    Initrd  = Image ? InitrdInstall (V, E, &Ok) : NULL;
-    Cmdline = E->Action.Cmdline;
-    if (E->Action.Overlays.Count) {
-      Log ("devicetree overlays aren't applied; ignoring them");
-    }
-  } else {
-    EFI_DEVICE_PATH_PROTOCOL *Path = FilePathOn (V->Path, E->Action.Path);
-
-    Status = Path ? gBS->LoadImage (FALSE, mImage, Path, NULL, 0, &Image) : EFI_OUT_OF_RESOURCES;
-    FreePool (Path);
-    if (EFI_ERROR (Status)) {
-      Warn ("LoadImage %s: 0x%llx", E->Action.Path, (UINT64)Status);
-      Image = NULL;
-    }
-    Cmdline = E->Action.Options;
+  // Before the kernel gets its place, so that it stays clear of the memory the tree reserves.
+  if (Tree.Data) {
+    DtbInstall (&Tree);
   }
+  BufferFree (&Tree);
+  Image  = Kernel ? LoadKernel (V, E, Kernel, Size) : NULL;
+  FreePool (Kernel);
+  Initrd = Image ? InitrdInstall (V, E, &Ok) : NULL;
   if (!Image || !Ok) {
     goto Done;
   }
-  // A key pressed while the kernel loaded still opens the picker.
-  if (!mAsked && MoveKeyWaiting ()) {
-    mKeyWaiting = TRUE;
-    BufferFree (&Tree);
-    ChooseDtb (V, E, &Tree);
-  }
-  if (!SetOptions (Image, Cmdline, &Options)) {
+  if (!SetOptions (Image, E->Action.Cmdline, &Options)) {
     Warn ("out of memory for the command line");
     goto Done;
   }
-  Log ("command line: %s", Cmdline ? Cmdline : "");
-  if (Tree.Data) {
-    DtbInstall (&Tree, &Dtb);
-  }
+  Log ("command line: %s", E->Action.Cmdline ? E->Action.Cmdline : "");
   if (mVerbose) {
     Log ("starting %s in 5 s", E->Title);
     gBS->Stall (SECONDS (5));
@@ -1632,8 +1481,6 @@ Boot (
   Warn ("%s returned 0x%llx", E->Title, (UINT64)Status);
   Image = NULL; // StartImage unloads an image that returns
 Done:
-  DtbUndo (&Dtb);
-  BufferFree (&Tree);
   InitrdFree (Initrd);
   if (Image) {
     gBS->UnloadImage (Image);
@@ -1660,24 +1507,13 @@ efi_main (
     mOwnFs   = Self->DeviceHandle;
     mVerbose = Exists (mOwnFs, VERBOSE_FILE);
   }
-  // A key pressed before now is waiting. One still held shows again after a reset (Qualcomm's
-  // keypad reports a press once), by the time the disk has been scanned.
-  mKeyWaiting = MoveKeyWaiting ();
-  if (gST->ConIn) {
-    gST->ConIn->Reset (gST->ConIn, FALSE);
-  }
   mOpenAbl = StartedByOpenAbl ();
   if (mOpenAbl) {
     Log ("started by OpenABL");
   }
-  Tree = FirmwareTree ();
-  if (Tree && FdtRoot (Tree, FdtTotalSize (Tree, DTB_LIMIT), &mFirmwareTree)) {
-    Log ("firmware devicetree: model \"%s\", compatible \"%s\"",
-         mFirmwareTree.Model ? mFirmwareTree.Model : "",
-         mFirmwareTree.Compatible ? mFirmwareTree.Compatible : "");
-  } else {
-    Log ("the firmware installed no devicetree");
-  }
+  Tree           = FirmwareTable (&mDtbGuid);
+  mFirmwareModel = Tree ? FdtModel (Tree, DTB_LIMIT) : NULL;
+  Log ("the firmware's devicetree: %s", mFirmwareModel ? mFirmwareModel : "none, or without a model");
   DeviceLoad ();
   ScanDisk (&Volumes);
   BootOrder (&Volumes, &Order);

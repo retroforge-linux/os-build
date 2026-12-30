@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * What OpenABL's Base/Memory.h leaves to the program: pool allocation on boot services, CRC-32,
- * and the memcpy family the compiler may call on its own in a freestanding build.
+ * What OpenABL's Base/Memory.h leaves to the program: pool allocation on boot services, and the
+ * memcpy family the compiler may call on its own in a freestanding build.
  */
 #include "Base/Memory.h"
 
@@ -79,65 +79,6 @@ ResizePool (
     FreePool (Buffer);
   }
   return New;
-}
-
-// The CRC32 instructions are optional in ARMv8.0; ID_AA64ISAR0_EL1 bits 19:16 say if this CPU has them.
-STATIC BOOLEAN
-HasCrc32 (VOID)
-{
-  UINT64 Isar0;
-
-  __asm__ ("mrs %0, ID_AA64ISAR0_EL1" : "=r" (Isar0));
-  return ((Isar0 >> 16) & 0xF) != 0;
-}
-
-__attribute__ ((target ("crc"))) STATIC UINT32
-Crc32Hw (
-  IN UINT32       Crc,
-  IN CONST UINT8 *Bytes,
-  IN UINTN        Length
-)
-{
-  for (; Length >= 8; Length -= 8, Bytes += 8) {
-    UINT64 Word;
-
-    __builtin_memcpy (&Word, Bytes, sizeof (Word));
-    Crc = __builtin_arm_crc32d (Crc, Word);
-  }
-  while (Length--) {
-    Crc = __builtin_arm_crc32b (Crc, *Bytes++);
-  }
-  return Crc;
-}
-
-STATIC UINT32 mCrcTable[256];
-
-UINT32
-CalculateCrc32 (
-  IN CONST VOID *Buffer,
-  IN UINTN       Length
-)
-{
-  CONST UINT8 *Bytes = Buffer;
-  UINT32       Crc   = 0xFFFFFFFF;
-
-  if (HasCrc32 ()) {
-    return Crc32Hw (Crc, Bytes, Length) ^ 0xFFFFFFFF;
-  }
-  if (!mCrcTable[1]) {
-    for (UINT32 N = 0; N < 256; N++) {
-      UINT32 C = N;
-
-      for (UINT32 K = 0; K < 8; K++) {
-        C = (C & 1) ? 0xEDB88320 ^ (C >> 1) : C >> 1;
-      }
-      mCrcTable[N] = C;
-    }
-  }
-  while (Length--) {
-    Crc = mCrcTable[(Crc ^ *Bytes++) & 0xFF] ^ (Crc >> 8);
-  }
-  return Crc ^ 0xFFFFFFFF;
 }
 
 // The compiler emits calls to these for struct copies and large initialisers.

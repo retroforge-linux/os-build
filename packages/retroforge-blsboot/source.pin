@@ -13,10 +13,11 @@
 #
 # The root carries it as /usr/lib/retroforge/boot/blsbootaa64.efi. image/make-sdcard.sh copies it to
 # \EFI\BOOT\BOOTAA64.EFI on the card's ESP; on a device the internal installer and the RAUC post-install
-# hook do (lib-bls.sh bls_install_loader), except where OpenABL boots the entries without it.
+# hook do (lib-bls.sh bls_install_loader): the installer unless OpenABL boots the entries itself, the
+# hook over a loader that is there.
 # OpenABL 1.4 starts that file ahead of the entries, so a card's loader runs there too: it then
 # follows OpenABL's Device model (boot/README.md).
 name: retroforge-blsboot
 pkgbuild_local: PKGBUILD
 pkgrel_suffix: 1
-local_sources: Makefile blsboot.c efi.h fdt.c fdt.h inflate.c inflate.h rt.c rt.h
+local_sources: Makefile blsboot.c efi.h rt.c rt.h

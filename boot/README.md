@@ -58,30 +58,28 @@ XBOOTLDR partition, not every FAT partition. So the ESP carries retroforge's own
   an entry that fails to start falls through to the next, so a broken slot falls back to the other;
 - it counts a try before each boot by renaming the entry, as OpenABL does. U-Boot's FAT driver
   cannot rename, so there it writes the entry under the new name and then deletes the old file;
-- for the DTB, where OpenABL takes its Device model setting, it takes the `.dtb` on the entry's
-  partition (`\dtbs` and OpenABL's other folders) for the device picked earlier, else the one whose
-  root `model` is the model of the tree the firmware installed, else one whose first `compatible`
-  matches, and applies the firmware's fix-ups (`EFI_DT_FIXUP_PROTOCOL`). With no match it asks;
+- for the DTB, where OpenABL takes its Device model setting, it takes the `.dtb` in `\dtbs` on the
+  entry's partition whose root `model` is that of the device picked earlier, else that of the tree
+  the firmware installed, and applies the firmware's fix-ups (`EFI_DT_FIXUP_PROTOCOL`). With no match
+  it asks;
 - it inflates the gzip kernel (with libdeflate, compiled in) and passes the initramfs through the `LINUX_EFI_INITRD_MEDIA`
   `LoadFile2` handle, so any EFI-stub kernel boots.
 
 **The device picker** lists the models of the DTBs on the entry's partition. It comes up when
 
 - nothing matches: the firmware uses another name for the board, or gives no devicetree (ACPI);
-- a volume or arrow key is down at boot, on any board without OpenABL;
-- the last start on a picked device was not confirmed (its entry has a try spent). It then waits ten
-  seconds and goes on with the same pick, so a wrong pick can be put right even where the firmware
-  does not show the loader a held key.
+- a volume or arrow key is down at boot, on any board without OpenABL. That is how a wrong pick is
+  put right.
 
 Volume or arrow keys move, Power or Enter picks. After a minute without a key it boots what it would
 have without the picker: the match, else the firmware's own tree. It comes before the try is counted,
-so switching the device off there spends none (unless the key came late, while the kernel loaded). A
+so switching the device off there spends none. A
 pick is kept on the ESP in `\loader\blsboot-device`, so both slots use it, updates leave it alone and
 an internal install copies it (`bls_copy_device`):
 
 ```
 firmware <the model the firmware gives, so a card moved to another board is asked again>
-model <the picked DTB's model, or "none" for the firmware's own tree>
+model <the picked DTB's model>
 ```
 
 Where the firmware passes no buttons to UEFI programs, write that file by hand: a `model` line is
@@ -101,9 +99,9 @@ nothing and ignores the volume keys, which are how OpenABL's menu is used. Only 
 set, or one this build has no DTB for, does the picker come up.
 
 The root carries it as `/usr/lib/retroforge/boot/blsbootaa64.efi`. The card image always has it. On
-a device, the internal installer and the update hook (`bls_install_loader` in `lib-bls.sh`) put the
-NEW root's loader and DTBs on the ESP where they differ, except on a device that runs on OpenABL and
-has no loader: its entries boot straight from OpenABL, and stay that way. The ESP is both slots', so
+a device, the internal installer puts the new root's loader and DTBs on the ESP unless OpenABL started
+the device, whose entries then boot straight from OpenABL (`bls_on_openabl` in `lib-bls.sh`). The
+update hook only replaces a loader that is there already (`bls_install_loader`). The ESP is both slots', so
 the loader is the one boot file an update replaces for both slots at once: a loader that cannot boot
 anything would take the fallback slot down with it.
 

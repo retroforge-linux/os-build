@@ -328,9 +328,6 @@ out="$( bls_install_loader "$E" "$R" )" && ok "a root without the loader is not 
 printf 'loader one' >"$R/usr/lib/retroforge/boot/blsbootaa64.efi"
 ( bls_install_loader "$E" "$R" ) && [ "$(cat "$L")" = 'loader one' ] \
   && ok "the root's loader lands at /$BLS_LOADER" || bad "$(find "$E" -type f | tr '\n' ' ')"
-ino="$(ls -i "$L" | awk '{print $1}')"
-( bls_install_loader "$E" "$R" ) && [ "$(ls -i "$L" | awk '{print $1}')" = "$ino" ] \
-  && ok "the same loader again is left as it is" || bad "rewritten although unchanged"
 printf 'loader two' >"$R/usr/lib/retroforge/boot/blsbootaa64.efi"
 ( bls_install_loader "$E" "$R" ) && [ "$(cat "$L")" = 'loader two' ] \
   && ok "a different one replaces it" || bad "$(cat "$L")"
@@ -338,27 +335,21 @@ printf 'loader two' >"$R/usr/lib/retroforge/boot/blsbootaa64.efi"
 
 [ "$(cat "$E/dtbs/one.dtb")$(cat "$E/dtbs/two.dtb")" = D1D2 ] && ok "the root's DTBs are beside it, for OpenABL 1.4" \
   || bad "$(ls "$E/dtbs" 2>&1 | tr '\n' ' ')"
-ino="$(ls -i "$E/dtbs/one.dtb" | awk '{print $1}')"
-printf 'D2 new' >"$R/usr/lib/retroforge/boot/dtbs/two.dtb"; : >"$E/dtbs/gone.dtb"; : >"$E/dtbs/cut.dtb.new"
+printf 'D2 new' >"$R/usr/lib/retroforge/boot/dtbs/two.dtb"; : >"$E/dtbs/gone.dtb"; mkdir "$E/dtbs.new"; : >"$E/dtbs.new/cut.dtb"
 ( bls_install_loader "$E" "$R" ) && [ "$(cat "$E/dtbs/two.dtb")" = 'D2 new' ] \
-  && ok "a changed DTB is replaced although the loader is the same" || bad "$(cat "$E/dtbs/two.dtb")"
-[ "$(ls -i "$E/dtbs/one.dtb" | awk '{print $1}')" = "$ino" ] && ok "an unchanged one is left as it is" || bad "rewritten although unchanged"
-[ "$(ls "$E/dtbs" | tr '\n' ' ')" = "one.dtb two.dtb " ] && ok "a board the root no longer has goes, and a cut-off copy" \
-  || bad "$(ls "$E/dtbs" | tr '\n' ' ')"
+  && ok "a changed DTB is replaced" || bad "$(cat "$E/dtbs/two.dtb")"
+[ "$(ls "$E/dtbs" | tr '\n' ' ')" = "one.dtb two.dtb " ] && [ ! -e "$E/dtbs.new" ] \
+  && ok "a board the root no longer has goes, and a cut-off copy" || bad "$(ls "$E/dtbs" "$E/dtbs.new" 2>&1 | tr '\n' ' ')"
+rm -r "$R/usr/lib/retroforge/boot/dtbs"; printf 'loader three' >"$R/usr/lib/retroforge/boot/blsbootaa64.efi"
+( bls_install_loader "$E" "$R" ) >/dev/null 2>&1 && bad "installed from a root with no DTBs" \
+  || { [ "$(cat "$L")$(ls "$E/dtbs" | wc -l | tr -d ' ')" = 'loader two2' ] && ok "a copy that fails is fatal, and leaves the loader and its DTBs as they were" || bad "changed: $(cat "$L")"; }
 
-CASE="bls_install_loader on OpenABL"
-fresh
+CASE="bls_on_openabl"
 mkdir -p "$T/esrt/entry0"; printf 'c02d2ab2-3223-42be-9608-e28064010000\n' >"$T/esrt/entry0/fw_class"
 ( ESRT_DIR="$T/esrt" bls_on_openabl ) && ok "OpenABL is known by its firmware class, whatever the chip" || bad "not recognised"
 ( ESRT_DIR="$T/no-esrt" bls_on_openabl ) && bad "no ESRT taken for OpenABL" || ok "firmware without an ESRT is not OpenABL"
 mkdir -p "$T/esrt2/entry0"; printf '6b86a0c1-0000-4000-8000-000000000001\n' >"$T/esrt2/entry0/fw_class"
 ( ESRT_DIR="$T/esrt2" bls_on_openabl ) && bad "another vendor's class taken for OpenABL" || ok "nor is another vendor's"
-( ESRT_DIR="$T/esrt" bls_install_loader "$E" "$R" ) >/dev/null && [ ! -e "$E/EFI" ] && [ ! -e "$E/dtbs" ] \
-  && ok "no loader and no DTBs where there was none: the entries boot straight from OpenABL" \
-  || bad "$(find "$E" -type f | tr '\n' ' ')"
-mkdir -p "$E/EFI/BOOT"; printf 'old' >"$L"
-( ESRT_DIR="$T/esrt" bls_install_loader "$E" "$R" ) && [ "$(cat "$L")" = 'loader two' ] && [ -f "$E/dtbs/one.dtb" ] \
-  && ok "a card's loader is kept up to date, with its DTBs" || bad "$(find "$E" -type f | tr '\n' ' ')"
 
 CASE="bls_copy_device"
 fresh

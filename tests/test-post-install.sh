@@ -53,8 +53,8 @@ MODEL="ACME Handheld One"
 # write visibly wrong contents rather than passing.
 #
 # Layout in play, mirroring the device:
-#   $SB/esp      = the shared ESP, mounted at $ESP: loader/loader.conf, and EFI/BOOT/BOOTAA64.EFI once
-#                  the hook has copied the target root's loader there
+#   $SB/esp      = the shared ESP, mounted at $ESP: loader/loader.conf, and EFI/BOOT/BOOTAA64.EFI on
+#                  a card or a board without OpenABL
 #   $SB/bootfs/<s>  = slot <s>'s boot partition ($BOOTPARTS/<s>): loader/entries/, vmlinuz-<kver>, ...
 #   $SB/var      = the RUNNING /var
 #   $SB/run/boot = the initramfs handoff ($BOOTINFO)
@@ -546,7 +546,8 @@ expect_absent "$SB/bootfs/b/initramfs-6.1.0.img"
 [ -z "$(find "$SB/bootfs/b" -name '*.new')" ] && ok "no temporary file left on boot-b" || bad "$(find "$SB/bootfs/b" -name '*.new')"
 done_
 
-t "the-esp-gets-the-default-and-the-new-roots-loader-and-nothing-else"
+t "a-loader-on-the-esp-is-replaced"
+mkdir -p "$SB/esp/EFI/BOOT"; printf 'OLD loader\n' >"$SB/esp/EFI/BOOT/BOOTAA64.EFI"
 run
 expect_rc 0
 [ "$(cd "$SB/esp" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./EFI/BOOT/BOOTAA64.EFI ./dtbs/qcs8550-acme-one.dtb ./dtbs/qcs8550-acme-two.dtb ./loader/loader.conf " ] \
@@ -555,20 +556,9 @@ expect_rc 0
 expect_esp EFI/BOOT/BOOTAA64.EFI 'ROOT-B loader'
 done_
 
-t "an-older-loader-on-the-esp-is-replaced"
-mkdir -p "$SB/esp/EFI/BOOT"; printf 'OLD loader\n' >"$SB/esp/EFI/BOOT/BOOTAA64.EFI"
-run
-expect_rc 0
-expect_esp EFI/BOOT/BOOTAA64.EFI 'ROOT-B loader'
-[ -z "$(find "$SB/esp" -name '*.new')" ] && ok "no temporary file left on the ESP" || bad "$(find "$SB/esp" -name '*.new')"
-done_
-
-t "a-device-on-openabl-without-a-loader-gets-none"
+t "an-esp-without-a-loader-gets-none"
 # Its entries boot straight from OpenABL. A loader would come ahead of them on 1.4.
-mkdir -p "$SB/esrt/entry0"; printf 'c02d2ab2-3223-42be-9608-e28064010000\n' >"$SB/esrt/entry0/fw_class"
-export ESRT_DIR="$SB/esrt"
 run
-unset ESRT_DIR
 expect_rc 0
 [ "$(cd "$SB/esp" && find . -type f | tr '\n' ' ')" = "./loader/loader.conf " ] \
   && ok "the ESP holds loader.conf alone" || bad "the ESP holds $(cd "$SB/esp" && find . -mindepth 1 | tr '\n' ' ')"

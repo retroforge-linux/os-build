@@ -195,8 +195,8 @@ fi
 # --- 4. the ESP and boot-a (boot entries) ---------------------------------------------------------
 # The ESP carries loader.conf (the primary slot) and, on a board without OpenABL, the loader with its
 # DTBs, and nothing else. On OpenABL, which names itself in the firmware's ESRT, it needs neither: the
-# entry boots straight from there. Slot A's Boot Loader Specification entries live on boot-a, with the kernel, initramfs
-# and DTBs beside them.
+# entry boots straight from there. Slot A's Boot Loader Specification entries live on boot-a, with the
+# kernel, initramfs and DTBs beside them.
 echo "  3. ESP"
 if use_fs "${DEV[RETROFORGE]}" "$T/esp"; then
   esp="$USE_PATH"

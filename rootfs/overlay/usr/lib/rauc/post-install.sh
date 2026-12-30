@@ -16,7 +16,7 @@
 #                    RUNNING root. Every later step here mounts the target, so this is step 1.
 #   2. /var       -- per-slot identity. Without it the updated slot boots as a different device.
 #   3. boot files -- the target root's kernel, initramfs and DTBs go onto the target's boot partition,
-#                    and its loader for boards without OpenABL onto the ESP.
+#                    and its loader over the ESP's, if there is one.
 #   4. re-arm     -- the target's boot entry, written for this device's board
 #                    with all three tries, and the ESP loader.conf's default moved to it.
 #
@@ -30,8 +30,7 @@
 # carries a +N boot counter that OpenABL counts down, and the ESP loader.conf's default is the primary. RAUC drives it through its custom
 # backend, retroforge-bootctl; this hook writes it with the same library directly, because RAUC is
 # mid-install and cannot be asked. It only ever touches the TARGET's boot partition and the ESP: the
-# default, and the loader for boards without OpenABL with its DTBs, where they differ from the new
-# root's (bls_install_loader, which leaves a device on OpenABL without a loader as it is).
+# default, and a loader that is there already, which the new root's replaces (bls_install_loader).
 #
 # WHO AM I: the booted slot is the initramfs handoff's slot= (retroforge.slot= on the command line
 # the booted entry carries), and the target is the other one. RAUC's exported slot names are used
@@ -193,7 +192,7 @@ entry=$(bls_device_entry "$BOOTDIR" "$target" "$uuid_root" "$uuid_var")
 mountpoint -q "$TFS" || die "slot $target's boot partition is not mounted at $TFS"
 bls_install_slot_files "$TFS" "$MNT"
 log "kernel, initramfs and DTBs of slot $target installed in $TFS"
-bls_install_loader "$ESP" "$MNT"
+[ ! -f "$ESP/$BLS_LOADER" ] || bls_install_loader "$ESP" "$MNT"
 
 umount "$MNT"; trap - EXIT
 

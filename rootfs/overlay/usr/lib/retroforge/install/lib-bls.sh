@@ -68,9 +68,8 @@
 # OPENABL 1.4 STARTS THAT FILE TOO, ahead of the entries (1.3 and older boot the entries first). It
 # installs its Device model's DTB before that, looking for it only on the file's own partition, so
 # the ESP carries the same \dtbs as the slots wherever it carries the loader: that is how the loader
-# learns the board, and it then boots what OpenABL would have. A device that runs on OpenABL and has
-# no loader is not given one, by an update or an internal install: its entries boot straight from
-# OpenABL.
+# learns the board, and it then boots what OpenABL would have. An internal install on OpenABL has no
+# loader, and an update only replaces one that is there.
 #
 # WHAT AN ENTRY SAYS comes from the root it boots, out of /usr/lib/retroforge/boot (rootfs/
 # lib-assemble-boot.sh): boards.tsv and cmdline (boot/gen-bls.sh), and `release`, which names the
@@ -317,54 +316,22 @@ bls_on_openabl() {
   return 1
 }
 
-bls_same() {  # <file> <file>
-  [ -f "$1" ] && [ -f "$2" ] && [ "$(sha256sum <"$1")" = "$(sha256sum <"$2")" ]
-}
-
-# The root's DTBs beside the loader, for OpenABL 1.4 (see the header). The ESP is in use by the
-# running slot too, so each is renamed into place, and only where it differs.
-bls_install_esp_dtbs() {  # <esp> <rootmnt>
-  local src="$2/$BLS_DTBS_SRC" dst="$1/$BLS_DTBS" d
-  compgen -G "$src/*.dtb" >/dev/null || die "the root at $2 has no DTBs in /$BLS_DTBS_SRC"
-  mkdir -p "$dst" || die "cannot create $dst"
-  rm -f "$dst"/*.new
-  for d in "$src"/*.dtb; do
-    bls_same "$d" "$dst/${d##*/}" || cp "$d" "$dst/${d##*/}.new" || die "cannot copy ${d##*/} to $dst"
-  done
-  bls_sync "$dst"
-  for d in "$dst"/*.new; do
-    [ -f "$d" ] || continue
-    mv -f "$d" "${d%.new}" || die "cannot rename $d into place"
-  done
-  for d in "$dst"/*.dtb; do
-    [ -f "$src/${d##*/}" ] || rm -f "$d" || die "cannot remove $d"
-  done
-  bls_sync "$dst"
-}
-
-# The loader for boards without OpenABL, out of a mounted root onto the ESP, through a temporary name
-# no firmware starts, and its DTBs before it, so it is never there without them. The ESP is both
-# slots', so this is the one boot file an update replaces outright: it is rewritten only when the
-# root's copy differs. A root that predates the loader (a downgrade) leaves the ESP's as it is, and a
-# device on OpenABL that has none goes on without.
+# The loader for boards without OpenABL, out of a mounted root onto the ESP, with the root's DTBs beside
+# it for OpenABL 1.4 (see the header). Written whole under other names first, and the loader renamed
+# last, so it is never there without them. A root that predates the loader (a downgrade) leaves the
+# ESP's as it is.
 bls_install_loader() {  # <esp> <rootmnt>
-  local src="$2/$BLS_LOADER_SRC" dst="$1/$BLS_LOADER"
-  if [ ! -f "$src" ]; then
+  local dst="$1/$BLS_LOADER" dtbs="$1/$BLS_DTBS"
+  if [ ! -f "$2/$BLS_LOADER_SRC" ]; then
     log "the root at $2 carries no /$BLS_LOADER_SRC; the ESP's loader stays as it is"
     return 0
   fi
-  if [ ! -f "$dst" ] && bls_on_openabl; then
-    log "OpenABL boots the entries itself; no loader on the ESP"
-    return 0
-  fi
-  bls_install_esp_dtbs "$1" "$2"
-  if bls_same "$src" "$dst"; then
-    return 0
-  fi
-  mkdir -p "${dst%/*}" || die "cannot create ${dst%/*}"
-  cp "$src" "$dst.new" || die "cannot copy the loader to $dst.new"
+  rm -rf "$dtbs.new"
+  mkdir -p "${dst%/*}" && cp -r "$2/$BLS_DTBS_SRC" "$dtbs.new" && cp "$2/$BLS_LOADER_SRC" "$dst.new" \
+    || die "cannot copy the loader and its DTBs to $1"
   bls_sync "$dst.new"
-  mv -f "$dst.new" "$dst" || die "cannot rename $dst.new over $dst"
+  rm -rf "$dtbs" && mv "$dtbs.new" "$dtbs" && mv -f "$dst.new" "$dst" \
+    || die "cannot rename the loader and its DTBs into place on $1"
   bls_sync "${dst%/*}"
 }
 
