@@ -280,6 +280,9 @@ fi
 # jpeg runs on EVERY build.
 . "$ROOT/rootfs/lib-assemble-jpeg.sh"
 
+# ucm runs on EVERY build.
+. "$ROOT/rootfs/lib-assemble-ucm.sh"
+
 # x86-mesa runs on EVERY build, unless RETROFORGE_X86_MESA=0.
 . "$ROOT/rootfs/lib-assemble-x86-mesa.sh"
 

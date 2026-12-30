@@ -79,6 +79,27 @@ for f in "$WPD/51-ayn-thor-lite.conf" "$WPD/51-ayn-odin.conf" "$WPD/51-mangmi-ai
   done <<<"$names"
 done
 
+# The card's long name follows the firmware's SMBIOS (U-Boot has one, OpenABL none), so the lookup ends
+# at the card's own name, which every board's profile must then have.
+CASE="profile by card name"
+stage="$(mktemp -d)"; mkdir -p "$stage/usr/share/alsa/ucm2"; ucm="$stage/usr/share/alsa/ucm2/ucm.conf"
+printf '\t\t\t\tUseCasePath.confd%s {\n\t\t\t\t\tDirectory "conf.d/${var:Driver}"\n\t\t\t\t\tFile "%s.conf"\n\t\t\t\t}\n' \
+  1 '${CardLongName}' 2 '${var:Driver}' >"$ucm"; printf '\t\t\t}\n' >>"$ucm"
+(. "$ROOT/rootfs/lib-assemble-ucm.sh") >/dev/null 2>&1
+[ "$(grep -oE 'confd[0-9]|File .*' "$ucm" | xargs)" = \
+  'confd1 File ${CardLongName}.conf confd2 File ${var:Driver}.conf confd3 File ${CardName}.conf' ] \
+  && ok "the card's own name is looked up last" || bad "ucm.conf came out as: $(cat "$ucm")"
+echo changed >"$ucm"; (. "$ROOT/rootfs/lib-assemble-ucm.sh") >/dev/null 2>&1 \
+  && bad "a ucm.conf with no place for it goes unnoticed" || ok "a ucm.conf with no place for it stops the build"
+rm -r "$stage"
+grep -qx '. "$ROOT/rootfs/lib-assemble-ucm.sh"' "$ROOT/rootfs/assemble-rootfs.sh" \
+  && ok "the assembler runs it" || bad "assemble-rootfs.sh does not run lib-assemble-ucm.sh"
+while IFS= read -r name; do
+  # The kernel cuts the name at 31 characters.
+  [ "${#name}" -le 31 ] && [ -n "$(find "$OV/usr/share/alsa/ucm2/conf.d" -name "$name.conf")" ] \
+    && ok "$name has a profile" || bad "the sound card '$name' has no conf.d/<driver>/$name.conf"
+done < <(grep -hA14 -E '^\s*(sound|&sound)[^;]*\{' "$ROOT"/kernel/dts/qcom/*.dts* | grep -oE 'model = "[^"]+"' | sed 's/model = "//; s/"$//' | sort -u)
+
 # The amps' volume in PipeWire's hands keeps the stream near full scale, which the digital gain clips.
 # The codec's half of the compander without the amps' (or the other way round) is a wrong gain. A digital
 # gain over 96 (+12 dB, the most any stock uses) is one tuned on the quiet 24-bit stream.

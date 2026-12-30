@@ -55,7 +55,9 @@ sharing logs from a shell: `dmesg | pastebinit`.
 **Audio — ALSA UCM2 machine profiles**
 `usr/share/alsa/ucm2/Qualcomm/{sm4450,sm6115,sm7750,sm8250,sm8550,sm8650,sm8750}/<CARD>/` profiles,
 card-name-matched via relative symlinks under `conf.d/{ayaneo-ps2,eliza,sm8250,sm8450,sm8550,sm8750}/`
-(preserved by `cp -a`). They `Include` codec snippets that
+(preserved by `cp -a`). ALSA looks for the card's long name, which holds the firmware's SMBIOS names
+when it has any; `rootfs/lib-assemble-ucm.sh` adds the card's own name as the last place to look, so
+every card needs a `<card name>.conf` there. They `Include` codec snippets that
 the base `alsa-ucm-conf` package must provide (SM8550 uses wcd938x, SM8650 wcd939x, SM8250 wcd938x
 plus wsa881x or AW88166 for speakers). One snippet is NOT in that package and ships here instead:
 `ucm2/codecs/wsa881x/init.conf`, without which the two wsa881x amps expose no stereo `Speakers
