@@ -62,7 +62,7 @@ XBOOTLDR partition, not every FAT partition. So the ESP carries retroforge's own
   partition (`\dtbs` and OpenABL's other folders) for the device picked earlier, else the one whose
   root `model` is the model of the tree the firmware installed, else one whose first `compatible`
   matches, and applies the firmware's fix-ups (`EFI_DT_FIXUP_PROTOCOL`). With no match it asks;
-- it inflates the gzip kernel and passes the initramfs through the `LINUX_EFI_INITRD_MEDIA`
+- it inflates the gzip kernel (with libdeflate, compiled in) and passes the initramfs through the `LINUX_EFI_INITRD_MEDIA`
   `LoadFile2` handle, so any EFI-stub kernel boots.
 
 **The device picker** lists the models of the DTBs on the entry's partition. It comes up when

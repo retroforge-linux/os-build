@@ -5,13 +5,13 @@
 # config fragments, all out-of-tree patches, and all device trees. Every board DTB is staged
 # alongside it, and each Boot Loader Specification entry names the one for its board.
 #
-# vmlinuz is Image.gz, the Image gzip-compressed, with no EFI zboot wrapper: OpenABL inflates it
-# itself and starts the kernel's EFI stub. It boots the slot's copy off the slot's boot partition,
+# vmlinuz is the Image gzip-compressed (libdeflate-gzip -12), with no EFI zboot wrapper: OpenABL
+# inflates it itself and starts the kernel's EFI stub. It boots the slot's copy off the slot's boot partition,
 # and reading is what costs there (~7 MB/s through the firmware's block driver; see kernel.config),
 # so the compressed image is the one staged.
 #
 # Steps: fetch+verify pinned tarball -> apply all patches -> inject all device trees ->
-# merge all config fragments -> build Image.gz + every dtb + modules -> stage for image assembly.
+# merge all config fragments -> build Image + every dtb + modules -> stage for image assembly.
 #
 #   kernel/build.sh           # no SoC argument — the build is unified
 set -euo pipefail
@@ -222,7 +222,7 @@ fi
   #   =y  NETFILTER_NETLINK: no prompt of its own, so it is here only through NF_TABLES' select.
   #       Without it systemd execs modprobe at every unit start and waits (kernel.config, nfnetlink),
   #       a boot-time cost with no failure anywhere to show it.
-  #   =n  EFI_ZBOOT: the kernel ships as the plain Image.gz, which OpenABL inflates (kernel.config).
+  #   =n  EFI_ZBOOT: the kernel ships as a plain gzipped Image, which OpenABL inflates (kernel.config).
   #       Checked separately below, before the build, since an unset symbol reads "undef".
   #   =y  RD_ZSTD: the initramfs is zstd (image/mkinitramfs.sh). Without it the kernel cannot
   #       unpack it and panics before any log reaches a disk.
@@ -314,9 +314,9 @@ fi
   done
 
   case "$(scripts/config --file .config --state EFI_ZBOOT)" in
-    y) echo "[retroforge] EFI_ZBOOT is set: the build would make vmlinuz.efi, not Image.gz" >&2; exit 1 ;;
+    y) echo "[retroforge] EFI_ZBOOT is set: the kernel would be an EFI program (vmlinuz.efi), not a gzipped Image" >&2; exit 1 ;;
   esac
-  make ARCH=arm64 "${CC[@]}" -j"$(nproc)" Image.gz dtbs modules
+  make ARCH=arm64 "${CC[@]}" -j"$(nproc)" Image dtbs modules
 
   # Qualcomm clocks, pinctrl and interconnect still built for a SoC no board here has: what a
   # kernel bump adds to defconfig after trim-qcom-socs.config was written. A symbol counts when
@@ -351,7 +351,11 @@ fi
 
 # --- Stage artifacts for image assembly ---
 OUT="$ROOT/out"; mkdir -p "$OUT/dtbs"
-cp "$SRCDIR/arch/arm64/boot/Image.gz" "$OUT/vmlinuz"
+# The same Image, 4% smaller than the kernel's own gzip -9 makes it (15.0 against 15.6 MB for 7.3.8):
+# still plain gzip, and the firmware reads it at 7-10 MB/s.
+libdeflate-gzip -12 -c "$SRCDIR/arch/arm64/boot/Image" >"$OUT/vmlinuz.new"
+gzip -t "$OUT/vmlinuz.new"
+mv -f "$OUT/vmlinuz.new" "$OUT/vmlinuz"
 rm -f "$OUT/Image" "$OUT/Image.gz" "$OUT/vmlinuz.efi"   # leftovers from an older out/ would be stale, and nothing reads them
 for b in "${BOARDS[@]}"; do cp "$QCOM_DTS/${b}.dtb" "$OUT/dtbs/"; done
 

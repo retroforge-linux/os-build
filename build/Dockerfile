@@ -80,12 +80,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       casync \
       erofs-utils \
       libcap2-bin \
-      bsdextrautils zstd pigz \
+      bsdextrautils zstd pigz libdeflate-tools \
     && rm -rf /var/lib/apt/lists/*
 # bsdextrautils carries `hexdump`, which the kernel's EFI zboot rule
 # (drivers/firmware/efi/libstub/Makefile.zboot) needs; zboot is off now (kernel/kernel.config),
 # and it stays so turning zboot back on still builds. Ubuntu ships hexdump there, not in util-linux. zstd compresses the initramfs (image/mkinitramfs.sh).
 # pigz compresses the card (image/make-sdcard.sh -> sdcard.img.gz).
+# libdeflate-tools has libdeflate-gzip, which compresses the kernel (kernel/build.sh).
 # `fdisk` is NOT redundant with `gdisk`, and neither is it implied by util-linux: Debian ships
 # sfdisk in the `fdisk` package while blkid and partx come from util-linux in the base image, so
 # `command -v sfdisk` was empty here while every device had it. image/lib-gpt.sh reads type GUIDs

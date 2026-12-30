@@ -7,6 +7,9 @@
 # The source is ours, beside this pin (local_sources), except OpenABL's Base/ and Core/Bls.c +
 # Core/BootEntry.c, which are compiled in unchanged from the OpenABL tarball the PKGBUILD names, so
 # the ranking and the counting are OpenABL's own code. That makes the program GPL-3.0-or-later.
+# The kernel is unpacked by libdeflate's decoder (MIT), built from its release tarball: on our kernel
+# it takes 0.2 s of a little core and 0.06 s of the fastest, against 0.7 and 0.3 s for a plain decoder
+# and 0.3 and 0.14 s for the zlib OpenABL uses (Pocket Max, 2026-12-30).
 #
 # The root carries it as /usr/lib/retroforge/boot/blsbootaa64.efi. image/make-sdcard.sh copies it to
 # \EFI\BOOT\BOOTAA64.EFI on the card's ESP; on a device the internal installer and the RAUC post-install
