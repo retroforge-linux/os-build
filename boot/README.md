@@ -21,6 +21,7 @@ boot-a  \loader\entries\retroforge-a+3.conf      slot A's entry, three tries lef
 boot-b  the same for B
 ESP     \loader\loader.conf                    default retroforge-<primary>.conf
         \EFI\BOOT\BOOTAA64.EFI                  the loader for boards without OpenABL (below)
+        \dtbs\<board>.dtb                      the slots' DTBs again, beside that loader
         \loader\blsboot-device                 the device picked in that loader, if one was
 ```
 
@@ -67,7 +68,7 @@ XBOOTLDR partition, not every FAT partition. So the ESP carries retroforge's own
 **The device picker** lists the models of the DTBs on the entry's partition. It comes up when
 
 - nothing matches: the firmware uses another name for the board, or gives no devicetree (ACPI);
-- a volume or arrow key is down at boot, on any board;
+- a volume or arrow key is down at boot, on any board without OpenABL;
 - the last start on a picked device was not confirmed (its entry has a try spent). It then waits ten
   seconds and goes on with the same pick, so a wrong pick can be put right even where the firmware
   does not show the loader a held key.
@@ -89,12 +90,22 @@ enough. Delete it to be asked again.
 Otherwise it prints nothing unless something fails. An empty file `\loader\blsboot-verbose` on the ESP
 turns on a log of every step and a five-second pause before the kernel starts.
 
-The root carries it as `/usr/lib/retroforge/boot/blsbootaa64.efi`, and every writer of the ESP puts
-it in place (`bls_install_loader` in `lib-bls.sh`): the card image, the internal installer, and the
-update hook, which copies the NEW root's loader when it differs from the ESP's. The ESP is both
-slots', so the loader is the one boot file an update replaces for both slots at once: a loader
-that cannot boot anything would take the fallback slot down with it. OpenABL boots the entries
-before it would look at `\EFI\BOOT\BOOTAA64.EFI`, so on an OpenABL board the loader never runs.
+**One card boots with and without OpenABL.** OpenABL 1.3 and older boot the entries before they
+look at `\EFI\BOOT\BOOTAA64.EFI`, so there the loader never runs. OpenABL 1.4 starts that file first,
+and does not go on to the entries when it returns. It installs its Device model's DTB before that,
+but looks for it only on the file's own partition, so the ESP carries the slots' `\dtbs` as well.
+The loader finds that tree installed, sees from the firmware's ESRT that OpenABL started it, and
+boots what OpenABL would have: the same entry, the Device model's DTB from the entry's partition,
+one try counted, the splash handed over through OpenABL's own `EFI_DT_FIXUP_PROTOCOL`. It asks
+nothing and ignores the volume keys, which are how OpenABL's menu is used. Only with no Device model
+set, or one this build has no DTB for, does the picker come up.
+
+The root carries it as `/usr/lib/retroforge/boot/blsbootaa64.efi`. The card image always has it. On
+a device, the internal installer and the update hook (`bls_install_loader` in `lib-bls.sh`) put the
+NEW root's loader and DTBs on the ESP where they differ, except on a device that runs on OpenABL and
+has no loader: its entries boot straight from OpenABL, and stay that way. The ESP is both slots', so
+the loader is the one boot file an update replaces for both slots at once: a loader that cannot boot
+anything would take the fallback slot down with it.
 
 The booted system mounts the ESP at `/esp` and the two boot partitions at
 `/run/retroforge/bootfs/a` and `/run/retroforge/bootfs/b`, all from `/etc/fstab` (the boot partitions
@@ -104,7 +115,7 @@ by automount).
 |---|---|
 | `gen-bls.sh <out>` | Generate `boards.tsv` (id⇥name⇥dtb⇥model⇥bootargs, one row per bootable board) and `cmdline` (the args every entry carries). No toolchain — `tests/test-bls.sh` runs it directly. Both are installed in the root under `/usr/lib/retroforge/boot/`. |
 | `boards.map` | Build-time board catalog: `id⇥name⇥dtb⇥bootargs`. Cross-checked against the runtime device profiles by `tests/test-bls.sh`. |
-| `splash-dtbs.sh <out> <dtb>...` | The DTBs with a splash region added where a tree has none: each boot partition's `dtbs\` (see below). |
+| `splash-dtbs.sh <out> <dtb>...` | The DTBs with a splash region added where a tree has none: each boot partition's `dtbs\`, and the ESP's (see below). |
 
 The entries themselves are written on the device, or into the card image, by one set of functions
 in `rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh`, because what goes in them is per disk

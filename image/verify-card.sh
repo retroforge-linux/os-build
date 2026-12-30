@@ -139,9 +139,9 @@ esp_fslabel=$(mlabel -i "$IMG@@$espoff" -s :: 2>/dev/null \
   && ok "ESP FAT label '$esp_fslabel' (<= 11 chars)" \
   || bad "ESP FAT label is empty or over the 11-char FAT limit: '$esp_fslabel'"
 
-# \EFI\BOOT\BOOTAA64.EFI is the build's loader for boards without OpenABL, byte for byte: every
-# writer of the ESP keeps it so (lib-bls.sh bls_install_loader). OpenABL starts it only when no entry
-# ran, and then it tries the same entries. Nothing of the GRUB chain or the ones before it.
+# \EFI\BOOT\BOOTAA64.EFI is the build's loader for boards without OpenABL, byte for byte. OpenABL 1.4
+# starts it too, ahead of the entries, so an ESP that has it needs /dtbs as well (checked below, with
+# boot-a's). Nothing of the GRUB chain or the ones before it.
 mtype -i "$IMG@@$espoff" ::/EFI/BOOT/BOOTAA64.EFI >"$T/loader.efi" 2>/dev/null \
   && cmp -s "$T/loader.efi" "$ROOT/out/boot/blsbootaa64.efi" \
   && ok "/EFI/BOOT/BOOTAA64.EFI is the build's loader (out/boot/blsbootaa64.efi)" \
@@ -227,8 +227,13 @@ n_dtbs=$(find "$ROOT/out/dtbs" -maxdepth 1 -name '*.dtb' 2>/dev/null | wc -l | t
 [ "$n_boot_dtbs" -gt 0 ] && [ "$n_boot_dtbs" = "$n_dtbs" ] \
   && ok "boot-a /dtbs carries all $n_dtbs DTBs" \
   || bad "boot-a /dtbs carries $n_boot_dtbs DTBs, out/dtbs has $n_dtbs"
-mdir -i "$IMG@@$espoff" ::/dtbs >/dev/null 2>&1 && bad "the ESP carries /dtbs -- they belong on the slots' boot partitions" \
-                                                || ok "no /dtbs on the ESP"
+# The same DTBs on the ESP: OpenABL 1.4 looks there for its Device model's before it starts the loader,
+# and without it the loader cannot tell which board it is on.
+rm -rf "$T/dtbs-esp" "$T/dtbs-a"; mkdir "$T/dtbs-esp" "$T/dtbs-a"
+mcopy -n -i "$IMG@@$espoff" '::/dtbs/*.dtb' "$T/dtbs-esp/" >/dev/null 2>&1 || true
+mcopy -n -i "$IMG@@$efiaoff" '::/dtbs/*.dtb' "$T/dtbs-a/" >/dev/null 2>&1 || true
+[ -n "$(ls "$T/dtbs-esp")" ] && diff -rq "$T/dtbs-esp" "$T/dtbs-a" >/dev/null \
+  && ok "the ESP's /dtbs are boot-a's" || bad "the ESP's /dtbs are missing or not boot-a's"
 
 # ----------------------------------------------------------------------------------------------
 # 4. The initramfs actually carries what the boot path needs. The phase-5 init mounts root (ro) +

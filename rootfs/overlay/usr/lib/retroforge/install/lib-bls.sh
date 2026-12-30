@@ -59,11 +59,18 @@
 # before the session, retroforge-bootctl fit-board (retroforge-fit-board.service) writes this board's
 # into both slots' entries and reboots, once.
 #
-# BOARDS WITHOUT OPENABL start \EFI\BOOT\BOOTAA64.EFI off the ESP and nothing else, so every writer of
-# the ESP puts retroforge's loader there (bls_install_loader; packages/retroforge-blsboot). It reads
-# these same files and does what OpenABL does with them: ranks the entries of every FAT partition,
-# counts the tries, installs the entry partition's DTB for the board. OpenABL boots the entries before
-# it would look at that file, so on an OpenABL board it is never started.
+# BOARDS WITHOUT OPENABL start \EFI\BOOT\BOOTAA64.EFI off the ESP and nothing else, so a card, which
+# has to boot on any board, carries retroforge's loader there (bls_install_loader;
+# packages/retroforge-blsboot). It reads these same files and does what OpenABL does with them: ranks
+# the entries of every FAT partition, counts the tries, installs the entry partition's DTB for the
+# board.
+#
+# OPENABL 1.4 STARTS THAT FILE TOO, ahead of the entries (1.3 and older boot the entries first). It
+# installs its Device model's DTB before that, looking for it only on the file's own partition, so
+# the ESP carries the same \dtbs as the slots wherever it carries the loader: that is how the loader
+# learns the board, and it then boots what OpenABL would have. A device that runs on OpenABL and has
+# no loader is not given one, by an update or an internal install: its entries boot straight from
+# OpenABL.
 #
 # WHAT AN ENTRY SAYS comes from the root it boots, out of /usr/lib/retroforge/boot (rootfs/
 # lib-assemble-boot.sh): boards.tsv and cmdline (boot/gen-bls.sh), and `release`, which names the
@@ -89,6 +96,9 @@ BLS_LOADER_CONF=loader/loader.conf
 # The loader for boards without OpenABL: where the ESP has it, and where a root carries it.
 BLS_LOADER=EFI/BOOT/BOOTAA64.EFI
 BLS_LOADER_SRC=usr/lib/retroforge/boot/blsbootaa64.efi
+# The DTBs: \dtbs on the slots' partitions and beside the loader, and where a root carries them.
+BLS_DTBS=dtbs
+BLS_DTBS_SRC=usr/lib/retroforge/boot/dtbs
 # The device picked in that loader's menu, which it writes on the ESP it was started from.
 BLS_DEVICE=loader/blsboot-device
 
@@ -298,17 +308,57 @@ bls_set_default() {  # <esp> <A|B> [timeout]
   bls_put "$1/$BLS_LOADER_CONF" "$(bls_loader_conf_text "$2" "${3:-}")"$'\n'
 }
 
+# Whether OpenABL started this device: it is the firmware's first ESRT entry, its class ending in the
+# chip's id. ESRT_DIR is the offline suites' seam.
+bls_on_openabl() {
+  local c
+  read -r c 2>/dev/null <"${ESRT_DIR:-/sys/firmware/efi/esrt/entries}/entry0/fw_class" || return 1
+  case "$c" in c02d2ab2-3223-42be-9608-e280*) return 0 ;; esac
+  return 1
+}
+
+bls_same() {  # <file> <file>
+  [ -f "$1" ] && [ -f "$2" ] && [ "$(sha256sum <"$1")" = "$(sha256sum <"$2")" ]
+}
+
+# The root's DTBs beside the loader, for OpenABL 1.4 (see the header). The ESP is in use by the
+# running slot too, so each is renamed into place, and only where it differs.
+bls_install_esp_dtbs() {  # <esp> <rootmnt>
+  local src="$2/$BLS_DTBS_SRC" dst="$1/$BLS_DTBS" d
+  compgen -G "$src/*.dtb" >/dev/null || die "the root at $2 has no DTBs in /$BLS_DTBS_SRC"
+  mkdir -p "$dst" || die "cannot create $dst"
+  rm -f "$dst"/*.new
+  for d in "$src"/*.dtb; do
+    bls_same "$d" "$dst/${d##*/}" || cp "$d" "$dst/${d##*/}.new" || die "cannot copy ${d##*/} to $dst"
+  done
+  bls_sync "$dst"
+  for d in "$dst"/*.new; do
+    [ -f "$d" ] || continue
+    mv -f "$d" "${d%.new}" || die "cannot rename $d into place"
+  done
+  for d in "$dst"/*.dtb; do
+    [ -f "$src/${d##*/}" ] || rm -f "$d" || die "cannot remove $d"
+  done
+  bls_sync "$dst"
+}
+
 # The loader for boards without OpenABL, out of a mounted root onto the ESP, through a temporary name
-# no firmware starts. The ESP is both slots', so this is the one boot file an update replaces
-# outright: it is rewritten only when the root's copy differs. A root that predates the loader (a
-# downgrade) leaves the ESP's as it is.
+# no firmware starts, and its DTBs before it, so it is never there without them. The ESP is both
+# slots', so this is the one boot file an update replaces outright: it is rewritten only when the
+# root's copy differs. A root that predates the loader (a downgrade) leaves the ESP's as it is, and a
+# device on OpenABL that has none goes on without.
 bls_install_loader() {  # <esp> <rootmnt>
   local src="$2/$BLS_LOADER_SRC" dst="$1/$BLS_LOADER"
   if [ ! -f "$src" ]; then
     log "the root at $2 carries no /$BLS_LOADER_SRC; the ESP's loader stays as it is"
     return 0
   fi
-  if [ -f "$dst" ] && [ "$(sha256sum <"$src")" = "$(sha256sum <"$dst")" ]; then
+  if [ ! -f "$dst" ] && bls_on_openabl; then
+    log "OpenABL boots the entries itself; no loader on the ESP"
+    return 0
+  fi
+  bls_install_esp_dtbs "$1" "$2"
+  if bls_same "$src" "$dst"; then
     return 0
   fi
   mkdir -p "${dst%/*}" || die "cannot create ${dst%/*}"

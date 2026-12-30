@@ -33,6 +33,12 @@
  * the picker comes back for ten seconds, so a wrong pick can be put right without catching a key.
  * Left alone it boots what would have booted without it: the match, else the firmware's own tree.
  *
+ * Under OpenABL. 1.3 and older try the entries first and never get here. 1.4 starts BOOTAA64.EFI ahead
+ * of the entries, and does not go on to them when it returns, so this has to boot what OpenABL would
+ * have. OpenABL installs its Device model's tree before it starts a file, from the \dtbs of that file's
+ * own partition, which is why the ESP carries the DTBs too: that tree names the board here, the
+ * entry's partition has the DTB, and the setting being the user's word, nothing is asked.
+ *
  * Not done: UKIs in \EFI\Linux, extlinux.conf, devicetree overlays, a menu of entries, the
  * loader.conf timeout, and the Boot Loader Interface EFI variables. retroforge uses none of them.
  *
@@ -71,9 +77,13 @@ STATIC EFI_GUID mLoadFile2Guid   = EFI_LOAD_FILE2_PROTOCOL_GUID;
 STATIC EFI_GUID mDtbGuid         = EFI_DTB_TABLE_GUID;
 STATIC EFI_GUID mDtFixupGuid     = EFI_DT_FIXUP_PROTOCOL_GUID;
 STATIC EFI_GUID mInitrdMediaGuid = LINUX_EFI_INITRD_MEDIA_GUID;
+STATIC EFI_GUID mEsrtGuid        = EFI_SYSTEM_RESOURCE_TABLE_GUID;
+// OpenABL's firmware class (Efi/Handover.c). Its last four bytes are the chip's id.
+STATIC EFI_GUID mOpenAblClass = {0xc02d2ab2, 0x3223, 0x42be, {0x96, 0x08, 0xe2, 0x80, 0, 0, 0, 0}};
 
 STATIC EFI_HANDLE mImage;
 STATIC BOOLEAN    mVerbose;
+STATIC BOOLEAN    mOpenAbl;
 // The partition this program was started from, which holds its own files. May be NULL.
 STATIC EFI_HANDLE mOwnFs;
 // The root of the tree the firmware installed, which names the board.
@@ -732,16 +742,31 @@ BootOrder (
 // --- the devicetree ----------------------------------------------------------------------------
 
 STATIC VOID *
-FirmwareTree (VOID)
+FirmwareTable (IN CONST EFI_GUID *Guid)
 {
   for (UINTN Index = 0; Index < gST->NumberOfTableEntries; Index++) {
     EFI_CONFIGURATION_TABLE *T = &gST->ConfigurationTable[Index];
 
-    if (CompareMem (&T->VendorGuid, &mDtbGuid, sizeof (EFI_GUID)) == 0) {
+    if (CompareMem (&T->VendorGuid, Guid, sizeof (EFI_GUID)) == 0) {
       return T->VendorTable;
     }
   }
   return NULL;
+}
+
+STATIC VOID *
+FirmwareTree (VOID)
+{
+  return FirmwareTable (&mDtbGuid);
+}
+
+STATIC BOOLEAN
+StartedByOpenAbl (VOID)
+{
+  EFI_SYSTEM_RESOURCE_TABLE *Esrt = FirmwareTable (&mEsrtGuid);
+
+  return Esrt && Esrt->FwResourceCount &&
+         CompareMem (&Esrt->FwClass, &mOpenAblClass, sizeof (EFI_GUID) - 4) == 0;
 }
 
 STATIC CONST CHAR8 *mDtbFolders[] = {
@@ -1288,6 +1313,11 @@ ChooseDtb (
     BufferFree (Dtb);
     Warn ("the entry's devicetree %s is missing or invalid", E->Action.Devicetree);
   }
+  // Its Device model setting decides, ahead of a pick made here and of any key: the volume keys are
+  // how its menu is used.
+  if (mOpenAbl && FindDtb (V->Fs, mFirmwareTree.Model, NULL, Dtb)) {
+    return;
+  }
   Known = MatchDtb (V->Fs, Dtb);
   Why   = AskNoMatch;
   if (MoveKeyWaiting () || mKeyWaiting) {
@@ -1635,6 +1665,10 @@ efi_main (
   mKeyWaiting = MoveKeyWaiting ();
   if (gST->ConIn) {
     gST->ConIn->Reset (gST->ConIn, FALSE);
+  }
+  mOpenAbl = StartedByOpenAbl ();
+  if (mOpenAbl) {
+    Log ("started by OpenABL");
   }
   Tree = FirmwareTree ();
   if (Tree && FdtRoot (Tree, FdtTotalSize (Tree, DTB_LIMIT), &mFirmwareTree)) {

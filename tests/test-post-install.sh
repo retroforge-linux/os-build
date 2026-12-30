@@ -549,8 +549,8 @@ done_
 t "the-esp-gets-the-default-and-the-new-roots-loader-and-nothing-else"
 run
 expect_rc 0
-[ "$(cd "$SB/esp" && find . -type f | sort | tr '\n' ' ')" = "./EFI/BOOT/BOOTAA64.EFI ./loader/loader.conf " ] \
-  && ok "the ESP holds loader.conf and the loader alone" || bad "the ESP holds $(cd "$SB/esp" && find . -mindepth 1 | tr '\n' ' ')"
+[ "$(cd "$SB/esp" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./EFI/BOOT/BOOTAA64.EFI ./dtbs/qcs8550-acme-one.dtb ./dtbs/qcs8550-acme-two.dtb ./loader/loader.conf " ] \
+  && ok "the ESP holds loader.conf, the loader and its DTBs alone" || bad "the ESP holds $(cd "$SB/esp" && find . -mindepth 1 | tr '\n' ' ')"
 # The TARGET root's loader, as its kernel is: the one being installed, not the one running.
 expect_esp EFI/BOOT/BOOTAA64.EFI 'ROOT-B loader'
 done_
@@ -561,6 +561,17 @@ run
 expect_rc 0
 expect_esp EFI/BOOT/BOOTAA64.EFI 'ROOT-B loader'
 [ -z "$(find "$SB/esp" -name '*.new')" ] && ok "no temporary file left on the ESP" || bad "$(find "$SB/esp" -name '*.new')"
+done_
+
+t "a-device-on-openabl-without-a-loader-gets-none"
+# Its entries boot straight from OpenABL. A loader would come ahead of them on 1.4.
+mkdir -p "$SB/esrt/entry0"; printf 'c02d2ab2-3223-42be-9608-e28064010000\n' >"$SB/esrt/entry0/fw_class"
+export ESRT_DIR="$SB/esrt"
+run
+unset ESRT_DIR
+expect_rc 0
+[ "$(cd "$SB/esp" && find . -type f | tr '\n' ' ')" = "./loader/loader.conf " ] \
+  && ok "the ESP holds loader.conf alone" || bad "the ESP holds $(cd "$SB/esp" && find . -mindepth 1 | tr '\n' ' ')"
 done_
 
 t "a-root-without-the-loader-leaves-the-esps-alone"

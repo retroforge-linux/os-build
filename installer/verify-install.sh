@@ -193,20 +193,26 @@ else
 fi
 
 # --- 4. the ESP and boot-a (boot entries) ---------------------------------------------------------
-# The ESP carries loader.conf (the primary slot) and the loader for boards without OpenABL, and
-# nothing else. Slot A's Boot Loader Specification entries live on boot-a, with the kernel, initramfs
+# The ESP carries loader.conf (the primary slot) and, on a board without OpenABL, the loader with its
+# DTBs, and nothing else. On OpenABL, which names itself in the firmware's ESRT, it needs neither: the
+# entry boots straight from there. Slot A's Boot Loader Specification entries live on boot-a, with the kernel, initramfs
 # and DTBs beside them.
 echo "  3. ESP"
 if use_fs "${DEV[RETROFORGE]}" "$T/esp"; then
   esp="$USE_PATH"
   grep -qx 'default retroforge-a.conf' "$esp/loader/loader.conf" 2>/dev/null \
     && ok "loader.conf defaults to slot A" || bad "loader.conf does not default to slot A"
-  [ -e "$esp/dtbs" ] && bad "the ESP carries /dtbs -- they belong on the slots' boot partitions" \
-                     || ok "no /dtbs on the ESP"
   [ -e "$esp/loader/entries" ] && [ -n "$(ls -A "$esp/loader/entries" 2>/dev/null)" ] \
     && bad "the ESP carries entries -- they belong on the slots' boot partitions" || ok "no entries on the ESP"
-  [ -s "$esp/EFI/BOOT/BOOTAA64.EFI" ] && ok "the loader is at /EFI/BOOT/BOOTAA64.EFI" \
-                                      || bad "no loader at /EFI/BOOT/BOOTAA64.EFI"
+  if [ -s "$esp/EFI/BOOT/BOOTAA64.EFI" ]; then
+    ok "the loader is at /EFI/BOOT/BOOTAA64.EFI"
+    ls "$esp/dtbs/"*.dtb >/dev/null 2>&1 && ok "and its /dtbs" \
+      || bad "the ESP has the loader but no /dtbs -- OpenABL 1.4 would start it without the Device model's"
+  elif grep -qs '^c02d2ab2-3223-42be-9608-e280' "${ESRT_DIR:-/sys/firmware/efi/esrt/entries}/entry0/fw_class"; then
+    ok "no loader on the ESP: OpenABL boots the entry itself"
+  else
+    bad "no loader at /EFI/BOOT/BOOTAA64.EFI, and this board's firmware is not OpenABL"
+  fi
   for junk in /KERNEL /RETROFORGE /SteamOS /retroforge /EFI/steamos; do
     [ -e "$esp$junk" ] && bad "$junk present on the ESP" || ok "no $junk"
   done

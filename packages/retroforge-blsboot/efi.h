@@ -315,6 +315,17 @@ struct _EFI_DT_FIXUP_PROTOCOL {
   { 0x4006c0c1, 0xfcb3, 0x403e, { 0x99, 0x6d, 0x4a, 0x6c, 0x87, 0x24, 0xe0, 0x6d } }
 #define EFI_DTB_TABLE_GUID \
   { 0xb1b621d5, 0xf19c, 0x41a5, { 0x83, 0x0b, 0xd9, 0x15, 0x2c, 0x69, 0xaa, 0xe0 } }
+// The firmware's update table (UEFI 2.11, 23.4). OpenABL names itself in its first entry's class.
+typedef struct {
+  UINT32   FwResourceCount;
+  UINT32   FwResourceCountMax;
+  UINT64   FwResourceVersion;
+  EFI_GUID FwClass; // of the first entry
+} EFI_SYSTEM_RESOURCE_TABLE;
+
+#define EFI_SYSTEM_RESOURCE_TABLE_GUID \
+  { 0xb122a263, 0x3661, 0x4f68, { 0x99, 0x29, 0x78, 0xf8, 0xb0, 0xd6, 0x21, 0x80 } }
+
 #define EFI_DT_FIXUP_PROTOCOL_GUID \
   { 0xe617d64c, 0xfe08, 0x46da, { 0xf4, 0xdc, 0xbb, 0xd5, 0x87, 0x0c, 0x73, 0x00 } }
 // The kernel's EFI stub asks the handle with VenMedia(this)/End for its initrd (Linux 5.8+).

@@ -1008,7 +1008,8 @@ for d in qcs8550-ayaneo-pocketace sm4450-anbernic-rg55g1; do
     || bad "boot-a dtbs/$d.dtb is missing or not the root's"
 done
 [ ! -e "$esp/loader/blsboot-device" ] && ok "no device pick, as the card had none" || bad "a device pick came from nowhere"
-[ ! -e "$esp/dtbs" ] && ok "and the ESP carries no DTBs" || bad "the ESP carries $(cd "$esp" && find dtbs | tr '\n' ' ')"
+diff -r "$esp/dtbs" "$rootboot/dtbs" >/dev/null 2>&1 && ok "the root's DTBs are beside the loader" \
+  || bad "the ESP's DTBs are not the root's: $(cd "$esp" && find dtbs 2>&1 | tr '\n' ' ')"
 cmp -s "$esp/EFI/BOOT/BOOTAA64.EFI" "$rootboot/blsbootaa64.efi" \
   && ok "the ESP's /EFI/BOOT/BOOTAA64.EFI is the root's loader, for boards without OpenABL" \
   || bad "the ESP's loader is missing or not the root's"
@@ -1134,6 +1135,15 @@ sp_before 'bls bls_install_slot_files' 'bls bls_write_entry' \
 sp_before 'bls bls_set_default' 'bls bls_write_entry' \
   && ok "loader.conf lands before it" \
   || bad "the entry was written before loader.conf"
+
+CASE="spine: on OpenABL the new disk gets no loader"
+spine_dir onopenabl
+mkdir -p "$SP/esrt/entry0"; printf 'c02d2ab2-3223-42be-9608-e28064010000\n' >"$SP/esrt/entry0/fw_class"
+out="$(ESRT_DIR="$SP/esrt" spine_run)" && ok "exits 0" || bad "failed: $out"
+[ "$(cd "$SP_RUN/esp" && find . -type f | tr '\n' ' ')" = "./loader/loader.conf " ] \
+  && [ "$(sp_entries)" = retroforge-a+3.conf ] \
+  && ok "loader.conf alone on the ESP, and slot A's entry: OpenABL boots it itself" \
+  || bad "the ESP holds $(cd "$SP_RUN/esp" && find . -type f | tr '\n' ' '), boot-a $(sp_entries)"
 
 CASE="spine: the device picked in the card's loader comes along"
 spine_dir pickeddevice

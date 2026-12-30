@@ -59,8 +59,9 @@ dead card. That is a setting, not a fault.
 - **Each slot boots from its own boot partition.** boot-a/boot-b carry that slot's Boot Loader
   Specification entry (`/loader/entries/retroforge-<slot>+N.conf`, `+N` being its tries left), its
   kernel, initramfs and DTBs. OpenABL reads the entries of every partition of the
-  disk as one list; the shared ESP carries only `/loader/loader.conf`, whose `default` names the
-  primary slot. A slot gets three tries, then OpenABL boots the other one ([boot/README.md](../boot/README.md)).
+  disk as one list; the shared ESP carries `/loader/loader.conf`, whose `default` names the
+  primary slot, and on a card the loader for boards without OpenABL with a copy of the DTBs. A slot
+  gets three tries, then OpenABL boots the other one ([boot/README.md](../boot/README.md)).
 - **`/var` is per-slot, and `/etc` rides on it** (an overlayfs whose upper dir is
   `/var/lib/overlays/etc/upper`). A slot switch therefore carries `/etc` with it.
 - **`/home` is shared and survives everything** — including the paired SSH keys in
@@ -142,8 +143,9 @@ empty `player` home (`image/lib-homestage.sh`, shared with the internal installe
 the card on first boot. boot-a carries slot A's kernel, initramfs and DTBs and its entry
 (`retroforge-a+3.conf`); boot-b carries the same for B when B is
 populated, and an empty `/loader/entries` otherwise; the ESP carries `/loader/loader.conf`
-(`default retroforge-a.conf`). The ESP is typed EF00 and the boot partitions 8300 (not Microsoft
-basic data, which kept Android on the AYN Odin 3 from booting), so Windows shows no drive for them.
+(`default retroforge-a.conf`), the loader for boards without OpenABL and the DTBs. The ESP is typed
+EF00 and the boot partitions 8300 (not Microsoft basic data, which kept Android on the AYN Odin 3
+from booting), so Windows shows no drive for them.
 
 **Slot B is empty on every card, dev and release alike**: boot-b holds only an empty
 `/loader/entries`, and rootfs-b and var-b are blank. B would be a byte-identical copy of an

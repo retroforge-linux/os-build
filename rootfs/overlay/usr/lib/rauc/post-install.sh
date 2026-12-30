@@ -30,7 +30,8 @@
 # carries a +N boot counter that OpenABL counts down, and the ESP loader.conf's default is the primary. RAUC drives it through its custom
 # backend, retroforge-bootctl; this hook writes it with the same library directly, because RAUC is
 # mid-install and cannot be asked. It only ever touches the TARGET's boot partition and the ESP: the
-# default, and \EFI\BOOT\BOOTAA64.EFI when the new root's loader differs (bls_install_loader).
+# default, and the loader for boards without OpenABL with its DTBs, where they differ from the new
+# root's (bls_install_loader, which leaves a device on OpenABL without a loader as it is).
 #
 # WHO AM I: the booted slot is the initramfs handoff's slot= (retroforge.slot= on the command line
 # the booted entry carries), and the target is the other one. RAUC's exported slot names are used

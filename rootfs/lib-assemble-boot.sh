@@ -27,7 +27,8 @@
 #      cmdline      the arguments every entry carries
 #      release      the build version and kernel version an entry names
 #      dtbs/        the DTBs with a splash region (boot/splash-dtbs.sh), which the writers copy onto
-#                   the slot's boot partition as \dtbs, where OpenABL installs its Device model's
+#                   the slot's boot partition as \dtbs, where OpenABL installs its Device model's,
+#                   and onto the ESP beside the loader
 #      blsbootaa64.efi  the loader for boards without OpenABL, which the writers copy onto the ESP as
 #                   \EFI\BOOT\BOOTAA64.EFI. Not put here by this stage: the base's retroforge-blsboot
 #                   package installs it, and this stage only checks it is there.

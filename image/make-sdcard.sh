@@ -219,7 +219,9 @@ fatdir() {  # <img> <msdos path, no leading '::'>
 #
 #   ESP    /loader/loader.conf       `default retroforge-a.conf`
 #          /EFI/BOOT/BOOTAA64.EFI    the loader for boards without OpenABL (lib-bls.sh
-#                                    bls_install_loader writes the same file on a device)
+#                                    bls_install_loader writes the same files on a device)
+#          /dtbs/                    the slots' DTBs again: OpenABL 1.4 starts that loader too, and
+#                                    tells it the board with its Device model's DTB, from here
 #   boot-a  /loader/entries/retroforge-a+3.conf
 #                                    slot A's OS entry (3 tries)
 #          /vmlinuz-<kver>, /initramfs-<kver>.img, /dtbs/
@@ -256,6 +258,8 @@ fatdir "$esp" /loader
 entries="$(mktemp -d)"
 bls_loader_conf_text A >"$entries/loader.conf"
 mcopy -i "$esp" "$entries/loader.conf" ::/loader/loader.conf
+fatdir "$esp" "/$BLS_DTBS"
+mcopy -i "$esp" "$slotdtbs"/*.dtb "::/$BLS_DTBS/"
 fatdir "$esp" "/${BLS_LOADER%/*}"
 mcopy -i "$esp" "$LOADER" "::/$BLS_LOADER"
 
@@ -284,7 +288,7 @@ slot_files "$boot_a" A "$uuid_root_a" "$uuid_var_a"
 # B gets files and entries only when B is populated: an entry for an empty slot would be a try spent
 # on a root that is not there, and the first update writes B's files with its entries.
 [ "$SLOT_B" = 1 ] && slot_files "$boot_b" B "$uuid_root_b" "$uuid_var_b"
-echo "  esp    loader.conf (default slot A), $BLS_LOADER"
+echo "  esp    loader.conf (default slot A), $BLS_LOADER, $BLS_DTBS/"
 echo "  boot-a  slot A's entry, kernel $BLS_KVER"
 if [ "$SLOT_B" = 1 ]; then echo "  boot-b  slot B's entry, kernel $BLS_KVER"
 else echo "  boot-b  empty entries directory"; fi
@@ -335,7 +339,7 @@ slot's entries are rewritten with this board's own kernel arguments. A board wit
 the ESP's /EFI/BOOT/BOOTAA64.EFI, which boots the same entries and picks the DTB whose model is
 the one its firmware names, or asks which device this is.
 
-ESP:   /loader/loader.conf, /EFI/BOOT/BOOTAA64.EFI
+ESP:   /loader/loader.conf, /EFI/BOOT/BOOTAA64.EFI, /dtbs/
 boot-a: /loader/entries/*.conf, /vmlinuz-$BLS_KVER, /initramfs-$BLS_KVER.img, /dtbs/$([ "$SLOT_B" = 1 ] && echo '
 boot-b: the same files, with the entries for slot B' || echo '
 boot-b: /loader/entries/ (empty until the first update)')
