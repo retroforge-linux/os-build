@@ -22,10 +22,11 @@
 #       session hosts (session.conf: Mesa-DB, 4G cap). Every entry is keyed by the GPU, so after a move
 #       all of it is the old GPU's, and Mesa-DB evicts only once the cap is full.
 #   The emulators' GPU caches: every footprint cache entry with "board": "gpu" in the definitions
-#       (emu_footprint's BOARD CACHES). Today ~/bios/arqN64/cache (arqN64's GL program binaries, named
-#       by GL_RENDERER + GL_VERSION + source: the old GPU's are never read again and never pruned) and
-#       ~/bios/arqSNES/cache (arqSNES's compiled GPU programs, likewise). A new emulator's is covered by
-#       its definition alone.
+#       (emu_footprint's BOARD CACHES). Today ~/.cache/arq_n64 (arqN64's GL program binaries, named by
+#       GL_RENDERER + GL_VERSION + source: the old GPU's are never read again and never pruned; older
+#       releases kept them in ~/bios/arqN64/cache), and ~/.cache/arq_snes and ~/bios/arqSNES/cache
+#       (arqSNES's compiled GPU programs, the app's and the core's, likewise). A new emulator's is
+#       covered by its definition alone.
 #   Chromium's GPU caches (GrShaderCache, GraphiteDawnCache, ShaderCache; GPUCache, DawnWebGPUCache,
 #       DawnGraphiteCache, DawnCache in each profile) in Steam's htmlcache, the Xbox Cloud Gaming
 #       profile and ~/.config/chromium: program binaries and pipeline caches for the old GPU.
