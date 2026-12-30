@@ -10,11 +10,12 @@
 EFI_SYSTEM_TABLE  *gST;
 EFI_BOOT_SERVICES *gBS;
 
-// Every allocation carries its size in front, so ResizePool can work like realloc. 16 bytes keep
-// the pool's alignment for what follows.
+// Every allocation carries its size in front, so ResizePool can work like realloc. 128 bytes keep what
+// follows on a cache line, as U-Boot's pool has it: its FAT driver reads into anything else one
+// 512-byte sector at a time.
 typedef struct {
   UINTN Size;
-  UINTN Pad;
+  UINTN Pad[15];
 } POOL_HEAD;
 
 VOID *

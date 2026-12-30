@@ -18,9 +18,9 @@
  *    U-Boot's FAT driver refuses renames, so there the entry is written under the new name and
  *    the old file deleted after;
  *  - the devicetree is the .dtb in \dtbs on the entry's partition whose root model is the board's:
- *    the device picked earlier, else the model of the tree the firmware installed. The firmware's
- *    fix-ups (EFI_DT_FIXUP_PROTOCOL) are applied to it, and the memory it reserves is set aside
- *    before the kernel is loaded;
+ *    the device picked earlier, else the model of the tree the firmware installed. That tree itself is
+ *    never booted with, unless OpenABL installed it. The firmware's fix-ups (EFI_DT_FIXUP_PROTOCOL) are
+ *    applied to ours, and the memory it reserves is set aside before the kernel is loaded;
  *  - the kernel is unpacked when it is gzip, as retroforge's is, and started through LoadImage, with
  *    the entry's options as its command line and its initrds served through the
  *    LINUX_EFI_INITRD_MEDIA LoadFile2 handle.
@@ -28,8 +28,8 @@
  * The device picker lists the models of those .dtb files when none is the board's, or when a volume or
  * arrow key is down at boot, which is also how a wrong pick is put right. The pick is kept in
  * \loader\blsboot-device on the partition this was started from, beside the name the firmware gives
- * the board, so a card moved to another board is asked again. Left alone it boots what would have
- * booted without it: the match, else the firmware's own tree.
+ * the board, so a card moved to another board is asked again. Left alone it boots the match; with none
+ * nothing is started, and the firmware goes on to its next boot option.
  *
  * Under OpenABL. 1.3 and older try the entries first and never get here. 1.4 starts BOOTAA64.EFI ahead
  * of the entries, and does not go on to them when it returns, so this has to boot what OpenABL would
@@ -1050,7 +1050,7 @@ PutLine (
 
 // Asks which of the devices the .dtb files on Fs are for this is. TRUE if one was picked, which
 // mDevice then names; FALSE if there was nothing to ask, or no key for a minute. Current is the model
-// that boots without a pick, or NULL for the firmware's own tree.
+// that boots without a pick, or NULL if there is none.
 STATIC BOOLEAN
 PickDevice (
   IN EFI_HANDLE   Fs,
@@ -1103,8 +1103,9 @@ PickDevice (
       }
       PutLine (Columns, TEXT_NORMAL, "%s", Top + Window < Names.Count ? "  ..." : "");
       PutLine (Columns, TEXT_NORMAL, "Volume or arrow keys: move    Power or Enter: pick");
-      PutLine (Columns, TEXT_NORMAL, "With no key for %d seconds it starts as:", PICKER_SECONDS);
-      PutLine (Columns, TEXT_NORMAL, "%s", Current ? Current : "what its firmware says");
+      PutLine (Columns, TEXT_NORMAL, "With no key for %d seconds it %s", PICKER_SECONDS,
+               Current ? "starts as:" : mOpenAbl ? "starts with OpenABL's devicetree." : "does not start.");
+      PutLine (Columns, TEXT_NORMAL, "%s", Current ? Current : "");
     }
     switch (ReadKey ()) {
     case KeyUp:
@@ -1144,9 +1145,10 @@ PickDevice (
   return Picked;
 }
 
-// The devicetree to start an entry on Fs with, asking which board this is if need be. Empty to keep the
-// firmware's. Asks once: the entries after the first go by the same pick.
-STATIC VOID
+// The devicetree to start an entry on Fs with, asking which board this is if need be. Asks once: the
+// entries after the first go by the same pick. FALSE if there is none, and the entry can't be started;
+// under OpenABL Dtb is then left empty, to keep the tree it installed.
+STATIC BOOLEAN
 ChooseDtb (
   IN EFI_HANDLE    Fs,
   OUT OABL_BUFFER *Dtb
@@ -1158,11 +1160,11 @@ ChooseDtb (
   // Its Device model setting decides, ahead of a pick made here and of any key: the volume keys are
   // how its menu is used.
   if (mOpenAbl && FindDtb (Fs, mFirmwareModel, Dtb)) {
-    return;
+    return TRUE;
   }
   Key = MoveKeyWaiting ();
   if ((FindDtb (Fs, mDevice, Dtb) || FindDtb (Fs, mFirmwareModel, Dtb)) && !Key) {
-    return;
+    return TRUE;
   }
   if (!mAsked) {
     mAsked  = TRUE;
@@ -1174,9 +1176,10 @@ ChooseDtb (
     }
     FreePool (Current);
   }
-  if (!Dtb->Data) {
-    Log ("no devicetree on the entry's partition for this board; keeping the firmware's own");
+  if (!Dtb->Data && mOpenAbl) {
+    Log ("no devicetree on the entry's partition for this board; keeping OpenABL's");
   }
+  return Dtb->Data || mOpenAbl;
 }
 
 // --- the initrd --------------------------------------------------------------------------------
@@ -1443,7 +1446,11 @@ Boot (
   // The slow part first, so that a key pressed or held meanwhile opens the picker; and the picker before
   // the try is counted: switching the device off there is not a failed boot.
   Kernel = ReadKernel (V, E, &Size);
-  ChooseDtb (V->Fs, &Tree);
+  if (!ChooseDtb (V->Fs, &Tree)) {
+    Warn ("%s: no devicetree for this device in %s, not starting it", E->Title, DTB_DIR);
+    FreePool (Kernel);
+    return;
+  }
   // Automatic Boot Assessment: the try is recorded before the boot.
   if (E->HasCounter) {
     BLS_COUNTER Next = BlsCounterBumped (E->Counter);

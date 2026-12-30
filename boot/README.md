@@ -61,7 +61,7 @@ XBOOTLDR partition, not every FAT partition. So the ESP carries retroforge's own
 - for the DTB, where OpenABL takes its Device model setting, it takes the `.dtb` in `\dtbs` on the
   entry's partition whose root `model` is that of the device picked earlier, else that of the tree
   the firmware installed, and applies the firmware's fix-ups (`EFI_DT_FIXUP_PROTOCOL`). With no match
-  it asks;
+  it asks. It never boots with the firmware's own tree, only with one OpenABL installed;
 - it inflates the gzip kernel (with libdeflate, compiled in) and passes the initramfs through the `LINUX_EFI_INITRD_MEDIA`
   `LoadFile2` handle, so any EFI-stub kernel boots.
 
@@ -71,9 +71,9 @@ XBOOTLDR partition, not every FAT partition. So the ESP carries retroforge's own
 - a volume or arrow key is down at boot, on any board without OpenABL. That is how a wrong pick is
   put right.
 
-Volume or arrow keys move, Power or Enter picks. After a minute without a key it boots what it would
-have without the picker: the match, else the firmware's own tree. It comes before the try is counted,
-so switching the device off there spends none. A
+Volume or arrow keys move, Power or Enter picks. After a minute without a key it boots the match; with
+none it starts nothing, and the firmware goes on to its next boot option. It comes before the try is
+counted, so switching the device off there spends none. A
 pick is kept on the ESP in `\loader\blsboot-device`, so both slots use it, updates leave it alone and
 an internal install copies it (`bls_copy_device`):
 
