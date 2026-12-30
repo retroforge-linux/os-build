@@ -320,6 +320,22 @@ bls_slot_files_present "$FB" && ok "the slot's files are seen" || bad "bls_slot_
 rm "$R/boot/vmlinuz"
 ( bls_install_slot_files "$FA" "$R" ) >/dev/null 2>&1 && bad "installed from a root with no kernel" || ok "a root with no kernel is fatal"
 
+CASE="bls_install_loader"
+fresh
+L="$E/EFI/BOOT/BOOTAA64.EFI"
+out="$( bls_install_loader "$E" "$R" )" && ok "a root without the loader is not fatal" || bad "failed: $out"
+[ ! -e "$L" ] && ok "and writes nothing" || bad "wrote $L"
+printf 'loader one' >"$R/usr/lib/retroforge/boot/blsbootaa64.efi"
+( bls_install_loader "$E" "$R" ) && [ "$(cat "$L")" = 'loader one' ] \
+  && ok "the root's loader lands at /$BLS_LOADER" || bad "$(find "$E" -type f | tr '\n' ' ')"
+ino="$(ls -i "$L" | awk '{print $1}')"
+( bls_install_loader "$E" "$R" ) && [ "$(ls -i "$L" | awk '{print $1}')" = "$ino" ] \
+  && ok "the same loader again is left as it is" || bad "rewritten although unchanged"
+printf 'loader two' >"$R/usr/lib/retroforge/boot/blsbootaa64.efi"
+( bls_install_loader "$E" "$R" ) && [ "$(cat "$L")" = 'loader two' ] \
+  && ok "a different one replaces it" || bad "$(cat "$L")"
+[ -z "$(find "$E" -name '*.new')" ] && ok "no temporary file left behind" || bad "$(find "$E" -name '*.new')"
+
 # --- 7. the shipped config hands the state to this backend ---------------------------------------
 CASE="rauc + systemd"
 SYSCONF="$ROOT/rootfs/overlay/etc/rauc/system.conf"

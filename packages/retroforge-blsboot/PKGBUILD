@@ -1,0 +1,47 @@
+# retroforge-blsboot -- boots retroforge's Boot Loader Specification entries where there is no OpenABL.
+#
+# WHY. OpenABL reads \loader\entries off every FAT partition of the boot disk, so retroforge keeps
+# each slot's entry and files on that slot's boot partition and only loader.conf on the ESP. Firmware
+# without OpenABL starts \EFI\BOOT\BOOTAA64.EFI and nothing else, and stock systemd-boot cannot boot
+# that layout (it reads the ESP and ONE XBOOTLDR partition). This program reads it as OpenABL does.
+#
+# HOW. clang for an aarch64 Windows target (a UEFI image is PE/COFF) and lld-link, as OpenABL builds
+# its own EFI program; OpenABL's Base/ and Core/Bls.c + Core/BootEntry.c are compiled in unchanged.
+# Freestanding: no edk2, no gnu-efi, no libc. Generic ARMv8.0 code (clang's default for the target):
+# it runs in the firmware, before anything knows which CPU this is, and it uses no atomics.
+#
+# INTEGRITY: build-overlay.sh runs makepkg --skipinteg, so prepare() checks the tarball itself. The
+# local files are hashed by packages/inputhash.sh (source.pin local_sources) instead.
+pkgname=retroforge-blsboot
+pkgver=1.0
+pkgrel=1
+# OpenABL v1.3.
+_openabl=e0d7281b323d4c6797382e752a86a1a5bdab4b4a
+pkgdesc='UEFI loader: boots the Boot Loader Specification entries of every FAT partition, as OpenABL does'
+arch=('aarch64')
+url='https://github.com/OpenHandheldCollective/OpenABL'
+license=('GPL-3.0-or-later')
+depends=()
+makedepends=('clang' 'lld' 'make')
+# A PE image: there is nothing for strip or the debug split to do, and nothing of makepkg's
+# CFLAGS/LDFLAGS applies to a freestanding Windows-target build (the Makefile ignores them).
+options=('!strip' '!debug' '!lto')
+source=("openabl-${_openabl}.tar.gz::${url}/archive/${_openabl}.tar.gz"
+        Makefile blsboot.c efi.h fdt.c fdt.h inflate.c inflate.h rt.c rt.h)
+# The tarball: measured by us at the pinned commit (2026-12-14); its Base/ and Core/ files are
+# byte-identical to the v1.3 tag's.
+sha256sums=('cc705a503e5d28310a38c46e58f319ecc8ba4198286886016a10c586f6592878'
+            SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
+
+prepare() {
+  echo "${sha256sums[0]}  ${source[0]%%::*}" | sha256sum -c - >/dev/null \
+    || { echo "checksum mismatch: ${source[0]%%::*}" >&2; return 1; }
+}
+
+build() {
+  make -C "${srcdir}" CC=clang LD=lld-link OPENABL="${srcdir}/OpenABL-${_openabl}" OBJ="${srcdir}/obj"
+}
+
+package() {
+  install -Dm644 "${srcdir}/blsbootaa64.efi" "${pkgdir}/usr/lib/retroforge/boot/blsbootaa64.efi"
+}

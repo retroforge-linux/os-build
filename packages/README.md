@@ -356,6 +356,10 @@ Current overlay (every `source.pin` here names a local PKGBUILD):
   backend).
 - `retroforge-gpu-priority/` — **local PKGBUILD**: our implicit Vulkan layer (`1.0`, its source is
   patch `0001`) that runs a game's queues at low GPU priority under `RETROFORGE_GAME_LOWPRIO=1`.
+- `retroforge-blsboot/` — **local PKGBUILD**: our UEFI loader for boards without OpenABL (`1.0`, its
+  source is the `local_sources:` beside the pin, plus OpenABL v1.3's `Base/` and `Core/Bls.c`
+  compiled in from the tarball). Installed as `/usr/lib/retroforge/boot/blsbootaa64.efi`; the ESP
+  writers copy it to `\EFI\BOOT\BOOTAA64.EFI` (see `boot/README.md`). GPL-3.0-or-later.
 - `rmtfs/` — **local PKGBUILD**: rmtfs `1.3` + libqrtr + tqftpserv in one package, for the SM6115's
   modem-hosted Wi-Fi firmware. Not in holo.
 - `scx-scheds/` — **local PKGBUILD**: `scx_lavd`, `scx_bpfland` and `scx_rusty` from Valve's SteamOS

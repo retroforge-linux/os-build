@@ -139,9 +139,14 @@ esp_fslabel=$(mlabel -i "$IMG@@$espoff" -s :: 2>/dev/null \
   && ok "ESP FAT label '$esp_fslabel' (<= 11 chars)" \
   || bad "ESP FAT label is empty or over the 11-char FAT limit: '$esp_fslabel'"
 
-# Nothing of the GRUB chain or the ones before it: OpenABL would boot \EFI\BOOT\BOOTAA64.EFI only when
-# no entry ran, and an old loader there would be a boot path nothing maintains.
-for f in ::/EFI/BOOT/bootaa64.efi ::/EFI/steamos ::/KERNEL ::/SteamOS; do
+# \EFI\BOOT\BOOTAA64.EFI is the build's loader for boards without OpenABL, byte for byte: every
+# writer of the ESP keeps it so (lib-bls.sh bls_install_loader). OpenABL starts it only when no entry
+# ran, and then it tries the same entries. Nothing of the GRUB chain or the ones before it.
+mtype -i "$IMG@@$espoff" ::/EFI/BOOT/BOOTAA64.EFI >"$T/loader.efi" 2>/dev/null \
+  && cmp -s "$T/loader.efi" "$ROOT/out/boot/blsbootaa64.efi" \
+  && ok "/EFI/BOOT/BOOTAA64.EFI is the build's loader (out/boot/blsbootaa64.efi)" \
+  || bad "/EFI/BOOT/BOOTAA64.EFI missing or not the build's loader"
+for f in ::/EFI/steamos ::/KERNEL ::/SteamOS; do
   mdir -i "$IMG@@$espoff" "$f" >/dev/null 2>&1 && bad "${f#::} present on the card" || ok "no ${f#::}"
 done
 

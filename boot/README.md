@@ -20,6 +20,7 @@ boot-a  \loader\entries\retroforge-a+3.conf      slot A's entry, three tries lef
         \dtbs\<board>.dtb
 boot-b  the same for B
 ESP     \loader\loader.conf                    default retroforge-<primary>.conf
+        \EFI\BOOT\BOOTAA64.EFI                  the loader for boards without OpenABL (below)
 ```
 
 A slot entry looks like this:
@@ -42,6 +43,35 @@ OpenABL ranks the entries of every FAT filesystem on the boot drive as one list,
 specification does for an ESP plus an XBOOTLDR partition, and reads `loader.conf` from whichever of
 them has one. Without that, the ranking and the default would be per partition, and a slot out of
 tries would still be booted first whenever the firmware listed its partition first.
+
+### Boards without OpenABL
+
+Firmware without OpenABL (edk2, U-Boot, a stock UEFI) starts `\EFI\BOOT\BOOTAA64.EFI` off the ESP
+and nothing else, and stock systemd-boot cannot boot this layout: it reads the ESP and one
+XBOOTLDR partition, not every FAT partition. So the ESP carries retroforge's own loader there,
+`packages/retroforge-blsboot`, which does with the same files what OpenABL does:
+
+- it ranks the entries of every FAT partition on its own disk as one list, with OpenABL's own
+  `Core/Bls.c` compiled in, and takes `loader.conf`'s default, else the first entry with tries left;
+  an entry that fails to start falls through to the next, so a broken slot falls back to the other;
+- it counts a try before each boot by renaming the entry, as OpenABL does. U-Boot's FAT driver
+  cannot rename, so there it writes the entry under the new name and then deletes the old file;
+- for the DTB, where OpenABL takes its Device model setting, it takes the `.dtb` on the entry's
+  partition (`\dtbs` and OpenABL's other folders) whose root `model` is the model of the tree the
+  firmware installed, else one whose first `compatible` matches, and applies the firmware's
+  fix-ups (`EFI_DT_FIXUP_PROTOCOL`). With no match it keeps the firmware's own tree;
+- it inflates the gzip kernel and passes the initramfs through the `LINUX_EFI_INITRD_MEDIA`
+  `LoadFile2` handle, so any EFI-stub kernel boots.
+
+It prints nothing unless something fails. An empty file `\loader\blsboot-verbose` on the ESP turns
+on a log of every step and a five-second pause before the kernel starts.
+
+The root carries it as `/usr/lib/retroforge/boot/blsbootaa64.efi`, and every writer of the ESP puts
+it in place (`bls_install_loader` in `lib-bls.sh`): the card image, the internal installer, and the
+update hook, which copies the NEW root's loader when it differs from the ESP's. The ESP is both
+slots', so the loader is the one boot file an update replaces for both slots at once: a loader
+that cannot boot anything would take the fallback slot down with it. OpenABL boots the entries
+before it would look at `\EFI\BOOT\BOOTAA64.EFI`, so on an OpenABL board the loader never runs.
 
 The booted system mounts the ESP at `/esp` and the two boot partitions at
 `/run/retroforge/bootfs/a` and `/run/retroforge/bootfs/b`, all from `/etc/fstab` (the boot partitions

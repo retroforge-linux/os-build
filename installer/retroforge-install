@@ -40,6 +40,7 @@
 #                      the card stages it; with --copy-home, then the card's /home copied into it
 #   ESP                loader.conf; then slot A's kernel, initramfs and DTBs on boot-a
 #   slot A's entry     THE FILE THAT FLIPS THE DEVICE. See below
+#   the loader         on the ESP, last: it flips a board without OpenABL
 #
 # WHY THE ENTRY IS LAST, and it is a hardware finding rather than a convention. The bootloader's
 # test is CONTENT-based: OpenABL boots what it finds on the internal disk's filesystems -- a Boot
@@ -929,6 +930,9 @@ copy_home() {  # <mounted home>
 #   boot-a         slot A's kernel, initramfs and DTBs
 #   entry         boot-a's \loader\entries\retroforge-a+3.conf -- the file that flips the bootloader
 #                 from the card to this disk.
+#   loader        the ESP's \EFI\BOOT\BOOTAA64.EFI, which a bootloader counts as something to boot, as
+#                 it does an entry. Before the entry it would divert the device to a disk with nothing
+#                 to start; after it, a board without OpenABL flips here instead.
 ROOTMNT=""
 mount_new_root() {
   ROOTMNT="$RUNDIR/root-a"
@@ -960,6 +964,11 @@ arm_esp() {
   bls_write_entry "$boota" A "$entry"$'\n'
   sync
   unmount_at "$boota"
+
+  mount_at "${DEV[RETROFORGE]}" "$esp"
+  bls_install_loader "$esp" "$ROOTMNT"
+  sync
+  unmount_at "$esp"
   unmount_at "$ROOTMNT"
   record "boot: entry $(bls_entry_name A "$BLS_TRIES") for '$(bls_running_model)', root PARTUUID $u_root"
   record "esp: slot A's boot entry written; the device now boots internally"

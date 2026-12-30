@@ -864,6 +864,7 @@ EOF
   printf 'anbernic-rg55g1\tAnbernic RG 55G1\tsm4450-anbernic-rg55g1\tAnbernic RG 55G1\tgpt\n' >>"$b/boards.tsv"
   printf 'quiet new-root-cmdline\n' >"$b/cmdline"
   printf 'version=2.0\nkernel=6.18.4\n' >"$b/release"
+  printf 'root-a loader\n' >"$b/blsbootaa64.efi"
   # The RUNNING root's board table (the card's), which recon checks the board against, and the
   # devicetree model the card booted with.
   SP_RUNNING_BOOT="$SP/running-boot"; mkdir -p "$SP_RUNNING_BOOT"
@@ -1006,8 +1007,12 @@ for d in qcs8550-ayaneo-pocketace sm4450-anbernic-rg55g1; do
     || bad "boot-a dtbs/$d.dtb is missing or not the root's"
 done
 [ ! -e "$esp/dtbs" ] && ok "and the ESP carries no DTBs" || bad "the ESP carries $(cd "$esp" && find dtbs | tr '\n' ' ')"
-[ ! -e "$esp/EFI" ] && [ ! -e "$esp/SteamOS" ] && [ ! -e "$esp/retroforge" ] \
-  && ok "no /EFI, /SteamOS or /retroforge on the ESP: nothing of the chains before this one" \
+cmp -s "$esp/EFI/BOOT/BOOTAA64.EFI" "$rootboot/blsbootaa64.efi" \
+  && ok "the ESP's /EFI/BOOT/BOOTAA64.EFI is the root's loader, for boards without OpenABL" \
+  || bad "the ESP's loader is missing or not the root's"
+[ "$(cd "$esp" && find EFI -type f 2>/dev/null)" = EFI/BOOT/BOOTAA64.EFI ] && [ ! -e "$esp/SteamOS" ] \
+  && [ ! -e "$esp/retroforge" ] \
+  && ok "nothing else in /EFI, no /SteamOS or /retroforge: nothing of the chains before this one" \
   || bad "the ESP carries $(cd "$esp" && find EFI SteamOS retroforge 2>/dev/null | tr '\n' ' ')"
 grep -q '^boot: entry retroforge-a+3.conf for .AYANEO Pocket ACE., root PARTUUID aaaaaaaa-bbbb-cccc-dddd-000000000009' "$SP_RUN/record" 2>/dev/null \
   && ok "the install record says which entry it wrote" \
@@ -1106,7 +1111,7 @@ CASE="spine: the slot entry is the last byte written"
 # up, where the spine's own order decides it: everything else lands first. The
 # observation is the real lib-bls.sh with its writers recording themselves into the call log.
 { printf '. %q\n' "$BLSLIB"; cat <<'EOF'
-for fn in bls_install_slot_files bls_set_default bls_write_entry; do
+for fn in bls_install_slot_files bls_set_default bls_write_entry bls_install_loader; do
   eval "orig_$fn() $(declare -f "$fn" | tail -n +2)"
   eval "$fn() { printf 'bls %s\\n' \"$fn\" >>\"\$SP_CALLS\"; orig_$fn \"\$@\"; }"
 done
@@ -1116,10 +1121,11 @@ spine_dir esporder
 SP_BLSLIB="$T/lib-bls-observed.sh"
 out="$(spine_run)" || bad "the observed run failed: $out"
 unset SP_BLSLIB
-last="$(grep -E '^bls ' "$SP/calls" | tail -1)"
-[ "$last" = "bls bls_write_entry" ] \
-  && ok "the slot entry is the last boot write (an interrupted install still boots the medium)" \
-  || bad "the last boot write is not the entry: $last"
+# The entry flips an OpenABL board and the ESP's loader one without it; nothing else may follow.
+last="$(grep -E '^bls ' "$SP/calls" | tail -2 | tr '\n' ' ')"
+[ "$last" = "bls bls_write_entry bls bls_install_loader " ] \
+  && ok "the slot entry, then the loader, are the last boot writes (an interrupted install still boots the medium)" \
+  || bad "the last boot writes are not the entry and the loader: $last"
 sp_before 'bls bls_install_slot_files' 'bls bls_write_entry' \
   && ok "the kernel, initramfs and DTBs land before it" \
   || bad "the entry was written before the slot's files"

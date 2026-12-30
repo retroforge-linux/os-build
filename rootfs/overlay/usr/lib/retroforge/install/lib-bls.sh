@@ -59,6 +59,12 @@
 # before the session, retroforge-bootctl fit-board (retroforge-fit-board.service) writes this board's
 # into both slots' entries and reboots, once.
 #
+# BOARDS WITHOUT OPENABL start \EFI\BOOT\BOOTAA64.EFI off the ESP and nothing else, so every writer of
+# the ESP puts retroforge's loader there (bls_install_loader; packages/retroforge-blsboot). It reads
+# these same files and does what OpenABL does with them: ranks the entries of every FAT partition,
+# counts the tries, installs the entry partition's DTB for the board. OpenABL boots the entries before
+# it would look at that file, so on an OpenABL board it is never started.
+#
 # WHAT AN ENTRY SAYS comes from the root it boots, out of /usr/lib/retroforge/boot (rootfs/
 # lib-assemble-boot.sh): boards.tsv and cmdline (boot/gen-bls.sh), and `release`, which names the
 # build version and the kernel version.
@@ -80,6 +86,9 @@ BLS_TRIES=3
 # UEFI path separator itself, and the specification writes them this way.
 BLS_ENTRIES=loader/entries
 BLS_LOADER_CONF=loader/loader.conf
+# The loader for boards without OpenABL: where the ESP has it, and where a root carries it.
+BLS_LOADER=EFI/BOOT/BOOTAA64.EFI
+BLS_LOADER_SRC=usr/lib/retroforge/boot/blsbootaa64.efi
 
 # Slot entries sort under one key, ahead of any entry without one.
 BLS_SORT_KEY=retroforge
@@ -285,6 +294,26 @@ bls_write_entry() {  # <slotfs> <A|B> <text> [left]
 
 bls_set_default() {  # <esp> <A|B> [timeout]
   bls_put "$1/$BLS_LOADER_CONF" "$(bls_loader_conf_text "$2" "${3:-}")"$'\n'
+}
+
+# The loader for boards without OpenABL, out of a mounted root onto the ESP, through a temporary name
+# no firmware starts. The ESP is both slots', so this is the one boot file an update replaces
+# outright: it is rewritten only when the root's copy differs. A root that predates the loader (a
+# downgrade) leaves the ESP's as it is.
+bls_install_loader() {  # <esp> <rootmnt>
+  local src="$2/$BLS_LOADER_SRC" dst="$1/$BLS_LOADER"
+  if [ ! -f "$src" ]; then
+    log "the root at $2 carries no /$BLS_LOADER_SRC; the ESP's loader stays as it is"
+    return 0
+  fi
+  if [ -f "$dst" ] && [ "$(sha256sum <"$src")" = "$(sha256sum <"$dst")" ]; then
+    return 0
+  fi
+  mkdir -p "${dst%/*}" || die "cannot create ${dst%/*}"
+  cp "$src" "$dst.new" || die "cannot copy the loader to $dst.new"
+  bls_sync "$dst.new"
+  mv -f "$dst.new" "$dst" || die "cannot rename $dst.new over $dst"
+  bls_sync "${dst%/*}"
 }
 
 # The slot's kernel, initramfs and DTBs, out of a mounted root, onto the slot's partition, named by

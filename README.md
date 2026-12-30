@@ -236,7 +236,7 @@ device.
 | `rootfs/overlay/` | The payload injected into every root with a single `cp -a`, one tree mirroring the device's own filesystem: the `retroforge-*` services and tools, device profiles, the emulator catalogue, the Steam and store glue |
 | `rootfs/conf/` | The declarative inputs: `pacman.conf`, `os-release`, `trim.list`, `seal.list` |
 | `image/` | **Turning a root into partitions.** The A/B layout and its `sgdisk` emitter, the initramfs, the splash and art, the card assembler, and the verifier that reads the result back |
-| `boot/` | UEFI boot: the board table and common cmdline every Boot Loader Specification entry is written from; OpenABL boots one entry per slot off that slot's boot partition (`loader.conf` on the ESP names the default), counts its tries and falls back to the other slot |
+| `boot/` | UEFI boot: the board table and common cmdline every Boot Loader Specification entry is written from; OpenABL boots one entry per slot off that slot's boot partition (`loader.conf` on the ESP names the default), counts its tries and falls back to the other slot; boards without OpenABL start our loader off the ESP (`packages/retroforge-blsboot`), which does the same |
 | `ota/` | **Getting an image onto a device already in the field.** Signed RAUC bundles, the signing CA and nightly cert, the update channels and the publisher to the R2 bucket |
 | `installer/` | The internal-storage installer, shipped in the root and started from Settings: target selection, the partition carve, the on-device UI and the read-only board probe |
 | `kernel/` | The unified kernel: source pin, config fragments, patches, all device trees, firmware embed list |
@@ -294,6 +294,7 @@ the LICENSE file alone would misrepresent them:
 | UnhobbleX's `PhysXLoader.dll` (`packages/unhobblex/prebuilt.pin`, fetched, not in the tree) | **MIT**, its licence file ships beside it |
 | OptiScaler's `OptiScaler.dll` (`packages/optiscaler/prebuilt.pin`, fetched, not in the tree) | **GPL-3.0**, built by Vela from the source the pin names; its licence files ship beside it |
 | `apps/retroforge-splash/src/stb_truetype.h` | stb_truetype v1.26, **public domain** (Sean Barrett), vendored verbatim |
+| `packages/retroforge-blsboot/` | **GPL-3.0-or-later**: the loader compiles in OpenABL's code (GPL-3.0-or-later), so the program and its source here are under that license |
 
 `apps/retroforge-splash` is a from-scratch implementation whose design is derived from Armada's
 `armada-splash` (GPL-2.0-or-later).

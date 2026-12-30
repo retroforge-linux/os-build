@@ -385,8 +385,10 @@ fi
 # different and unhelpful moment: no `rauc` binary is a missing command at install time; a missing
 # keyring means bundles verify against NOTHING while still reporting success; a missing board table
 # or command line under /usr/lib/retroforge/boot means the post-install hook of the root BEFORE this
-# one refuses to install it (it reads them to write the slot's boot entry); and a missing
-# retroforge-bootctl fails every slot-state call RAUC's custom backend makes.
+# one refuses to install it (it reads them to write the slot's boot entry); a missing
+# retroforge-bootctl fails every slot-state call RAUC's custom backend makes; and a missing
+# blsbootaa64.efi leaves a board without OpenABL on whatever loader its ESP had, from a root that may
+# be long gone (the hook copies the root's to the ESP).
 #
 # lib-slotwrite.sh and lib-bls.sh are on the list because the hook SOURCES them: since the primitives
 # were factored out for the internal installer to share, a root without them has a post-install that
@@ -404,7 +406,7 @@ for f in usr/bin/rauc etc/rauc/keyring.pem etc/rauc/system.conf \
          usr/lib/systemd/system/retroforge-boot-good.service \
          usr/lib/systemd/system/retroforge-boot-bad.service \
          usr/lib/retroforge/boot/boards.tsv usr/lib/retroforge/boot/cmdline \
-         usr/lib/retroforge/boot/release \
+         usr/lib/retroforge/boot/release usr/lib/retroforge/boot/blsbootaa64.efi \
          boot/vmlinuz boot/initramfs-retroforge.img \
          usr/lib/rauc/post-install.sh \
          usr/lib/retroforge/install/lib-slotwrite.sh \

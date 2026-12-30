@@ -28,6 +28,9 @@
 #      release      the build version and kernel version an entry names
 #      dtbs/        the DTBs with a splash region (boot/splash-dtbs.sh), which the writers copy onto
 #                   the slot's boot partition as \dtbs, where OpenABL installs its Device model's
+#      blsbootaa64.efi  the loader for boards without OpenABL, which the writers copy onto the ESP as
+#                   \EFI\BOOT\BOOTAA64.EFI. Not put here by this stage: the base's retroforge-blsboot
+#                   package installs it, and this stage only checks it is there.
 #
 #    The kernel and initramfs the entry names are this root's /boot, copied onto the slot's boot
 #    partition the same way.
@@ -56,6 +59,11 @@ install -D -m0444 "$BOOTDIR_SRC/release"          "$stage/usr/lib/retroforge/boo
 # simply /boot/dtbs).
 "$ROOT/boot/splash-dtbs.sh" "$stage/usr/lib/retroforge/boot/dtbs" "$OUT"/dtbs/*.dtb
 chmod 0444 "$stage/usr/lib/retroforge/boot/dtbs"/*.dtb
+# The loader. Also left in out/boot, like `release`, for image/make-sdcard.sh, which puts it on the
+# card's ESP without mounting this root.
+[ -f "$stage/usr/lib/retroforge/boot/blsbootaa64.efi" ] \
+  || { echo "the root has no /usr/lib/retroforge/boot/blsbootaa64.efi (retroforge-blsboot missing from the base?)" >&2; exit 1; }
+install -m0444 "$stage/usr/lib/retroforge/boot/blsbootaa64.efi" "$BOOTDIR_SRC/blsbootaa64.efi"
 
 # The GPT, shipped VERBATIM beside the slot-write primitives (Phase 2 of
 # .claude/plans/internal-install.plan.md). image/genpart.sh --append lays our eight partitions into

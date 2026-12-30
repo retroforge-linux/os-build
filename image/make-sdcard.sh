@@ -67,6 +67,7 @@ INITRAMFS="$OUT/initramfs.cpio.zst"
 BOARDS_TSV="$BOOT/boards.tsv"           # boot/gen-bls.sh: model -> DTB + board args
 CMDLINE="$BOOT/cmdline"                 # boot/gen-bls.sh: the args every entry carries
 RELEASE="$BOOT/release"                 # rootfs/lib-assemble-boot.sh: build + kernel version
+LOADER="$BOOT/blsbootaa64.efi"          # rootfs/lib-assemble-boot.sh: the root's loader for boards without OpenABL
 # The entry builders, shared with every on-device writer.
 # shellcheck source=../rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh
 . "$ROOT/rootfs/overlay/usr/lib/retroforge/install/lib-bls.sh"
@@ -89,6 +90,7 @@ for f in "$BOARDS_TSV" "$CMDLINE"; do
   [ -f "$f" ] || { echo "no boot artifact: ${f#"$ROOT"/} (run boot/gen-bls.sh)" >&2; exit 1; }
 done
 [ -f "$RELEASE" ] || { echo "no boot artifact: ${RELEASE#"$ROOT"/} (run rootfs/build-image.sh)" >&2; exit 1; }
+[ -f "$LOADER" ] || { echo "no boot artifact: ${LOADER#"$ROOT"/} (run rootfs/build-image.sh)" >&2; exit 1; }
 BLS_VERSION="$(bls_release "$RELEASE" version)"
 BLS_KVER="$(bls_release "$RELEASE" kernel)"
 [ -f "$KERNEL" ] || { echo "no kernel: ${KERNEL#"$ROOT"/} (run kernel/build.sh)" >&2; exit 1; }
@@ -216,6 +218,8 @@ fatdir() {  # <img> <msdos path, no leading '::'>
 }
 #
 #   ESP    /loader/loader.conf       `default retroforge-a.conf`
+#          /EFI/BOOT/BOOTAA64.EFI    the loader for boards without OpenABL (lib-bls.sh
+#                                    bls_install_loader writes the same file on a device)
 #   boot-a  /loader/entries/retroforge-a+3.conf
 #                                    slot A's OS entry (3 tries)
 #          /vmlinuz-<kver>, /initramfs-<kver>.img, /dtbs/
@@ -252,6 +256,8 @@ fatdir "$esp" /loader
 entries="$(mktemp -d)"
 bls_loader_conf_text A >"$entries/loader.conf"
 mcopy -i "$esp" "$entries/loader.conf" ::/loader/loader.conf
+fatdir "$esp" "/${BLS_LOADER%/*}"
+mcopy -i "$esp" "$LOADER" "::/$BLS_LOADER"
 
 # A slot's own files, named by kernel version as bls_install_slot_files names them on a device,
 # and its entry, with all its tries. The command line is
@@ -278,7 +284,7 @@ slot_files "$boot_a" A "$uuid_root_a" "$uuid_var_a"
 # B gets files and entries only when B is populated: an entry for an empty slot would be a try spent
 # on a root that is not there, and the first update writes B's files with its entries.
 [ "$SLOT_B" = 1 ] && slot_files "$boot_b" B "$uuid_root_b" "$uuid_var_b"
-echo "  esp    loader.conf (default slot A)"
+echo "  esp    loader.conf (default slot A), $BLS_LOADER"
 echo "  boot-a  slot A's entry, kernel $BLS_KVER"
 if [ "$SLOT_B" = 1 ]; then echo "  boot-b  slot B's entry, kernel $BLS_KVER"
 else echo "  boot-b  empty entries directory"; fi
@@ -290,7 +296,7 @@ write_part() {  # <partnum> <file> <label>
   dd if="$2" of="$IMG" bs=512 seek="$start" conv=notrunc status=none
   echo "  p$1  $3"
 }
-write_part "$P_ESP"   "$esp"    "RETROFORGE (loader.conf)"
+write_part "$P_ESP"   "$esp"    "RETROFORGE (loader.conf, $BLS_LOADER)"
 write_part "$P_BOOTA"  "$boot_a"  "retroforge-boot-A (slot A's entries + kernel)"
 write_part "$P_BOOTB"  "$boot_b"  "retroforge-boot-B ($([ "$SLOT_B" = 1 ] && echo "slot B's entries + kernel" || echo "no entries yet"))"
 write_part "$P_ROOTA" "$ROOTFS"   "retroforge-root-A (btrfs, ro)"
@@ -325,9 +331,11 @@ writes B and its entry.")
 
 One OS entry per slot, the same on every board: set OpenABL's Device model to this device so it
 loads the right DTB off the slot's partition. Once the first boot is confirmed healthy, the booted
-slot's entries are rewritten with this board's own kernel arguments.
+slot's entries are rewritten with this board's own kernel arguments. A board without OpenABL starts
+the ESP's /EFI/BOOT/BOOTAA64.EFI, which boots the same entries and picks the DTB whose model is
+the one its firmware names.
 
-ESP:   /loader/loader.conf
+ESP:   /loader/loader.conf, /EFI/BOOT/BOOTAA64.EFI
 boot-a: /loader/entries/*.conf, /vmlinuz-$BLS_KVER, /initramfs-$BLS_KVER.img, /dtbs/$([ "$SLOT_B" = 1 ] && echo '
 boot-b: the same files, with the entries for slot B' || echo '
 boot-b: /loader/entries/ (empty until the first update)')

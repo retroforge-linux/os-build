@@ -110,6 +110,8 @@ BOOTSTRAP_PKGS=(base)
 #                       the Qualcomm/Adreno GPU + battery patches (packages/mangohud).
 #   retroforge-gpu-priority  implicit Vulkan layer: an emulator's queues at LOW GPU priority, so the
 #                       shell's overlay preempts it. Enabled by retroforge-launch. Overlay, ours.
+#   retroforge-blsboot  the UEFI loader for boards without OpenABL: boots the slots' entries as OpenABL
+#                       does. The ESP writers copy it to \EFI\BOOT\BOOTAA64.EFI (lib-bls.sh). Overlay, ours.
 #   python + python-gobject  the interpreter and D-Bus bindings behind retroforge-powerd and the other
 #                       shipped python tools; a missing one fails at the shebang or the import.
 #   scx-scheds          sched_ext schedulers (scx_lavd). Installed but OFF by default: retroforge-powerd
@@ -240,7 +242,7 @@ BOOTSTRAP_PKGS=(base)
 #                       /usr/lib/retroforge/steamlink/lib, for Valve's Steam Link (Remote Play), which
 #                       retroforge-emu downloads from Valve. Overlay (packages/steamlink-libs). The rest
 #                       of what Steam Link links (Qt's xcb libraries, libinput, ...) is in the image.
-PKGS=(wpa_supplicant wireless-regdb openssh vulkan-icd-loader vulkan-freedreno vulkan-mesa-layers vulkan-tools retroforge-gpu-priority mesa gamescope seatd mangohud bluez bluez-utils networkmanager alsa-ucm-conf pipewire wireplumber pipewire-pulse pipewire-alsa rtkit e2fsprogs xorg-xwayland noto-fonts noto-fonts-emoji python python-gobject scx-scheds rauc btrfs-progs rsync gptfdisk dosfstools exfatprogs mtools parted earlyoom zram-generator udisks2 f3 umtp-responder upower libinput-tools brightnessctl opengamepadui powerstation inputplumber which fuse3 ksmbd-tools avahi sdl2_ttf sdl2_image sdl2_mixer squashfuse mesa-utils unzip openal libtheora rmtfs msm-firmware-loader hexagonrpcd xxhash fuse-overlayfs tailscale zlib-ng-compat upterm steamcli fossilize qcom-va-driver sunshine ffmpeg moonlight-qt tv-commander steamlink-libs)
+PKGS=(wpa_supplicant wireless-regdb openssh vulkan-icd-loader vulkan-freedreno vulkan-mesa-layers vulkan-tools retroforge-gpu-priority retroforge-blsboot mesa gamescope seatd mangohud bluez bluez-utils networkmanager alsa-ucm-conf pipewire wireplumber pipewire-pulse pipewire-alsa rtkit e2fsprogs xorg-xwayland noto-fonts noto-fonts-emoji python python-gobject scx-scheds rauc btrfs-progs rsync gptfdisk dosfstools exfatprogs mtools parted earlyoom zram-generator udisks2 f3 umtp-responder upower libinput-tools brightnessctl opengamepadui powerstation inputplumber which fuse3 ksmbd-tools avahi sdl2_ttf sdl2_image sdl2_mixer squashfuse mesa-utils unzip openal libtheora rmtfs msm-firmware-loader hexagonrpcd xxhash fuse-overlayfs tailscale zlib-ng-compat upterm steamcli fossilize qcom-va-driver sunshine ffmpeg moonlight-qt tv-commander steamlink-libs)
 
 # Dev-only packages — installed ONLY under RETROFORGE_DEV=1, NEVER in a release base.
 # On-device bring-up tools: evtest reads raw /dev/input events; usbutils provides lsusb.

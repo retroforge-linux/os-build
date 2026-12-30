@@ -53,7 +53,8 @@ MODEL="ACME Handheld One"
 # write visibly wrong contents rather than passing.
 #
 # Layout in play, mirroring the device:
-#   $SB/esp      = the shared ESP, mounted at $ESP: loader/loader.conf
+#   $SB/esp      = the shared ESP, mounted at $ESP: loader/loader.conf, and EFI/BOOT/BOOTAA64.EFI once
+#                  the hook has copied the target root's loader there
 #   $SB/bootfs/<s>  = slot <s>'s boot partition ($BOOTPARTS/<s>): loader/entries/, vmlinuz-<kver>, ...
 #   $SB/var      = the RUNNING /var
 #   $SB/run/boot = the initramfs handoff ($BOOTINFO)
@@ -82,6 +83,7 @@ sandbox() {
     printf 'acme-two\tACME Two\tqcs8550-acme-two\tACME Handheld Two\t\n' >>"$b/boards.tsv"
     printf 'quiet root-%s-cmdline\n' "$s" >"$b/cmdline"
     printf 'version=2.0-%s\nkernel=6.18.4\n' "${s,,}" >"$b/release"
+    printf 'ROOT-%s loader\n' "$s" >"$b/blsbootaa64.efi"
     # Stale state on the target /var, so a missing reformat is visible rather than invisible.
     printf 'stale\n' >"$SB/fs/retroforge-var-$s/lib/retroforge/leftover-from-the-last-install"
     # What the ESP carries for each slot from the build before.
@@ -544,11 +546,31 @@ expect_absent "$SB/bootfs/b/initramfs-6.1.0.img"
 [ -z "$(find "$SB/bootfs/b" -name '*.new')" ] && ok "no temporary file left on boot-b" || bad "$(find "$SB/bootfs/b" -name '*.new')"
 done_
 
-t "the-esp-gets-nothing-but-the-default"
+t "the-esp-gets-the-default-and-the-new-roots-loader-and-nothing-else"
 run
 expect_rc 0
-[ "$(ls -A "$SB/esp")" = loader ] && [ "$(ls -A "$SB/esp/loader")" = loader.conf ] \
-  && ok "the ESP holds loader.conf alone" || bad "the ESP holds $(cd "$SB/esp" && find . -mindepth 1 | tr '\n' ' ')"
+[ "$(cd "$SB/esp" && find . -type f | sort | tr '\n' ' ')" = "./EFI/BOOT/BOOTAA64.EFI ./loader/loader.conf " ] \
+  && ok "the ESP holds loader.conf and the loader alone" || bad "the ESP holds $(cd "$SB/esp" && find . -mindepth 1 | tr '\n' ' ')"
+# The TARGET root's loader, as its kernel is: the one being installed, not the one running.
+expect_esp EFI/BOOT/BOOTAA64.EFI 'ROOT-B loader'
+done_
+
+t "an-older-loader-on-the-esp-is-replaced"
+mkdir -p "$SB/esp/EFI/BOOT"; printf 'OLD loader\n' >"$SB/esp/EFI/BOOT/BOOTAA64.EFI"
+run
+expect_rc 0
+expect_esp EFI/BOOT/BOOTAA64.EFI 'ROOT-B loader'
+[ -z "$(find "$SB/esp" -name '*.new')" ] && ok "no temporary file left on the ESP" || bad "$(find "$SB/esp" -name '*.new')"
+done_
+
+t "a-root-without-the-loader-leaves-the-esps-alone"
+# A downgrade to a root from before the loader: the ESP keeps the loader it has.
+mkdir -p "$SB/esp/EFI/BOOT"; printf 'OLD loader\n' >"$SB/esp/EFI/BOOT/BOOTAA64.EFI"
+rm "$SB/fs/retroforge-root-B/usr/lib/retroforge/boot/blsbootaa64.efi"
+run
+expect_rc 0
+expect_esp EFI/BOOT/BOOTAA64.EFI 'OLD loader'
+expect_has "the ESP's loader stays as it is"
 done_
 
 t "the-entry-is-written-for-this-board-from-the-new-root"
