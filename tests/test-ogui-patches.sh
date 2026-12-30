@@ -1681,9 +1681,11 @@ if [ -f "$P0117" ] && grep -q "^patches: .* 0102-settings-a-page-with-nothing-to
 CASE="cards open as tall as their content (0103)"
 P0118="$PATCHES/0103-cards-open-as-tall-as-their-content.patch"
 if [ -f "$P0118" ] && grep -q "^patches: .* 0103-cards-open-as-tall-as-their-content.patch" "$ROOT/packages/opengamepadui/source.pin" \
-  && grep -q '^+		content_size = int(content_container.get_combined_minimum_size().y)$' "$P0118" \
+  && grep -q '^+		content_size = await _measure_content()$' "$P0118" \
+  && grep -q '^+		content_container.size = Vector2(box.size.x, 0)$' "$P0118" \
+  && grep -q '^+		box.queue_sort()$' "$P0118" \
   && grep -q '^+	tween.tween_property(target, "custom_minimum_size", Vector2(0, 0), 0)$' "$P0118" \
-  && grep -q '^+	target.custom_minimum_size = Vector2(0, target.size.y)$' "$P0118"; then ok "a card grows to what its content needs, follows it, and closes from the height it has"; else bad "a card grows by the size its content last had"; fi
+  && grep -q '^+	target.custom_minimum_size = Vector2(0, target.size.y)$' "$P0118"; then ok "a card grows to what its content needs at its width, follows it, and closes from the height it has"; else bad "a card grows by a guess of its content's height"; fi
 CASE="Performance starts on its first row (0104)"
 P0119="$PATCHES/0104-performance-starts-on-its-first-row.patch"
 if [ -f "$P0119" ] && grep -q "^patches: .* 0104-performance-starts-on-its-first-row.patch" "$ROOT/packages/opengamepadui/source.pin" \

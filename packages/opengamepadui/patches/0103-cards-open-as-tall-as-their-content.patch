@@ -10,23 +10,62 @@ Hardware opened past the bottom of the screen, mostly empty.
 A card grows to the size its content needs now, and once open is held to
 no height: it follows its content as rows come and go. Closing starts
 from the height it has.
+
+Content never shown has no width yet, so its wrapped text counted as many
+short lines: a card with a description grew far too tall the first time,
+then shrank. The content is laid out at the card's width, off the screen,
+before the card grows. A card opened again while it closes grows from its
+closed height, not from where it was.
 ---
- core/systems/effects/grower_effect.gd | 6 +++++-
- 1 file changed, 5 insertions(+), 1 deletion(-)
+ core/systems/effects/grower_effect.gd | 69 ++++++++++++++++++++++++++++++++++++++++--------
+ 1 file changed, 62 insertions(+), 7 deletions(-)
 
 diff --git a/core/systems/effects/grower_effect.gd b/core/systems/effects/grower_effect.gd
 --- a/core/systems/effects/grower_effect.gd
 +++ b/core/systems/effects/grower_effect.gd
-@@ -51,7 +51,7 @@ func grow() -> void:
- 	
- 	var content_size := 0
+@@ -25,6 +25,8 @@
+ 
+ var tween: Tween
+ var shrink_signal: String
++var _run := 0  # the grow or shrink in progress: a grow still measuring stops when it is not its own
++var _closed_height := 0.0
+ 
+ 
+ func _ready() -> void:
+@@ -47,19 +49,25 @@
+ func grow() -> void:
+ 	if tween:
+ 		tween.kill()
+-	tween = get_tree().create_tween()
+-	
+-	var content_size := 0
++	_run += 1
++	var run := _run
++	# Part way through closing, the card is taller than closed
++	if target.custom_minimum_size.y == 0:
++		_closed_height = target.size.y
++
++	var content_size := 0.0
  	if content_container:
 -		content_size = content_container.size.y
-+		content_size = int(content_container.get_combined_minimum_size().y)
++		content_size = await _measure_content()
++		if run != _run:
++			return
  
- 	var target_size := target.size.y + content_size
- 	content_container.visible = false
-@@ -67,6 +67,9 @@ func grow() -> void:
+-	var target_size := target.size.y + content_size
+-	content_container.visible = false
++	var target_size := _closed_height + content_size
++	tween = get_tree().create_tween()
+ 	tween.tween_property(target, "custom_minimum_size", Vector2(0, target_size), grow_speed)
+ 	if inside_panel:
+ 		tween.tween_property(inside_panel, "visible", true, 0)
+ 	if content_container:
+-		tween.tween_property(content_container, "visible", true, 0)
++		tween.tween_callback(_put_content_back)
+ 	if separator:
+ 		tween.tween_property(separator, "visible", true, 0)
+ 	if inside_panel:
+@@ -67,6 +75,9 @@
  	if content_container:
  		tween.tween_property(content_container, "modulate", Color(1, 1, 1, 1), grow_speed)
  	
@@ -36,11 +75,61 @@ diff --git a/core/systems/effects/grower_effect.gd b/core/systems/effects/grower
  	var on_finished := func():
  		effect_finished.emit()
  	tween.tween_callback(on_finished)
-@@ -75,6 +78,7 @@ func shrink() -> void:
+@@ -75,6 +86,13 @@
  func shrink() -> void:
  	if tween:
  		tween.kill()
++	_run += 1
++	if content_container and content_container.top_level:
++		content_container.visible = false
++		_put_content_back()
++	if content_container and not content_container.visible and target.custom_minimum_size.y == 0:
++		_closed_height = target.size.y
 +	target.custom_minimum_size = Vector2(0, target.size.y)
  	tween = get_tree().create_tween()
  	tween.tween_property(content_container, "modulate", Color(1, 1, 1, 0), grow_speed)
  	if inside_panel:
+@@ -91,6 +109,43 @@
+ 	tween.tween_callback(on_finished)
+ 
+ 
++## The height the content adds to the card. Wrapped text is as tall as its width makes it, and content
++## never shown has no width yet: it is laid out first, off the screen and out of the card (top_level),
++## at the width it gets in the card. It stays there until the card has grown.
++func _measure_content() -> float:
++	var box := content_container.get_parent_control()
++	content_container.modulate.a = 0
++	content_container.top_level = true
++	content_container.visible = true
++	content_container.global_position = Vector2(-10000, 0)
++	var height := -1.0
++	for i in 5:
++		content_container.size = Vector2(box.size.x, 0)
++		await get_tree().process_frame
++		var now := content_container.get_combined_minimum_size().y
++		if now == height:
++			break
++		height = now
++
++	# The gaps around it, and the separator that shows with it
++	if box is BoxContainer:
++		var gap := box.get_theme_constant("separation")
++		height += gap
++		if separator and separator.get_parent() == box:
++			height += gap + separator.get_combined_minimum_size().y
++	return height
++
++
++## Back into the card from where it was measured. The card lays it out again only when told to: opened
++## again while it closes, no size changes.
++func _put_content_back() -> void:
++	content_container.top_level = false
++	content_container.update_minimum_size()
++	var box := content_container.get_parent() as Container
++	if box:
++		box.queue_sort()
++
++
+ ## Recursively calculates the total height of all children for the given node
+ func _calculate_size(control: Control) -> int:
+ 	var size := 0
