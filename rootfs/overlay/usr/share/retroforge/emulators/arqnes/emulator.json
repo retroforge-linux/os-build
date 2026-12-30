@@ -59,6 +59,10 @@
     "settings": [
       ".config/arq_nes"
     ],
+    "cache": [
+      ".cache/arq_nes",
+      ".local/share/arq_nes/cheat-database.zip"
+    ],
     "data": [
       ".config/arq_nes/system",
       ".local/share/arq_nes"

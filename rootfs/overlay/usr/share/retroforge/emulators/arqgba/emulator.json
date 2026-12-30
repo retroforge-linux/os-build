@@ -85,6 +85,7 @@
       ".config/arq_gba"
     ],
     "cache": [
+      ".cache/arq_gba",
       ".local/share/arq_gba/cheat-database",
       ".local/share/arq_gba/cheat-database-game",
       ".local/share/arq_gba/cheat-database-list.json"

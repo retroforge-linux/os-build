@@ -62,9 +62,14 @@
     ],
     "cache": [
       {
+        "path": ".cache/arq_snes",
+        "board": "gpu"
+      },
+      {
         "path": "bios/arqSNES/cache",
         "board": "gpu"
-      }
+      },
+      ".local/share/arq_snes/cheat-database.zip"
     ],
     "data": [
       ".config/arq_snes/system",
