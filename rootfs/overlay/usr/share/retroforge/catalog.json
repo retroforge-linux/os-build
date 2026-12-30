@@ -136,11 +136,11 @@
         "gbc"
       ],
       "github": "Arqulation/arqGBA",
-      "tag": "v2.3",
+      "tag": "v2.7",
       "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
       "asset": "^arqGBA-[0-9][0-9.]*-aarch64\\.AppImage$",
-      "sha256": "970a2728f0c5e26b026752c6cd4b48745e4dd909bbdc612644c8a58304e2211a",
-      "size": 2841096,
+      "sha256": "29df5214c460321205964ec0d0a906346eba5608ef16b31a097c0f2edf2264b1",
+      "size": 2943496,
       "homepage": "https://github.com/Arqulation/arqGBA",
       "licence": {
         "name": "GPL-2.0-or-later",

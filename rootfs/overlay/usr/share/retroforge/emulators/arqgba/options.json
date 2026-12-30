@@ -298,7 +298,7 @@
     }
   ],
   "notes": [
-    "Every row writes .config/arq_gba/frontend.cfg, the Arqulators frontend's settings file, read as 'key = value' lines and written back whole on exit with the values it read (app/settings.c: takeSetting, Arqulators d2ad27dd, the frontend the 2026-12 releases are built on). Keys and ranges: video_driver (settings.c:215; enum VideoDriver in app/frontend.h:80: 0 Vulkan, 1 SDL renderer, 2 OpenGL, 'used the next time the app starts'), filter (settings.c:217; enum Filter, frontend.h:65: 0 Sharp, 1 Smooth, 2 Sharp Smooth, 3 SGSR), integer_scale (209), stretch (211), vsync (213), show_fps (219), runahead 0-4 (225). An out-of-range number falls back to the default.",
+    "Every row writes .config/arq_gba/frontend.cfg, the Arqulators frontend's settings file, read as 'key = value' lines and written back whole on exit with the values it read (app/settings.c: takeSetting, Arqulators 95e2a3a, the frontend arqGBA v2.7 is built on). Keys and ranges: video_driver (settings.c:231; enum VideoDriver in app/frontend.h:81: 0 Vulkan, 1 SDL renderer, 2 OpenGL, 'used the next time the app starts'), filter (settings.c:233; enum Filter, frontend.h:66: 0 Sharp, 1 Smooth, 2 Sharp Smooth, 3 SGSR), integer_scale (218), stretch (220), vsync (229), show_fps (235), runahead 0-4 (241). An out-of-range number falls back to the default.",
     "arqGBA's binary carries every one of these keys and the SGSR filter (strings of the pinned release's usr/bin binary)."
   ]
 }
