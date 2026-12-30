@@ -154,11 +154,11 @@
         "snes"
       ],
       "github": "Arqulation/arqSNES",
-      "tag": "v1.5",
+      "tag": "v1.5.1",
       "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
       "asset": "^arqSNES-aarch64\\.AppImage$",
-      "sha256": "e8fd48e0202f373c94eb07da9fd94d860b5edfe48c860334459c3af20321b226",
-      "size": 3258888,
+      "sha256": "1d19c2d442afaba31ab07d655c582bc82b7869c82acba99d4c717a45e378e88b",
+      "size": 3254792,
       "homepage": "https://github.com/Arqulation/arqSNES",
       "licence": {
         "name": "GPL-2.0-or-later",
