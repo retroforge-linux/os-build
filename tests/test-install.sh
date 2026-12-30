@@ -918,6 +918,7 @@ spine_run() {  # extra args passed through to the spine
       RETROFORGE_INSTALL_RUN="$SP_RUN" DEVTEST=-e REQUIRE_ROOT=0 FAT_ASSERT=0 \
       RETROFORGE_NM_CONNECTIONS="${SP_NM:-$SP/no-nm}" \
       RETROFORGE_SSH_DIR="${SP_SSH:-$SP/no-ssh}" \
+      RETROFORGE_RUNNING_ESP="${SP_CARD_ESP:-$SP/no-esp}" \
       PARTUUID_DIR="$SP_PART" DISKTEST=-e \
       PLAYER_UID="$(id -u)" PLAYER_GID="$(id -g)" \
       KEYRING="$SP_KEYRING" SGDISK="${SP_SGDISK:-sgdisk}" \
@@ -1006,6 +1007,7 @@ for d in qcs8550-ayaneo-pocketace sm4450-anbernic-rg55g1; do
     && ok "boot-a dtbs/$d.dtb is the root's, for OpenABL's Device model" \
     || bad "boot-a dtbs/$d.dtb is missing or not the root's"
 done
+[ ! -e "$esp/loader/blsboot-device" ] && ok "no device pick, as the card had none" || bad "a device pick came from nowhere"
 [ ! -e "$esp/dtbs" ] && ok "and the ESP carries no DTBs" || bad "the ESP carries $(cd "$esp" && find dtbs | tr '\n' ' ')"
 cmp -s "$esp/EFI/BOOT/BOOTAA64.EFI" "$rootboot/blsbootaa64.efi" \
   && ok "the ESP's /EFI/BOOT/BOOTAA64.EFI is the root's loader, for boards without OpenABL" \
@@ -1132,6 +1134,15 @@ sp_before 'bls bls_install_slot_files' 'bls bls_write_entry' \
 sp_before 'bls bls_set_default' 'bls bls_write_entry' \
   && ok "loader.conf lands before it" \
   || bad "the entry was written before loader.conf"
+
+CASE="spine: the device picked in the card's loader comes along"
+spine_dir pickeddevice
+SP_CARD_ESP="$SP/card-esp"; mkdir -p "$SP_CARD_ESP/loader"
+printf 'firmware Some Board\nmodel AYANEO Pocket ACE\n' >"$SP_CARD_ESP/loader/blsboot-device"
+out="$(spine_run)" && ok "exits 0" || bad "failed: $out"
+cmp -s "$SP_CARD_ESP/loader/blsboot-device" "$SP_RUN/esp/loader/blsboot-device" \
+  && ok "the new ESP has the card's pick" || bad "the pick was not carried over"
+unset SP_CARD_ESP
 
 CASE="spine: the card's Wi-Fi networks come along"
 spine_dir wifi

@@ -100,6 +100,8 @@ SESSION_WAIT=${RETROFORGE_SESSION_WAIT:-5}
 # The running card's own boot data: its board table is what recon checks this device's board
 # against before anything is touched.
 RUNNING_BOOTDIR=${RETROFORGE_RUNNING_BOOTDIR:-/usr/lib/retroforge/boot}
+# The card's own ESP, for the device picked in the loader (a board without OpenABL).
+RUNNING_ESP=${RETROFORGE_RUNNING_ESP:-/esp}
 
 # The consent program. A FIXED PATH with a seam that names WHO renders the screen -- never a value
 # that means "consent given". There is deliberately no variable, flag or file that
@@ -926,7 +928,7 @@ copy_home() {  # <mounted home>
 # first OTA writes B's root, its files and its entries on boot-b.
 #
 # Ordered inside the step as carefully as the steps are ordered against each other:
-#   ESP           loader.conf `default retroforge-a.conf`
+#   ESP           loader.conf `default retroforge-a.conf`, and the device picked in the card's loader
 #   boot-a         slot A's kernel, initramfs and DTBs
 #   entry         boot-a's \loader\entries\retroforge-a+3.conf -- the file that flips the bootloader
 #                 from the card to this disk.
@@ -952,6 +954,7 @@ arm_esp() {
 
   mount_at "${DEV[RETROFORGE]}" "$esp"
   bls_set_default "$esp" A
+  bls_copy_device "$RUNNING_ESP" "$esp"
   sync
   unmount_at "$esp"
   log "the ESP has a loader.conf defaulting to A"

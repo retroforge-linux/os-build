@@ -1,8 +1,8 @@
 # retroforge-blsboot -- a UEFI program that boots retroforge's Boot Loader Specification entries on
 # firmware that has no OpenABL: anything that only starts \EFI\BOOT\BOOTAA64.EFI (edk2, U-Boot).
 # It ranks the entries of every FAT partition on its disk as OpenABL does, counts boots by renaming,
-# and installs the entry partition's DTB the way OpenABL installs its Device model's. blsboot.c's
-# header says what it does and does not do.
+# and installs the entry partition's DTB the way OpenABL installs its Device model's, asking which
+# device this is when the firmware does not say. blsboot.c's header says what it does and does not do.
 #
 # The source is ours, beside this pin (local_sources), except OpenABL's Base/ and Core/Bls.c +
 # Core/BootEntry.c, which are compiled in unchanged from the OpenABL tarball the PKGBUILD names, so

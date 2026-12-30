@@ -160,7 +160,8 @@ identities are checked at all.
 README's table is the roster), so the DTB is the one thing the card cannot know. The entries name no
 devicetree: OpenABL installs the DTB of its Device model, read from the `/dtbs` of the partition
 the booted entry sits on, so each slot boots with its own DTBs. On *Firmware default* Linux gets the
-firmware's Android tree and will not come up.
+firmware's Android tree and will not come up. A board without OpenABL needs this only when its
+firmware's name for it matches no DTB: the ESP's loader then asks (`boot/README.md`, the device picker).
 
 **The card's entries are the same on every board.** They carry the command line every board
 shares; the first healthy boot rewrites the booted slot's entries with the board's own kernel

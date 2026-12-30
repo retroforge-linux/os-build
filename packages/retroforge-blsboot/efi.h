@@ -75,18 +75,49 @@ typedef struct {
 #define DP_TYPE_END         0x7f
 #define DP_END_ENTIRE       0xff
 
+typedef struct {
+  UINT16 ScanCode;
+  CHAR16 UnicodeChar;
+} EFI_INPUT_KEY;
+
+#define SCAN_UP          0x0001
+#define SCAN_DOWN        0x0002
+#define SCAN_VOLUME_UP   0x0080
+#define SCAN_VOLUME_DOWN 0x0081
+#define SCAN_SUSPEND     0x0102
+
+typedef struct _EFI_SIMPLE_TEXT_INPUT_PROTOCOL EFI_SIMPLE_TEXT_INPUT_PROTOCOL;
+struct _EFI_SIMPLE_TEXT_INPUT_PROTOCOL {
+  EFI_STATUS (EFIAPI *Reset) (EFI_SIMPLE_TEXT_INPUT_PROTOCOL *This, BOOLEAN Extended);
+  EFI_STATUS (EFIAPI *ReadKeyStroke) (EFI_SIMPLE_TEXT_INPUT_PROTOCOL *This, EFI_INPUT_KEY *Key);
+  VOID *WaitForKey;
+};
+
+typedef struct {
+  INT32   MaxMode;
+  INT32   Mode;
+  INT32   Attribute;
+  INT32   CursorColumn;
+  INT32   CursorRow;
+  BOOLEAN CursorVisible;
+} EFI_SIMPLE_TEXT_OUTPUT_MODE;
+
 typedef struct _EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL;
 struct _EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL {
   EFI_STATUS (EFIAPI *Reset) (EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, BOOLEAN Extended);
   EFI_STATUS (EFIAPI *OutputString) (EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, CHAR16 *String);
   VOID *TestString;
-  VOID *QueryMode;
+  EFI_STATUS (EFIAPI *QueryMode) (
+    EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, UINTN ModeNumber, UINTN *Columns, UINTN *Rows
+  );
   VOID *SetMode;
-  VOID *SetAttribute;
-  VOID *ClearScreen;
-  VOID *SetCursorPosition;
+  EFI_STATUS (EFIAPI *SetAttribute) (EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, UINTN Attribute);
+  EFI_STATUS (EFIAPI *ClearScreen) (EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This);
+  EFI_STATUS (EFIAPI *SetCursorPosition) (
+    EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, UINTN Column, UINTN Row
+  );
   VOID *EnableCursor;
-  VOID *Mode;
+  EFI_SIMPLE_TEXT_OUTPUT_MODE *Mode;
 };
 
 typedef struct {
@@ -143,7 +174,9 @@ typedef struct {
 
   VOID *GetNextMonotonicCount;
   EFI_STATUS (EFIAPI *Stall) (UINTN Microseconds);
-  VOID *SetWatchdogTimer;
+  EFI_STATUS (EFIAPI *SetWatchdogTimer) (
+    UINTN Timeout, UINT64 WatchdogCode, UINTN DataSize, CHAR16 *WatchdogData
+  );
 
   VOID *ConnectController;
   VOID *DisconnectController;
@@ -165,7 +198,7 @@ typedef struct {
   CHAR16                          *FirmwareVendor;
   UINT32                           FirmwareRevision;
   EFI_HANDLE                       ConsoleInHandle;
-  VOID                            *ConIn;
+  EFI_SIMPLE_TEXT_INPUT_PROTOCOL  *ConIn;
   EFI_HANDLE                       ConsoleOutHandle;
   EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *ConOut;
   EFI_HANDLE                       StandardErrorHandle;

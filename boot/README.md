@@ -21,6 +21,7 @@ boot-a  \loader\entries\retroforge-a+3.conf      slot A's entry, three tries lef
 boot-b  the same for B
 ESP     \loader\loader.conf                    default retroforge-<primary>.conf
         \EFI\BOOT\BOOTAA64.EFI                  the loader for boards without OpenABL (below)
+        \loader\blsboot-device                 the device picked in that loader, if one was
 ```
 
 A slot entry looks like this:
@@ -57,14 +58,36 @@ XBOOTLDR partition, not every FAT partition. So the ESP carries retroforge's own
 - it counts a try before each boot by renaming the entry, as OpenABL does. U-Boot's FAT driver
   cannot rename, so there it writes the entry under the new name and then deletes the old file;
 - for the DTB, where OpenABL takes its Device model setting, it takes the `.dtb` on the entry's
-  partition (`\dtbs` and OpenABL's other folders) whose root `model` is the model of the tree the
-  firmware installed, else one whose first `compatible` matches, and applies the firmware's
-  fix-ups (`EFI_DT_FIXUP_PROTOCOL`). With no match it keeps the firmware's own tree;
+  partition (`\dtbs` and OpenABL's other folders) for the device picked earlier, else the one whose
+  root `model` is the model of the tree the firmware installed, else one whose first `compatible`
+  matches, and applies the firmware's fix-ups (`EFI_DT_FIXUP_PROTOCOL`). With no match it asks;
 - it inflates the gzip kernel and passes the initramfs through the `LINUX_EFI_INITRD_MEDIA`
   `LoadFile2` handle, so any EFI-stub kernel boots.
 
-It prints nothing unless something fails. An empty file `\loader\blsboot-verbose` on the ESP turns
-on a log of every step and a five-second pause before the kernel starts.
+**The device picker** lists the models of the DTBs on the entry's partition. It comes up when
+
+- nothing matches: the firmware uses another name for the board, or gives no devicetree (ACPI);
+- a volume or arrow key is down at boot, on any board;
+- the last start on a picked device was not confirmed (its entry has a try spent). It then waits ten
+  seconds and goes on with the same pick, so a wrong pick can be put right even where the firmware
+  does not show the loader a held key.
+
+Volume or arrow keys move, Power or Enter picks. After a minute without a key it boots what it would
+have without the picker: the match, else the firmware's own tree. It comes before the try is counted,
+so switching the device off there spends none (unless the key came late, while the kernel loaded). A
+pick is kept on the ESP in `\loader\blsboot-device`, so both slots use it, updates leave it alone and
+an internal install copies it (`bls_copy_device`):
+
+```
+firmware <the model the firmware gives, so a card moved to another board is asked again>
+model <the picked DTB's model, or "none" for the firmware's own tree>
+```
+
+Where the firmware passes no buttons to UEFI programs, write that file by hand: a `model` line is
+enough. Delete it to be asked again.
+
+Otherwise it prints nothing unless something fails. An empty file `\loader\blsboot-verbose` on the ESP
+turns on a log of every step and a five-second pause before the kernel starts.
 
 The root carries it as `/usr/lib/retroforge/boot/blsbootaa64.efi`, and every writer of the ESP puts
 it in place (`bls_install_loader` in `lib-bls.sh`): the card image, the internal installer, and the

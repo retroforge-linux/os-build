@@ -89,6 +89,8 @@ BLS_LOADER_CONF=loader/loader.conf
 # The loader for boards without OpenABL: where the ESP has it, and where a root carries it.
 BLS_LOADER=EFI/BOOT/BOOTAA64.EFI
 BLS_LOADER_SRC=usr/lib/retroforge/boot/blsbootaa64.efi
+# The device picked in that loader's menu, which it writes on the ESP it was started from.
+BLS_DEVICE=loader/blsboot-device
 
 # Slot entries sort under one key, ahead of any entry without one.
 BLS_SORT_KEY=retroforge
@@ -314,6 +316,14 @@ bls_install_loader() {  # <esp> <rootmnt>
   bls_sync "$dst.new"
   mv -f "$dst.new" "$dst" || die "cannot rename $dst.new over $dst"
   bls_sync "${dst%/*}"
+}
+
+# The device picked in the loader, from the ESP this system booted off onto a new one, so an internal
+# install starts as the same device without asking. Nothing to do where none was picked.
+bls_copy_device() {  # <from-esp> <to-esp>
+  [ -f "$1/$BLS_DEVICE" ] || return 0
+  bls_put "$2/$BLS_DEVICE" "$(cat "$1/$BLS_DEVICE")"$'\n'
+  log "the device picked in the loader carried over"
 }
 
 # The slot's kernel, initramfs and DTBs, out of a mounted root, onto the slot's partition, named by

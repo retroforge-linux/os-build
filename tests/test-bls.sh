@@ -336,6 +336,15 @@ printf 'loader two' >"$R/usr/lib/retroforge/boot/blsbootaa64.efi"
   && ok "a different one replaces it" || bad "$(cat "$L")"
 [ -z "$(find "$E" -name '*.new')" ] && ok "no temporary file left behind" || bad "$(find "$E" -name '*.new')"
 
+CASE="bls_copy_device"
+fresh
+C="$T/card-esp"; rm -rf "$C"; mkdir -p "$C/loader"
+( bls_copy_device "$C" "$E" ) && [ ! -e "$E/loader/blsboot-device" ] \
+  && ok "no pick on the card: nothing written" || bad "$(find "$E" -type f | tr '\n' ' ')"
+printf 'firmware Some Board\nmodel Retroid Pocket 5\n' >"$C/loader/blsboot-device"
+( bls_copy_device "$C" "$E" ) >/dev/null && cmp -s "$C/loader/blsboot-device" "$E/loader/blsboot-device" \
+  && ok "the card's pick is copied as it is" || bad "$(cat "$E/loader/blsboot-device" 2>&1)"
+
 # --- 7. the shipped config hands the state to this backend ---------------------------------------
 CASE="rauc + systemd"
 SYSCONF="$ROOT/rootfs/overlay/etc/rauc/system.conf"

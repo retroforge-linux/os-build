@@ -333,7 +333,7 @@ One OS entry per slot, the same on every board: set OpenABL's Device model to th
 loads the right DTB off the slot's partition. Once the first boot is confirmed healthy, the booted
 slot's entries are rewritten with this board's own kernel arguments. A board without OpenABL starts
 the ESP's /EFI/BOOT/BOOTAA64.EFI, which boots the same entries and picks the DTB whose model is
-the one its firmware names.
+the one its firmware names, or asks which device this is.
 
 ESP:   /loader/loader.conf, /EFI/BOOT/BOOTAA64.EFI
 boot-a: /loader/entries/*.conf, /vmlinuz-$BLS_KVER, /initramfs-$BLS_KVER.img, /dtbs/$([ "$SLOT_B" = 1 ] && echo '
