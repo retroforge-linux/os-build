@@ -214,11 +214,11 @@
         "nes"
       ],
       "github": "Arqulation/arqNES",
-      "tag": "v1.7.1",
+      "tag": "v1.10",
       "tag_pattern": "^v[0-9]+(\\.[0-9]+)+$",
       "asset": "^arqNES-[0-9][0-9.]*-aarch64\\.AppImage$",
-      "sha256": "116d14731ed12c4b596626814d39ce6190ec50cb92b1ea1e387e80aa214550a2",
-      "size": 2615816,
+      "sha256": "6555302653dc52d82e19828c7d738f5536a839e6edb7ade7da01ae6119ac3d8d",
+      "size": 2816520,
       "homepage": "https://github.com/Arqulation/arqNES",
       "licence": {
         "name": "GPL-2.0-or-later",
