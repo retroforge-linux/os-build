@@ -200,9 +200,9 @@ refresh_booted() {  # <booted-slot>
 #
 # ONCE: it reboots only when it rewrote the booted slot's entry. An entry that already says this
 # board's, on a boot that came up on another's, is a warning and the boot goes on, so nothing here
-# can loop. The reboot spends one of the slot's tries like any boot; the confirmed boot after it
-# puts them back. Like refresh_booted it is an improvement, never a condition: whatever it cannot
-# read or write is a message, and the exit status is 0.
+# can loop. The try this boot spent is put back first: the slot did not fail, and one on its last
+# try would lose to the other slot over a card move. Like refresh_booted it is an improvement,
+# never a condition: whatever it cannot read or write is a message, and the exit status is 0.
 #
 # THE REBOOT IS IMMEDIATE (reboot -ff after a sync), not an orderly one. An orderly reboot this
 # early in a boot powers the device off instead of restarting it: measured on the Pocket Max
@@ -247,7 +247,7 @@ fit_other_slot() {  # <slot> <common> <from-args> <to-args>
 }
 
 fit_board() {
-  local bs common model row want got from fs cur before
+  local bs common model row want got from fs cur before left
   bs=$(booted_slot)
   case $bs in A|B) ;; *) echo "this boot did not come from a slot -- nothing to fit"; return 0 ;; esac
   [ -r "$BOOTDIR/boards.tsv" ] && [ -r "$BOOTDIR/cmdline" ] \
@@ -277,6 +277,10 @@ fit_board() {
   fi
   ( fit_other_slot "$(bls_other "$bs")" "$common" "$got" "$want" ) \
     || warn "slot $(bls_other "$bs"): could not rewrite its entry; it is written for this board when that slot is next confirmed or updated"
+  left=$(bls_tries_left "$cur")
+  if [ -n "$left" ] && [ "$left" -lt "$BLS_TRIES" ]; then
+    ( bls_set_tries "$fs" "$bs" $((left + 1)) ) || warn "slot $bs: could not put this boot's try back"
+  fi
   log "slot $bs: came up on another board's arguments ($got, as on $from); rebooting once on this board's (${want:-none})"
   # The journal and the entries to disk first: -ff unmounts nothing.
   journalctl --sync >/dev/null 2>&1 || true

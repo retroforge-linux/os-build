@@ -178,8 +178,8 @@ A card moved to another board comes up on the arguments of the board it left (th
 `/proc/cmdline` is another board's row, it rewrites the booted slot's entry for this board (and the
 other slot's, when this same build wrote it), then reboots at once (`reboot -ff` after a sync: an
 orderly reboot this early in a boot powers the device off instead, measured on the Pocket Max). It
-reboots only when it rewrote the entry, so it cannot loop, and the reboot spends one try that the
-next confirmed boot puts back. The
+reboots only when it rewrote the entry, so it cannot loop, and it puts back the try this boot spent
+first, so a slot on its last one is not lost to a card move. The
 shared command line alone (a fresh card, or a board with an empty row) and arguments no row carries
 (an entry edited by hand) are left for `mark-good`, with no reboot. A normal boot costs it 40-50 ms
 (Pocket Max, idle), alongside the session's other dependencies.
