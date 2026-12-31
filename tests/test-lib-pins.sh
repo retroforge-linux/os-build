@@ -58,6 +58,33 @@ printf '%s\n' "$BASE/mash-20260401.1.pvt" > "$TMP/build/snapshot.pin"
 [ "$(run builder.pin "$sha" pins_builder_desc)" = "$BASE/mash-20260401.1.pvt/system.rootfs.zst sha256:$sha" ] \
   && ok "builder is derived from the snapshot pin" || bad "builder description does not follow the snapshot"
 
+# A builder that is already imported must still get arm64 emulation back: the registration does not
+# survive a reboot, the image does. A stand-in docker plays the machine: $TMP/arm64 = arm64 runs.
+CASE=arm64
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$T/calls"
+case "$*" in
+  "image inspect "*)   [ -e "$T/image" ] ;;
+  *binfmt*--install*)  [ ! -e "$T/can-register" ] || touch "$T/arm64" ;;
+  "run "*linux/arm64*) [ -e "$T/arm64" ] || { echo "exec /usr/bin/true: exec format error" >&2; exit 255; } ;;
+esac
+EOF
+chmod +x "$TMP/bin/docker"
+ensure() {  # ensure <state file>...
+  rm -f "$TMP"/{image,arm64,can-register,calls}
+  local f; for f; do touch "$TMP/$f"; done
+  T="$TMP" PATH="$TMP/bin:$PATH" RETROFORGE_CONTAINER=docker \
+    bash -euo pipefail -c 'ROOT="$1"; . "$2"; pins_builder_ensure' _ "$TMP" "$LIB" 2>"$TMP/err"
+}
+[ "$(ensure image arm64)" = "retroforge/builder:$sha" ] && ! grep -q binfmt "$TMP/calls" \
+  && ok "arm64 runs: nothing is registered" || bad "registered, or failed, on a machine that runs arm64"
+[ "$(ensure image can-register)" = "retroforge/builder:$sha" ] && grep -q 'binfmt --install arm64' "$TMP/calls" \
+  && ok "arm64 gone since the import: registered again" || bad "an imported builder did not get arm64 back"
+! ensure image >/dev/null && grep -q 'install qemu-user-static' "$TMP/err" \
+  && ok "cannot register: stops and says what to install" || bad "went on without arm64"
+
 CASE=repo
 # The committed pins must themselves pass, or every stage dies at its first line.
 bash -c 'ROOT="$1"; . "$1/build/lib-pins.sh"; pins_snapshot && pins_builder_sha' _ "$ROOT_REAL" >/dev/null 2>&1 \

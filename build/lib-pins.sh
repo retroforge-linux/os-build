@@ -65,6 +65,17 @@ pins_builder_ref() { printf 'retroforge/builder:%s\n' "$(pins_builder_sha)"; }
 # One line for lock headers: where the builder came from.
 pins_builder_desc() { printf '%s/system.rootfs.zst sha256:%s\n' "$(pins_snapshot)" "$(pins_builder_sha)"; }
 
+# Make sure this machine runs arm64 images, trying the given one. Every build checks: a registration
+# made here is gone after a reboot, while the imported builder stays.
+pins_arm64_ensure() {  # <image>
+  if ctr run --rm --platform linux/arm64 "$1" /usr/bin/true >/dev/null 2>&1; then return 0; fi
+  echo "[lib-pins] registering arm64 binfmt (qemu) via tonistiigi/binfmt" >&2
+  ctr run --privileged --rm docker.io/tonistiigi/binfmt --install arm64 >&2 || true
+  # Rootless podman cannot register it for the host, whatever the line above returned.
+  ctr run --rm --platform linux/arm64 "$1" /usr/bin/true >&2 \
+    || die "arm64 programs do not run on this machine: install qemu-user-static (it registers them at every boot)"
+}
+
 # Make sure the builder image exists locally, importing it if not, and print its ref on stdout.
 #
 # An import is: fetch + sha256-verify the tarball, `docker import` it, then in one container point
@@ -76,6 +87,7 @@ pins_builder_ensure() {
   local snap sha ref tarball tmp cname
   snap="$(pins_snapshot)"; sha="$(pins_builder_sha)"; ref="$(pins_builder_ref)"
   if ctr image inspect "$ref" >/dev/null 2>&1; then
+    pins_arm64_ensure "$ref"
     printf '%s\n' "$ref"; return 0
   fi
   command -v zstd >/dev/null 2>&1 || die "zstd not found on build host"
@@ -98,11 +110,7 @@ pins_builder_ensure() {
   zstd -dc "$tarball" | ctr import --platform linux/arm64 - "$tmp" >/dev/null \
     || die "$RETROFORGE_CONTAINER import of the builder rootfs failed"
 
-  # arm64 binfmt so the imported image can execute at all under qemu.
-  if ! ctr run --rm --platform linux/arm64 "$tmp" /usr/bin/true >/dev/null 2>&1; then
-    echo "[lib-pins] registering arm64 binfmt (qemu) via tonistiigi/binfmt" >&2
-    ctr run --privileged --rm docker.io/tonistiigi/binfmt --install arm64 >&2
-  fi
+  pins_arm64_ensure "$tmp"
 
   cname="retroforge-builder-import-${sha:0:12}"
   ctr rm -f "$cname" >/dev/null 2>&1 || true
