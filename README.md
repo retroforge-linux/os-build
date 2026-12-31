@@ -309,3 +309,11 @@ device's Android vendor image and published at
 verified against that repo's `sha256sums.txt`.
 
 Respect per-device bootloader-unlock terms and upstream package licenses.
+
+## Help us out
+
+Join our [Discord](https://discord.gg/K4SQ6jz82r)
+
+Follow and star us on [GitHub](https://github.com/retroforge-linux/os-build), and post bugs and feedback with your device model and what happened. Every report helps.
+
+We welcome all feedback and suggestions to help improve the project.
