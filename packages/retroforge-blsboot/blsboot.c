@@ -19,7 +19,7 @@
  *    the old file deleted after;
  *  - the devicetree is the .dtb in \dtbs on the entry's partition whose root model is the board's:
  *    the device picked earlier, else the model of the tree the firmware installed. That tree itself is
- *    never booted with, unless OpenABL installed it. The firmware's fix-ups (EFI_DT_FIXUP_PROTOCOL) are
+ *    never booted with. The firmware's fix-ups (EFI_DT_FIXUP_PROTOCOL) are
  *    applied to ours, and the memory it reserves is set aside before the kernel is loaded;
  *  - the kernel is unpacked when it is gzip, as retroforge's is, and started through LoadImage, with
  *    the entry's options as its command line and its initrds served through the
@@ -34,8 +34,9 @@
  * Under OpenABL. 1.3 and older try the entries first and never get here. 1.4 starts BOOTAA64.EFI ahead
  * of the entries, and does not go on to them when it returns, so this has to boot what OpenABL would
  * have. OpenABL installs its Device model's tree before it starts a file, from the \dtbs of that file's
- * own partition, which is why the ESP carries the DTBs too: that tree names the board here, the
- * entry's partition has the DTB, and the setting being the user's word, nothing is asked.
+ * own partition, which is why the ESP carries the DTBs too: that tree names the board here, and the
+ * setting being the user's word, nothing is asked. The DTB is the entry's partition's, or the ESP's if
+ * that has none for the model.
  *
  * Not done: UKIs in \EFI\Linux, entries that start an EFI program, the devicetree and overlay keys,
  * extlinux.conf, a menu of entries, the loader.conf timeout, and the Boot Loader Interface EFI
@@ -1046,10 +1047,10 @@ PutLine (
 
 // The lines around the list.
 #define PICKER_FRAME   8
-#define PICKER_SECONDS 60
+#define PICKER_SECONDS 30
 
 // Asks which of the devices the .dtb files on Fs are for this is. TRUE if one was picked, which
-// mDevice then names; FALSE if there was nothing to ask, or no key for a minute. Current is the model
+// mDevice then names; FALSE if there was nothing to ask, or no key in time. Current is the model
 // that boots without a pick, or NULL if there is none.
 STATIC BOOLEAN
 PickDevice (
@@ -1104,7 +1105,7 @@ PickDevice (
       PutLine (Columns, TEXT_NORMAL, "%s", Top + Window < Names.Count ? "  ..." : "");
       PutLine (Columns, TEXT_NORMAL, "Volume or arrow keys: move    Power or Enter: pick");
       PutLine (Columns, TEXT_NORMAL, "With no key for %d seconds it %s", PICKER_SECONDS,
-               Current ? "starts as:" : mOpenAbl ? "starts with OpenABL's devicetree." : "does not start.");
+               Current ? "starts as:" : "does not start.");
       PutLine (Columns, TEXT_NORMAL, "%s", Current ? Current : "");
     }
     switch (ReadKey ()) {
@@ -1146,8 +1147,7 @@ PickDevice (
 }
 
 // The devicetree to start an entry on Fs with, asking which board this is if need be. Asks once: the
-// entries after the first go by the same pick. FALSE if there is none, and the entry can't be started;
-// under OpenABL Dtb is then left empty, to keep the tree it installed.
+// entries after the first go by the same pick. FALSE if there is none, and the entry can't be started.
 STATIC BOOLEAN
 ChooseDtb (
   IN EFI_HANDLE    Fs,
@@ -1158,8 +1158,9 @@ ChooseDtb (
   BOOLEAN Key;
 
   // Its Device model setting decides, ahead of a pick made here and of any key: the volume keys are
-  // how its menu is used.
-  if (mOpenAbl && FindDtb (Fs, mFirmwareModel, Dtb)) {
+  // how its menu is used. It took that model's tree from this program's own partition, so a model found
+  // on neither is not its doing.
+  if (mOpenAbl && (FindDtb (Fs, mFirmwareModel, Dtb) || FindDtb (mOwnFs, mFirmwareModel, Dtb))) {
     return TRUE;
   }
   Key = MoveKeyWaiting ();
@@ -1176,10 +1177,7 @@ ChooseDtb (
     }
     FreePool (Current);
   }
-  if (!Dtb->Data && mOpenAbl) {
-    Log ("no devicetree on the entry's partition for this board; keeping OpenABL's");
-  }
-  return Dtb->Data || mOpenAbl;
+  return Dtb->Data != NULL;
 }
 
 // --- the initrd --------------------------------------------------------------------------------
@@ -1465,9 +1463,7 @@ Boot (
     FreePool (Name);
   }
   // Before the kernel gets its place, so that it stays clear of the memory the tree reserves.
-  if (Tree.Data) {
-    DtbInstall (&Tree);
-  }
+  DtbInstall (&Tree);
   BufferFree (&Tree);
   Image  = Kernel ? LoadKernel (V, E, Kernel, Size) : NULL;
   FreePool (Kernel);

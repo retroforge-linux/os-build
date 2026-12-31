@@ -61,7 +61,7 @@ XBOOTLDR partition, not every FAT partition. So the ESP carries retroforge's own
 - for the DTB, where OpenABL takes its Device model setting, it takes the `.dtb` in `\dtbs` on the
   entry's partition whose root `model` is that of the device picked earlier, else that of the tree
   the firmware installed, and applies the firmware's fix-ups (`EFI_DT_FIXUP_PROTOCOL`). With no match
-  it asks. It never boots with the firmware's own tree, only with one OpenABL installed;
+  it asks. It never boots with the firmware's own tree;
 - it inflates the gzip kernel (with libdeflate, compiled in) and passes the initramfs through the `LINUX_EFI_INITRD_MEDIA`
   `LoadFile2` handle, so any EFI-stub kernel boots.
 
@@ -71,7 +71,7 @@ XBOOTLDR partition, not every FAT partition. So the ESP carries retroforge's own
 - a volume or arrow key is down at boot, on any board without OpenABL. That is how a wrong pick is
   put right.
 
-Volume or arrow keys move, Power or Enter picks. After a minute without a key it boots the match; with
+Volume or arrow keys move, Power or Enter picks. After 30 seconds without a key it boots the match; with
 none it starts nothing, and the firmware goes on to its next boot option. It comes before the try is
 counted, so switching the device off there spends none. A
 pick is kept on the ESP in `\loader\blsboot-device`, so both slots use it, updates leave it alone and
@@ -95,8 +95,9 @@ but looks for it only on the file's own partition, so the ESP carries the slots'
 The loader finds that tree installed, sees from the firmware's ESRT that OpenABL started it, and
 boots what OpenABL would have: the same entry, the Device model's DTB from the entry's partition,
 one try counted, the splash handed over through OpenABL's own `EFI_DT_FIXUP_PROTOCOL`. It asks
-nothing and ignores the volume keys, which are how OpenABL's menu is used. Only with no Device model
-set, or one this build has no DTB for, does the picker come up.
+nothing and ignores the volume keys, which are how OpenABL's menu is used. A slot with no DTB for that
+model boots with the ESP's, the one OpenABL installed. Only with no Device model set, or one neither
+has a DTB for, does the picker come up; with no key it then starts nothing and returns to OpenABL.
 
 The root carries it as `/usr/lib/retroforge/boot/blsbootaa64.efi`. The card image always has it. On
 a device, the internal installer puts the new root's loader and DTBs on the ESP unless OpenABL started
