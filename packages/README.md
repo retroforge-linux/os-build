@@ -356,9 +356,9 @@ Current overlay (every `source.pin` here names a local PKGBUILD):
   backend).
 - `retroforge-gpu-priority/` — **local PKGBUILD**: our implicit Vulkan layer (`1.0`, its source is
   patch `0001`) that runs a game's queues at low GPU priority under `RETROFORGE_GAME_LOWPRIO=1`.
-- `retroforge-blsboot/` — **local PKGBUILD**: our UEFI loader for boards without OpenABL (`1.0`, its
-  source is the `local_sources:` beside the pin, plus OpenABL v1.3's `Base/` and `Core/Bls.c`
-  and libdeflate's decoder, compiled in from their tarballs). Installed as
+- `retroforge-blsboot/` — **local PKGBUILD**: our UEFI loader for boards without OpenABL (`1.0`, from
+  [retroforge-linux/blsboot](https://github.com/retroforge-linux/blsboot) at a pinned commit, with OpenABL
+  v1.3's `Base/` and `Core/Bls.c` and libdeflate's decoder compiled in from their tarballs). Installed as
   `/usr/lib/retroforge/boot/blsbootaa64.efi`; the ESP writers copy it to `\EFI\BOOT\BOOTAA64.EFI`,
   where OpenABL 1.4 starts it too (see `boot/README.md`, also for its device picker).
   GPL-3.0-or-later.

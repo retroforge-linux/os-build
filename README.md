@@ -294,7 +294,7 @@ the LICENSE file alone would misrepresent them:
 | UnhobbleX's `PhysXLoader.dll` (`packages/unhobblex/prebuilt.pin`, fetched, not in the tree) | **MIT**, its licence file ships beside it |
 | OptiScaler's `OptiScaler.dll` (`packages/optiscaler/prebuilt.pin`, fetched, not in the tree) | **GPL-3.0**, built by Vela from the source the pin names; its licence files ship beside it |
 | `apps/retroforge-splash/src/stb_truetype.h` | stb_truetype v1.26, **public domain** (Sean Barrett), vendored verbatim |
-| `packages/retroforge-blsboot/` | **GPL-3.0-or-later**: the loader compiles in OpenABL's code (GPL-3.0-or-later), so the program and its source here are under that license |
+| `packages/retroforge-blsboot/` | **GPL-3.0-or-later**: the loader compiles in OpenABL's code (GPL-3.0-or-later), so the program is under that license; its source is [retroforge-linux/blsboot](https://github.com/retroforge-linux/blsboot) |
 
 `apps/retroforge-splash` is a from-scratch implementation whose design is derived from Armada's
 `armada-splash` (GPL-2.0-or-later).

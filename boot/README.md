@@ -51,7 +51,8 @@ tries would still be booted first whenever the firmware listed its partition fir
 Firmware without OpenABL (edk2, U-Boot, a stock UEFI) starts `\EFI\BOOT\BOOTAA64.EFI` off the ESP
 and nothing else, and stock systemd-boot cannot boot this layout: it reads the ESP and one
 XBOOTLDR partition, not every FAT partition. So the ESP carries retroforge's own loader there,
-`packages/retroforge-blsboot`, which does with the same files what OpenABL does:
+[blsboot](https://github.com/retroforge-linux/blsboot) (`packages/retroforge-blsboot`), which does with the
+same files what OpenABL does:
 
 - it ranks the entries of every FAT partition on its own disk as one list, with OpenABL's own
   `Core/Bls.c` compiled in, and takes `loader.conf`'s default, else the first entry with tries left;

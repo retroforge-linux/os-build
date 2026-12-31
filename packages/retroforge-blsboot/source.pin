@@ -4,8 +4,8 @@
 # and installs the entry partition's DTB the way OpenABL installs its Device model's, asking which
 # device this is when the firmware does not say. blsboot.c's header says what it does and does not do.
 #
-# The source is ours, beside this pin (local_sources), except OpenABL's Base/ and Core/Bls.c +
-# Core/BootEntry.c, which are compiled in unchanged from the OpenABL tarball the PKGBUILD names, so
+# The source is ours, retroforge-linux/blsboot at the commit the PKGBUILD names, except OpenABL's Base/ and
+# Core/Bls.c + Core/BootEntry.c, which are compiled in unchanged from the OpenABL tarball named there, so
 # the ranking and the counting are OpenABL's own code. That makes the program GPL-3.0-or-later.
 # The kernel is unpacked by libdeflate's decoder (MIT), built from its release tarball: on our kernel
 # it takes 0.2 s of a little core and 0.06 s of the fastest, against 0.7 and 0.3 s for a plain decoder
@@ -20,4 +20,3 @@
 name: retroforge-blsboot
 pkgbuild_local: PKGBUILD
 pkgrel_suffix: 1
-local_sources: Makefile blsboot.c efi.h rt.c rt.h
