@@ -46,18 +46,19 @@ of a retail unit would still settle.
 | MANGMI Air Y Pro | sm8250-mangmi-air-y-pro | Nintendo | medium | official teaser render only |
 | MANGMI Pocket Max (+ modules) | sm8250-mangmi-pocket-max | Xbox | high | droix.net Pocket Max + modules |
 | KONKR Pocket FIT | sm8650-konkr-pf | Xbox | high | droix.net/product/konkr-pocket-fit/ |
-| KONKR Pocket FIT Elite | sm8750-konkr-pf-elite | Xbox | med-high | Notebookcheck: design identical to the Pocket FIT |
+| KONKR Pocket FIT Elite | sm8750-konkr-pf-elite | Xbox | high | photos of a unit, 2027-01-01 |
 
 Open: Pocket S special editions (real photos), Pocket DMG limited editions, Odin 2 Mini other
-colours / retail units, Thor Lite own photo, Air X per-MQ, Air Y / Y Pro retail photos, Pocket FIT
-Elite own photo, Pocket S Mini black unit.
+colours / retail units, Thor Lite own photo, Air X per-MQ, Air Y / Y Pro retail photos, Pocket S Mini black unit.
 
 # The menu buttons per board
 
 The rule on every board: Home opens the main menu (Guide), Back the quick bar (QuickAccess). On the RG DDS the
 house is the quick bar and R the main menu, chosen on the device 2026-12-27. Pressed and confirmed on the MANGMI
 Pocket Max, 2026-12-29. On the RG 47G1 the one Home/Back key is Guide and the other menu key the quick bar,
-pressed on the unit 2026-12-29.
+pressed on the unit 2026-12-29. On the KONKR Pocket FIT Elite the four squares are the main menu and the
+screen with an arrow the quick bar, confirmed on the unit 2027-01-01; "=" is the on-screen keyboard and K
+QuickAccess2, which no prompt shows (InputPlumber's konkr3 map).
 
 Prompts use one plain icon set (the plugin's button_icons.gd, drawn by make-buttons.py). While the board's own
 pad is in use, its menu buttons look as they do on it: `RETROFORGE_BUTTON_ICONS` in its profile, icons `dev_*`
@@ -81,7 +82,8 @@ does; the rest keep the plain icon. Printed on the boards, from product photos, 
 | AYANEO Pocket S, S2, S Mini, EVO, DS | | | dev_menu_lines | dev_windows | dev_aya, dev_equals; S2 dev_quad; EVO quickaccess; DS dev_screens, quickaccess, dev_list |
 | AYANEO Pocket ACE, MICRO 2 | | | dev_st_key | dev_se_key | dev_aya, dev_equals; ACE dev_quad, dev_turbo |
 | AYANEO Pocket DMG | | | dev_st_caption | dev_se_caption | dev_aya |
-| KONKR Pocket FIT, FIT Elite (1) | | | dev_menu_lines | dev_windows | dev_k, dev_equals, dev_quad, dev_screen_arrow |
+| KONKR Pocket FIT Elite | | | dev_menu_lines | dev_windows | dev_quad (main menu), dev_screen_arrow (quick bar), dev_equals (keyboard), dev_k |
+| KONKR Pocket FIT (1) | | | dev_menu_lines | dev_windows | dev_k, dev_equals, dev_quad, dev_screen_arrow |
 
 (1) No clear photo of its own: taken from its sibling. So are the Visionox and Rev Q variants.
 
