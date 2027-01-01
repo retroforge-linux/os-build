@@ -513,6 +513,15 @@ and `graphics_provider.json` is still the guest's. A guest older than the payloa
 snapshot (it could lack the glibc the payload links against) is mounted as it is, and so is any
 guest on an image built with `RETROFORGE_X86_MESA=0`.
 
+**Locales (2027-01-01).** The guest has `C.utf8` and no `en_US.UTF-8`. FEX opens the host's file when
+the guest has none at that path, so x86_64 programs read the image's own `/usr/lib/locale/locale-archive`
+(the format is the same on both: the guest's and the image's `C.utf8` are identical files). i386 glibc
+looks in `/usr/lib32/locale`, so the image has that as a link to `../lib/locale`. Without it a 32-bit game
+started outside pressure-vessel (Steam Linux Runtime 1.0) has no `en_US.UTF-8`: Half-Life 2 (220) put up
+"SetLocale('en_US.UTF-8') failed" with an OK button and waited for it, behind its own picture, so it
+looked stuck during start-up (Pocket FIT Elite). The box stays hidden because gamescope does not follow
+a game's dialogs while the shell names the window to show (`GAMESCOPECTRL_BASELAYER_WINDOW`).
+
 Each entry has a `URL` (a dated directory, `.../ArchLinux/2026-08-11/ArchLinux.sqsh`) and a `Hash`.
 That hash is FEX's XXH3-64 (`XXH3_64bits`, seed 0), in hex without leading zeros, not a sha256. The
 image checks it with `xxhsum -H3`, from the `xxhash` package (`rsync` already pulls it in; it is in

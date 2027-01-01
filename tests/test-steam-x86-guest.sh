@@ -644,6 +644,13 @@ helper fetch
 [ "$RC" = 1 ] && grep -q "either channel, distro and type or version, url and sha256" <<<"$ERR" && ok "refused" || bad "rc=$RC err=$ERR"
 settle
 
+# The guest has C.utf8 only, and FEX looks on the host for what the guest lacks. i386 glibc asks for
+# /usr/lib32/locale, which an aarch64 root has not got.
+CASE="locales for 32-bit programs"
+L="$ROOT/rootfs/overlay/usr/lib32/locale"
+[ -L "$L" ] && [ "$(readlink "$L")" = ../lib/locale ] \
+  && ok "/usr/lib32/locale is the image's /usr/lib/locale" || bad "$(ls -ld "$L" 2>&1)"
+
 echo
 echo "$PASS passed, $FAIL failed, $SKIP skipped"
 [ "$FAIL" -eq 0 ]

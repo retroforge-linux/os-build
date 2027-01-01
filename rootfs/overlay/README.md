@@ -52,6 +52,10 @@ stock polkit still prompts for.
 `usr/bin/pastebinit` uploads stdin or files to dpaste.com with the image's curl and prints the URL, for
 sharing logs from a shell: `dmesg | pastebinit`.
 
+**Locales for 32-bit x86 games**
+`usr/lib32/locale -> ../lib/locale`: where i386 glibc looks when FEX runs a 32-bit game
+(`docs/steam-arm64.md`, "x86 games: the FEX guest"). Nothing else is in `usr/lib32`.
+
 **Audio — ALSA UCM2 machine profiles**
 `usr/share/alsa/ucm2/Qualcomm/{sm4450,sm6115,sm7750,sm8250,sm8550,sm8650,sm8750}/<CARD>/` profiles,
 card-name-matched via relative symlinks under `conf.d/{ayaneo-ps2,eliza,sm8250,sm8450,sm8550,sm8750}/`
