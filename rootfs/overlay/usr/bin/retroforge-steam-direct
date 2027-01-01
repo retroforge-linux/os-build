@@ -79,6 +79,7 @@ import steam_tool  # noqa: E402
 import waits  # noqa: E402  (the clock, a game's update lock, a process's end: shared with the store helper)
 import shader_cache  # noqa: E402  (Steam's Fossilize recording, for shader-replay)
 import wine_end  # noqa: E402  (an Exit's leftover Wine helpers: shared with the store helper)
+import x11_root  # noqa: E402
 
 HOME = os.path.expanduser("~")
 DATA = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share")
@@ -1091,7 +1092,8 @@ def linux_plan(appid, app, lib, game, entry, exe, choice, flags):
     log(f"app {appid}: {entry['executable']} (Linux build) through FEX, TSO {'on' if tso == '1' else 'off'}, "
         + ("in Steam's scout runtime" if scout else f"without Steam's scout runtime (app {SCOUT_APP} is not installed)"))
     return {"command": command, "env": env, "workdir": workdir, "stamp": "", "waiting": bool(flags & 2),
-            "built": True, "prefix": "", "lib": lib, "build": "linux", "game": game}
+            "built": True, "prefix": "", "lib": lib, "build": "linux", "game": game, "args": args,
+            "unity": unity_build(exe)}
 
 
 def fex_config(folder, tool, root):
@@ -1224,6 +1226,48 @@ def restore_resolution(pid, display, was, now):
     if state and (state[1], state[2]) == now:
         xwayland(display, was)
         log(f"{display} has {was[0]}x{was[1]} again")
+
+
+# A LINUX UNITY GAME'S WINDOW. Unity 5's Linux player limits a resolution the game asks for in full screen
+# to the size it remembers of its own window, and in full screen only a change of that size tells it.
+# Here the window has the screen's size from the start, so the player remembers 0x0: Hue (5.3.6f1) asks
+# for 1920x1080 as it loads, logs "Clamping fullscreen resolution to 0 x 0" and shows only gray, every
+# render texture 0x0 (Pocket FIT, 2027-01-01; its window made a pixel lower and back gave it the size,
+# and its picture). Started in a window it remembers that one's size, so each Linux Unity game starts
+# in one of the screen's size, which looks like full screen: gamescope draws no borders. A game that
+# then asks for full screen gets it.
+UNITY_DATA = ("globalgamemanagers", "mainData", "data.unity3d")  # by Unity version; the last is packed
+UNITY_WINDOW_WORDS = ("-window-mode", "-popupwindow", "-batchmode")  # with -screen-*: the entry's own choice
+
+
+def unity_build(exe):
+    """True when exe is a Unity player: its <name>_Data folder is beside it (Hue.x86_64, Hue_Data)."""
+    return any(os.path.isfile(os.path.join(name + "_Data", data)) for name in {exe, os.path.splitext(exe)[0]}
+               for data in UNITY_DATA)
+
+
+def screen_size(display):
+    """(width, height) of the main output on display (a dual-screen board's X screen holds both), None
+    when it is not one of gamescope's X servers."""
+    state = (xwayland(display) if XWAYLAND else x11_root.xwayland_server(display, log)) if display else None
+    return tuple(state[1:]) if state else None
+
+
+def unity_window(appid, words, asked=None):
+    """The words that start a Linux Unity game in a window of the screen's size (A LINUX UNITY GAME'S
+    WINDOW), [] when its launch entry (words) says how itself or the size is not known. asked: the size
+    give_resolution has just asked for, which the X server has shortly after."""
+    if any(w.startswith("-screen-") or w in UNITY_WINDOW_WORDS for w in words):
+        return []
+    display = os.environ.get("DISPLAY", "")
+    size, end = screen_size(display), time.monotonic() + 1
+    while size and asked and size != asked and time.monotonic() < end:
+        time.sleep(0.05)
+        size = screen_size(display)
+    if not size:
+        return []
+    log(f"app {appid} is a Linux Unity game: started in a {size[0]}x{size[1]} window, the screen's size")
+    return ["-screen-fullscreen", "0", "-screen-width", str(size[0]), "-screen-height", str(size[1])]
 
 
 def game_child():
@@ -2020,8 +2064,10 @@ def run_built(appid, launch):
     if not synced and appid in CONFLICTED:
         synced, held = synced_unlocked(appid, lib, held, build, lambda: settle(appid, lib, build))
     mine = re.fullmatch(r"(\d+)x(\d+)", game_settings(appid)["resolution"])
+    mine = (int(mine.group(1)), int(mine.group(2))) if mine else None
     if mine:
-        give_resolution(appid, (int(mine.group(1)), int(mine.group(2))))
+        give_resolution(appid, mine)
+    window = unity_window(appid, launch["args"], mine) if launch.get("unity") else []
     fast = fastcores.prefix(log, f"app {appid}") if game_settings(appid)["cpus"] == "on" else []
     host = []
     if api:
@@ -2049,7 +2095,7 @@ def run_built(appid, launch):
         else:
             game_upscaler.take_out(launch["prefix"], log, f"app {appid}")
     try:
-        proc = subprocess.Popen(fast + host + launch["command"], cwd=launch["workdir"], env=steamcli_env() | env if host else env,
+        proc = subprocess.Popen(fast + host + launch["command"] + window, cwd=launch["workdir"], env=steamcli_env() | env if host else env,
                                 preexec_fn=game_child)
     except OSError as err:
         log(f"could not start app {appid}: {err}")

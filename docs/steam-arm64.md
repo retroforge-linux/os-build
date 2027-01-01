@@ -522,6 +522,16 @@ started outside pressure-vessel (Steam Linux Runtime 1.0) has no `en_US.UTF-8`: 
 looked stuck during start-up (Pocket FIT Elite). The box stays hidden because gamescope does not follow
 a game's dialogs while the shell names the window to show (`GAMESCOPECTRL_BASELAYER_WINDOW`).
 
+**Linux Unity games start in a window (2027-01-01).** Unity 5's Linux player limits the resolution a game
+asks for in full screen to the size it remembers of its own window, and in full screen only a change of
+that size tells it. Under gamescope the window has the screen's size from the start, so it remembers 0x0:
+Hue (383270, Unity 5.3.6f1) logged "Clamping fullscreen resolution to 0 x 0", failed to create every
+render texture and showed only gray (Pocket FIT Elite). `retroforge-steam-direct` therefore starts a Linux
+build with a `<program>_Data` folder with `-screen-fullscreen 0 -screen-width W -screen-height H`, W and H
+the size of the main screen or the one in Game settings > Resolution. That looks the same, since gamescope
+draws no borders, and a game that then asks for full screen gets it. A launch entry with window options of
+its own keeps them. `~/.config/unity3d/<company>/<game>/Player.log` has the player's sizes.
+
 Each entry has a `URL` (a dated directory, `.../ArchLinux/2026-08-11/ArchLinux.sqsh`) and a `Hash`.
 That hash is FEX's XXH3-64 (`XXH3_64bits`, seed 0), in hex without leading zeros, not a sha256. The
 image checks it with `xxhsum -H3`, from the `xxhash` package (`rsync` already pulls it in; it is in

@@ -1243,6 +1243,38 @@ rm -f "$T/linux.args"; direct "${LENV[@]}" -- run 5550
   && grep -q "in Steam's scout runtime" <<<"$ERR" \
   && ok "scout installed: FEX, the guest's bash on its run.sh, then the game (a script: through the bash)" || bad "rc=$RC args=$(cat "$T/linux.args" 2>&1) err=$ERR"
 rm -rf "$S/steamapps/common/SteamLinuxRuntime"; reset_built
+# A Unity build (its _Data folder beside its program) starts in a window of the screen's size (A LINUX
+# UNITY GAME'S WINDOW); any other, or one whose screen's size is not known, as its entry says.
+UX="$T/unity-xwayland.json"; echo '{"display": ":1", "id": 1, "width": 1920, "height": 1080}' >"$UX"
+UENV=("${LENV[@]}" DISPLAY=:1 RETROFORGE_STEAM_XWAYLAND="$UX" RETROFORGE_STEAM_DETACH=true)
+UGAME=("$GD/root/usr/bin/bash" "$B/bin/Game.sh")
+ulaunch() { reset_built; rm -f "$T/linux.args"; direct "$@" -- run 5550; }
+started() { [ "$RC" = 0 ] && [ "$(cat "$T/linux.args" 2>&1)" = "$(printf '%s\n' "${UGAME[@]}" "$@")" ]; }
+ulaunch "${UENV[@]}"
+started && ! grep -q "Linux Unity game" <<<"$ERR" && ok "not a Unity build: no window options" || bad "rc=$RC args=$(cat "$T/linux.args" 2>&1) err=$ERR"
+for data in globalgamemanagers mainData data.unity3d; do
+  mkdir -p "$B/bin/Game_Data"; : >"$B/bin/Game_Data/$data"; ulaunch "${UENV[@]}"
+  started -screen-fullscreen 0 -screen-width 1920 -screen-height 1080 && grep -q "app 5550 is a Linux Unity game: started in a 1920x1080 window" <<<"$ERR" \
+    && ok "a Unity build ($data): in a window of the screen's size" || bad "rc=$RC args=$(cat "$T/linux.args" 2>&1) err=$ERR"
+  rm -r "$B/bin/Game_Data"
+done
+mkdir -p "$B/bin/Game_Data"; : >"$B/bin/Game_Data/globalgamemanagers"
+direct "${UENV[@]}" -- game 5550 set resolution 1280x720; ulaunch "${UENV[@]}"
+started -screen-fullscreen 0 -screen-width 1280 -screen-height 720 && ok "with a resolution in Game settings: a window of that size" || bad "rc=$RC args=$(cat "$T/linux.args" 2>&1) err=$ERR"
+direct "${UENV[@]}" -- game 5550 set resolution default
+echo '{"display": ":0", "id": 0, "width": 1920, "height": 1080}' >"$UX"; ulaunch "${UENV[@]}"
+started && ok "not one of gamescope's X servers: no window options, the game starts" || bad "rc=$RC args=$(cat "$T/linux.args" 2>&1) err=$ERR"
+echo '{"display": ":1", "id": 1, "width": 1920, "height": 1080}' >"$UX"
+python3 - "$DIRECT" <<'PY' && ok "a launch entry with window options of its own keeps them" || bad "the entry's own window options"
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("direct", sys.argv[1])
+direct = importlib.util.module_from_spec(importlib.util.spec_from_loader("direct", loader)); loader.exec_module(direct)
+direct.screen_size = lambda display: (1920, 1080)
+assert direct.unity_window(1, ["-nolog"]) == ["-screen-fullscreen", "0", "-screen-width", "1920", "-screen-height", "1080"]
+for own in (["-screen-fullscreen", "1"], ["-screen-width", "800"], ["-window-mode", "exclusive"], ["-popupwindow"], ["-batchmode"]):
+    assert direct.unity_window(1, own) == [], own
+PY
+rm -r "$B/bin/Game_Data"; reset_built
 # A program that starts another in the background and exits (Braid's launcher): the launch waits for
 # the last of them, then syncs Steam Cloud's saves; the guest is held until then (A LINUX BUILD'S PROCESSES).
 cp "$FT/usr/bin/FEX" "$T/FEX.orig"
