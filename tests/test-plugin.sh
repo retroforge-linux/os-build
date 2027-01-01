@@ -785,8 +785,27 @@ import sys
 page = open(sys.argv[1] + "/downloads_page.gd").read()
 assert 'const FAILED := {"Installed": "Install failed", "Updated": "Update failed", "Uninstalled": "Uninstall failed"}' in page
 assert 'var what: String = h["what"] if h["ok"] else FAILED.get(h["what"], h["what"] + " failed")' in page
-assert '_add(str(game), "Updated", false, finished)' in page and '_remember(req.item.name, "Updated" if update else "Installed", req.success)' in page
+assert '_add(str(game), "Updated", false, finished, str(reasons.get(game, "")))' in page and '_remember(req.item.name, "Updated" if update else "Installed", req.success, why)' in page
 PYFAILED
+# A game that does not fit is refused (the store's NoSpace); the notification goes after a few seconds, so Finished keeps the
+# reason of every failed install and update (user, 2027-01-01).
+python3 - "$SRC" <<'PYWHY' \
+  && ok "Downloads > Finished keeps why an install or update failed, also the update run's" \
+  || bad "Downloads > Finished does not say why an install or update failed"
+import sys
+src = sys.argv[1]
+page = open(src + "/downloads_page.gd").read()
+done = page[page.index("func _on_install_completed("):]
+assert 'var why: String = lib.failure_reason(req.item) if not req.success and lib != null and lib.has_method("failure_reason") else ""' in done
+assert '"why": str(h.get("why", ""))})' in page and '"ok": ok, "at": at, "why": why})' in page
+assert '("\\n" + why.left(1).to_upper() + why.substr(1) if why != "" else "")' in page
+assert 'status["reasons"] if status.get("reasons") is Dictionary else {}' in page
+for f in ("library_store.gd", "library_steam.gd"):
+    lib = open(src + "/" + f).read()
+    run = lib[lib.index("InstallPause.remove(library_id, item.provider_app_id)  # started again"):lib.index("func can_cancel(")]
+    assert run.index("_failures.erase(item.provider_app_id)") < run.index("await runner.finished") < run.index("_failures[item.provider_app_id] = Runner.failure_text("), f
+    assert 'return _failures.get(item.provider_app_id, "")' in lib, f
+PYWHY
 # Guest Wi-Fi (user, 2026-12-22): a network with a login page opens it as it is joined, says so any other time, and
 # Settings > Network has the button while it lasts. The window goes back to the page it was opened from.
 python3 - "$SRC" <<'PYWIFI' \
@@ -6054,6 +6073,23 @@ func run() -> void:
 	icons.input_type_changed.emit(InputIconManager.InputType.GAMEPAD)
 	await frames()
 	check("a tap, then a button: still no hint", page._hint.is_visible_in_tree(), false)
+	# Why an install or update failed (a game that does not fit) stays in Finished and on disk.
+	var lib = load("res://plugins/retroforge/library_store.gd").new()
+	lib._failures["7"] = "not enough space: it needs 120.4 GB"
+	var big := LibraryLaunchItem.new()
+	big.name = "Big"
+	big.provider_app_id = "7"
+	var req := InstallManager.Request.new(lib, big)
+	req.success = false
+	page._on_install_completed(req)
+	var finished: Array = page._view("done").filter(func(r): return r.get("art", "") == "Big")
+	check("Finished says why an install failed", finished[0]["text"] if finished.size() == 1 else finished, "Big: Install failed, just now\\nNot enough space: it needs 120.4 GB")
+	page._note_background({"state": "done", "finished": 9999999999, "failed": ["Upd"], "reasons": {"Upd": "too big"}})
+	page.history.clear()
+	page._load_history()
+	check("and the update run's, read back from disk", page.history.slice(0, 2).map(func(h): return [h["name"], h["ok"], h["why"]]),
+		[["Upd", false, "too big"], ["Big", false, "not enough space: it needs 120.4 GB"]])
+	lib.free()
 	menu_sm.remove_state(other)
 	await create_timer(1.0).timeout
 	await press("ogui_east")

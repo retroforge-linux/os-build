@@ -32,6 +32,7 @@ var _installs := {}  # provider_app_id -> Runner
 var _cancelled := {}  # provider_app_id -> true: Main menu > Downloads' Cancel, no failure shown
 ## provider_app_id -> true: its last run was cancelled (or paused), what the game page's toast says
 ## instead of "failed" (OGUI patch 0081). Cleared when the game's next run starts.
+var _failures := {}  # app id -> why its last install or update failed
 var _was_cancelled := {}
 var _relist_pending := false
 ## Updates (as library_steam.gd's): the store helper's list of the installed games with one waiting.
@@ -303,6 +304,7 @@ func _run(item: LibraryLaunchItem, verb: String) -> bool:
 	var was := InstallPause.percent_of(library_id, item.provider_app_id)
 	InstallPause.remove(library_id, item.provider_app_id)  # started again: no longer paused
 	_was_cancelled.erase(item.provider_app_id)
+	_failures.erase(item.provider_app_id)
 	var runner := Runner.new()
 	runner.tool = tool
 	_installs[item.provider_app_id] = runner
@@ -324,7 +326,8 @@ func _run(item: LibraryLaunchItem, verb: String) -> bool:
 		logger.info("%s: %s cancelled" % [item.name, verb])
 	elif code != 0:
 		logger.warn("store %s %s %s exited %d: %s" % [store, verb, item.provider_app_id, code, result[1]])
-		notification_manager.show(Notification.new("%s: %s" % [item.name, Runner.failure_text(TITLES[store], code, result[1])]))
+		_failures[item.provider_app_id] = Runner.failure_text(TITLES[store], code, result[1])
+		notification_manager.show(Notification.new("%s: %s" % [item.name, _failures[item.provider_app_id]]))
 	# The card's installed state, also after a failure: an install fails after the game is in when
 	# what it runs in could not be fetched (DOOM 64 kept its Install button, Pocket FIT 2026-10-29).
 	library_manager.load_library.call_deferred(library_id)
@@ -355,6 +358,11 @@ func is_paused(item: LibraryLaunchItem) -> bool:
 ## Whether the game's last install or update was cancelled: the game page's toast (OGUI patch 0081).
 func was_cancelled(item: LibraryLaunchItem) -> bool:
 	return _was_cancelled.has(item.provider_app_id)
+
+
+## Why the game's last install or update failed ("" when it did not): Downloads > Finished keeps it.
+func failure_reason(item: LibraryLaunchItem) -> String:
+	return _failures.get(item.provider_app_id, "")
 
 
 func pause_install(item: LibraryLaunchItem) -> void:

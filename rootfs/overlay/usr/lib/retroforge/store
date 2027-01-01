@@ -165,10 +165,19 @@
 # for a Steam game, holding its steamcli lock; `store launch` for a GOG or Epic game, holding its own).
 # The next run picks up where it stopped. Each run writes what it does to <state>/retroforge/update.json
 # (state running|done|checked|failed|stopped|skipped, started, finished, current {name, percent}, updated,
-# failed, waiting, message), which Main menu > Downloads shows; `update-now` starts one in the same user
+# failed, reasons {a failed game: why}, waiting, message), which Main menu > Downloads shows; `update-now` starts one in the same user
 # unit (retroforge-store-update) as retroforge-session's, `update-stop` stops it.
 #
-# TEST SEAMS (tests/test-store.sh, tests/test-store-browser.sh): RETROFORGE_STORE_DATA (for <data>/retroforge/stores),
+# ROOM. An install or update that does not fit is refused before it downloads anything: two games queued on
+# a 64 GB card (66 and 120 GB, 32 GB free; Pocket FIT Elite, 2027-01-01) would have filled /home, saves and
+# settings with it. An install, resumed or new, leaves KEEP_FREE; an update of an installed game
+# KEEP_FREE_UPDATE. steamcli counts Steam's games itself (STEAMCLI_KEEP_FREE, its error `no_space`); for GOG
+# and Epic the store compares the size their tools report with what of the game is on disk (check_room).
+# What a download in another store process (the update run) still has to write counts too (note_left).
+# The error says how much is needed and free, and is never tried again.
+#
+# TEST SEAMS (tests/test-store.sh, tests/test-store-browser.sh): RETROFORGE_STORE_FREE (the bytes free,
+# instead of the disk's), RETROFORGE_STORE_DATA (for <data>/retroforge/stores),
 # RETROFORGE_STORE_PINS, RETROFORGE_STORE_TOOL_<NAME> (a tool's command, instead of the set-up one),
 # RETROFORGE_STEAM_ROOT, RETROFORGE_STEAM_COMPAT_TOOLS, RETROFORGE_STORE_RUNTIME (a runtime folder),
 # RETROFORGE_STORE_SETUP_WAIT (s, a first-launch step's time), RETROFORGE_STEAM_FEX (Steam's FEX tool folder),
@@ -274,6 +283,10 @@ class Offline(Failed):
 
 class Usage(Failed):
     code = 2
+
+
+class NoSpace(Failed):
+    """It does not fit on the disk (ROOM): trying again does not help."""
 
 
 def log(msg):
@@ -1269,18 +1282,127 @@ def http_json(url, token=None, headers=None):
         raise Failed(f"{url} sent no JSON: {err}")
 
 
+KEEP_FREE = 2 * 10**9
+KEEP_FREE_UPDATE = 256 * 10**6
+DOWNLOADING = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "retroforge", "downloading")
+
+
+def in_gb(size):
+    """120.4 GB, 2 GB, 256 MB."""
+    return f"{size / 1e9:.1f}".removesuffix(".0") + " GB" if size >= 1e9 else f"{size / 1e6:.0f} MB"
+
+
+def no_space(needed, free, keep, others=0):
+    """The NoSpace every store's refusal becomes, its text what OGUI shows."""
+    running = f", {in_gb(others)} for the download already running" if others > 0 else ""
+    return NoSpace(f"not enough space: it needs {in_gb(needed)}{running} plus {in_gb(keep)} kept free for saves, "
+                   f"and {in_gb(free)} is free")
+
+
+def free_space(path):
+    """The bytes free where path is, or will be."""
+    seam = os.environ.get("RETROFORGE_STORE_FREE")
+    if seam:
+        return int(seam)
+    while not os.path.exists(path):
+        path = os.path.dirname(path)
+    disk = os.statvfs(path)
+    return disk.f_bavail * disk.f_frsize
+
+
+def on_disk(folder):
+    """The bytes the files in folder take: their blocks, as an unfinished file can have its full length."""
+    total = 0
+    for top, _dirs, files in os.walk(folder):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(top, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def note_left(store, left):
+    """What this process's download still has to write, for the room others check (0: it is over)."""
+    path = os.path.join(DOWNLOADING, f"{os.getpid()}-{store}")
+    try:
+        if left <= 0:
+            os.remove(path)
+            return
+        os.makedirs(DOWNLOADING, exist_ok=True)
+        part = os.path.join(DOWNLOADING, f".{os.getpid()}")
+        with open(part, "w", encoding="utf-8") as f:
+            f.write(str(int(left)))
+        os.replace(part, path)
+    except OSError:
+        pass
+
+
+def downloads_left(but=None):
+    """What the downloads of other store processes still have to write; without the store `but`'s."""
+    total = 0
+    try:
+        names = os.listdir(DOWNLOADING)
+    except OSError:
+        return 0
+    for name in names:
+        pid, _, store = name.partition("-")
+        left = read_text(os.path.join(DOWNLOADING, name))
+        if pid.isdigit() and int(pid) != os.getpid() and store != but and left.isdigit():
+            try:
+                os.kill(int(pid), 0)
+            except OSError:  # one that was killed
+                continue
+            total += int(left)
+    return total
+
+
+def noting_left(store, needed, progress):
+    """progress(done, total), with what is left of needed noted (note_left)."""
+    def noted(done, total):
+        note_left(store, needed * (total - done) // max(total, 1))
+        progress(done, total)
+    note_left(store, needed)
+    return noted
+
+
+def check_room(folder, size, keep):
+    """What of a game's size bytes is still to be written into folder; NoSpace when that does not fit."""
+    needed, free, others = max(0, size - on_disk(folder)), free_space(folder), downloads_left()
+    if needed and needed + others + keep > free:
+        raise no_space(needed, free, keep, others)
+    return needed
+
+
+# What gogdl and legendary print on stdout when their own check finds too little room; gogdl gives no
+# figures, and its Linux installs go ahead all the same.
+TOOL_NO_SPACE = re.compile(r"not enough (?:available )?disk space(?:! ([\d.]+) GiB < ([\d.]+) GiB)?", re.I)
+
+
+def tool_no_space(line):
+    """The NoSpace a line of the tool's stdout is, else None."""
+    m = TOOL_NO_SPACE.search(line)
+    if not m:
+        return None
+    if m.group(1):
+        return NoSpace(f"not enough space: it needs {in_gb(float(m.group(2)) * 2**30)}, "
+                       f"and {in_gb(float(m.group(1)) * 2**30)} is free")
+    return NoSpace(f"not enough space: it does not fit in the {in_gb(free_space(GAMES))} that is free")
+
+
 STOPPED = []  # set once TERM or INT stopped a download: the player cancelled, so nothing tries again
 
 
 def follow(name, args, progress_re, progress, env=None):
     """The tool's download (install), progress(percent, 100) as it goes: (exit status, its last error
-    line, else its last line: a crash logs no ERROR, only a traceback ending in the exception). TERM or
-    INT here stops it the way its own Ctrl-C does: SIGINT to its whole process group."""
+    line, else its last line: a crash logs no ERROR, only a traceback ending in the exception). NoSpace
+    when the tool refuses for that. TERM or INT here stops it the way its own Ctrl-C does: SIGINT to its
+    whole process group."""
     cmd = tool_command(name)
     if not cmd:
         raise NotReady(f"{name} is not set up")
-    proc = subprocess.Popen(cmd + args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                            env=env, start_new_session=True)
+    proc = subprocess.Popen(cmd + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            errors="replace", env=env, start_new_session=True)
 
     def stop(_sig, _frame):
         STOPPED.append(1)
@@ -1291,6 +1413,9 @@ def follow(name, args, progress_re, progress, env=None):
         threading.Timer(20, lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL)).start()
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, stop)
+    refused = []
+    reader = threading.Thread(target=lambda: refused.extend(filter(None, map(tool_no_space, proc.stdout))), daemon=True)
+    reader.start()
     error = last = ""
     for line in proc.stderr:
         m = re.search(progress_re, line)
@@ -1301,18 +1426,22 @@ def follow(name, args, progress_re, progress, env=None):
             log(error)
         elif line.strip():
             last = line.strip()
-    return proc.wait(), error or last
+    code = proc.wait()
+    reader.join(5)
+    if refused:
+        raise refused[0]
+    return code, error or last
 
 
 def install_tries(install_once):
     """install_once(), again after a failure, FETCH_TRIES times in all: both tools resume a download
     where it broke off. DOOM 64's legendary install died on a network stall with a traceback and
     exit 1, and the same command a minute later installed it in 10 s (Pocket FIT, 2026-10-29). Not
-    after the player's cancel, nor when the store refuses the sign-in."""
+    after the player's cancel, nor when the store refuses the sign-in or the game does not fit."""
     for attempt in range(1, FETCH_TRIES + 1):
         try:
             return install_once()
-        except NotReady:
+        except (NotReady, NoSpace):
             raise
         except Failed as err:
             if STOPPED or attempt == FETCH_TRIES:
@@ -1605,8 +1734,34 @@ class Epic:
         cats = {c.get("path") for c in item.get("metadata", {}).get("categories", []) if isinstance(c, dict)}
         return not cats or ("games" in cats and "digitalextras" not in cats)
 
+    def disk_size(self, gid):
+        """The bytes Epic's newest version of the game takes, from legendary's info; 0 when it does not say."""
+        try:
+            return int(json.loads(self.run(["info", gid, "--platform", "Windows", "--json"], check=True).stdout)
+                       ["manifest"]["disk_size"])
+        except NotReady:
+            raise
+        except (Failed, ValueError, KeyError, TypeError) as err:
+            log(f"epic {gid}: its size is not known ({err}): only legendary checks the space")
+            return 0
+
+    def folder(self, gid):
+        """Where legendary puts the game: where it is installed, else the FolderName Epic gives it."""
+        meta = read_json(os.path.join(self.cfg, "metadata", f"{gid}.json"), {})
+        try:
+            name = meta["metadata"]["customAttributes"]["FolderName"]["value"]
+        except (KeyError, TypeError):
+            name = gid
+        return self.installed().get(gid, {}).get("install_path") or os.path.join(GAMES, self.name, str(name))
+
+    def with_room(self, gid, keep, progress):
+        """progress, once the game fits (ROOM), also noting what is left to write."""
+        size = self.disk_size(gid)  # asked first: it also fetches the metadata folder() reads
+        return noting_left(self.name, check_room(self.folder(gid), size, keep), progress)
+
     def install(self, gid, progress):
         base = os.path.join(GAMES, self.name)
+        progress = self.with_room(gid, KEEP_FREE_UPDATE if gid in self.installed() else KEEP_FREE, progress)
         os.makedirs(base, mode=0o700, exist_ok=True)
         code, error = follow(self.tool, ["-y", "install", gid, "--platform", "Windows", "--base-path", base,
                                                     "--skip-sdl", "--skip-dlcs", "--max-shared-memory", MAX_MEMORY_MIB,
@@ -1630,6 +1785,7 @@ class Epic:
         it fetches only what changed). legendary exits 0 also when it failed, and 1 when the new version
         changed no file ("Download size is 0", after it has recorded that version): installed.json decides."""
         was = self.installed().get(gid, {}).get("version")
+        progress = self.with_room(gid, KEEP_FREE_UPDATE, progress)
         code, error = follow(self.tool, ["-y", "install", gid, "--update-only", "--platform", "Windows", "--skip-sdl",
                                          "--skip-dlcs", "--max-shared-memory", MAX_MEMORY_MIB, "--max-workers", MAX_WORKERS],
                              r"= Progress: (\d+(?:\.\d+)?)%", progress, env=self.env)
@@ -1929,6 +2085,14 @@ class Gog:
         """The build gogdl's info names: its build id, else (a Linux installer) its version."""
         return str(info.get("buildId", "") or info.get("versionName", ""))
 
+    @staticmethod
+    def disk_size(info):
+        """The bytes the build gogdl's info names takes: a Linux installer's disk_size, else the files of
+        every language (`*`) and the English ones (--lang en-US)."""
+        size = info.get("size") if isinstance(info.get("size"), dict) else {"*": info}
+        return sum(int(part.get("disk_size") or 0) for lang, part in size.items()
+                   if (lang == "*" or lang.startswith("en")) and isinstance(part, dict))
+
     def check(self):
         """The installed games, each with whether GOG's newest build of its platform (gogdl info) is not
         the one installed (its record's build, else its etag). A game gogdl cannot ask is left out."""
@@ -1965,10 +2129,15 @@ class Gog:
             raise Failed(f"GOG lists no {platform.title()} build of it")
         support = os.path.join(DATA, "gog-support", gid)
         if platform == "linux":  # its own folder: gogdl names every Linux-only game UnknownGame
-            linux_tools()
             base, extra, done = self.linux_base(gid), [], "start.sh"
         else:
             base, extra, done = os.path.join(GAMES, self.name), ["--support", support], f"goggame-{gid}.info"
+        # The other build over this one is an install: both are on disk until the new one is in.
+        had = read_json(self.records, {}).get(gid, {}).get("path") == os.path.join(base, folder)
+        progress = noting_left(self.name, check_room(os.path.join(base, folder), self.disk_size(info),
+                                                     KEEP_FREE_UPDATE if had else KEEP_FREE), progress)
+        if platform == "linux":
+            linux_tools()
         os.makedirs(base, mode=0o700, exist_ok=True)
         log(f"gog {gid}: installing its {platform.title()} build")
         # A Windows build on the first 90% of the bar, the runtimes it names (FIRST LAUNCH) on the rest.
@@ -2511,17 +2680,37 @@ def steamcli_credentials():
     return os.path.join(config, "credentials.json")
 
 
-def steamcli(args, on_event=None, library=False, stop_fd=None, timeout=None):
+def steam_no_space(space, keep, message):
+    """steamcli's no_space figures as NoSpace, GOG's and Epic's downloads (in its keep_free) told from keep."""
+    try:
+        needed, free, kept, others = (int(space[k]) for k in ("needed", "free", "keep_free", "others"))
+    except (TypeError, KeyError, ValueError):
+        return NoSpace(message)
+    return no_space(needed, free, keep, others + kept - keep)
+
+
+def note_steam(ev):
+    """A steamcli progress event's rest, for the room GOG's and Epic's downloads check."""
+    try:
+        note_left("steam", int(ev["write_total"]) - int(ev["written"]))
+    except (KeyError, TypeError, ValueError):
+        pass
+
+
+def steamcli(args, on_event=None, library=False, stop_fd=None, timeout=None, keep=KEEP_FREE_UPDATE):
     """The `result` data of `steamcli --json ARGS`, its other events to on_event as they come. TERM or INT
     here, stdin closing (stop_fd) or the timeout stop it as its own Ctrl-C does (a download finishes the
-    chunks in flight). Its `error` raises: NotReady when it is not signed in, Offline without the network."""
+    chunks in flight). A download leaves keep bytes free (ROOM). Its `error` raises: NotReady when it is
+    not signed in, Offline without the network, NoSpace."""
     if not shutil.which(STEAMCLI):
         raise NotReady("steamcli is not installed")
     if not clock_set():
         raise Offline(CLOCK_NOT_SET)
     cmd = [STEAMCLI, "--json"] + (["--library", STEAM_ROOT] if library else []) + list(args)
     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, env=dict(os.environ, STEAMCLI_TOKEN_STORE="file"), start_new_session=True)
+                            text=True, start_new_session=True,
+                            env=dict(os.environ, STEAMCLI_TOKEN_STORE="file",
+                                     STEAMCLI_KEEP_FREE=str(keep + downloads_left(but="steam"))))
 
     def stop(*_):
         STOPPED.append(1)
@@ -2561,9 +2750,13 @@ def steamcli(args, on_event=None, library=False, stop_fd=None, timeout=None):
                 on_event(ev)
         elif ev.get("type") == "error":
             error = ev
-        elif on_event:
-            on_event(ev)
+        else:
+            if ev.get("type") == "progress":
+                note_steam(ev)
+            if on_event:
+                on_event(ev)
     proc.wait()
+    note_left("steam", 0)
     if timer:
         timer.cancel()
     reader.join(5)
@@ -2575,6 +2768,8 @@ def steamcli(args, on_event=None, library=False, stop_fd=None, timeout=None):
             raise Offline(CLOCK_NOT_SET)
         if code in ("network", "no_content_servers"):
             raise Offline(f"could not reach Steam: {message}")
+        if code == "no_space":
+            raise steam_no_space(error.get("space"), keep, message)
         raise Failed("cancelled" if code in ("cancelled", "stopped") else message)
     if proc.returncode != 0:
         last = next((e.strip() for e in reversed(errors) if e.strip()), f"exit {proc.returncode}")
@@ -2725,6 +2920,7 @@ def steam_install(appid):
     log(f"steam {appid}: installing its {build.title()} build" + (f" from branch {branch}" if branch else ""))
     on_branch = ["--branch", branch] if branch else []
     progress = percent_printer(0, 80)
+    keep = KEEP_FREE_UPDATE if steam_unfinished(appid) is False else KEEP_FREE  # False: installed
 
     step = [""]
 
@@ -2764,7 +2960,7 @@ def steam_install(appid):
 
     def fetch():
         try:
-            steamcli(["install", appid, "--os", build] + on_branch, on_event, library=True)
+            steamcli(["install", appid, "--os", build] + on_branch, on_event, library=True, keep=keep)
         except Failed as err:
             # The other build is in (Game settings > Build): steamcli installs one per library. Its
             # uninstall takes the game's folder only: the prefix and shader cache stay, saves with them.
@@ -2772,7 +2968,7 @@ def steam_install(appid):
                 raise
             log(f"steam {appid}: removing the build installed, for its {build.title()} build")
             steamcli(["uninstall", appid, "--yes"], library=True)
-            steamcli(["install", appid, "--os", build] + on_branch, on_event, library=True)
+            steamcli(["install", appid, "--os", build] + on_branch, on_event, library=True, keep=keep)
     say_step("preparing")
     install_tries(install_once)
     say_step("setting_up")  # what runs the build: Proton and the runtime, or FEX and the x86 guest
@@ -2877,6 +3073,7 @@ def update_store_game(store, obj, gid, progress):
         as_installed(obj, gid)
         install_tries(lambda: obj.update(gid, progress))
     finally:
+        note_left(store, 0)
         os.close(fd)
     updates_done(store, [gid])
 
@@ -3055,7 +3252,7 @@ def update_all(scheduled=False):
     os.makedirs(os.path.dirname(UPDATE_PID), exist_ok=True)
     with open(UPDATE_PID, "w") as f:
         f.write(f"{os.getpid()}\n")
-    updated, failed, shown = [], [], [0.0, None]
+    updated, failed, reasons, shown = [], [], {}, [0.0, None]
     update_status(state="running", started=started)
 
     def show(name, percent, force=False):
@@ -3084,7 +3281,7 @@ def update_all(scheduled=False):
                 state = "checked"
                 continue
             if store == "steam":
-                steam_update_games(waiting, show, updated, failed)
+                steam_update_games(waiting, show, updated, failed, reasons)
                 continue
             obj = STORES[store]()
             for app in waiting:
@@ -3108,6 +3305,7 @@ def update_all(scheduled=False):
                         break
                     log(f"{store} {gid}: could not update: {err}")
                     failed.append(name)
+                    reasons[name] = str(err)
         if state == "checked":
             log(f"automatic updates are off: {len(waiting_names())} waiting")
         if STOPPED:
@@ -3123,16 +3321,16 @@ def update_all(scheduled=False):
         if updated:
             log("updated: " + ", ".join(updated))
         update_status(state=state, started=started, finished=int(time.time()), updated=updated,
-                      failed=failed, message=message, waiting=waiting_names())
+                      failed=failed, reasons=reasons, message=message, waiting=waiting_names())
 
 
-def steam_update_games(waiting, show, updated, failed):
+def steam_update_games(waiting, show, updated, failed, reasons):
     """Steam's part of update_all: steamcli updates the games waiting (its own lock skips one already
     being worked on), all of them when it cannot say which (waiting None); a new version's shader
     pre-cache follows."""
     if waiting == []:
         return
-    names, outcomes, fresh = {}, [], []
+    names, outcomes, fresh = {a["app_id"]: str(a.get("name") or a["app_id"]) for a in waiting or []}, [], []
 
     def on_event(ev):
         kind = ev.get("type")
@@ -3146,12 +3344,22 @@ def steam_update_games(waiting, show, updated, failed):
             steamcli(["update", "--all"], on_event, library=True)
         else:
             steamcli(["update"] + [str(a["app_id"]) for a in waiting], on_event, library=True)
+    except (NotReady, Offline):
+        raise
+    except Failed:
+        # Only some games failed (one does not fit): said below, and GOG's and Epic's still get their turn.
+        if STOPPED or not any(o.get("error") for o in outcomes):
+            raise
     finally:
         def name(o):
             return str((o.get("outcome") or {}).get("name") or names.get(o.get("app_id")) or o.get("app_id"))
         fresh = [o for o in outcomes if o.get("outcome") and not o["outcome"].get("up_to_date")]
         updated.extend(name(o) for o in fresh)
-        failed.extend(name(o) for o in outcomes if o.get("error"))
+        for o in (o for o in outcomes if o.get("error")):
+            why = str(steam_no_space(o["space"], KEEP_FREE_UPDATE, o["error"]) if o.get("space") else o["error"])
+            log(f"steam {o.get('app_id')}: could not update: {why}")
+            failed.append(name(o))
+            reasons[name(o)] = why
         updates_done("steam", [o["app_id"] for o in outcomes if o.get("outcome") and str(o.get("app_id", "")).isdigit()])
     for o in fresh:  # a new version may come with a new pre-cache
         if o.get("app_id") and installed_os(str(o["app_id"])) != "linux":
@@ -3629,7 +3837,10 @@ def main(argv):
             # never downloads the runtime: without it the install fails, and installing again
             # finds the game there and fetches only the rest.
             as_installed(store, rest[0])
-            install_tries(lambda: store.install(rest[0], percent_printer(0, 80)))
+            try:
+                install_tries(lambda: store.install(rest[0], percent_printer(0, 80)))
+            finally:
+                note_left(store.name, 0)
             if store.platform(rest[0]) != "linux":  # a Linux build runs in none of them (LINUX BUILDS)
                 runtime_dir(percent_printer(80, 85))
                 proton_dir(progress=percent_printer(85, 99), update=True)

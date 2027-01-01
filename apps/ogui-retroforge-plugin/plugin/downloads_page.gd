@@ -243,11 +243,13 @@ static func last_update_text(status: Dictionary, now: int) -> String:
 	match str(status.get("state", "")):
 		"done":
 			var updated: Array = status.get("updated", [])
-			if updated.is_empty():
+			var failed: Array = status.get("failed", [])
+			if not updated.is_empty():
+				text = "Last checked %s: updated %s." % [when, ", ".join(updated)]
+			elif failed.is_empty():
 				text = "Last checked %s: everything was up to date." % when
 			else:
-				text = "Last checked %s: updated %s." % [when, ", ".join(updated)]
-			var failed: Array = status.get("failed", [])
+				text = "Last checked %s." % when
 			if not failed.is_empty():
 				text += " Could not update %s." % ", ".join(failed)
 		"failed":
@@ -361,8 +363,9 @@ func _view(id: String) -> Array:
 			for i in history.size():
 				var h: Dictionary = history[i]
 				var what: String = h["what"] if h["ok"] else FAILED.get(h["what"], h["what"] + " failed")
-				rows.append({"key": "h%d" % i, "kind": "label", "text": "%s: %s, %s" % [h["name"], what, ago(h["at"], now)],
-					"art": h["name"]})
+				var why := str(h.get("why", ""))
+				rows.append({"key": "h%d" % i, "kind": "label", "art": h["name"],
+					"text": "%s: %s, %s" % [h["name"], what, ago(h["at"], now)] + ("\n" + why.left(1).to_upper() + why.substr(1) if why != "" else "")})
 			if rows.is_empty():
 				rows.append({"key": "none", "kind": "label", "text": "Nothing has finished yet."})
 	return rows
@@ -673,7 +676,7 @@ func _load_history() -> void:
 	for h in data.get("entries", []):
 		if h is Dictionary and h.has("name"):
 			history.append({"name": str(h["name"]), "what": str(h.get("what", "")), "ok": bool(h.get("ok", true)),
-				"at": int(h.get("at", 0))})
+				"at": int(h.get("at", 0)), "why": str(h.get("why", ""))})
 
 
 func _save_history() -> void:
@@ -695,8 +698,9 @@ func _note_background(status: Dictionary) -> void:
 	_bg_seen = finished
 	for game in status.get("updated", []):
 		_add(str(game), "Updated", true, finished)
+	var reasons: Dictionary = status["reasons"] if status.get("reasons") is Dictionary else {}
 	for game in status.get("failed", []):
-		_add(str(game), "Updated", false, finished)
+		_add(str(game), "Updated", false, finished, str(reasons.get(game, "")))
 	_save_history()
 
 
@@ -792,14 +796,14 @@ func _show_hint() -> void:
 	_hint.get_parent().visible = true
 
 
-func _add(item_name: String, what: String, ok: bool, at: int) -> void:
-	history.push_front({"name": item_name, "what": what, "ok": ok, "at": at})
+func _add(item_name: String, what: String, ok: bool, at: int, why: String = "") -> void:
+	history.push_front({"name": item_name, "what": what, "ok": ok, "at": at, "why": why})
 	if history.size() > HISTORY:
 		history.resize(HISTORY)
 
 
-func _remember(item_name: String, what: String, ok: bool) -> void:
-	_add(item_name, what, ok, int(Time.get_unix_time_from_system()))
+func _remember(item_name: String, what: String, ok: bool, why: String = "") -> void:
+	_add(item_name, what, ok, int(Time.get_unix_time_from_system()), why)
 	_save_history()
 	activity_changed.emit()
 
@@ -813,7 +817,8 @@ func _on_install_completed(req) -> void:
 	if not req.success and lib != null and lib.has_method("was_cancelled") and lib.was_cancelled(req.item):
 		_remember(req.item.name, "Update cancelled" if update else "Install cancelled", true)  # Cancel: not a failure
 		return
-	_remember(req.item.name, "Updated" if update else "Installed", req.success)
+	var why: String = lib.failure_reason(req.item) if not req.success and lib != null and lib.has_method("failure_reason") else ""
+	_remember(req.item.name, "Updated" if update else "Installed", req.success, why)
 
 
 func _on_uninstall_completed(req) -> void:

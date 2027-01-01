@@ -238,6 +238,14 @@ elif a[0] == "list-installed":  # --check-updates --csv: legendary 0.21.1's colu
     for app, g in installed.items():
         have = g.get("version", "v1")
         print(f"{app},{g.get('title', 'Game Two')},{have},{'v2' if new else have},{new is not None and have != 'v2'},1,{g['install_path']},Windows")
+elif a[0] == "info":
+    if os.environ.get("FAKE_EPIC_SIZE"):
+        print(json.dumps({"game": {}, "manifest": {"disk_size": int(os.environ["FAKE_EPIC_SIZE"])}, "install": {}}))
+elif a[0] == "install" and os.environ.get("FAKE_TOOL_NO_SPACE"):  # 0.21.1's own refusal
+    print("Installation requirements check returned the following results:\n"
+          " ! Failure: Not enough available disk space! 29.80 GiB < 61.47 GiB", flush=True)
+    print("[cli] CRITICAL: Installation cannot proceed, exiting.", file=sys.stderr)
+    sys.exit(1)
 elif a[0] == "install" and "--update-only" in a:
     app = a[1]
     see_folder(app)
@@ -316,10 +324,16 @@ elif a == ["auth"]:
     print(json.dumps(creds) if os.path.exists(auth) and not refresh else "null")
 elif a[0] == "info" and a[a.index("--os") + 1] == "linux":
     # gogdl's Linux manager names the folder from the Windows build: UnknownGame without one (game 3)
-    print(json.dumps({"folder_name": "UnknownGame" if a[1] == "3" else f"Game {a[1]}", "versionName": "1.0 linux"}))
+    print(json.dumps({"folder_name": "UnknownGame" if a[1] == "3" else f"Game {a[1]}", "versionName": "1.0 linux",
+                      "disk_size": int(os.environ.get("FAKE_GOG_SIZE", "0"))}))
 elif a[0] == "info":
     print(json.dumps({"folder_name": "Game One" if a[1] == "1" else f"Game {a[1]}", "buildId": os.environ.get("FAKE_GOG_BUILD", "b1"),
-                      "versionEtag": "e1", "versionName": "1.2"}))
+                      "versionEtag": "e1", "versionName": "1.2", "size": {
+                          "*": {"download_size": 1, "disk_size": int(os.environ.get("FAKE_GOG_SIZE", "0"))},
+                          "en-US": {"download_size": 1, "disk_size": 3 * 10**6}, "de-DE": {"download_size": 1, "disk_size": 10**12}}}))
+elif a[0] == "download" and os.environ.get("FAKE_TOOL_NO_SPACE"):  # 1.3.1's own refusal
+    print("Unable to proceed, Not enough disk space", flush=True)
+    sys.exit(2)
 elif a[0] == "redist":  # GOG's dependency repository: the installers under __redist, a manifest naming what is there
     path, ids = a[a.index("--path") + 1], a[a.index("--ids") + 1].split(",")
     if os.environ.get("FAKE_REDIST_FAIL"):
@@ -1016,6 +1030,101 @@ proc.terminate()
 out, err = proc.communicate(timeout=60)
 ok(proc.returncode != 0 and "trying again" not in err and len([c for c in calls() if c[0] == "legendary" and "install" in c]) == 1,
    "a cancelled install is not tried again", err[-300:])
+
+CASE = "no room (epic)"
+# A game that does not fit is refused before its download, with the figures, and not tried again. 2 GB stay
+# free after an install, 256 MB after an update.
+GB, MB = 10**9, 10**6
+
+
+def said(r):
+    return (r.stderr.splitlines() or [""])[-1]
+
+
+def tool_runs(tool, verb):
+    return [c for c in calls() if c[0] == tool and verb in c]
+
+
+def room(size, free, **env):
+    return dict({"FAKE_EPIC_SIZE": str(size), "FAKE_GOG_SIZE": str(size), "RETROFORGE_STORE_FREE": str(free)}, **env)
+
+
+reset_calls()
+r = store("epic", "install", "Big", env=room(120 * GB + 400 * MB, 31 * GB + 800 * MB))
+ok(r.returncode == 1 and said(r) == "store: not enough space: it needs 120.4 GB plus 2 GB kept free for saves, and 31.8 GB is free",
+   "120 GB on a card with 32 GB free: how much it needs and how much is free", r.stderr)
+ok(not tool_runs("legendary", "install") and "trying again" not in r.stderr and not os.path.exists(os.path.join(DATA, "games", "epic", "Big")),
+   "nothing downloaded, no folder left, not tried again", str(calls()) + r.stderr)
+r = store("epic", "install", "Big", env=room(30 * GB + 1, 32 * GB))
+ok(r.returncode == 1 and not tool_runs("legendary", "install"), "one byte too many for the 2 GB to stay free: refused", r.stderr)
+r = store("epic", "install", "Big", env=room(30 * GB, 32 * GB))
+ok(r.returncode == 0 and len(tool_runs("legendary", "install")) == 1, "just fitting: installed", r.stderr)
+store("epic", "uninstall", "Big")
+big = os.path.join(DATA, "games", "epic", "Big Game")  # where legendary puts it: its FolderName
+os.makedirs(os.path.join(CONF, "legendary", "metadata"), exist_ok=True)
+json.dump({"metadata": {"customAttributes": {"FolderName": {"type": "STRING", "value": "Big Game"}}}},
+          open(os.path.join(CONF, "legendary", "metadata", "Big.json"), "w"))
+os.makedirs(os.path.join(big, "Data"))
+with open(os.path.join(big, "Data", "a.pak"), "wb") as f:  # 4 MiB of it written, its length 100 MiB
+    f.write(b"x" * (4 << 20))
+    f.flush()
+    os.fsync(f.fileno())
+    f.truncate(100 << 20)
+reset_calls()
+r = store("epic", "install", "Big", env=room(10 << 20, 2 * GB + (5 << 20)))
+ok(r.returncode == 1 and "it needs 6 MB plus 2 GB" in said(r) and not tool_runs("legendary", "install"),
+   "resumed: what is on disk is not counted again, by its blocks and not its length", r.stderr)
+r = store("epic", "install", "Big", env=room(10 << 20, 2 * GB + (7 << 20)))
+ok(r.returncode == 0, "resumed, with room for the rest only: installed", r.stderr)
+store("epic", "uninstall", "Big")
+store("epic", "install", "Upd")
+reset_calls()
+r = store("epic", "update", "Upd", env=room(GB, GB + 255 * MB))
+ok(r.returncode == 1 and "it needs 1 GB plus 256 MB kept free for saves, and 1.3 GB is free" in said(r) and not tool_runs("legendary", "install")
+   and "version" not in json.load(open(os.path.join(CONF, "legendary", "installed.json")))["Upd"],
+   "an update that does not fit: refused, the game installed as it was", r.stderr)
+r = store("epic", "update", "Upd", env=room(GB, GB + 256 * MB))
+ok(r.returncode == 0 and len(tool_runs("legendary", "--update-only")) == 1, "an update leaves 256 MB, not 2 GB", r.stderr)
+store("epic", "uninstall", "Upd")
+reset_calls()
+r = store("epic", "install", "Own", env={"FAKE_TOOL_NO_SPACE": "1"})
+ok(r.returncode == 1 and said(r) == "store: not enough space: it needs 66 GB, and 32 GB is free" and len(tool_runs("legendary", "install")) == 1,
+   "legendary's own refusal (on its stdout) is the reason, and is not tried again", r.stderr)
+ok("its size is not known" in r.stderr, "no size from legendary: said, and left to its own check", r.stderr)
+# A download in another process (the update run) keeps its space.
+ROOM_RUN = os.path.join(T, "room-run")
+NOTES = os.path.join(ROOM_RUN, "retroforge", "downloading")
+os.makedirs(NOTES)
+other = subprocess.Popen(["sleep", "60"])
+open(os.path.join(NOTES, f"{other.pid}-steam"), "w").write(str(10 * GB))
+r = store("epic", "install", "Big", env=room(21 * GB, 32 * GB, XDG_RUNTIME_DIR=ROOM_RUN))
+ok(r.returncode == 1 and "it needs 21 GB, 10 GB for the download already running plus 2 GB kept free" in said(r),
+   "what a running download still has to write counts", r.stderr)
+other.kill()
+other.wait()
+r = store("epic", "install", "Big", env=room(21 * GB, 32 * GB, XDG_RUNTIME_DIR=ROOM_RUN))
+ok(r.returncode == 0, "one that was killed no longer does", r.stderr)
+store("epic", "uninstall", "Big")
+for name in os.listdir(NOTES):
+    os.remove(os.path.join(NOTES, name))
+proc = subprocess.Popen([sys.executable, STORE, "epic", "install", "Slow"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        env=dict(BASE_ENV, FAKE_INSTALL_SLOW="1", **room(10 * GB, 32 * GB, XDG_RUNTIME_DIR=ROOM_RUN)))
+proc.stdout.readline()  # 5% of the game
+notes = {n: open(os.path.join(NOTES, n)).read() for n in os.listdir(NOTES)}
+proc.terminate()
+proc.communicate(timeout=60)
+ok(notes == {f"{proc.pid}-epic": str(95 * GB // 10)} and os.listdir(NOTES) == [],
+   "a download says what it still has to write while it runs, and nothing after", str(notes) + str(os.listdir(NOTES)))
+
+CASE = "no room (gog)"
+reset_calls()
+r = store("gog", "install", "8", env=room(60 * GB - 3 * MB, 32 * GB))
+ok(r.returncode == 1 and said(r) == "store: not enough space: it needs 60 GB plus 2 GB kept free for saves, and 32 GB is free"
+   and not tool_runs("gogdl", "download") and not os.path.exists(os.path.join(DATA, "games", "gog", "Game 8")),
+   "a Windows build: every language's files and the English ones counted, nothing downloaded", r.stderr)
+r = store("gog", "install", "8", env={"FAKE_TOOL_NO_SPACE": "1", "RETROFORGE_STORE_FREE": str(32 * GB)})
+ok(r.returncode == 1 and said(r) == "store: not enough space: it does not fit in the 32 GB that is free" and len(tool_runs("gogdl", "download")) == 1,
+   "gogdl's own refusal (on its stdout, exit 2) is the reason, and is not tried again", r.stderr)
 
 CASE = "install gog"
 r = store("gog", "install", "1")
@@ -1794,6 +1903,12 @@ ok(r.returncode == 0 and percents(r.stdout)[-1] == 100 and rec.get("platform") =
    "its Linux build, in a folder of its own id (gogdl names every Linux-only game UnknownGame)", r.stdout + r.stderr + str(rec))
 ok(dl and dl[-1][dl[-1].index("--platform") + 1] == "linux" and "--support" not in dl[-1] and compat_calls() == [],
    "gogdl downloads it for linux; no Proton or runtime with it", str(dl[-1:]) + str(compat_calls()))
+json.dump({"type": "game", "supported_operating_systems": [{"slug": "linux"}]}, open(os.path.join(DATA, "gog-meta", "31.json"), "w"))
+reset_calls()
+r = store("gog", "install", "31", env=dict(LINUX, **room(60 * GB, 32 * GB)))
+ok(r.returncode == 1 and "it needs 60 GB plus 2 GB kept free" in said(r) and not tool_runs("gogdl", "download")
+   and not os.path.exists(os.path.join(DATA, "games", "gog-linux", "31")),
+   "a Linux build that does not fit: refused before its download (gogdl ignores its own check there)", r.stderr)
 r = store("gog", "install", "4")
 ok(r.returncode == 0 and json.load(open(os.path.join(DATA, "gog-installed.json")))["4"]["platform"] == "windows",
    "a game with both builds, without Steam's FEX tool: the Windows one", r.stderr)
@@ -1874,6 +1989,9 @@ r = store("gog", "game", "4", "set", "build", "windows", env=LINUX)
 g = json.loads(r.stdout or "{}")
 ok(r.returncode == 0 and g["settings"]["build"] == "windows" and g["build"] == "linux" and os.path.isfile(os.path.join(linux4, "start.sh")),
    "choosing Windows only saves the choice: the Linux build stays until the install", r.stdout + r.stderr)
+r = store("gog", "install", "4", env=dict(LINUX, **room(30 * GB, 32 * GB)))
+ok(r.returncode == 1 and "plus 2 GB" in said(r) and installed()["4"]["platform"] == "linux" and os.path.isfile(os.path.join(linux4, "start.sh")),
+   "a switch to a build that does not fit beside it leaves the Linux build as it was", r.stderr)
 r = store("gog", "install", "4", env=dict(LINUX, FAKE_DL_FAIL="1"))
 ok(r.returncode == 1 and installed()["4"]["platform"] == "linux" and os.path.isfile(os.path.join(linux4, "start.sh")),
    "a switch whose download fails leaves the Linux build as it was", r.stderr)
@@ -2266,9 +2384,13 @@ a = [x for i, x in enumerate(a) if x not in ("--json", "--library") and (i == 0 
 conf = os.path.join(os.environ["XDG_CONFIG_HOME"], "steamcli")
 def out(**ev):
     print(json.dumps(ev), flush=True)
-def fail(code, msg):
-    out(type="error", code=code, message=msg, exit=1)
+def fail(code, msg, **more):
+    out(type="error", code=code, message=msg, exit=1, **more)
     sys.exit(1)
+space = os.environ.get("FAKE_SC_SPACE")  # "app id,needed,free,others": what of it does not fit
+if space:
+    app, *space = [int(n) for n in space.split(",")]
+    space = dict(zip(("needed", "free", "others"), space), keep_free=int(os.environ["STEAMCLI_KEEP_FREE"]))
 if os.path.exists(''' + repr(SC_CERT) + r'''):
     fail("network", "could not reach Steam: websocket: IO error: invalid peer certificate: certificate not valid yet")
 if a[0] == "login":
@@ -2310,6 +2432,8 @@ elif a[:2] == ["apps", "list"]:
 elif a[0] == "install":
     if a[1] == "99":
         fail("unknown_app", "app 99 is not in your library")
+    if space and a[1] == str(app):
+        fail("no_space", "not enough disk space: as steamcli says it", space=space)
     if os.path.exists(os.environ.get("FAKE_SC_LOCK", "/nonexistent")):  # the update run holds the game
         fail("busy", f"another steamcli is already working on app {a[1]}")
     if os.environ.get("FAKE_SC_CHECKING"):  # a resumed download: its files checked first
@@ -2346,6 +2470,9 @@ elif a[0] == "update" and "--check" in a:
 elif a[0] == "update":
     pidfile = os.path.join(os.environ["XDG_RUNTIME_DIR"], "retroforge", "update.pid")
     call("pid=" + open(pidfile).read().strip())
+    if space:  # refused before any progress; the command's own error follows its result
+        out(type="result", command="update", data=[{"app_id": app, "error": "not enough disk space: as steamcli says it", "space": space}])
+        fail("failed", "1 of 1 updates failed")
     out(type="progress", app_id=10, name="Owned One", phase="done", fraction=1.0, downloaded=0,
         download_total=0, written=0, write_total=0, bytes_per_sec=0)
     out(type="result", command="update", data=[{"app_id": 10, "outcome": {"up_to_date": False}}])
@@ -2544,6 +2671,33 @@ ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "install", "10", 
 os.remove(SD_BRANCH)
 r = store("steam", "install", "99", env=SENV)
 ok(r.returncode == 1 and "not in your library" in r.stderr.splitlines()[-1], "steamcli's error is the reason", r.stderr)
+def no_room(needed, free, others=0):
+    return dict(SENV, FAKE_SC_SPACE=f"10,{needed},{free},{others}", XDG_RUNTIME_DIR=ROOM_RUN)
+
+
+acf10 = os.path.join(STEAM_ROOT_T, "steamapps", "appmanifest_10.acf")
+os.remove(acf10)
+reset_calls()
+open(COMPAT_LOG, "w").close()
+r = store("steam", "install", "10", env=no_room(120 * GB + 400 * MB, 31 * GB + 800 * MB))
+ok(r.returncode == 1 and said(r) == "store: not enough space: it needs 120.4 GB plus 2 GB kept free for saves, and 31.8 GB is free",
+   "a game that does not fit: steamcli told to leave 2 GB, its figures said", r.stderr)
+ok(len([c for c in steamcli_calls() if "install" in c]) == 1 and "trying again" not in r.stderr and compat_calls() == [],
+   "not tried again, no Proton with it", str(steamcli_calls()) + r.stderr)
+open(acf10, "w").write('"AppState"\n{\n"StateFlags" "1026"\n}\n')
+r = store("steam", "install", "10", env=no_room(20 * GB, 10 * GB))
+ok("it needs 20 GB plus 2 GB" in said(r), "an unfinished install resumed: 2 GB stay free too", r.stderr)
+open(acf10, "w").write('"AppState"\n{\n"StateFlags" "1030"\n}\n')
+r = store("steam", "install", "10", env=no_room(20 * GB, 10 * GB, 3 * GB))
+ok("it needs 20 GB, 3 GB for the download already running plus 256 MB" in said(r), "an installed game's update: 256 MB; Steam's running download said", r.stderr)
+other = subprocess.Popen(["sleep", "60"])
+open(os.path.join(NOTES, f"{other.pid}-gog"), "w").write(str(5 * GB))
+open(os.path.join(NOTES, f"{other.pid}-steam"), "w").write(str(7 * GB))  # steamcli counts Steam's itself
+r = store("steam", "install", "10", env=no_room(20 * GB, 10 * GB))
+other.kill()
+other.wait()
+ok("it needs 20 GB, 5 GB for the download already running plus 256 MB" in said(r), "and a GOG or Epic download steamcli cannot see", r.stderr)
+open(acf10, "w").write('"AppState"\n{\n"StateFlags" "4"\n}\n// os windows\n')
 r = store("steam", "install", "../1", env=SENV)
 ok(r.returncode == 2, "an id that is not a number is refused")
 
@@ -2624,6 +2778,14 @@ UPDATE_STATUS = os.path.join(HOME, ".local", "state", "retroforge", "update.json
 st = json.load(open(UPDATE_STATUS))
 ok(st.get("state") == "done" and st.get("updated") == ["Owned One"] and st.get("failed") == [] and st.get("finished", 0) >= st.get("started", 1),
    "update.json: done, what it updated (Main menu > Downloads)", str(st))
+r = store("update", env=dict(UENV, FAKE_SC_SPACE=f"10,{20 * GB},{10 * GB},0"))
+st = json.load(open(UPDATE_STATUS))
+ok(r.returncode == 0 and st.get("state") == "done" and st.get("failed") == ["Owned One"] and st.get("reasons") == {
+       "Owned One": "not enough space: it needs 20 GB plus 256 MB kept free for saves, and 10 GB is free"} and "steam 10: could not update" in r.stderr,
+   "an update that does not fit: update.json and the log say why, and the run goes on", str(st) + r.stderr)
+r = store("update", env=UENV)
+st = json.load(open(UPDATE_STATUS))
+ok(st.get("updated") == ["Owned One"] and st.get("reasons") == {}, "with room again: updated", str(st) + r.stderr)
 game = subprocess.Popen(["sleep", "30"])  # stands in for a playing game
 reset_calls()
 r = store("update", env=dict(UENV, RETROFORGE_STEAM_GAME_PATTERN="^sleep 30$"))
