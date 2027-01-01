@@ -740,3 +740,27 @@ keep today's GPU clock, an uncapped GPU-bound game should not lose fps.
   give both flags on the A740 and A830, `(eogm)` alone on the A750 and neither on the A722.
 
   Runs on the RG DDS. Applies at fuzz 0 on top of 0003-0057. Drop when Mesa has the 735's values.
+
+## LRZ flush after the clear at pass start (0059), added 2027-01-01
+
+- **0059-tu-lrz-flush-lrz-after-the-clear-at-the-start-of-a-render-pass.patch** — ours, not posted upstream yet.
+  Moving Out (D3D11, DXVK) draws its scene, then clears the same depth buffer and draws the dialogue box in a
+  second sysmem pass. On the Retroid Pocket 5 (A650) most of the box was missing: only 8x8 blocks along the edges of
+  scene objects were drawn. Turnip sent `LRZ_CLEAR` without an LRZ flush, so the box was tested against the scene's LRZ.
+
+  The stock drivers flush LRZ after the clear on the A650, A740, A750 and A830 (`~/Documents/adreno-blob-captures`,
+  the `blob-1080p-20draws-depth` captures). Upstream flushes only in `tu6_clear_lrz_partial`.
+
+  Tested on the Retroid Pocket 5 with a driver that switches the flush while the game runs: three rounds off and on, the
+  box was broken each time without it and complete each time with it. A wait for idle on top changed nothing.
+
+  `vklrz` (`~/Documents/adreno-blob-captures/tools/vklrz`) shows it without the game: two passes clear and reuse one
+  depth buffer, and the second starts with a full-screen draw without depth test, as the game's does. On the A650 the
+  old driver was wrong in 10 of 10 runs in sysmem, GMEM and GMEM with binning forced; with the patch 0 of 10. Without
+  that first draw both are right. On stock Android (driver 0x802ea000) the same program is right in 20 of 20 runs: the
+  blob sends `LRZ_CLEAR`, then `LRZ_FLUSH_INVALIDATE`, and keeps the LRZ test on for the draws. Its captures are sysmem
+  only. Results: `a650-rp5/captures/vklrz/README.md` in the same archive.
+
+  Cost: none measured over 100 passes per command buffer (sysmem and GMEM); with binning forced, short runs were 4-9 us
+  per pass slower (of 455 us), which may be noise. Other GPUs and the CTS were not run.
+  Applies at fuzz 0 on top of 0003-0058. Drop when Mesa flushes here.
