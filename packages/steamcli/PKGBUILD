@@ -9,7 +9,7 @@
 # WHY THE RELEASE BINARY: upstream (retroforge-linux/steamcli, MIT) ships a static aarch64 musl build
 # with each release, checked here by sha256 against the release's SHA256SUMS. Building it would add a
 # Rust toolchain to the overlay build for the same bytes. Its only LSE atomics (33, the same in 0.1.0
-# through 0.1.15) are in the outline-atomic helpers, each of which runs its LL/SC loop on a CPU without LSE (a
+# through 0.1.16) are in the outline-atomic helpers, each of which runs its LL/SC loop on a CPU without LSE (a
 # flag read at start-up; objdump, 2026-12-08, 0.1.6 again 2026-12-09), so it runs on ARMv8.0 (SM6115) without kernel patch 0025. Its only
 # runtime need is the system CA bundle (ca-certificates, in the base).
 #
@@ -54,9 +54,11 @@
 # support), and zbus/zvariant fixes for three D-Bus advisories. LSE scan 2027-01-01: as 0.1.10.
 # 0.1.15 (2027-01-01): an install or update that does not fit is refused before it downloads anything (error
 # no_space, which the store shows), leaving free what STEAMCLI_KEEP_FREE asks for. LSE scan 2027-01-01: as 0.1.10.
+# 0.1.16 (2027-01-01): `install --os OS --replace` (the store's steam install) puts a game's other build in the
+# installed one's place, which goes only once the new one is known to fit. LSE scan 2027-01-01: as 0.1.10.
 
 pkgname=steamcli
-pkgver=0.1.15
+pkgver=0.1.16
 pkgrel=1
 pkgdesc='Headless Steam client: install and update games, sync Steam Cloud saves'
 arch=('aarch64')
@@ -66,7 +68,7 @@ depends=('ca-certificates')
 options=('!strip' '!debug')
 _dir="${pkgname}-${pkgver}-aarch64-linux-musl"
 source=("${_dir}.tar.gz::${url}/releases/download/v${pkgver}/${_dir}.tar.gz")
-sha256sums=('b65ace4b0eb4573861d45129d43652fb0bbeb2e84d349b63eacd3709d55341ff')
+sha256sums=('387e3b578ef728bd33b15c1fcc14dd4a38cc45dd60d9391a0b4bc2cd5b288f14')
 
 package() {
   cd "${_dir}"
