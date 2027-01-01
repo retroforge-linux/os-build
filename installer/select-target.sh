@@ -223,7 +223,15 @@ examine() {
   # space. Computed here because this script can see the whole table and genpart cannot.
   #
   # It is computed BEFORE the size test because the size test needs it. See below.
-  next_start="$(printf '%s\n' "$rows" | awk -v e="$ud_end" '$2 > e {print $2}' | sort -n | head -1)"
+  #
+  # OUR OWN PARTITIONS DO NOT COUNT ON A FRESH DISK. An append that died before root-A leaves some of
+  # them behind userdata; the carve deletes them, so the space is free. Counted, they made every retry
+  # refuse for lack of room (Air X, 2027-01-01). carve.sh's effective_ceiling has the same rule.
+  next_start="$(while read -r idx start end code name; do
+                  [ "$start" -gt "$ud_end" ] || continue
+                  if [ "$mode" = fresh ] && is_ours "$name"; then continue; fi
+                  printf '%s\n' "$start"
+                done <<<"$rows" | sort -n | head -1)"
   if [ -n "$next_start" ]; then ceil=$(( next_start - 1 )); else ceil="$(last_usable "$disk")"; fi
   [ -n "$ceil" ] || { say "  $disk: cannot determine the last usable sector"; return 1; }
 

@@ -544,5 +544,78 @@ else
   bad "could not rebuild the post-uninstall capture"
 fi
 
+# --- a partition table with no free entries ---------------------------------------------------------
+# The MANGMI Air X (eMMC): 88 entries, 85 used, userdata last. The append made three of our eight and
+# failed on root-A, after userdata was erased (an MQ65 in the field, 2027-01-01). The other fixtures
+# cannot show it: sgdisk gives every image 128 entries.
+slots() { sgdisk -p "$1" 2>/dev/null | sed -n 's/^Partition table holds up to \([0-9]*\) entries.*/\1/p'; }
+airx_img() {  # <img> [first-sector] [userdata-end]
+  # 60 GiB is 125829120 sectors. As on the device, userdata stops where a 128-entry backup table
+  # would start.
+  local img="$1" first="${2:-2048}" end="${3:-125829086}" i args=()
+  rm -f "$img"; truncate -s 60G "$img"
+  sgdisk -Z "$img" >/dev/null 2>&1
+  sgdisk -S 88 "$img" >/dev/null 2>&1 || return 1
+  args=(-n "1:$first:+8" -c 1:oem1)
+  for (( i=2; i<=84; i++ )); do args+=(-n "$i:$(( i * 2048 )):+2047" -c "$i:oem$i"); done
+  args+=(-n "85:18087936:$end" -c 85:userdata -t 85:1B81E7E6-F50D-419B-A739-2AEEF8DA3335)
+  sgdisk -a 1 "${args[@]}" "$img" >/dev/null 2>&1 || return 1
+  [ "$(slots "$img")" = 88 ] && [ "$(rows "$img" | wc -l)" -eq 85 ]
+}
+carved_ok() {  # <img> <foreign-before>
+  [ "$(ours "$1")" = 8 ] && ok "all eight created" || bad "$(ours "$1") of ours exist, expected 8"
+  [ "$(foreign "$1")" = "$2" ] && ok "no other partition changed" || bad "another partition changed"
+  sgdisk -v "$1" 2>&1 | grep -q '^No problems found' && ok "the table verifies" || bad "sgdisk -v reports problems"
+}
+
+CASE="a full partition table is grown"
+ax="$T/airx.img"
+if airx_img "$ax"; then
+  before="$(foreign "$ax")"
+  out="$(carve plan "$ax" 16)" && [ "$(slots "$ax")" = 88 ] \
+    && ok "plan accepts it and writes nothing" || bad "plan refused or wrote: $out"
+  out="$(carve fresh "$ax" 16)" && ok "carved" || bad "refused: $out"
+  [ "$(slots "$ax")" = 128 ] && ok "grown to 128 entries" || bad "holds $(slots "$ax") entries"
+  carved_ok "$ax" "$before"
+else
+  bad "could not build the Air X table"
+fi
+
+CASE="an install that ran out of entries can be retried"
+if airx_img "$ax"; then
+  before="$(foreign "$ax")"
+  # What the field unit was left with: userdata at 16 GiB and three of ours behind it.
+  sgdisk -a 1 -d 85 -n 85:18087936:51642367 -c 85:userdata -t 85:1B81E7E6-F50D-419B-A739-2AEEF8DA3335 \
+    -n 86:51642368:+128M -t 86:EF00 -c 86:RETROFORGE -n 87:51904512:+128M -c 87:retroforge-boot-A \
+    -n 88:52166656:+128M -c 88:retroforge-boot-B "$ax" >/dev/null 2>&1
+  [ "$(ours "$ax")" = 3 ] && ok "fixture: three of ours are left over" || bad "fixture has $(ours "$ax") of ours"
+  out="$(carve fresh "$ax" 16)" && ok "carved" || bad "refused: $out"
+  carved_ok "$ax" "$before"
+else
+  bad "could not build the Air X table"
+fi
+
+CASE="a full table with no room to grow is refused untouched"
+# 88 entries end at sector 23, 128 at sector 33: a partition at 24 is in the way. At the other end,
+# so is a userdata that runs on to the smaller table's last usable sector.
+for where in "24 125829086" "2048 125829096"; do
+  # shellcheck disable=SC2086  # two arguments
+  airx_img "$ax" $where || { bad "could not build the table ($where)"; continue; }
+  before="$(sfdisk --dump "$ax")"
+  for mode in plan fresh; do
+    if out="$(carve "$mode" "$ax" 16)"; then bad "$where: $mode accepted it"
+    else case "$out" in *"full and cannot grow"*) ok "$where: $mode says why" ;; *) bad "$where: $mode: $out" ;; esac; fi
+  done
+  [ "$(sfdisk --dump "$ax")" = "$before" ] && ok "$where: the table is unchanged" || bad "$where: a refusal wrote to the disk"
+done
+
+CASE="a table with room keeps its size"
+if img="$(board_img "AYANEO Pocket ACE")" && sgdisk -S 32 "$img" >/dev/null 2>&1 && [ "$(slots "$img")" = 32 ]; then
+  out="$(carve fresh "$img" 33)" && [ "$(ours "$img")" = 8 ] && [ "$(slots "$img")" = 32 ] \
+    && ok "32 entries before and after" || bad "holds $(slots "$img") entries: $out"
+else
+  bad "could not build a 32-entry table"
+fi
+
 printf '\ntest-carve.sh: %d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 [ "$FAIL" -eq 0 ]

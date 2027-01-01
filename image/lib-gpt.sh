@@ -54,6 +54,18 @@ if ! declare -F die >/dev/null 2>&1; then
   die() { printf '[lib-gpt] ERROR: %s\n' "$1" >&2; exit 1; }
 fi
 
+# The GPT names of our eight, in layout order. Deletion is BY NAME and only by name: an index is
+# never trusted from a caller or from arithmetic, because the difference between deleting p9 and
+# deleting p8 is the difference between our ESP and somebody's `abl`.
+OUR_NAMES=(RETROFORGE retroforge-boot-A retroforge-boot-B retroforge-root-A retroforge-root-B \
+           retroforge-var-A retroforge-var-B retroforge-home)
+
+is_ours() {  # <gpt-name>
+  local n
+  for n in "${OUR_NAMES[@]}"; do [ "$1" = "$n" ] && return 0; done
+  return 1
+}
+
 # --- which entries does the GPT actually use? ---------------------------------------------------
 # One `sfdisk --dump`, indices on stdout, one per line, ascending.
 #

@@ -123,6 +123,7 @@ The installer picks its own target and will not be argued with. What it says, an
 | `partition N (ROCKNIX) is a bootable ESP that is not ours` | Another distribution is installed on that disk. Remove it first: the installer will not take a disk it does not understand. |
 | `no partition named 'userdata' -- this board is not supported yet` | Nothing on the disk is safe to shrink. |
 | `userdata and the free space after it total N GiB` | Not enough room for both Android and RetroForge. |
+| `the partition table … is full and cannot grow` | Android uses nearly every entry of the table, and a partition sits where a larger one would go. A full table that can grow (the Air X's) is grown. |
 | `sgdisk reports GPT problems` / `the GPT is damaged or absent` | The partition table is not readable. A damaged table is refused rather than repaired: "damaged" and "a layout we do not understand" cannot be told apart from here. |
 | `a process of the session user is still running` | Something of `player`'s survived the session ending, and it could answer the consent screen. Restart and try again. |
 

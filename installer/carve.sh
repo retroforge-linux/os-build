@@ -68,12 +68,6 @@ if [ -z "$LIBGPT" ]; then
   done
 fi
 
-# The GPT names of our eight, in layout order. Deletion is BY NAME and only by name: an index is
-# never trusted from a caller or from arithmetic, because the difference between deleting p9 and
-# deleting p8 is the difference between our ESP and somebody's `abl`.
-OUR_NAMES=(RETROFORGE retroforge-boot-A retroforge-boot-B retroforge-root-A retroforge-root-B \
-           retroforge-var-A retroforge-var-B retroforge-home)
-
 ANDROID_FLOOR_GIB="${ANDROID_FLOOR_GIB:-1}"
 
 say() { printf '%s\n' "$*" >&2; }
@@ -110,12 +104,6 @@ command -v sfdisk >/dev/null 2>&1 || die "sfdisk not found -- the table cannot b
 # when one of them counted rows the GPT no longer uses. A private copy here is how the halves
 # disagree, so there is not one.
 field() { printf '%s\n' "$1" | sed -n "s/^$2=//p"; }
-
-is_ours() {  # <gpt-name>
-  local n
-  for n in "${OUR_NAMES[@]}"; do [ "$1" = "$n" ] && return 0; done
-  return 1
-}
 
 index_of() {  # <gpt-name> -> index, or nothing
   gpt_rows "$DISK" | awk -v want="$1" '$5 == want {print $1; exit}'
@@ -189,6 +177,50 @@ wipe_our_heads() {
       || die "could not clear the head of $name (p$idx)"
   done
   say "  stale filesystem signatures cleared from the head of all eight (${WIPE_HEAD_MIB} MiB each)"
+}
+
+# ROOM IN THE TABLE, which is not room on the disk. Qualcomm's GPTs are written with about as many
+# entries as Android uses, and on eMMC one table holds all of Android's partitions. MEASURED on the
+# MANGMI Air X: 88 entries, 85 used. The append created three of our eight and failed on the
+# fourth, with userdata already erased (an MQ65 in the field, 2027-01-01).
+#
+# `plan` runs check_slots too, so a table that cannot grow is refused before consent.
+GPT_SLOTS=128
+GROW_TABLE=0
+check_slots() {
+  local slots foreign total len blocker
+  slots="$(sgdisk -p "$DISK" 2>/dev/null | sed -n 's/^Partition table holds up to \([0-9]*\) entries.*/\1/p')"
+  [ -n "$slots" ] || die "cannot read how many entries the partition table of $DISK holds"
+  # Ours are deleted before the append, so only the others take a slot from it.
+  foreign="$(gpt_rows "$DISK" | while read -r _ _ _ _ name; do is_ours "$name" || echo x; done | wc -l)"
+  [ $(( slots - foreign )) -lt "${#OUR_NAMES[@]}" ] || return 0
+  [ $(( GPT_SLOTS - foreign )) -ge "${#OUR_NAMES[@]}" ] \
+    || die "the partition table of $DISK has no room for our ${#OUR_NAMES[@]} partitions beside $foreign others -- nothing has been written"
+  # 128 bytes an entry: the table starts at sector 2, and its backup ends one sector before the
+  # disk's last. No partition may be in the way of either. Stock tables leave the room.
+  total="$(sgdisk -p "$DISK" 2>/dev/null | sed -n 's/^Disk .*: \([0-9]*\) sectors.*/\1/p')"
+  [ -n "$total" ] || die "cannot read the size of $DISK"
+  len=$(( (GPT_SLOTS * 128 + SECTOR - 1) / SECTOR ))
+  blocker="$(gpt_rows "$DISK" | awk -v lo=$(( 2 + len )) -v hi=$(( total - 2 - len )) \
+    '($2 < lo || $3 > hi) && !n++ {print "p" $1 " (" $5 ")"}')"
+  [ -z "$blocker" ] \
+    || die "the partition table of $DISK is full and cannot grow: $blocker is in the way -- nothing has been written"
+  GROW_TABLE=1
+}
+
+grow_table() {
+  local before after slots
+  [ "$GROW_TABLE" = 1 ] || return 0
+  before="$(gpt_rows "$DISK")"
+  sgdisk -S "$GPT_SLOTS" "$DISK" >/dev/null || die "cannot grow the partition table of $DISK -- userdata is untouched"
+  # Read back, as recreate_userdata does.
+  slots="$(sgdisk -p "$DISK" 2>/dev/null | sed -n 's/^Partition table holds up to \([0-9]*\) entries.*/\1/p')"
+  after="$(gpt_rows "$DISK")"
+  [ "${slots:-0}" -ge "$GPT_SLOTS" ] \
+    || die "the partition table of $DISK still holds ${slots:-?} entries after growing it -- userdata is untouched"
+  [ "$before" = "$after" ] || die "growing the partition table of $DISK changed its partitions -- STOPPING"
+  say "  partition table grown to $slots entries; every partition is unchanged"
+  settle
 }
 
 delete_ours() {  # deletes every partition of ours that exists, by name; prints what it removed
@@ -353,6 +385,8 @@ case "$INTENT" in
     [ "$WINDOW" -ge "$(( MIN_MIB * PER_MIB ))" ] \
       || die "a ${GIB} GiB userdata leaves $(( WINDOW / PER_MIB )) MiB, and the layout needs ${MIN_MIB} MiB"
 
+    check_slots
+
     # `plan` STOPS HERE, having written nothing. It exists because the consent screen has to quote
     # the resulting free space (plan §4d) and that number is only correct if it comes from this
     # arithmetic: RETROFORGE_MIB is derived from effective_ceiling, and select-target's CEIL is the
@@ -401,6 +435,9 @@ case "$INTENT" in
     [ "$STATE" = fresh ] || say "  this disk already carries a retroforge install; it is being replaced, /home included"
 
     drop_residue
+    grow_table
+    # A larger backup table can move the last usable sector.
+    CEIL="$(effective_ceiling "$UD_END")"
     delete_ours
     recreate_userdata "$UD_INDEX" "$UD_START" "$NEW_END" "$UD_TYPE"
     invalidate_userdata_fs "$UD_INDEX" "$UD_START" "$NEW_END"
