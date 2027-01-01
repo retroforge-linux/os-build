@@ -2446,8 +2446,8 @@ elif a[0] == "install":
     acf = os.path.join(lib, "steamapps", f"appmanifest_{a[1]}.acf")
     want = a[a.index("--os") + 1] if "--os" in a else "windows"
     have = open(acf).read().split("// os ")[-1].strip() if os.path.exists(acf) and "// os " in open(acf).read() else want
-    if have != want:
-        fail("wrong_os", f"the {have} version is installed; `steamcli uninstall` it first to install the {want} one")
+    if have != want and "--replace" not in a:
+        fail("os_change", f"the {have} version is installed")
     open(acf, "w").write('"AppState"\n{\n"StateFlags" "4"\n}\n// os ' + want + '\n')
     if a[1] == "1070560" and os.environ.get("RETROFORGE_STEAM_SCOUT"):
         if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "steamcli.noscout")):
@@ -2657,7 +2657,7 @@ r = store("steam", "install", "10", env=SENV)
 p = percents(r.stdout)
 ok(r.returncode == 0 and p == sorted(p) and p[-1] == 100 and 20 in p and 40 in p and 80 in p, "N% from steamcli's progress, 100% once ready", r.stdout + r.stderr)
 sc = steamcli_calls()
-ok(["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "windows", "file"] in sc,
+ok(["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "windows", "--replace", "file"] in sc,
    "the Windows build, into Steam's own library", str(sc))
 ok(["--json", "--library", STEAM_ROOT_T, "shaders", "fetch", "10", "file"] in sc, "with Steam's shader pre-cache", str(sc))
 ok(os.path.isfile(os.path.join(STEAM_ROOT_T, "steamapps", "appmanifest_10.acf")), "Steam's app manifest written")
@@ -2666,7 +2666,7 @@ ok(compat_calls() == ["install --wait"] and ["steam-direct", "check", "10"] in c
 open(SD_BRANCH, "w").write("beta\n")
 reset_calls()
 r = store("steam", "install", "10", env=SENV)
-ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "windows", "--branch", "beta", "file"] in steamcli_calls(),
+ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "windows", "--replace", "--branch", "beta", "file"] in steamcli_calls(),
    "the branch picked in Game settings, asked of steamcli", str(steamcli_calls()))
 os.remove(SD_BRANCH)
 r = store("steam", "install", "99", env=SENV)
@@ -2702,8 +2702,8 @@ r = store("steam", "install", "../1", env=SENV)
 ok(r.returncode == 2, "an id that is not a number is refused")
 
 CASE = "steam build"
-# The build `steam-direct build` names (Steam's, or the player's choice); over the other one, steamcli's
-# refusal is met by uninstalling it first; a Linux build brings Valve's FEX tool and the x86 guest.
+# The build `steam-direct build` names (Steam's, or the player's choice), which steamcli puts in place of the
+# other one; a Linux build brings Valve's FEX tool and the x86 guest.
 GUEST_T = os.path.join(HOME, "guest-t")
 FEX_T = os.path.join(STEAM_ROOT_T, "steamapps", "common", "FEX-Emu")
 GUEST_HELPER = script("steam-x86-guest", "call()\nd = os.environ['RETROFORGE_STEAM_X86_GUEST_DIR']\nos.makedirs(d, exist_ok=True)\n"
@@ -2711,15 +2711,24 @@ GUEST_HELPER = script("steam-x86-guest", "call()\nd = os.environ['RETROFORGE_STE
 SCOUT_T = os.path.join(STEAM_ROOT_T, "steamapps", "common", "SteamLinuxRuntime")
 LENV = dict(SENV, RETROFORGE_STEAM_X86_GUEST_DIR=GUEST_T, RETROFORGE_STEAM_X86_GUEST_HELPER=GUEST_HELPER, RETROFORGE_STEAM_FEX=FEX_T,
             RETROFORGE_STEAM_SCOUT=SCOUT_T)
+BUILDS_T = os.path.join(HOME, ".config", "retroforge", "steam-builds.json")
+os.makedirs(os.path.dirname(BUILDS_T), exist_ok=True)
+open(BUILDS_T, "w").write('{"10": "windows"}')
 reset_calls()
 open(COMPAT_LOG, "w").close()
 open(SD_BUILD, "w").write("linux\n")
+r = store("steam", "install", "10", env=dict(LENV, **no_room(60 * GB, 10 * GB)))
+sc = steamcli_calls()
+ok(r.returncode == 1 and said(r) == "store: not enough space: it needs 60 GB plus 2 GB kept free for saves, and 10 GB is free"
+   and not any("uninstall" in c for c in sc) and len(sc) == 1 and open(acf10).read().endswith("// os windows\n")
+   and not any("built" in c for c in calls()),
+   "a build that does not fit in place of the one installed: an install's 2 GB, and that one stays", r.stderr + str(sc))
+reset_calls()
 r = store("steam", "install", "10", env=LENV)
 sc = steamcli_calls()
-ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "uninstall", "10", "--yes", "file"] in sc
-   and sc.index(["--json", "--library", STEAM_ROOT_T, "uninstall", "10", "--yes", "file"]) < len(sc) - 1
-   and ["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "linux", "file"] in sc,
-   "the Windows build in: removed, then the Linux one installed", r.stderr + str(sc))
+ok(r.returncode == 0 and not any("uninstall" in c for c in sc) and "in place of the one installed" in r.stderr
+   and ["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "linux", "--replace", "file"] in sc,
+   "the Windows build in: steamcli puts the Linux one in its place", r.stderr + str(sc))
 ok(["--json", "--library", STEAM_ROOT_T, "install", "3127680", "--os", "linux", "file"] in sc
    and ["steam-x86-guest", "fetch", "--wait"] in calls() and compat_calls() == [],
    "with Valve's FEX tool and the x86 guest, and no Proton", str(sc) + str(calls()))
@@ -2746,9 +2755,10 @@ os.remove(NOSCOUT)
 open(SD_BUILD, "w").write("\n")
 reset_calls()
 r = store("steam", "install", "10", env=LENV)
-ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "windows", "file"] in steamcli_calls()
+ok(r.returncode == 0 and ["--json", "--library", STEAM_ROOT_T, "install", "10", "--os", "windows", "--replace", "file"] in steamcli_calls()
    and ["steam-direct", "built", "10", "windows"] in calls(), "a game steam-direct knows nothing of: Windows", r.stderr)
 os.remove(SD_BUILD)
+os.remove(BUILDS_T)
 
 CASE = "steam uninstall"
 reset_calls()

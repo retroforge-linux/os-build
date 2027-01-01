@@ -170,11 +170,11 @@
 #
 # ROOM. An install or update that does not fit is refused before it downloads anything: two games queued on
 # a 64 GB card (66 and 120 GB, 32 GB free; Pocket FIT Elite, 2027-01-01) would have filled /home, saves and
-# settings with it. An install, resumed or new, leaves KEEP_FREE; an update of an installed game
-# KEEP_FREE_UPDATE. steamcli counts Steam's games itself (STEAMCLI_KEEP_FREE, its error `no_space`); for GOG
-# and Epic the store compares the size their tools report with what of the game is on disk (check_room).
-# What a download in another store process (the update run) still has to write counts too (note_left).
-# The error says how much is needed and free, and is never tried again.
+# settings with it. An install, resumed, new or of the game's other build, leaves KEEP_FREE; an update of an
+# installed game KEEP_FREE_UPDATE. steamcli counts Steam's games itself (STEAMCLI_KEEP_FREE, its error
+# `no_space`); for GOG and Epic the store compares the size their tools report with what of the game is on
+# disk (check_room). What a download in another store process (the update run) still has to write counts
+# too (note_left). The error says how much is needed and free, and is never tried again.
 #
 # TEST SEAMS (tests/test-store.sh, tests/test-store-browser.sh): RETROFORGE_STORE_FREE (the bytes free,
 # instead of the disk's), RETROFORGE_STORE_DATA (for <data>/retroforge/stores),
@@ -2913,14 +2913,17 @@ def steam_branch(appid):
 def steam_install(appid):
     """The game's build (steam_build) through steamcli, then what runs that build: for Windows Steam
     Linux Runtime 4 arm64, our Proton and the umu-database; for Linux Valve's FEX tool (app 3127680),
-    the x86 guest and Steam's scout runtime (app 1070560). Over the other build (Game settings > Build), steamcli swaps its files."""
+    the x86 guest and Steam's scout runtime (app 1070560). Over the other build (Game settings > Build), steamcli
+    removes that one once it knows this one fits (--replace); the prefix and shader cache stay."""
     os.makedirs(os.path.join(STEAM_ROOT, "steamapps"), exist_ok=True)
     build = steam_build(appid) or "windows"
     branch = steam_branch(appid)
-    log(f"steam {appid}: installing its {build.title()} build" + (f" from branch {branch}" if branch else ""))
-    on_branch = ["--branch", branch] if branch else []
+    other = installed_os(appid) not in ("", build)
+    log(f"steam {appid}: installing its {build.title()} build" + (f" from branch {branch}" if branch else "")
+        + (", in place of the one installed" if other else ""))
+    args = ["install", appid, "--os", build, "--replace"] + (["--branch", branch] if branch else [])
     progress = percent_printer(0, 80)
-    keep = KEEP_FREE_UPDATE if steam_unfinished(appid) is False else KEEP_FREE  # False: installed
+    keep = KEEP_FREE_UPDATE if steam_unfinished(appid) is False and not other else KEEP_FREE  # False: installed
 
     step = [""]
 
@@ -2944,7 +2947,7 @@ def steam_install(appid):
         deadline = None
         while True:
             try:
-                return fetch()
+                return steamcli(args, on_event, library=True, keep=keep)
             except Failed as err:
                 if "is already working on app" not in str(err) or STOPPED:
                     raise
@@ -2957,18 +2960,6 @@ def steam_install(appid):
                 elif time.monotonic() > deadline:
                     raise
             time.sleep(2)
-
-    def fetch():
-        try:
-            steamcli(["install", appid, "--os", build] + on_branch, on_event, library=True, keep=keep)
-        except Failed as err:
-            # The other build is in (Game settings > Build): steamcli installs one per library. Its
-            # uninstall takes the game's folder only: the prefix and shader cache stay, saves with them.
-            if "`steamcli uninstall` it first" not in str(err):
-                raise
-            log(f"steam {appid}: removing the build installed, for its {build.title()} build")
-            steamcli(["uninstall", appid, "--yes"], library=True)
-            steamcli(["install", appid, "--os", build] + on_branch, on_event, library=True, keep=keep)
     say_step("preparing")
     install_tries(install_once)
     say_step("setting_up")  # what runs the build: Proton and the runtime, or FEX and the x86 guest
