@@ -762,5 +762,37 @@ keep today's GPU clock, an uncapped GPU-bound game should not lose fps.
   only. Results: `a650-rp5/captures/vklrz/README.md` in the same archive.
 
   Cost: none measured over 100 passes per command buffer (sysmem and GMEM); with binning forced, short runs were 4-9 us
-  per pass slower (of 455 us), which may be noise. Other GPUs and the CTS were not run.
+  per pass slower (of 455 us), which may be noise. Other GPUs were not run.
+
+  CTS 1.4.6.2 on the A650 with this patch, no failures: 241,542 cases that touch render passes, depth and draws with
+  binning forced (149,822 passed, the rest unsupported, one flake that then passed 40 of 40 runs with and without the
+  patch), the same list without the MSRTSS cases in sysmem and with the driver choosing (148,627 passed in each), and
+  every 40th case of the whole CTS (24,193 passed). The MSRTSS cases reset the device in sysmem; see 0060.
   Applies at fuzz 0 on top of 0003-0058. Drop when Mesa flushes here.
+
+## Images that reuse memory on a6xx (0060, 0061), added 2027-01-01
+
+Both are ours and not posted upstream yet. Vulkan lets an app bind several images to the same memory and use them in turn,
+if it transitions each from UNDEFINED. MSRTSS (VK_EXT_multisampled_render_to_single_sampled) does the same inside Turnip,
+with hidden images. Two things went wrong on the A650 when such a pass rendered in sysmem, which the driver also picks by
+itself. The image driver has both bugs.
+
+- **0060-tu-reset-the-ubwc-flags-of-undefined-d16-images-on-a6xx.patch** — a D16 image that starts with UBWC flags of an
+  older image resets the whole device, with nothing in the kernel log. D24 and D32 do not. The patch clears the flags on
+  the transition from UNDEFINED, and keeps the hidden MSRTSS D16 images uncompressed. Flushing caches without clearing the
+  flags still resets; so does clearing them only on a depth clear. The stock driver gives D16 images private memory and
+  never uses what the app binds.
+- **0061-tu-write-back-uche-when-image-contents-become-undefined.patch** — LRZ sits in the depth image's memory and is
+  written through UCHE. The old image's LRZ fast-clear data could be written back over the new image: wrong pixels on large
+  images of any depth format, and the CTS failure `multi_renderpass.*_r32g32b32a32_uint_d16_unorm.random_264` with its
+  dynamic_rendering twin. CACHE_CLEAN alone fixes it, CACHE_INVALIDATE alone does not. The stock driver also writes UCHE back
+  around its LRZ clear.
+
+  Test program: `~/Documents/adreno-blob-captures/tools/vkalias`, clean with both patches in sysmem and default mode, and on
+  stock Android. CTS results are in its README. The CTS pair that first showed the reset is
+  `...multi_renderpass.*_r16g16b16a16_sint_d32_sfloat_s8_uint.random_703`, then
+  `...dynamic_rendering.clear_attachments.*_r16g16b16a16_sint_d16_unorm.2x.ds_resolve_sample_zero.whole_framebuffer`.
+  Only the A650 was run. 0060 is limited to a6xx; 0061 applies to all.
+  Cost in Moving Out (first level, both patches in use, switched on and off while it ran): 18.93 ms of GPU time a frame
+  without and 18.92 with at 587 MHz, 16.51 and 16.51 at 800 MHz; no measurable difference.
+  They apply at fuzz 0 on top of 0003-0059.
