@@ -5,7 +5,7 @@
 #
 # In PKGS (rootfs/customize-base.sh), so on every image and in rootfs/manifest.lock.
 #
-# Version: 0.1.14 (2027-01-01: controllers for Linux games that use Steam Input). See the PKGBUILD header to bump.
+# Version: 0.1.15 (2027-01-01: a game that does not fit is refused before its download). See the PKGBUILD header to bump.
 name: steamcli
 pkgbuild_local: PKGBUILD
 pkgrel_suffix: 1
