@@ -5,7 +5,7 @@
 # capability_maps.d/sm6125-rp_duo_lite_mcu.yaml claims as triggers, and the AW86927 vibrator.
 #
 # From ROCKNIX's SM6115 40-retroid_duolite.yaml, reshaped as 50-retroid_pocket_duo_lite_plus.yaml:
-# matched on the devicetree `model`, xbox-elite instead of ds5 + keyboard.
+# matched on the devicetree `model`, ds5-edge instead of ds5 + keyboard.
 version: 1
 kind: CompositeDevice
 name: Retroid Pocket Duo Lite
@@ -38,4 +38,4 @@ source_devices:
       handler: event*
 
 target_devices:
-  - xbox-elite
+  - ds5-edge
