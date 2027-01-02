@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sunshineinabox <aqemail@gmail.com>
+Date: Fri, 1 Jan 2027 16:10:00 -0800
+Subject: [PATCH] arm64: dts: qcom: sm8750: do not wake from USB
+
+With wakeup-source set, the USB core keeps the PHYs initialized over
+system suspend in host mode, so that a device can wake the system. The
+PHYs do not seem to keep their state on SM8750, and as their init count
+never drops to zero, nothing sets them up again on resume. The xHCI reset
+then times out and every register of the controller reads zero, often
+until a reboot. In device mode the gadget fails to bind with -ENODEV.
+
+Drop the property. dwc3 then takes the core and its PHYs down in suspend
+and initializes them again on resume. USB devices can no longer wake the
+system.
+---
+ arch/arm64/boot/dts/qcom/sm8750.dtsi | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8750.dtsi b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+index a28c8ca..4579565 100644
+--- a/arch/arm64/boot/dts/qcom/sm8750.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+@@ -3297,7 +3297,6 @@
+ 
+ 			dma-coherent;
+ 			usb-role-switch;
+-			wakeup-source;
+ 
+ 			status = "disabled";
+ 
