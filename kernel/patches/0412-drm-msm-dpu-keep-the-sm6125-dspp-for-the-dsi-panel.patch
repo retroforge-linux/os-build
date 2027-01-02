@@ -1,0 +1,28 @@
+From: sunshineinabox <aqemail@gmail.com>
+Date: Fri, 1 Jan 2027 12:00:00 -0800
+Subject: [PATCH] drm/msm/dpu: keep the sm6125 DSPP for the DSI panel
+
+SM6125 has two mixers and only LM_0 has a DSPP. When DisplayPort is
+enabled first it takes LM_0, and the DSI panel, which needs the DSPP
+for its CTM, can no longer be turned on. The Retroid Pocket Duo Lite
+loses its top screen this way on resume.
+
+Hand out single mixers from the last one down and always reserve the
+DSPP for DSI, as on Eliza. DisplayPort then gets LM_1 and the DSI panel
+LM_0, whichever is enabled first.
+---
+ drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_5_4_sm6125.h | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_5_4_sm6125.h b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_5_4_sm6125.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_5_4_sm6125.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_5_4_sm6125.h
+@@ -13,6 +13,8 @@ static const struct dpu_caps sm6125_dpu_caps = {
+ 	.max_mixer_blendstages = 0x6,
+ 	.has_dim_layer = true,
+ 	.has_idle_pc = true,
++	.single_lm_to_mixer_width = true,
++	.dspp_for_dsi = true,
+ 	.max_linewidth = 2160,
+ 	.pixel_ram_size = DEFAULT_PIXEL_RAM_SIZE,
+ 	.max_hdeci_exp = MAX_HORZ_DECIMATION,
